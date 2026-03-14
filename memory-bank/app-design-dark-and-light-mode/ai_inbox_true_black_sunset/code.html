@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#FFB800",
+                        "secondary": "#FF8A00",
+                        "background-light": "#f5f8f8",
+                        "background-dark": "#000000",
+                    },
+                    fontFamily: {
+                        "display": ["Space Grotesk"]
+                    },
+                    borderRadius: {"DEFAULT": "0.5rem", "lg": "1rem", "xl": "1.5rem", "full": "9999px"},
+                },
+            },
+        }
+    </script>
+<title>AI Confirmation Inbox</title>
+<style>
+        body {
+            min-height: max(884px, 100dvh);
+            background-color: #000000;
+        }
+    </style>
+</head>
+<body class="bg-background-dark font-display text-slate-100 antialiased">
+<div class="relative flex min-h-screen w-full flex-col bg-background-dark overflow-x-hidden max-w-md mx-auto border-x border-white/5">
+<!-- Header -->
+<div class="flex items-center bg-background-dark/80 backdrop-blur-md sticky top-0 z-50 p-4 justify-between border-b border-white/5">
+<div class="text-slate-100 flex size-10 shrink-0 items-center justify-center cursor-pointer">
+<span class="material-symbols-outlined">arrow_back</span>
+</div>
+<h2 class="text-slate-100 text-lg font-bold leading-tight tracking-tight flex-1 text-center">AI Confirmation</h2>
+<div class="flex w-10 items-center justify-end">
+<button class="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+<span class="material-symbols-outlined">auto_awesome</span>
+</button>
+</div>
+</div>
+<!-- Extracted Note Section -->
+<div class="px-4 py-6">
+<h3 class="text-slate-500 text-xs font-bold uppercase tracking-widest pb-4">Extracted Note</h3>
+<div class="flex flex-col items-stretch justify-start rounded-xl shadow-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+<div class="w-full bg-center bg-no-repeat aspect-[16/6] bg-cover relative" data-alt="Abstract golden orange and black gradient pattern" style='background-image: url("https://lh3.googleusercontent.com/aida-public/AB6AXuALhoM5FmbFVVwQjwEMJzVepsgTjARf-yBCd8EzMv1YN95uEwH2Ze2ysTdqoz7Fl8Ttl8-pOv79VSwNuezPD6pHEz51rU7_u6EHhqHtJqzI1KwHCIyVFF7qAxV5gXpF4kAn3SUo-SryZZteVstciTkZv3jbwz_MyDteBsN4SU4Y942VVdKdgbtVhU3grJtblkSbEDfDLk2kJ6lkW3Ib-UtOCp_u6jW_7YKhmpnQR-kwV2UvTe2iPPYeu9cihiAYWZYXO6YsI2HnPI8");'>
+<div class="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent"></div>
+</div>
+<div class="flex w-full grow flex-col items-stretch justify-center gap-3 p-5">
+<div class="flex justify-between items-start">
+<p class="text-slate-100 text-xl font-bold leading-tight tracking-tight">Q1 Strategy Brainstorm</p>
+<span class="bg-primary/20 text-primary text-[10px] font-bold px-2 py-1 rounded-full border border-primary/30 uppercase tracking-wider">Refined</span>
+</div>
+<div class="flex flex-col gap-2">
+<p class="text-slate-400 text-sm font-normal leading-relaxed italic">"Turned your scattered voice memo into an organized plan."</p>
+<p class="text-slate-300 text-sm font-normal leading-relaxed">
+                            • Finalize product roadmap by Friday<br/>
+                            • Sync with Design Team on UI updates<br/>
+                            • Prepare slides for Monday's board meeting
+                        </p>
+</div>
+<button class="flex w-full cursor-pointer items-center justify-center rounded-lg h-10 px-4 bg-white/10 hover:bg-white/15 text-slate-100 text-sm font-semibold transition-colors">
+<span class="material-symbols-outlined text-sm mr-2">edit_note</span>
+                        Edit Source Note
+                    </button>
+</div>
+</div>
+</div>
+<!-- Pending Actions Section -->
+<div class="px-4 pb-24">
+<div class="flex items-center justify-between pb-4">
+<h3 class="text-slate-500 text-xs font-bold uppercase tracking-widest">Pending Actions</h3>
+<span class="text-primary text-xs font-medium">3 Suggested</span>
+</div>
+<div class="space-y-3">
+<!-- Action Item 1 -->
+<div class="flex items-center gap-4 p-4 rounded-xl bg-white/[0.03] border border-white/5 hover:border-primary/40 transition-all group">
+<div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+<span class="material-symbols-outlined">task_alt</span>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-sm font-bold">Add to Tasks</p>
+<p class="text-slate-500 text-xs">"Finalize roadmap" • Priority: High</p>
+</div>
+<input checked="" class="w-6 h-6 rounded-full border-white/20 bg-black text-primary focus:ring-primary focus:ring-offset-black cursor-pointer" type="checkbox"/>
+</div>
+<!-- Action Item 2 -->
+<div class="flex items-center gap-4 p-4 rounded-xl bg-white/[0.03] border border-white/5 hover:border-primary/40 transition-all">
+<div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+<span class="material-symbols-outlined">calendar_today</span>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-sm font-bold">Add to Calendar</p>
+<p class="text-slate-500 text-xs">Sync Meeting • Mon, 10:00 AM</p>
+</div>
+<input checked="" class="w-6 h-6 rounded-full border-white/20 bg-black text-primary focus:ring-primary focus:ring-offset-black cursor-pointer" type="checkbox"/>
+</div>
+<!-- Action Item 3 -->
+<div class="flex items-center gap-4 p-4 rounded-xl bg-white/[0.03] border border-white/5 hover:border-primary/40 transition-all">
+<div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+<span class="material-symbols-outlined">repeat</span>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-sm font-bold">Add to Routine</p>
+<p class="text-slate-500 text-xs">Daily standup check • 9:00 AM</p>
+</div>
+<input checked="" class="w-6 h-6 rounded-full border-white/20 bg-black text-primary focus:ring-primary focus:ring-offset-black cursor-pointer" type="checkbox"/>
+</div>
+</div>
+<!-- Action Button -->
+<div class="mt-8">
+<button class="w-full flex items-center justify-center gap-2 rounded-xl h-14 bg-gradient-to-r from-primary to-secondary text-black font-bold text-base shadow-[0_0_25px_rgba(255,184,0,0.3)] hover:brightness-110 active:scale-95 transition-all">
+                    Confirm All Actions
+                    <span class="material-symbols-outlined">check_circle</span>
+</button>
+<button class="w-full mt-3 text-slate-500 text-sm font-medium py-2 hover:text-slate-300 transition-colors">
+                    Discard Suggestions
+                </button>
+</div>
+</div>
+<!-- Bottom Navigation Bar -->
+<div class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md flex gap-2 border-t border-white/5 bg-black/95 backdrop-blur-lg px-6 pb-6 pt-3 z-50">
+<a class="flex flex-1 flex-col items-center justify-center gap-1 text-slate-500 hover:text-primary transition-colors" href="#">
+<span class="material-symbols-outlined">notes</span>
+<p class="text-[10px] font-medium tracking-wide">Notes</p>
+</a>
+<a class="flex flex-1 flex-col items-center justify-center gap-1 text-primary" href="#">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1">inbox</span>
+<p class="text-[10px] font-medium tracking-wide">Inbox</p>
+</a>
+<a class="flex flex-1 flex-col items-center justify-center gap-1 text-slate-500 hover:text-primary transition-colors" href="#">
+<span class="material-symbols-outlined">task_alt</span>
+<p class="text-[10px] font-medium tracking-wide">Tasks</p>
+</a>
+<a class="flex flex-1 flex-col items-center justify-center gap-1 text-slate-500 hover:text-primary transition-colors" href="#">
+<span class="material-symbols-outlined">settings</span>
+<p class="text-[10px] font-medium tracking-wide">Settings</p>
+</a>
+</div>
+</div>
+</body></html>

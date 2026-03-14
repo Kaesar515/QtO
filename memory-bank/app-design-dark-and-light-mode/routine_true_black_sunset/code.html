@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#FFB800",
+                        "secondary": "#FF8A00",
+                        "background-light": "#f5f8f8",
+                        "background-dark": "#000000",
+                    },
+                    fontFamily: {
+                        "display": ["Space Grotesk"]
+                    },
+                    borderRadius: {"DEFAULT": "0.5rem", "lg": "1rem", "xl": "1.5rem", "full": "9999px"},
+                },
+            },
+        }
+    </script>
+<style>
+        body {
+            background-color: #000000;
+        }
+        .custom-checkbox:checked {
+            background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='black' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3e%3c/svg%3e");
+        }
+        body {
+            min-height: max(884px, 100dvh);
+        }
+    </style>
+</head>
+<body class="font-display text-slate-100 antialiased">
+<div class="relative flex min-h-screen w-full flex-col bg-background-dark overflow-x-hidden max-w-md mx-auto border-x border-primary/5">
+<header class="flex items-center bg-background-dark p-6 pb-4 justify-between sticky top-0 z-10 backdrop-blur-md bg-opacity-80">
+<div class="flex items-center gap-2">
+<div class="text-primary flex size-10 items-center justify-center bg-primary/10 rounded-lg">
+<span class="material-symbols-outlined text-2xl">auto_awesome</span>
+</div>
+<div>
+<h1 class="text-slate-100 text-xl font-bold leading-tight tracking-tight">Today's Routine</h1>
+<p class="text-slate-400 text-xs font-medium uppercase tracking-widest">Monday, June 12</p>
+</div>
+</div>
+<button class="flex items-center justify-center rounded-xl size-10 bg-slate-900 text-slate-100 border border-slate-800 hover:border-primary/50 transition-colors">
+<span class="material-symbols-outlined">settings</span>
+</button>
+</header>
+<main class="flex-1 overflow-y-auto pb-24 px-6">
+<!-- Daily Progress Card -->
+<div class="mt-4 p-6 rounded-xl bg-slate-900/40 border border-slate-800 relative overflow-hidden group">
+<div class="absolute -right-8 -top-8 size-32 bg-primary/5 rounded-full blur-3xl group-hover:bg-primary/10 transition-colors"></div>
+<div class="flex items-center justify-between mb-6">
+<div>
+<h2 class="text-slate-100 text-lg font-bold">Daily Progress</h2>
+<p class="text-primary text-sm font-medium">Keep going, almost there!</p>
+</div>
+<div class="relative flex items-center justify-center">
+<svg class="size-20 -rotate-90">
+<circle class="text-slate-800" cx="40" cy="40" fill="transparent" r="34" stroke="currentColor" stroke-width="6"></circle>
+<circle class="text-primary" cx="40" cy="40" fill="transparent" r="34" stroke="currentColor" stroke-dasharray="213.6" stroke-dashoffset="71.2" stroke-linecap="round" stroke-width="6"></circle>
+</svg>
+<span class="absolute text-slate-100 font-bold text-sm">4 / 6</span>
+</div>
+</div>
+<div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+<div class="bg-gradient-to-r from-secondary to-primary h-full w-[66%] shadow-[0_0_12px_rgba(255,184,0,0.4)]"></div>
+</div>
+</div>
+<div class="mt-10 mb-4 flex items-center justify-between">
+<h3 class="text-slate-100 text-sm font-bold uppercase tracking-widest">Active Habits</h3>
+<span class="text-slate-500 text-xs font-medium">3 Remaining</span>
+</div>
+<!-- Habits List -->
+<div class="space-y-3">
+<!-- Completed Habit -->
+<div class="flex items-center gap-4 bg-slate-900/20 hover:bg-slate-900/40 transition-all p-4 rounded-xl border border-slate-800/50 group">
+<div class="flex size-6 items-center justify-center">
+<input checked="" class="custom-checkbox h-6 w-6 rounded border-slate-700 border-2 bg-transparent text-primary focus:ring-primary focus:ring-offset-background-dark focus:outline-none transition-all cursor-pointer" type="checkbox"/>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-base font-semibold leading-normal line-through opacity-50">Meditation</p>
+<p class="text-slate-500 text-xs font-medium">15 min • 07:30 AM</p>
+</div>
+<div class="flex flex-col items-end">
+<div class="flex items-center gap-1 bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
+<span class="material-symbols-outlined text-[14px] text-primary fill-1">local_fire_department</span>
+<span class="text-primary text-[10px] font-bold uppercase tracking-tight">12 Days</span>
+</div>
+</div>
+</div>
+<!-- Pending Habit 1 -->
+<div class="flex items-center gap-4 bg-slate-900/20 hover:bg-slate-900/40 transition-all p-4 rounded-xl border border-slate-800 group">
+<div class="flex size-6 items-center justify-center">
+<input class="custom-checkbox h-6 w-6 rounded border-slate-700 border-2 bg-transparent text-primary focus:ring-primary focus:ring-offset-background-dark focus:outline-none transition-all cursor-pointer" type="checkbox"/>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-base font-semibold leading-normal">Deep Work: Reading</p>
+<p class="text-slate-400 text-xs font-medium">45 min • 08:30 AM</p>
+</div>
+<div class="flex flex-col items-end">
+<div class="flex items-center gap-1 bg-slate-800/50 px-2 py-0.5 rounded-full border border-slate-700">
+<span class="material-symbols-outlined text-[14px] text-slate-400">local_fire_department</span>
+<span class="text-slate-400 text-[10px] font-bold uppercase tracking-tight">8 Days</span>
+</div>
+</div>
+</div>
+<!-- Pending Habit 2 -->
+<div class="flex items-center gap-4 bg-slate-900/20 hover:bg-slate-900/40 transition-all p-4 rounded-xl border border-slate-800 group">
+<div class="flex size-6 items-center justify-center">
+<input class="custom-checkbox h-6 w-6 rounded border-slate-700 border-2 bg-transparent text-primary focus:ring-primary focus:ring-offset-background-dark focus:outline-none transition-all cursor-pointer" type="checkbox"/>
+</div>
+<div class="flex-1">
+<p class="text-slate-100 text-base font-semibold leading-normal">Gym Session</p>
+<p class="text-slate-400 text-xs font-medium">90 min • 05:00 PM</p>
+</div>
+<div class="flex flex-col items-end">
+<div class="flex items-center gap-1 bg-slate-800/50 px-2 py-0.5 rounded-full border border-slate-700">
+<span class="material-symbols-outlined text-[14px] text-slate-400">local_fire_department</span>
+<span class="text-slate-400 text-[10px] font-bold uppercase tracking-tight">24 Days</span>
+</div>
+</div>
+</div>
+<!-- Add Habit Button -->
+<div class="pt-4">
+<button class="w-full flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-slate-800 text-slate-500 hover:text-primary hover:border-primary transition-all">
+<span class="material-symbols-outlined">add_circle</span>
+<span class="text-sm font-bold">Add Habit</span>
+</button>
+</div>
+</div>
+</main>
+<!-- Bottom Navigation -->
+<nav class="fixed bottom-0 w-full max-w-md mx-auto border-t border-slate-800/50 bg-background-dark/90 backdrop-blur-xl px-4 py-3 flex justify-between items-center z-20">
+<a class="flex flex-col items-center gap-1 flex-1 text-primary" href="#">
+<span class="material-symbols-outlined fill-1">task_alt</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">Routine</span>
+</a>
+<a class="flex flex-col items-center gap-1 flex-1 text-slate-500 hover:text-slate-100 transition-colors" href="#">
+<span class="material-symbols-outlined">schedule</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">Timeline</span>
+</a>
+<div class="relative -top-6">
+<button class="bg-gradient-to-tr from-secondary to-primary text-background-dark size-14 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(255,184,0,0.3)] hover:scale-105 transition-transform">
+<span class="material-symbols-outlined font-bold text-3xl">add</span>
+</button>
+</div>
+<a class="flex flex-col items-center gap-1 flex-1 text-slate-500 hover:text-slate-100 transition-colors" href="#">
+<span class="material-symbols-outlined">monitoring</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">Stats</span>
+</a>
+<a class="flex flex-col items-center gap-1 flex-1 text-slate-500 hover:text-slate-100 transition-colors" href="#">
+<span class="material-symbols-outlined">person_outline</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">Profile</span>
+</a>
+</nav>
+<!-- Header Accent Line -->
+<div class="fixed top-0 left-0 w-full h-[1px] bg-gradient-to-r from-primary/0 via-primary/40 to-primary/0 z-50"></div>
+</div>
+</body></html>

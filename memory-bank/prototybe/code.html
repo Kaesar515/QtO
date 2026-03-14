@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>MindPulse - AI Organizer</title>
+    
+    <!-- Scripts -->
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/history@5/umd/history.development.js"></script>
+    <script src="https://unpkg.com/react-router@6.3.0/umd/react-router.development.js"></script>
+    <script src="https://unpkg.com/react-router-dom@6.3.0/umd/react-router-dom.development.js"></script>
+    <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+
+    <!-- Fonts & Icons -->
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+
+    <script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#FFB800",
+                        "secondary": "#FF8A00",
+                        "accent": "#f97316",
+                        "primary-hover": "#FF8A00",
+                        "background-light": "#f5f8f8",
+                        "background-dark": "#000000",
+                    },
+                    fontFamily: {
+                        "display": ["Space Grotesk", "sans-serif"]
+                    },
+                    borderRadius: {
+                        "DEFAULT": "0.5rem",
+                        "lg": "1rem",
+                        "xl": "1.5rem",
+                        "full": "9999px"
+                    },
+                },
+            },
+        }
+    </script>
+    <style>
+        body {
+            background-color: #000000;
+            min-height: max(884px, 100dvh);
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        .custom-checkbox:checked {
+            background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='black' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3e%3c/svg%3e");
+        }
+        .heatmap-cell {
+            aspect-ratio: 1 / 1;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+    </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="font-display text-slate-100 antialiased bg-background-dark">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+        const { createRoot } = ReactDOM;
+        const { MemoryRouter, Routes, Route, Link, useNavigate, useLocation } = ReactRouterDOM;
+
+        // --- Layout & Shared Components ---
+        const BottomNav = () => {
+            const location = useLocation();
+            
+            return (
+                <div className="fixed bottom-0 left-0 right-0 bg-background-dark/95 border-t border-slate-900 backdrop-blur-xl px-4 py-3 pb-8 z-30">
+                    <div className="max-w-md mx-auto flex justify-between items-center">
+                        <Link to="/inbox" className={`flex flex-col items-center gap-1 ${location.pathname === '/inbox' ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <span className={`material-symbols-outlined ${location.pathname === '/inbox' ? 'fill-1' : ''}`}>inbox</span>
+                            <span className="text-[10px] font-bold tracking-wider uppercase">Inbox</span>
+                        </Link>
+                        <Link to="/" className={`flex flex-col items-center gap-1 ${location.pathname === '/' ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <span className={`material-symbols-outlined ${location.pathname === '/' ? 'fill-1' : ''}`}>note_alt</span>
+                            <span className="text-[10px] font-bold tracking-wider uppercase">Notes</span>
+                        </Link>
+                        <Link to="/tasks" className={`flex flex-col items-center gap-1 ${location.pathname === '/tasks' ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <span className={`material-symbols-outlined ${location.pathname === '/tasks' ? 'fill-1' : ''}`}>check_circle</span>
+                            <span className="text-[10px] font-bold tracking-wider uppercase">Tasks</span>
+                        </Link>
+                        <Link to="/routine" className={`flex flex-col items-center gap-1 ${location.pathname === '/routine' ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <span className={`material-symbols-outlined ${location.pathname === '/routine' ? 'fill-1' : ''}`}>schedule</span>
+                            <span className="text-[10px] font-bold tracking-wider uppercase">Routine</span>
+                        </Link>
+                        <Link to="/stats" className={`flex flex-col items-center gap-1 ${location.pathname === '/stats' ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}>
+                            <span className={`material-symbols-outlined ${location.pathname === '/stats' ? 'fill-1' : ''}`}>monitoring</span>
+                            <span className="text-[10px] font-bold tracking-wider uppercase">Stats</span>
+                        </Link>
+                    </div>
+                </div>
+            );
+        };
+
+        const Layout = ({ children, hideNav }) => (
+            <div className="relative flex min-h-screen w-full flex-col bg-background-dark overflow-x-hidden max-w-md mx-auto border-x border-primary/5">
+                {children}
+                {!hideNav && <BottomNav />}
+            </div>
+        );
+
+        // --- Screen 1: Notes (Home) ---
+        const NotesScreen = () => {
+            return (
+                <Layout>
+                    <div className="flex items-center justify-between px-6 py-6 sticky top-0 bg-background-dark/80 backdrop-blur-md z-10">
+                        <div className="flex items-center gap-2">
+                            <span className="material-symbols-outlined text-primary text-3xl">auto_awesome</span>
+                            <h1 className="text-2xl font-bold tracking-tight text-slate-100">MindPulse</h1>
+                        </div>
+                        <div className="flex items-center gap-4">
+                            <button className="flex items-center justify-center size-10 rounded-full bg-slate-900 border border-slate-800 text-slate-100">
+                                <span className="material-symbols-outlined">search</span>
+                            </button>
+                            <button className="flex items-center justify-center size-10 rounded-full bg-slate-900 border border-slate-800 text-slate-100">
+                                <span className="material-symbols-outlined">menu</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="px-6 mb-6">
+                        <div className="relative group">
+                            <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                                <span className="material-symbols-outlined text-slate-500 group-focus-within:text-primary">search</span>
+                            </div>
+                            <input className="block w-full pl-12 pr-4 py-4 bg-slate-900/50 border border-slate-800 rounded-xl focus:ring-1 focus:ring-primary focus:border-primary text-slate-100 placeholder-slate-500 transition-all outline-none" placeholder="Search your refined thoughts..." type="text" />
+                        </div>
+                        <div className="flex gap-3 mt-6 overflow-x-auto no-scrollbar pb-2">
+                            <button className="px-5 py-2 rounded-full bg-primary text-background-dark font-bold text-sm whitespace-nowrap">All Notes</button>
+                            <button className="px-5 py-2 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium text-sm whitespace-nowrap">Personal</button>
+                            <button className="px-5 py-2 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium text-sm whitespace-nowrap">Project Genesis</button>
+                            <button className="px-5 py-2 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium text-sm whitespace-nowrap">Deep Work</button>
+                        </div>
+                    </div>
+
+                    <div className="px-6 space-y-4 pb-32">
+                        {/* Note 1 */}
+                        <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/60 hover:border-primary/40 transition-all">
+                            <div className="flex items-center justify-between mb-3">
+                                <div className="flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-primary text-sm">bolt</span>
+                                    <span className="text-[10px] uppercase tracking-widest text-primary font-bold">Refined AI • 2m ago</span>
+                                </div>
+                                <button className="text-slate-500 hover:text-slate-300">
+                                    <span className="material-symbols-outlined text-xl">more_vert</span>
+                                </button>
+                            </div>
+                            <h3 className="text-xl font-bold text-slate-100 mb-2 leading-tight">Quarterly Growth Strategy</h3>
+                            <p className="text-slate-400 text-sm leading-relaxed mb-4">
+                                Prioritize high-intent leads from the Q3 funnel. Automate follow-up sequences using the new CRM integration to reduce manual overhead by 40%.
+                            </p>
+                            <div className="flex items-center justify-between">
+                                <div className="flex -space-x-2">
+                                    <div className="size-6 rounded-full bg-slate-800 border border-background-dark flex items-center justify-center text-[10px] font-bold">M</div>
+                                    <div className="size-6 rounded-full bg-primary/20 border border-background-dark flex items-center justify-center text-[10px] font-bold text-primary">AI</div>
+                                </div>
+                                <button className="text-[11px] font-bold text-primary px-3 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                                    SHOW ORIGINAL
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Note 2 */}
+                        <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/60 hover:border-primary/40 transition-all">
+                            <div className="flex items-center justify-between mb-3">
+                                <div className="flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-primary text-sm">bolt</span>
+                                    <span className="text-[10px] uppercase tracking-widest text-primary font-bold">Refined AI • 1h ago</span>
+                                </div>
+                                <button className="text-slate-500 hover:text-slate-300">
+                                    <span className="material-symbols-outlined text-xl">more_vert</span>
+                                </button>
+                            </div>
+                            <h3 className="text-xl font-bold text-slate-100 mb-2 leading-tight">Creative Direction: Project Neon</h3>
+                            <div className="w-full aspect-video rounded-xl mb-4 overflow-hidden bg-slate-800">
+                                <div className="w-full h-full bg-gradient-to-br from-primary/20 to-secondary/20 flex items-center justify-center">
+                                    <span className="material-symbols-outlined text-4xl text-primary/40">image</span>
+                                </div>
+                            </div>
+                            <p className="text-slate-400 text-sm leading-relaxed mb-4">
+                                Focus on brutalist typography paired with liquid motion gradients. The aesthetic should feel both industrial and organic.
+                            </p>
+                            <div className="flex items-center justify-between">
+                                <div className="flex gap-2">
+                                    <span className="px-2 py-1 rounded bg-slate-800 text-[10px] text-slate-400">#Design</span>
+                                    <span className="px-2 py-1 rounded bg-slate-800 text-[10px] text-slate-400">#Visuals</span>
+                                </div>
+                                <button className="text-[11px] font-bold text-primary px-3 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                                    SHOW ORIGINAL
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button className="fixed bottom-24 right-6 size-16 rounded-full bg-gradient-to-tr from-secondary to-primary text-background-dark shadow-lg shadow-primary/20 flex items-center justify-center transition-transform hover:scale-110 active:scale-95 z-20">
+                        <span className="material-symbols-outlined font-bold text-3xl">add</span>
+                    </button>
+                </Layout>
+            );
+        };
+
+        // --- Screen 2: Routine ---
+        const RoutineScreen = () => {
+            return (
+                <Layout>
+                    <header className="flex items-center bg-background-dark p-6 pb-4 justify-between sticky top-0 z-10 backdrop-blur-md bg-opacity-80">
+                        <div className="flex items-center gap-2">
+                            <div className="text-primary flex size-10 items-center justify-center bg-primary/10 rounded-lg">
+                                <span className="material-symbols-outlined text-2xl">auto_awesome</span>
+                            </div>
+                            <div>
+                                <h1 className="text-slate-100 text-xl font-bold leading-tight tracking-tight">Today's Routine</h1>
+                                <p className="text-slate-400 text-xs font-medium uppercase tracking-widest">Monday, June 12</p>
+                            </div>
+                        </div>
+                        <button className="flex items-center justify-center rounded-xl size-10 bg-slate-900 text-slate-100 border border-slate-800 hover:border-primary/50 transition-colors">
+                            <span className="material-symbols-outlined">settings</span>
+                        </button>
+                    </header>
+                    <main className="flex-1 overflow-y-auto pb-24 px-6">
+                        <div className="mt-4 p-6 rounded-xl bg-slate-900/40 border border-slate-800 relative overflow-hidden group">
+                            <div className="absolute -right-8 -top-8 size-32 bg-primary/5 rounded-full blur-3xl group-hover:bg-primary/10 transition-colors"></div>
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-slate-100 text-lg font-bold">Daily Progress</h2>
+                                    <p className="text-primary text-sm font-medium">Keep going, almost there!</p>
+                                </div>
+                                <div className="relative flex items-center justify-center">
+                                    <svg className="size-20 -rotate-90">
+                                        <circle className="text-slate-800" cx="40" cy="40" fill="transparent" r="34" stroke="currentColor" strokeWidth="6"></circle>
+                                        <circle className="text-primary" cx="40" cy="40" fill="transparent" r="34" stroke="currentColor" strokeDasharray="213.6" strokeDashoffset="71.2" strokeLinecap="round" strokeWidth="6"></circle>
+                                    </svg>
+                                    <span className="absolute text-slate-100 font-bold text-sm">4 / 6</span>
+                                </div>
+                            </div>
+                            <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                <div className="bg-gradient-to-r from-secondary to-primary h-full w-[66%] shadow-[0_0_12px_rgba(255,184,0,0.4)]"></div>
+                            </div>
+                        </div>
+
+                        <div className="mt-10 mb-4 flex items-center justify-between">
+                            <h3 className="text-slate-100 text-sm font-bold uppercase tracking-widest">Active Habits</h3>
+                            <span className="text-slate-500 text-xs font-medium">3 Remaining</span>
+                        </div>
+
+                        <div className="space-y-3">
+                            {/* Habit 1 */}
+                            <div className="flex items-center gap-4 bg-slate-900/20 hover:bg-slate-900/40 transition-all p-4 rounded-xl border border-slate-800/50 group">
+                                <div className="flex size-6 items-center justify-center">
+                                    <input defaultChecked className="custom-checkbox h-6 w-6 rounded border-slate-700 border-2 bg-transparent text-primary focus:ring-primary focus:ring-offset-background-dark focus:outline-none transition-all cursor-pointer" type="checkbox" />
+                                </div>
+                                <div className="flex-1">
+                                    <p className="text-slate-100 text-base font-semibold leading-normal line-through opacity-50">Meditation</p>
+                                    <p className="text-slate-500 text-xs font-medium">15 min • 07:30 AM</p>
+                                </div>
+                                <div className="flex flex-col items-end">
+                                    <div className="flex items-center gap-1 bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
+                                        <span className="material-symbols-outlined text-[14px] text-primary fill-1">local_fire_department</span>
+                                        <span className="text-primary text-[10px] font-bold uppercase tracking-tight">12 Days</span>
+                                    </div>
+                                </div>
+                            </div>
+                            {/* Habit 2 */}
+                            <div className="flex items-center gap-4 bg-slate-900/20 hover:bg-slate-900/40 transition-all p-4 rounded-xl border border-slate-800 group">
+                                <div className="flex size-6 items-center justify-center">
+                                    <input className="custom-checkbox h-6 w-6 rounded border-slate-700 border-2 bg-transparent text-primary focus:ring-primary focus:ring-offset-background-dark focus:outline-none transition-all cursor-pointer" type="checkbox" />
+                                </div>
+                                <div className="flex-1">
+                                    <p className="text-slate-100 text-base font-semibold leading-normal">Deep Work: Reading</p>
+                                    <p className="text-slate-400 text-xs font-medium">45 min • 08:30 AM</p>
+                                </div>
+                                <div className="flex flex-col items-end">
+                                    <div className="flex items-center gap-1 bg-slate-800/50 px-2 py-0.5 rounded-full border border-slate-700">
+                                        <span className="material-symbols-outlined text-[14px] text-slate-400">local_fire_department</span>
+                                        <span className="text-slate-400 text-[10px] font-bold uppercase tracking-tight">8 Days</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="pt-4">
+                            <button className="w-full flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-slate-800 text-slate-500 hover:text-primary hover:border-primary transition-all">
+                                <span className="material-symbols-outlined">add_circle</span>
+                                <span className="text-sm font-bold">Add Habit</span>
+                            </button>
+                        </div>
+                    </main>
+                </Layout>
+            );
+        };
+
+        // --- Screen 3: Stats ---
+        const StatsScreen = () => {
+            const navigate = useNavigate();
+            return (
+                <Layout>
+                    <header className="sticky top-0 z-10 bg-background-dark/80 backdrop-blur-md px-6 py-4 flex items-center justify-between">
+                        <button onClick={() => navigate(-1)} className="flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-colors">
+                            <span className="material-symbols-outlined text-slate-100">arrow_back</span>
+                        </button>
+                        <h1 className="text-xl font-bold tracking-tight text-slate-100">Statistics</h1>
+                        <button className="flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-colors">
+                            <span className="material-symbols-outlined text-slate-100">more_vert</span>
+                        </button>
+                    </header>
+                    <main className="px-6 space-y-8 pb-32">
+                        <section>
+                            <div className="flex items-center justify-between mb-4">
+                                <h2 className="text-lg font-semibold tracking-tight">Routine Streaks</h2>
+                                <span className="text-primary text-sm font-medium">View All</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="glass-card p-5 rounded-xl flex items-center justify-between overflow-hidden relative group">
+                                    <div className="absolute -right-4 -top-4 w-24 h-24 bg-primary/10 rounded-full blur-2xl group-hover:bg-primary/20 transition-all"></div>
+                                    <div className="flex flex-col gap-1 z-10">
+                                        <span className="text-slate-400 text-xs uppercase tracking-widest font-bold">Current Streak</span>
+                                        <p className="text-xl font-bold">Drink Water</p>
+                                        <div className="flex items-center gap-1 text-primary">
+                                            <span className="material-symbols-outlined text-sm fill-1">local_fire_department</span>
+                                            <span className="text-lg font-bold">12 Days</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section>
+                            <div className="glass-card p-6 rounded-xl flex flex-col items-center justify-center text-center">
+                                <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-widest mb-6">Today's Focus</h2>
+                                <div className="relative w-32 h-32 flex items-center justify-center">
+                                    <svg className="w-full h-full transform -rotate-90">
+                                        <circle className="text-white/5" cx="64" cy="64" fill="transparent" r="58" stroke="currentColor" strokeWidth="8"></circle>
+                                        <circle cx="64" cy="64" fill="transparent" r="58" stroke="#fbbf24" strokeDasharray="364.4" strokeDashoffset="91.1" strokeLinecap="round" strokeWidth="10"></circle>
+                                    </svg>
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center">
+                                        <span className="text-3xl font-bold">6/8</span>
+                                        <span className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Tasks</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </main>
+                </Layout>
+            );
+        };
+
+        // --- Screen 4: Inbox (AI Confirmation) ---
+        const InboxScreen = () => {
+            const navigate = useNavigate();
+            return (
+                <Layout>
+                    <div className="flex items-center bg-background-dark/80 backdrop-blur-md sticky top-0 z-50 p-4 justify-between border-b border-white/5">
+                        <div onClick={() => navigate(-1)} className="text-slate-100 flex size-10 shrink-0 items-center justify-center cursor-pointer">
+                            <span className="material-symbols-outlined">arrow_back</span>
+                        </div>
+                        <h2 className="text-slate-100 text-lg font-bold leading-tight tracking-tight flex-1 text-center">AI Confirmation</h2>
+                        <div className="flex w-10 items-center justify-end">
+                            <button className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                <span className="material-symbols-outlined">auto_awesome</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div className="px-4 py-6">
+                        <h3 className="text-slate-500 text-xs font-bold uppercase tracking-widest pb-4">Extracted Note</h3>
+                        <div className="flex flex-col items-stretch justify-start rounded-xl shadow-2xl bg-white/[0.03] border border-white/10 overflow-hidden p-5 gap-3">
+                            <div className="flex justify-between items-start">
+                                <p className="text-slate-100 text-xl font-bold leading-tight tracking-tight">Q1 Strategy Brainstorm</p>
+                                <span className="bg-primary/20 text-primary text-[10px] font-bold px-2 py-1 rounded-full border border-primary/30 uppercase tracking-wider">Refined</span>
+                            </div>
+                            <p className="text-slate-300 text-sm font-normal leading-relaxed">
+                                • Finalize product roadmap by Friday<br/>
+                                • Sync with Design Team on UI updates<br/>
+                                • Prepare slides for Monday's board meeting
+                            </p>
+                        </div>
+                    </div>
+                    <div className="px-4 pb-32">
+                        <div className="flex items-center justify-between pb-4">
+                            <h3 className="text-slate-500 text-xs font-bold uppercase tracking-widest">Pending Actions</h3>
+                        </div>
+                        <div className="space-y-3">
+                            <div className="flex items-center gap-4 p-4 rounded-xl bg-white/[0.03] border border-white/5 group">
+                                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                    <span className="material-symbols-outlined">task_alt</span>
+                                </div>
+                                <div className="flex-1">
+                                    <p className="text-slate-100 text-sm font-bold">Add to Tasks</p>
+                                    <p className="text-slate-500 text-xs">"Finalize roadmap" • Priority: High</p>
+                                </div>
+                                <input defaultChecked className="w-6 h-6 rounded-full border-white/20 bg-black text-primary cursor-pointer" type="checkbox" />
+                            </div>
+                        </div>
+                        <div className="mt-8">
+                            <button className="w-full flex items-center justify-center gap-2 rounded-xl h-14 bg-gradient-to-r from-primary to-secondary text-black font-bold text-base transition-all">
+                                Confirm All Actions
+                                <span className="material-symbols-outlined">check_circle</span>
+                            </button>
+                        </div>
+                    </div>
+                </Layout>
+            );
+        };
+
+        // --- Screen 5: Tasks ---
+        const TasksScreen = () => {
+            return (
+                <Layout>
+                    <header className="sticky top-0 z-20 bg-background-dark/80 backdrop-blur-md border-b border-white/10">
+                        <div className="flex items-center justify-between px-6 py-4">
+                            <span className="material-symbols-outlined text-slate-400">menu</span>
+                            <h1 className="text-xl font-bold tracking-tight">AI Organizer</h1>
+                            <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center border border-primary/30">
+                                <span className="material-symbols-outlined text-primary text-xl">person</span>
+                            </div>
+                        </div>
+                        <div className="flex px-2">
+                            <button className="flex-1 py-4 text-slate-500 font-medium text-sm border-b-2 border-transparent transition-colors hover:text-slate-300">Yesterday</button>
+                            <button className="flex-1 py-4 text-primary font-bold text-sm border-b-2 border-primary">Today</button>
+                            <button className="flex-1 py-4 text-slate-500 font-medium text-sm border-b-2 border-transparent transition-colors hover:text-slate-300">Tomorrow</button>
+                        </div>
+                    </header>
+                    <main className="flex-1 overflow-y-auto px-4 py-6 space-y-4 pb-32">
+                        <div className="flex items-center justify-between mb-2">
+                            <h2 className="text-lg font-bold px-2">Focus Tasks</h2>
+                        </div>
+                        <div className="space-y-3">
+                            {/* Task 1 */}
+                            <div className="group bg-zinc-900/50 border border-white/5 rounded-xl p-4">
+                                <div className="flex items-start gap-4">
+                                    <div className="pt-1">
+                                        <input className="custom-checkbox w-6 h-6 rounded-md border-2 border-zinc-700 bg-transparent text-primary" type="checkbox"/>
+                                    </div>
+                                    <div className="flex-1">
+                                        <div className="flex justify-between items-center">
+                                            <h3 className="font-semibold text-slate-100">Review quarterly projections</h3>
+                                            <span className="text-xs text-slate-500">09:30 AM</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            {/* Task 2 */}
+                            <div className="group bg-zinc-900/80 border-2 border-primary rounded-xl overflow-hidden">
+                                <div className="p-4 bg-zinc-900/40">
+                                    <div className="flex items-start gap-4">
+                                        <div className="pt-1">
+                                            <input className="custom-checkbox w-6 h-6 rounded-md border-2 border-zinc-700 bg-transparent text-primary" type="checkbox"/>
+                                        </div>
+                                        <div className="flex-1">
+                                            <div className="flex justify-between items-center">
+                                                <h3 className="font-bold text-white">Client Presentation Sync</h3>
+                                                <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">High Priority</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+                </Layout>
+            );
+        };
+
+        const App = () => {
+            return (
+                <MemoryRouter>
+                    <Routes>
+                        <Route path="/" element={<NotesScreen />} />
+                        <Route path="/routine" element={<RoutineScreen />} />
+                        <Route path="/stats" element={<StatsScreen />} />
+                        <Route path="/inbox" element={<InboxScreen />} />
+                        <Route path="/tasks" element={<TasksScreen />} />
+                    </Routes>
+                </MemoryRouter>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>

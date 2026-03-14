@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>AI Organizer - Light Warm Notes</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "primary": "#FFB703",
+                        "secondary": "#FF8A00",
+                        "paper-bg": "#F4F1EB",
+                        "sand-panel": "#E7E1D8",
+                        "charcoal": "#2E2E2E",
+                    },
+                    fontFamily: {
+                        "display": ["Space Grotesk"]
+                    },
+                    borderRadius: {"DEFAULT": "0.5rem", "lg": "1rem", "xl": "1.5rem", "full": "9999px"},
+                },
+            },
+        }
+    </script>
+<style>
+        body {
+            background-color: #F4F1EB;
+            color: #2E2E2E;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="font-display antialiased">
+<div class="relative flex min-h-screen w-full flex-col bg-paper-bg overflow-x-hidden">
+<!-- Header -->
+<div class="flex items-center justify-between px-6 py-6 sticky top-0 bg-paper-bg/80 backdrop-blur-md z-10">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-3xl">auto_awesome</span>
+<h1 class="text-2xl font-bold tracking-tight text-charcoal">MindPulse</h1>
+</div>
+<div class="flex items-center gap-4">
+<button class="flex items-center justify-center size-10 rounded-full bg-sand-panel border border-sand-panel/50 text-charcoal">
+<span class="material-symbols-outlined">search</span>
+</button>
+<button class="flex items-center justify-center size-10 rounded-full bg-sand-panel border border-sand-panel/50 text-charcoal">
+<span class="material-symbols-outlined">menu</span>
+</button>
+</div>
+</div>
+<!-- Search & Filters -->
+<div class="px-6 mb-6">
+<div class="relative group">
+<div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+<span class="material-symbols-outlined text-slate-400 group-focus-within:text-primary">search</span>
+</div>
+<input class="block w-full pl-12 pr-4 py-4 bg-sand-panel/50 border border-sand-panel rounded-xl focus:ring-1 focus:ring-primary focus:border-primary text-charcoal placeholder-slate-400 transition-all outline-none" placeholder="Search your refined thoughts..." type="text"/>
+</div>
+<div class="flex gap-3 mt-6 overflow-x-auto no-scrollbar pb-2">
+<button class="px-5 py-2 rounded-full bg-primary text-charcoal font-bold text-sm whitespace-nowrap">All Notes</button>
+<button class="px-5 py-2 rounded-full bg-sand-panel border border-sand-panel/50 text-slate-500 font-medium text-sm whitespace-nowrap">Personal</button>
+<button class="px-5 py-2 rounded-full bg-sand-panel border border-sand-panel/50 text-slate-500 font-medium text-sm whitespace-nowrap">Project Genesis</button>
+<button class="px-5 py-2 rounded-full bg-sand-panel border border-sand-panel/50 text-slate-500 font-medium text-sm whitespace-nowrap">Deep Work</button>
+</div>
+</div>
+<!-- Notes Grid -->
+<div class="px-6 space-y-4 pb-32">
+<!-- Note Card 1 -->
+<div class="p-5 rounded-2xl bg-sand-panel border border-sand-panel/50 hover:border-primary/40 transition-all">
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-sm">bolt</span>
+<span class="text-[10px] uppercase tracking-widest text-primary font-bold">Refined AI • 2m ago</span>
+</div>
+<button class="text-slate-400 hover:text-charcoal">
+<span class="material-symbols-outlined text-xl">more_vert</span>
+</button>
+</div>
+<h3 class="text-xl font-bold text-charcoal mb-2 leading-tight">Quarterly Growth Strategy</h3>
+<p class="text-slate-600 text-sm leading-relaxed mb-4">
+                Prioritize high-intent leads from the Q3 funnel. Automate follow-up sequences using the new CRM integration to reduce manual overhead by 40%.
+            </p>
+<div class="flex items-center justify-between">
+<div class="flex -space-x-2">
+<div class="size-6 rounded-full bg-slate-200 border border-sand-panel flex items-center justify-center text-[10px] font-bold text-slate-600">M</div>
+<div class="size-6 rounded-full bg-primary/20 border border-sand-panel flex items-center justify-center text-[10px] font-bold text-primary">AI</div>
+</div>
+<button class="text-[11px] font-bold text-primary px-3 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                    SHOW ORIGINAL
+                </button>
+</div>
+</div>
+<!-- Note Card 2 -->
+<div class="p-5 rounded-2xl bg-sand-panel border border-sand-panel/50 hover:border-primary/40 transition-all">
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-sm">bolt</span>
+<span class="text-[10px] uppercase tracking-widest text-primary font-bold">Refined AI • 1h ago</span>
+</div>
+<button class="text-slate-400 hover:text-charcoal">
+<span class="material-symbols-outlined text-xl">more_vert</span>
+</button>
+</div>
+<h3 class="text-xl font-bold text-charcoal mb-2 leading-tight">Creative Direction: Project Neon</h3>
+<div class="w-full aspect-video rounded-xl mb-4 overflow-hidden bg-slate-200">
+<div class="w-full h-full bg-gradient-to-br from-primary/20 to-secondary/20 flex items-center justify-center">
+<span class="material-symbols-outlined text-4xl text-primary/40">image</span>
+</div>
+</div>
+<p class="text-slate-600 text-sm leading-relaxed mb-4">
+                Focus on brutalist typography paired with liquid motion gradients. The aesthetic should feel both industrial and organic.
+            </p>
+<div class="flex items-center justify-between">
+<div class="flex gap-2">
+<span class="px-2 py-1 rounded bg-paper-bg text-[10px] text-slate-500">#Design</span>
+<span class="px-2 py-1 rounded bg-paper-bg text-[10px] text-slate-500">#Visuals</span>
+</div>
+<button class="text-[11px] font-bold text-primary px-3 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                    SHOW ORIGINAL
+                </button>
+</div>
+</div>
+<!-- Note Card 3 -->
+<div class="p-5 rounded-2xl bg-sand-panel border border-sand-panel/50 hover:border-primary/40 transition-all">
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-sm">bolt</span>
+<span class="text-[10px] uppercase tracking-widest text-primary font-bold">Refined AI • 4h ago</span>
+</div>
+<button class="text-slate-400 hover:text-charcoal">
+<span class="material-symbols-outlined text-xl">more_vert</span>
+</button>
+</div>
+<h3 class="text-xl font-bold text-charcoal mb-2 leading-tight">Weekend Meal Prep Plan</h3>
+<p class="text-slate-600 text-sm leading-relaxed mb-4">
+                Focused on anti-inflammatory ingredients: Salmon, roasted sweet potatoes, and kale salads. Preparation time estimated at 45 minutes.
+            </p>
+<div class="flex items-center justify-between">
+<div class="flex items-center text-slate-500 text-xs">
+<span class="material-symbols-outlined text-sm mr-1">link</span>
+<span>recipe-link.pdf</span>
+</div>
+<button class="text-[11px] font-bold text-primary px-3 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                    SHOW ORIGINAL
+                </button>
+</div>
+</div>
+</div>
+<!-- FAB -->
+<button class="fixed bottom-24 right-6 size-16 rounded-full bg-gradient-to-tr from-secondary to-primary text-charcoal shadow-lg shadow-primary/20 flex items-center justify-center transition-transform hover:scale-110 active:scale-95 z-20">
+<span class="material-symbols-outlined font-bold text-3xl">add</span>
+</button>
+<!-- Bottom Navigation -->
+<div class="fixed bottom-0 left-0 right-0 bg-paper-bg/95 border-t border-sand-panel backdrop-blur-xl px-4 py-3 pb-8 z-30">
+<div class="max-w-md mx-auto flex justify-between items-center">
+<a class="flex flex-col items-center gap-1 text-slate-400 hover:text-charcoal" href="#">
+<span class="material-symbols-outlined">inbox</span>
+<span class="text-[10px] font-bold tracking-wider uppercase">Inbox</span>
+</a>
+<a class="flex flex-col items-center gap-1 text-primary" href="#">
+<span class="material-symbols-outlined fill-1">note_alt</span>
+<span class="text-[10px] font-bold tracking-wider uppercase">Notes</span>
+</a>
+<a class="flex flex-col items-center gap-1 text-slate-400 hover:text-charcoal" href="#">
+<span class="material-symbols-outlined">check_circle</span>
+<span class="text-[10px] font-bold tracking-wider uppercase">Tasks</span>
+</a>
+<a class="flex flex-col items-center gap-1 text-slate-400 hover:text-charcoal" href="#">
+<span class="material-symbols-outlined">schedule</span>
+<span class="text-[10px] font-bold tracking-wider uppercase">Routine</span>
+</a>
+<a class="flex flex-col items-center gap-1 text-slate-400 hover:text-charcoal" href="#">
+<span class="material-symbols-outlined">monitoring</span>
+<span class="text-[10px] font-bold tracking-wider uppercase">Stats</span>
+</a>
+</div>
+</div>
+</div>
+</body></html>
