@@ -19,3 +19,8 @@
     1. Update `android/local.properties` with the new absolute paths for `sdk.dir` and `flutter.sdk`.
     2. Add `"dart.flutterSdkPath": "tools/flutter"` to `.vscode/settings.json` to help VS Code find the bundled SDK.
     3. Delete `pubspec.lock` and run `flutter pub get` to refresh generated files.
+
+## Antigravity Skill Integration
+- **Structure**: Individual skills should be placed in `.agents/skills/<skill-name>/SKILL.md`.
+- **Naming**: Using a prefix like `agency-` for imported agents helps distinguish between built-in capabilities and specialized roles.
+- **Activation**: Agents can be activated in chat by mentioning their name (e.g., "@agency-mobile-app-builder") or describing their role.

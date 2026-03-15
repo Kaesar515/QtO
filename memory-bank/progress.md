@@ -3,19 +3,22 @@
 ## Current State
 - [x] Initial Memory Bank Setup (Conceptual documentation complete)
 - [x] Project Structure Initialization (Renamed and SDK paths fixed)
-- [/] Project verification (In progress)
+- [x] **Database & Infrastructure** (Drift implemented, Generator fixed)
+- [x] **Specialized AI Roster** (7 Agency Agents integrated as local skills)
+- [ ] Phase 1 Development (Starting llama.cpp integration)
 
 ## Recently Completed
-- Populated `AppConcept.md` and `BuildGuide.md`.
-- Defined `architecture.md`, `security.md`, and `tech-stack.md`.
-- Upgraded Android Gradle Plugin (AGP) version to 8.1.1 to resolve build error.
-- Renamed project to `NoteAppProject` and fixed absolute paths in `local.properties`.
+- [x] Integrated `msitarzewski/agency-agents` specialized roles as workspace skills.
+- [x] Implemented `AppDatabase` schema and resolved `app_database.g.dart` generation.
+- [x] Updated `analysis_options.yaml` to exclude generated files.
+- [x] Fixed absolute SDK paths in `local.properties` and VS Code.
+- [x] Initialized Git and connected to Github (`https://github.com/Kaesar515/MindFlow.git`).
+- [x] Upgraded Android SDK components (API 36, Build-Tools 28.0.3).
 
 ## Active Blockers
 - None.
 
 ## Upcoming Milestones
-- [ ] Initialize Flutter project structure.
-- [ ] Set up C++ project and llama.cpp integration.
-- [ ] Implement Dart FFI bridge.
-- [ ] Develop the five-screen UI layout.
+- [ ] Initialize llama.cpp C++ project.
+- [ ] Implement Dart FFI bridge for local AI inference.
+- [ ] Develop the five-screen UI layout based on design guidelines.
