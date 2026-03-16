@@ -38,9 +38,21 @@ app.*.symbols
 app.*.map.json
 
 # Android Studio will place build artifacts here
+/android/app/build/
+/android/.gradle/
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Native Build Artifacts
+/native/ai_core/build-android*/
+/native/ai_core/build/
+/native/ai_core/.ninja_deps
+/native/ai_core/.ninja_log
+/native/ai_core/compile_commands.json
+/native/ai_core/CMakeCache.txt
+/native/ai_core/cmake_install.cmake
+/native/ai_core/build.ninja
 
 # Large Binaries and Bundled Tools
 /tools/
