@@ -32,7 +32,7 @@ The agents are located in:
 
 ## 🚀 Future Reasoning (Why we don't need `temporaryForSkills`)
 
-The files in `D:\NoteAppProject\temporaryForSkills` (PDFs and instructions) served as the **Input Source**. Now that the implementation is finished:
+The files in `C:\NoteAppProject\temporaryForSkills` (PDFs and instructions) served as the **Input Source**. Now that the implementation is finished:
 
 1.  **Skills are Internalized**: The instructions from those files have been distilled into the `SKILL.md` files within the `.agents/` directory.
 2.  **Memory Bank Persistence**: This document and the `implementation-plan.md` now serve as the permanent record of that knowledge.

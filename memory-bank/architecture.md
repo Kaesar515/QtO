@@ -5,8 +5,8 @@ The system is split into two primary layers: the **UI/Orchestration Layer (Dart)
 ## System Diagram
 ```mermaid
 graph TD
-    A[Flutter UI] -- Dart FFI --> B[C++ llama.cpp Wrapper]
-    B --> C[Qwen 3.5 0.8B GGUF]
+    A[Flutter UI] -- Dart FFI --> B[libmindflow_ai.so]
+    B -- Loaded from jniLibs --> C[Qwen 3.5 0.8B GGUF]
     C --> B
     B -- JSON Response --> A
     A --> D[(Local SQLite/Drift)]
@@ -27,7 +27,8 @@ graph TD
 
 ## Data Flow: Note Processing
 1. **Capture**: User enters text in `NotesScreen`.
-2. **Dispatch**: Text is sent to a background Dart Isolate.
-3. **Inference**: Isolate calls C++ `process_text(char* input)`.
-4. **Result**: C++ returns a JSON string containing `{cleaned_text, tasks: [], events: []}`.
-5. **Update**: Isolate sends result back to main UI; DB is updated; UI refreshes.
+2. **Initial Save**: Original text and a placeholder title are saved immediately to local SQLite.
+3. **Dispatch**: Content is sent to `AiOrchestrator` (calls the background isolate).
+4. **Inference**: C++ `process_note` generates refined text and title.
+5. **Robust Update**: Orchestrator fetches the note by its immutable ID from DB and updates it with AI results.
+6. **UI Refresh**: Riverpod stream provider automatically detects DB changes and refreshes the UI.

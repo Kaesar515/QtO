@@ -53,12 +53,4 @@ flutter:
     - assets/images/
     - assets/icons/
 
-  # Design Aesthetics - Fonts (Inter & Outfit recommended in BuildGuide)
-  fonts:
-    - family: Inter
-      fonts:
-        - asset: google_fonts/Inter-Regular.ttf
-    - family: Outfit
-      fonts:
-        - asset: google_fonts/Outfit-Bold.ttf
-          weight: 700
+  # Design Aesthetics - Fonts handled by google_fonts package

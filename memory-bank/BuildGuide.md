@@ -12,7 +12,7 @@ This guide outlines the technical approach for building MindFlow using the **Dar
 ### 2. llama.cpp (C++) - The AI Engine
 - High-performance inference engine for Qwen 3.5 0.8B.
 - Runs locally on the phone's CPU/GPU.
-- Compiled as a shared library for Dart FFI inclusion.
+- **Clean Architecture**: Compiled as a standalone shared library (`.so` for Android, `.dll` for Windows) via manual NDK/CMake scripting. This avoids Gradle-induced recompile lag and 32-bit compatibility issues.
 
 ### 3. Dart FFI - The Bridge
 - Minimal crossing count: Bundle multiple requests into single FFI calls where possible.
@@ -72,7 +72,9 @@ This guide outlines the technical approach for building MindFlow using the **Dar
 - Rollback support: keep previous version until health check passes.
 
 ### 8) Build Notes
-- **Android First**: arm64-v8a target.
+- **Clean Architecture Preferred**: Never link C++ sources directly in `build.gradle`. Always use the `native/ai_core/build_native.ps1` script to precompile for the specific target ABI.
+- **Android Targets**: Strictly `arm64-v8a` for physical devices and `x86_64` for emulators. Do not support 32-bit ABIs (`armeabi-v7a`) as they lack modern NEON support required by `llama.cpp`.
+- **FFI Hook**: Prebuilt libraries are deposited into `android/app/src/main/jniLibs/<ABI>/` to be automatically bundled by the Flutter Gradle plugin.
 - **iOS Later**: Stable C ABI makes porting easier.
 
 
