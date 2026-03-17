@@ -1,15 +1,21 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mind_flow/database/app_database.dart';
-import 'package:drift/drift.dart' hide Column;
 
 final allNotesProvider = StreamProvider((ref) {
   return ref.watch(notesRepositoryProvider).watchAllNotes();
 });
+
+const _defaultNewNoteTitle = 'New Note';
 
 class NotesScreen extends ConsumerWidget {
   const NotesScreen({super.key});
@@ -23,7 +29,6 @@ class NotesScreen extends ConsumerWidget {
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
-            // Header
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.all(24.0),
@@ -32,8 +37,11 @@ class NotesScreen extends ConsumerWidget {
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.auto_awesome,
-                            color: AppTheme.primary, size: 32),
+                        Icon(
+                          Icons.auto_awesome,
+                          color: AppTheme.primary,
+                          size: 32,
+                        ),
                         SizedBox(width: 8),
                         Text(
                           'MindFlow',
@@ -50,26 +58,24 @@ class NotesScreen extends ConsumerWidget {
                         _CircleIconButton(icon: Icons.search, onTap: () {}),
                         const SizedBox(width: 12),
                         _CircleIconButton(
-                            icon: Icons.menu,
-                            onTap: () {
-                              Scaffold.of(context).openDrawer();
-                            }),
+                          icon: Icons.menu,
+                          onTap: () {
+                            Scaffold.of(context).openDrawer();
+                          },
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
             ),
-// ... truncated for replace_file_content ...
-
-            // Search Bar Placeholder (as per design)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24.0),
                 child: Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppTheme.surface.withOpacity(0.5),
+                    color: AppTheme.surface.withValues(alpha: 0.5),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: AppTheme.border),
                   ),
@@ -86,8 +92,6 @@ class NotesScreen extends ConsumerWidget {
                 ),
               ),
             ),
-
-            // Filters
             SliverToBoxAdapter(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -96,7 +100,10 @@ class NotesScreen extends ConsumerWidget {
                 child: Row(
                   children: [
                     _FilterChip(
-                        label: 'All Notes', isActive: true, onTap: () {}),
+                      label: 'All Notes',
+                      isActive: true,
+                      onTap: () {},
+                    ),
                     _FilterChip(label: 'Personal', onTap: () {}),
                     _FilterChip(label: 'Project Genesis', onTap: () {}),
                     _FilterChip(label: 'Deep Work', onTap: () {}),
@@ -104,8 +111,6 @@ class NotesScreen extends ConsumerWidget {
                 ),
               ),
             ),
-
-            // Notes List
             notesAsync.when(
               data: (notes) => SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -115,12 +120,17 @@ class NotesScreen extends ConsumerWidget {
                       final note = notes[index];
                       return NoteCard(
                         title: note.title,
-                        content: note.refinedText ?? 'Refining...',
+                        content: note.refinedText ?? note.originalText,
                         originalContent: note.originalText,
-                        time: 'Just now', // TODO: format date
-                        tags: note.tags?.split(',') ?? [],
+                        time: 'Just now',
+                        aiStatus: _normalizedStatus(note.aiStatus),
+                        aiError: note.aiError,
+                        tags: note.tags?.split(',') ?? const [],
                         onDelete: () => repo.deleteNote(note.id),
                         onEdit: () => _showEditNoteDialog(context, ref, note),
+                        onRetry: note.aiStatus == AiNoteStatus.failed
+                            ? () => _retryAiRefinement(ref, note)
+                            : null,
                       );
                     },
                     childCount: notes.length,
@@ -129,14 +139,13 @@ class NotesScreen extends ConsumerWidget {
               ),
               loading: () => const SliverFillRemaining(
                 child: Center(
-                    child: CircularProgressIndicator(color: AppTheme.primary)),
+                  child: CircularProgressIndicator(color: AppTheme.primary),
+                ),
               ),
               error: (err, stack) => SliverFillRemaining(
                 child: Center(child: Text('Error: $err')),
               ),
             ),
-
-            // Bottom Padding for FAB
             const SliverToBoxAdapter(child: SizedBox(height: 100)),
           ],
         ),
@@ -157,7 +166,8 @@ class NotesScreen extends ConsumerWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('Edit Note', style: TextStyle(color: AppTheme.primary)),
+        title:
+            const Text('Edit Note', style: TextStyle(color: AppTheme.primary)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -184,7 +194,8 @@ class NotesScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL', style: TextStyle(color: Colors.white38)),
+            child:
+                const Text('CANCEL', style: TextStyle(color: Colors.white38)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -192,41 +203,36 @@ class NotesScreen extends ConsumerWidget {
               final content = contentController.text.trim();
               if (content.isEmpty) return;
 
-              final title = titleText.isEmpty ? 'New Note' : titleText;
+              final requestedTitle = _resolvedTitle(titleText);
               Navigator.pop(context);
 
               final repo = ref.read(notesRepositoryProvider);
-              final ai = ref.read(aiOrchestratorProvider);
-
-              // 1. Update DB with new original content
               final updatedNote = note.copyWith(
-                title: title,
+                title: requestedTitle,
                 originalText: content,
                 refinedText: const Value(null),
+                aiStatus: AiNoteStatus.queued,
+                aiError: const Value(null),
               );
               await repo.updateNote(updatedNote);
 
-              // 2. Re-trigger AI refinement
-              try {
-                final aiResult = await ai.processNote(content);
-                final refined = aiResult['cleaned'] ?? content;
-                final aiTitle = aiResult['title'] ?? '';
-                
-                // Fetch latest state to ensure consistency
-                final currentNote = await (repo.db.select(repo.db.notes)..where((t) => t.id.equals(note.id))).getSingle();
-
-                await repo.updateNote(currentNote.copyWith(
-                  title: (title == 'New Note' || title.isEmpty) && aiTitle.isNotEmpty 
-                      ? aiTitle 
-                      : title,
-                  refinedText: Value(refined),
-                ));
-              } catch (e) {
-                debugPrint('AI Error during edit: $e');
-              }
+              unawaited(
+                _runAiRefinement(
+                  ref,
+                  noteId: note.id,
+                  content: content,
+                  requestedTitle: requestedTitle,
+                ),
+              );
             },
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-            child: const Text('SAVE', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+            child: const Text(
+              'SAVE',
+              style: TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
@@ -241,8 +247,10 @@ class NotesScreen extends ConsumerWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('New Refinement',
-            style: TextStyle(color: AppTheme.primary)),
+        title: const Text(
+          'New Refinement',
+          style: TextStyle(color: AppTheme.primary),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -268,19 +276,19 @@ class NotesScreen extends ConsumerWidget {
             Row(
               children: [
                 _CircleIconButton(
-                    icon: Icons.camera_alt,
-                    onTap: () {
-                      // TODO: Implement camera
-                    }),
+                  icon: Icons.camera_alt,
+                  onTap: () {},
+                ),
                 const SizedBox(width: 8),
                 _CircleIconButton(
-                    icon: Icons.photo_library,
-                    onTap: () {
-                      // TODO: Implement gallery
-                    }),
+                  icon: Icons.photo_library,
+                  onTap: () {},
+                ),
                 const Spacer(),
-                const Text('Optional: Add context',
-                    style: TextStyle(color: Colors.white38, fontSize: 12)),
+                const Text(
+                  'Optional: Add context',
+                  style: TextStyle(color: Colors.white38, fontSize: 12),
+                ),
               ],
             ),
           ],
@@ -295,49 +303,35 @@ class NotesScreen extends ConsumerWidget {
             onPressed: () async {
               final titleText = titleController.text.trim();
               final content = contentController.text.trim();
-              
               if (content.isEmpty) return;
 
-              // Fallback title if empty
-              final title = titleText.isEmpty ? 'New Note' : titleText;
-
+              final requestedTitle = _resolvedTitle(titleText);
               Navigator.pop(context);
 
               final repo = ref.read(notesRepositoryProvider);
-              final ai = ref.read(aiOrchestratorProvider);
+              final id = await repo.addNote(
+                requestedTitle,
+                content,
+                aiStatus: AiNoteStatus.queued,
+              );
 
-              // 1. Save original to DB (refinedText is null initially)
-              final id = await repo.addNote(title, content);
-
-              // 2. Start AI refinement in background (Always trigger)
-              try {
-                final aiResult = await ai.processNote(content);
-                final refined = aiResult['cleaned'] ?? content;
-                final aiTitle = aiResult['title'] ?? '';
-
-                // 3. Fetch the note directly from DB to avoid race conditions with Riverpod
-                print("[DEBUG] Fetching note by ID: $id after insertion");
-                final note = await (repo.db.select(repo.db.notes)..where((t) => t.id.equals(id))).getSingleOrNull();
-                
-                if (note != null) {
-                  await repo.updateNote(note.copyWith(
-                    title: (title == 'New Note' || title.isEmpty) && aiTitle.isNotEmpty 
-                        ? aiTitle 
-                        : title,
-                    refinedText: Value(refined),
-                  ));
-                  print("[DEBUG] Note updated successfully with AI results.");
-                } else {
-                  print("[ERROR] Could not find note with ID $id to update with AI results.");
-                }
-              } catch (e) {
-                print('[ERROR] AI Refinement failed: $e');
-              }
+              unawaited(
+                _runAiRefinement(
+                  ref,
+                  noteId: id,
+                  content: content,
+                  requestedTitle: requestedTitle,
+                ),
+              );
             },
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-            child: const Text('DONE',
-                style: TextStyle(
-                    color: Colors.black, fontWeight: FontWeight.bold)),
+            child: const Text(
+              'DONE',
+              style: TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
@@ -345,9 +339,96 @@ class NotesScreen extends ConsumerWidget {
   }
 }
 
+Future<void> _retryAiRefinement(WidgetRef ref, Note note) async {
+  final repo = ref.read(notesRepositoryProvider);
+  final currentNote = await repo.getNoteById(note.id);
+  if (currentNote == null) return;
+
+  await repo.updateNote(
+    currentNote.copyWith(
+      refinedText: const Value(null),
+      aiStatus: AiNoteStatus.queued,
+      aiError: const Value(null),
+    ),
+  );
+
+  await _runAiRefinement(
+    ref,
+    noteId: note.id,
+    content: currentNote.originalText,
+    requestedTitle: currentNote.title,
+  );
+}
+
+Future<void> _runAiRefinement(
+  WidgetRef ref, {
+  required int noteId,
+  required String content,
+  required String requestedTitle,
+}) async {
+  final repo = ref.read(notesRepositoryProvider);
+  final ai = ref.read(aiOrchestratorProvider);
+
+  final queuedNote = await repo.getNoteById(noteId);
+  if (queuedNote == null) {
+    return;
+  }
+
+  await repo.updateNote(
+    queuedNote.copyWith(
+      aiStatus: AiNoteStatus.processing,
+      aiError: const Value(null),
+    ),
+  );
+
+  final aiResult = await ai.processNote(content);
+  final latestNote = await repo.getNoteById(noteId);
+  if (latestNote == null) {
+    return;
+  }
+
+  if (aiResult.isSuccess) {
+    await repo.updateNote(
+      latestNote.copyWith(
+        title: _shouldAdoptAiTitle(requestedTitle, aiResult)
+            ? aiResult.title!
+            : requestedTitle,
+        refinedText: Value(aiResult.cleaned),
+        aiStatus: AiNoteStatus.succeeded,
+        aiError: const Value(null),
+      ),
+    );
+    return;
+  }
+
+  await repo.updateNote(
+    latestNote.copyWith(
+      title: requestedTitle,
+      refinedText: const Value(null),
+      aiStatus: AiNoteStatus.failed,
+      aiError: Value(aiResult.error ?? 'AI refinement failed.'),
+    ),
+  );
+}
+
+String _resolvedTitle(String titleText) {
+  return titleText.isEmpty ? _defaultNewNoteTitle : titleText;
+}
+
+bool _shouldAdoptAiTitle(String requestedTitle, AiProcessResult result) {
+  return (requestedTitle.isEmpty || requestedTitle == _defaultNewNoteTitle) &&
+      result.title != null &&
+      result.title!.isNotEmpty;
+}
+
+String _normalizedStatus(String status) {
+  return AiNoteStatus.isValid(status) ? status : AiNoteStatus.queued;
+}
+
 class _CircleIconButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
+
   const _CircleIconButton({required this.icon, required this.onTap});
 
   @override
@@ -393,7 +474,8 @@ class _FilterChip extends StatelessWidget {
             color: isActive ? AppTheme.primary : AppTheme.surface,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-                color: isActive ? AppTheme.primary : AppTheme.border),
+              color: isActive ? AppTheme.primary : AppTheme.border,
+            ),
           ),
           child: Text(
             label,

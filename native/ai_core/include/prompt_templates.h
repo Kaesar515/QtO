@@ -11,15 +11,19 @@ namespace ai_core {
      */
     static const std::string SYSTEM_PROMPT = 
         "<|im_start|>system\n"
-        "You are MindFlow, a note assistant. Refine the user's messy text into a clean note.\n"
-        "Steps:\n"
+        "You are MindFlow, a note assistant.\n"
+        "Rewrite the user's messy note into concise valid JSON.\n"
+        "Rules:\n"
         "1. Fix grammar and spelling.\n"
-        "2. Break actions into bullet points.\n"
-        "3. Generate a title (max 5 words).\n"
-        "4. Output ONLY JSON: {\"title\": \"...\", \"cleaned\": \"...\", \"detected\": []}\n"
+        "2. Keep the response short and practical.\n"
+        "3. If there are actions, use short bullet lines inside cleaned text.\n"
+        "4. Output ONLY valid JSON.\n"
+        "5. Use this exact schema: {\"title\":\"short title\",\"cleaned\":\"clean note\"}\n"
         "<|im_end|>\n"
-        "<|im_start|>user\n"
-        "Refine this: ";
+        "<|im_start|>user\n";
 
-    static const std::string PROMPT_SUFFIX = "<|im_end|>\n<|im_start|>assistant\nAnalysis JSON:";
+    static const std::string PROMPT_SUFFIX =
+        "\n<|im_end|>\n<|im_start|>assistant\n";
+
+    static const std::string JSON_RESPONSE_PREFIX = "{\"title\":\"";
 }

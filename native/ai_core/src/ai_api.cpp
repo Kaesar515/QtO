@@ -1,13 +1,34 @@
-#include "ai_api.h"
-#include "engine/llama_adapter.cpp" // Simple inclusion for this architecture
 #include <string>
 #include <cstring>
+#include <cstdlib>
+#include <cstdio>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include "../include/ai_api.h"
+#include "engine/llama_adapter.cpp"
+
+#ifdef __ANDROID__
+#include <android/log.h>
+
+static void llama_log_callback(enum ggml_log_level level, const char * text, void * user_data) {
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        __android_log_print(ANDROID_LOG_ERROR, "AiCore", "%s", text);
+    } else if (level == GGML_LOG_LEVEL_WARN) {
+        __android_log_print(ANDROID_LOG_WARN, "AiCore", "%s", text);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, "AiCore", "%s", text);
+    }
+}
+#endif
 
 using namespace ai_core;
 
 extern "C" {
 
 AI_API int ai_init(ai_handle_t* out_handle) {
+#ifdef __ANDROID__
+    llama_log_set(llama_log_callback, nullptr);
+#endif
     *out_handle = new LlamaAdapter();
     return 0;
 }
@@ -37,8 +58,30 @@ AI_API int ai_process_note(
     return 0;
 }
 
+AI_API const char* ai_last_error(ai_handle_t handle) {
+    if (!handle) return nullptr;
+    auto adapter = static_cast<LlamaAdapter*>(handle);
+    return adapter->last_error_c_str();
+}
+
 AI_API void ai_free_string(char* str) {
     if (str) free(str);
+}
+
+AI_API void ai_setup_logging(const char* log_file_path) {
+#ifndef __ANDROID__
+    if (log_file_path) {
+        freopen(log_file_path, "a+", stdout);
+        freopen(log_file_path, "a+", stderr);
+        
+        setvbuf(stdout, NULL, _IONBF, 0);
+        setvbuf(stderr, NULL, _IONBF, 0);
+        
+        printf("\n--- AI Native Logging Initialized ---\n");
+    }
+#else
+    __android_log_print(ANDROID_LOG_INFO, "AiCore", "Native Logging Initialized via Logcat.");
+#endif
 }
 
 }

@@ -5,9 +5,6 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
 
-import 'dart:async';
-import 'package:mind_flow/ai/ai_orchestrator.dart';
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -17,9 +14,6 @@ void main() async {
       databaseProvider.overrideWithValue(db),
     ],
   );
-
-  // Eagerly initialize AI engine to reduce first-inference delay
-  unawaited(container.read(aiOrchestratorProvider).initialize());
 
   runApp(
     UncontrolledProviderScope(

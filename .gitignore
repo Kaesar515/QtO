@@ -40,9 +40,16 @@ app.*.map.json
 # Android Studio will place build artifacts here
 /android/app/build/
 /android/.gradle/
+/android/app/.cxx/
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/local.properties
+/android/build.gradle.kts
+/android/settings.gradle.kts
+/android/app/build.gradle.kts
+/android/java_pid*.hprof
+/android/build_log*.txt
 
 # Native Build Artifacts
 /native/ai_core/build-android*/
@@ -53,11 +60,18 @@ app.*.map.json
 /native/ai_core/CMakeCache.txt
 /native/ai_core/cmake_install.cmake
 /native/ai_core/build.ninja
+/native/ai_core/third_party/llama.cpp.bak/
+/native/android/
 
 # Large Binaries and Bundled Tools
 /tools/
 /model_assets/
 /assets/models/
+/logcat*.txt
+/build_log*.txt
+/emulator_screen.png
+/flutter_*.png
+/tmp/
 *.zip
 *.exe
 
@@ -65,3 +79,6 @@ app.*.map.json
 tempo2.txt.pub
 *.pub
 *.key
+
+# Profiling / crash dumps
+*.hprof

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 
 class NoteCard extends StatefulWidget {
@@ -7,9 +8,11 @@ class NoteCard extends StatefulWidget {
   final String originalContent;
   final String time;
   final List<String> tags;
-  final bool isAiRefined;
+  final String aiStatus;
+  final String? aiError;
   final VoidCallback? onDelete;
   final VoidCallback? onEdit;
+  final VoidCallback? onRetry;
 
   const NoteCard({
     super.key,
@@ -17,10 +20,12 @@ class NoteCard extends StatefulWidget {
     required this.content,
     required this.originalContent,
     required this.time,
+    required this.aiStatus,
+    this.aiError,
     this.tags = const [],
-    this.isAiRefined = true,
     this.onDelete,
     this.onEdit,
+    this.onRetry,
   });
 
   @override
@@ -30,31 +35,78 @@ class NoteCard extends StatefulWidget {
 class _NoteCardState extends State<NoteCard> {
   bool _showOriginal = false;
 
+  bool get _canShowOriginal => widget.originalContent.trim().isNotEmpty;
+
+  String get _statusLabel {
+    switch (widget.aiStatus) {
+      case AiNoteStatus.succeeded:
+        return 'REFINED AI';
+      case AiNoteStatus.processing:
+        return 'AI REFINING';
+      case AiNoteStatus.failed:
+        return 'AI FAILED';
+      case AiNoteStatus.queued:
+      default:
+        return 'AI QUEUED';
+    }
+  }
+
+  Color get _statusColor {
+    switch (widget.aiStatus) {
+      case AiNoteStatus.succeeded:
+        return AppTheme.primary;
+      case AiNoteStatus.failed:
+        return Colors.redAccent;
+      case AiNoteStatus.processing:
+        return Colors.orangeAccent;
+      case AiNoteStatus.queued:
+      default:
+        return Colors.white60;
+    }
+  }
+
+  String get _displayContent {
+    if (_showOriginal) {
+      return widget.originalContent;
+    }
+
+    switch (widget.aiStatus) {
+      case AiNoteStatus.succeeded:
+        return widget.content;
+      case AiNoteStatus.failed:
+        return widget.aiError ?? 'AI refinement failed.';
+      case AiNoteStatus.processing:
+        return 'Refining your note locally...';
+      case AiNoteStatus.queued:
+      default:
+        return 'Queued for local AI refinement.';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: AppTheme.surface.withOpacity(0.4),
+        color: AppTheme.surface.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppTheme.border.withOpacity(0.6)),
+        border: Border.all(color: AppTheme.border.withValues(alpha: 0.6)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header: AI Status & More
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.bolt, color: AppTheme.primary, size: 16),
+                  Icon(Icons.bolt, color: _statusColor, size: 16),
                   const SizedBox(width: 4),
                   Text(
-                    'REFINED AI • ${widget.time}',
-                    style: const TextStyle(
-                      color: AppTheme.primary,
+                    '$_statusLabel | ${widget.time}',
+                    style: TextStyle(
+                      color: _statusColor,
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 1.5,
@@ -67,7 +119,11 @@ class _NoteCardState extends State<NoteCard> {
                   if (widget.onEdit != null)
                     IconButton(
                       onPressed: widget.onEdit,
-                      icon: const Icon(Icons.edit_outlined, color: Colors.white38, size: 20),
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        color: Colors.white38,
+                        size: 20,
+                      ),
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(),
                       visualDensity: VisualDensity.compact,
@@ -77,20 +133,26 @@ class _NoteCardState extends State<NoteCard> {
                   if (widget.onDelete != null)
                     IconButton(
                       onPressed: widget.onDelete,
-                      icon: const Icon(Icons.delete_outline, color: Colors.white38, size: 20),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: Colors.white38,
+                        size: 20,
+                      ),
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(),
                       visualDensity: VisualDensity.compact,
                     ),
                   if (widget.onEdit == null && widget.onDelete == null)
-                    const Icon(Icons.more_vert, color: Colors.white38, size: 20),
+                    const Icon(
+                      Icons.more_vert,
+                      color: Colors.white38,
+                      size: 20,
+                    ),
                 ],
               ),
             ],
           ),
           const SizedBox(height: 12),
-          
-          // Title
           Text(
             widget.title,
             style: const TextStyle(
@@ -101,55 +163,107 @@ class _NoteCardState extends State<NoteCard> {
             ),
           ),
           const SizedBox(height: 8),
-          
-          // Content
           Text(
-            _showOriginal ? widget.originalContent : widget.content,
-            style: const TextStyle(
+            _displayContent,
+            style: TextStyle(
               fontSize: 14,
-              color: Colors.white70,
+              color: widget.aiStatus == AiNoteStatus.failed && !_showOriginal
+                  ? Colors.redAccent.shade100
+                  : Colors.white70,
               height: 1.6,
             ),
           ),
           const SizedBox(height: 16),
-          
-          // Footer: Avatars / Tags & Toggle
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Left: Tags (or Avatars)
               Row(
-                children: widget.tags.map((tag) => Container(
-                  margin: const EdgeInsets.only(right: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppTheme.border,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    '#$tag',
-                    style: const TextStyle(color: Colors.white38, fontSize: 10),
-                  ),
-                )).toList(),
+                children: widget.tags
+                    .map(
+                      (tag) => Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.border,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '#$tag',
+                          style: const TextStyle(
+                            color: Colors.white38,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
               ),
-              
-              // Right: Toggle Button
-              TextButton(
-                onPressed: () => setState(() => _showOriginal = !_showOriginal),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  backgroundColor: AppTheme.primary.withOpacity(0.1),
-                  side: BorderSide(color: AppTheme.primary.withOpacity(0.2)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                child: Text(
-                  _showOriginal ? 'SHOW REFINED' : 'SHOW ORIGINAL',
-                  style: const TextStyle(
-                    color: AppTheme.primary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+              Row(
+                children: [
+                  if (widget.aiStatus == AiNoteStatus.failed &&
+                      widget.onRetry != null)
+                    TextButton(
+                      onPressed: widget.onRetry,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        backgroundColor: Colors.redAccent.withValues(alpha: 0.12),
+                        side: BorderSide(
+                          color: Colors.redAccent.withValues(alpha: 0.25),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      child: const Text(
+                        'RETRY AI',
+                        style: TextStyle(
+                          color: Colors.redAccent,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  if (_canShowOriginal)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        left: widget.aiStatus == AiNoteStatus.failed &&
+                                widget.onRetry != null
+                            ? 8
+                            : 0,
+                      ),
+                      child: TextButton(
+                        onPressed: () =>
+                            setState(() => _showOriginal = !_showOriginal),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          backgroundColor: AppTheme.primary.withValues(alpha: 0.1),
+                          side: BorderSide(
+                            color: AppTheme.primary.withValues(alpha: 0.2),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: Text(
+                          _showOriginal ? 'SHOW AI STATE' : 'SHOW ORIGINAL',
+                          style: const TextStyle(
+                            color: AppTheme.primary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

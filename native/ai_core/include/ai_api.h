@@ -23,7 +23,9 @@ AI_API int ai_process_note(
     char** output_json
 );
 
+AI_API const char* ai_last_error(ai_handle_t handle);
 AI_API void ai_free_string(char* str);
+AI_API void ai_setup_logging(const char* log_file_path);
 
 #ifdef __cplusplus
 }

@@ -37,6 +37,20 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
   late final GeneratedColumn<String> refinedText = GeneratedColumn<String>(
       'refined_text', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _aiStatusMeta =
+      const VerificationMeta('aiStatus');
+  @override
+  late final GeneratedColumn<String> aiStatus = GeneratedColumn<String>(
+      'ai_status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('queued'));
+  static const VerificationMeta _aiErrorMeta =
+      const VerificationMeta('aiError');
+  @override
+  late final GeneratedColumn<String> aiError = GeneratedColumn<String>(
+      'ai_error', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -52,7 +66,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
       type: DriftSqlType.string, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns =>
-      [id, title, originalText, refinedText, createdAt, tags];
+      [id, title, originalText, refinedText, aiStatus, aiError, createdAt, tags];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -86,6 +100,14 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
           refinedText.isAcceptableOrUnknown(
               data['refined_text']!, _refinedTextMeta));
     }
+    if (data.containsKey('ai_status')) {
+      context.handle(_aiStatusMeta,
+          aiStatus.isAcceptableOrUnknown(data['ai_status']!, _aiStatusMeta));
+    }
+    if (data.containsKey('ai_error')) {
+      context.handle(_aiErrorMeta,
+          aiError.isAcceptableOrUnknown(data['ai_error']!, _aiErrorMeta));
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
@@ -111,6 +133,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
           .read(DriftSqlType.string, data['${effectivePrefix}original_text'])!,
       refinedText: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}refined_text']),
+      aiStatus: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}ai_status'])!,
+      aiError: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}ai_error']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       tags: attachedDatabase.typeMapping
@@ -129,6 +155,8 @@ class Note extends DataClass implements Insertable<Note> {
   final String title;
   final String originalText;
   final String? refinedText;
+  final String aiStatus;
+  final String? aiError;
   final DateTime createdAt;
   final String? tags;
   const Note(
@@ -136,6 +164,8 @@ class Note extends DataClass implements Insertable<Note> {
       required this.title,
       required this.originalText,
       this.refinedText,
+      required this.aiStatus,
+      this.aiError,
       required this.createdAt,
       this.tags});
   @override
@@ -146,6 +176,10 @@ class Note extends DataClass implements Insertable<Note> {
     map['original_text'] = Variable<String>(originalText);
     if (!nullToAbsent || refinedText != null) {
       map['refined_text'] = Variable<String>(refinedText);
+    }
+    map['ai_status'] = Variable<String>(aiStatus);
+    if (!nullToAbsent || aiError != null) {
+      map['ai_error'] = Variable<String>(aiError);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     if (!nullToAbsent || tags != null) {
@@ -162,6 +196,9 @@ class Note extends DataClass implements Insertable<Note> {
       refinedText: refinedText == null && nullToAbsent
           ? const Value.absent()
           : Value(refinedText),
+      aiStatus: Value(aiStatus),
+      aiError:
+          aiError == null && nullToAbsent ? const Value.absent() : Value(aiError),
       createdAt: Value(createdAt),
       tags: tags == null && nullToAbsent ? const Value.absent() : Value(tags),
     );
@@ -175,6 +212,8 @@ class Note extends DataClass implements Insertable<Note> {
       title: serializer.fromJson<String>(json['title']),
       originalText: serializer.fromJson<String>(json['originalText']),
       refinedText: serializer.fromJson<String?>(json['refinedText']),
+      aiStatus: serializer.fromJson<String>(json['aiStatus']),
+      aiError: serializer.fromJson<String?>(json['aiError']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       tags: serializer.fromJson<String?>(json['tags']),
     );
@@ -187,6 +226,8 @@ class Note extends DataClass implements Insertable<Note> {
       'title': serializer.toJson<String>(title),
       'originalText': serializer.toJson<String>(originalText),
       'refinedText': serializer.toJson<String?>(refinedText),
+      'aiStatus': serializer.toJson<String>(aiStatus),
+      'aiError': serializer.toJson<String?>(aiError),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'tags': serializer.toJson<String?>(tags),
     };
@@ -197,6 +238,8 @@ class Note extends DataClass implements Insertable<Note> {
           String? title,
           String? originalText,
           Value<String?> refinedText = const Value.absent(),
+          String? aiStatus,
+          Value<String?> aiError = const Value.absent(),
           DateTime? createdAt,
           Value<String?> tags = const Value.absent()}) =>
       Note(
@@ -204,6 +247,8 @@ class Note extends DataClass implements Insertable<Note> {
         title: title ?? this.title,
         originalText: originalText ?? this.originalText,
         refinedText: refinedText.present ? refinedText.value : this.refinedText,
+        aiStatus: aiStatus ?? this.aiStatus,
+        aiError: aiError.present ? aiError.value : this.aiError,
         createdAt: createdAt ?? this.createdAt,
         tags: tags.present ? tags.value : this.tags,
       );
@@ -216,6 +261,8 @@ class Note extends DataClass implements Insertable<Note> {
           : this.originalText,
       refinedText:
           data.refinedText.present ? data.refinedText.value : this.refinedText,
+      aiStatus: data.aiStatus.present ? data.aiStatus.value : this.aiStatus,
+      aiError: data.aiError.present ? data.aiError.value : this.aiError,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       tags: data.tags.present ? data.tags.value : this.tags,
     );
@@ -228,6 +275,8 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('title: $title, ')
           ..write('originalText: $originalText, ')
           ..write('refinedText: $refinedText, ')
+          ..write('aiStatus: $aiStatus, ')
+          ..write('aiError: $aiError, ')
           ..write('createdAt: $createdAt, ')
           ..write('tags: $tags')
           ..write(')'))
@@ -236,7 +285,8 @@ class Note extends DataClass implements Insertable<Note> {
 
   @override
   int get hashCode =>
-      Object.hash(id, title, originalText, refinedText, createdAt, tags);
+      Object.hash(
+          id, title, originalText, refinedText, aiStatus, aiError, createdAt, tags);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -245,6 +295,8 @@ class Note extends DataClass implements Insertable<Note> {
           other.title == this.title &&
           other.originalText == this.originalText &&
           other.refinedText == this.refinedText &&
+          other.aiStatus == this.aiStatus &&
+          other.aiError == this.aiError &&
           other.createdAt == this.createdAt &&
           other.tags == this.tags);
 }
@@ -254,6 +306,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<String> title;
   final Value<String> originalText;
   final Value<String?> refinedText;
+  final Value<String> aiStatus;
+  final Value<String?> aiError;
   final Value<DateTime> createdAt;
   final Value<String?> tags;
   const NotesCompanion({
@@ -261,6 +315,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.title = const Value.absent(),
     this.originalText = const Value.absent(),
     this.refinedText = const Value.absent(),
+    this.aiStatus = const Value.absent(),
+    this.aiError = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.tags = const Value.absent(),
   });
@@ -269,6 +325,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
     required String title,
     required String originalText,
     this.refinedText = const Value.absent(),
+    this.aiStatus = const Value.absent(),
+    this.aiError = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.tags = const Value.absent(),
   })  : title = Value(title),
@@ -278,6 +336,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<String>? title,
     Expression<String>? originalText,
     Expression<String>? refinedText,
+    Expression<String>? aiStatus,
+    Expression<String>? aiError,
     Expression<DateTime>? createdAt,
     Expression<String>? tags,
   }) {
@@ -286,6 +346,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (title != null) 'title': title,
       if (originalText != null) 'original_text': originalText,
       if (refinedText != null) 'refined_text': refinedText,
+      if (aiStatus != null) 'ai_status': aiStatus,
+      if (aiError != null) 'ai_error': aiError,
       if (createdAt != null) 'created_at': createdAt,
       if (tags != null) 'tags': tags,
     });
@@ -296,6 +358,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
       Value<String>? title,
       Value<String>? originalText,
       Value<String?>? refinedText,
+      Value<String>? aiStatus,
+      Value<String?>? aiError,
       Value<DateTime>? createdAt,
       Value<String?>? tags}) {
     return NotesCompanion(
@@ -303,6 +367,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
       title: title ?? this.title,
       originalText: originalText ?? this.originalText,
       refinedText: refinedText ?? this.refinedText,
+      aiStatus: aiStatus ?? this.aiStatus,
+      aiError: aiError ?? this.aiError,
       createdAt: createdAt ?? this.createdAt,
       tags: tags ?? this.tags,
     );
@@ -323,6 +389,12 @@ class NotesCompanion extends UpdateCompanion<Note> {
     if (refinedText.present) {
       map['refined_text'] = Variable<String>(refinedText.value);
     }
+    if (aiStatus.present) {
+      map['ai_status'] = Variable<String>(aiStatus.value);
+    }
+    if (aiError.present) {
+      map['ai_error'] = Variable<String>(aiError.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -339,6 +411,8 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('title: $title, ')
           ..write('originalText: $originalText, ')
           ..write('refinedText: $refinedText, ')
+          ..write('aiStatus: $aiStatus, ')
+          ..write('aiError: $aiError, ')
           ..write('createdAt: $createdAt, ')
           ..write('tags: $tags')
           ..write(')'))
@@ -362,6 +436,8 @@ typedef $$NotesTableCreateCompanionBuilder = NotesCompanion Function({
   required String title,
   required String originalText,
   Value<String?> refinedText,
+  Value<String> aiStatus,
+  Value<String?> aiError,
   Value<DateTime> createdAt,
   Value<String?> tags,
 });
@@ -370,6 +446,8 @@ typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<String> title,
   Value<String> originalText,
   Value<String?> refinedText,
+  Value<String> aiStatus,
+  Value<String?> aiError,
   Value<DateTime> createdAt,
   Value<String?> tags,
 });
@@ -393,6 +471,12 @@ class $$NotesTableFilterComposer extends Composer<_$AppDatabase, $NotesTable> {
 
   ColumnFilters<String> get refinedText => $composableBuilder(
       column: $table.refinedText, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get aiStatus => $composableBuilder(
+      column: $table.aiStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get aiError => $composableBuilder(
+      column: $table.aiError, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
@@ -423,6 +507,12 @@ class $$NotesTableOrderingComposer
   ColumnOrderings<String> get refinedText => $composableBuilder(
       column: $table.refinedText, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get aiStatus => $composableBuilder(
+      column: $table.aiStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get aiError => $composableBuilder(
+      column: $table.aiError, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
@@ -450,6 +540,12 @@ class $$NotesTableAnnotationComposer
 
   GeneratedColumn<String> get refinedText => $composableBuilder(
       column: $table.refinedText, builder: (column) => column);
+
+  GeneratedColumn<String> get aiStatus =>
+      $composableBuilder(column: $table.aiStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get aiError =>
+      $composableBuilder(column: $table.aiError, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -485,6 +581,8 @@ class $$NotesTableTableManager extends RootTableManager<
             Value<String> title = const Value.absent(),
             Value<String> originalText = const Value.absent(),
             Value<String?> refinedText = const Value.absent(),
+            Value<String> aiStatus = const Value.absent(),
+            Value<String?> aiError = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<String?> tags = const Value.absent(),
           }) =>
@@ -493,6 +591,8 @@ class $$NotesTableTableManager extends RootTableManager<
             title: title,
             originalText: originalText,
             refinedText: refinedText,
+            aiStatus: aiStatus,
+            aiError: aiError,
             createdAt: createdAt,
             tags: tags,
           ),
@@ -501,6 +601,8 @@ class $$NotesTableTableManager extends RootTableManager<
             required String title,
             required String originalText,
             Value<String?> refinedText = const Value.absent(),
+            Value<String> aiStatus = const Value.absent(),
+            Value<String?> aiError = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<String?> tags = const Value.absent(),
           }) =>
@@ -509,6 +611,8 @@ class $$NotesTableTableManager extends RootTableManager<
             title: title,
             originalText: originalText,
             refinedText: refinedText,
+            aiStatus: aiStatus,
+            aiError: aiError,
             createdAt: createdAt,
             tags: tags,
           ),
