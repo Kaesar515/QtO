@@ -11,24 +11,80 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
 
-final allNotesProvider = StreamProvider((ref) {
-  return ref.watch(notesRepositoryProvider).watchAllNotes();
+// --- Providers ---
+
+final activeNotesProvider = StreamProvider((ref) {
+  return ref.watch(notesRepositoryProvider).watchActiveNotes();
+});
+
+final labelsProvider = StreamProvider((ref) {
+  return ref.watch(notesRepositoryProvider).watchLabels();
+});
+
+/// Derived provider: filters activeNotes by search query and selected label.
+final filteredNotesProvider = Provider<AsyncValue<List<Note>>>((ref) {
+  final notesAsync = ref.watch(activeNotesProvider);
+  final query = ref.watch(searchQueryProvider).toLowerCase().trim();
+  final label = ref.watch(selectedLabelProvider);
+
+  return notesAsync.whenData((notes) {
+    var filtered = notes;
+
+    // Filter by search query
+    if (query.isNotEmpty) {
+      filtered = filtered.where((n) {
+        final title = n.title.toLowerCase();
+        final original = n.originalText.toLowerCase();
+        final refined = (n.refinedText ?? '').toLowerCase();
+        return title.contains(query) ||
+            original.contains(query) ||
+            refined.contains(query);
+      }).toList();
+    }
+
+    // Filter by label
+    if (label != null) {
+      filtered = filtered.where((n) {
+        final tags = n.tags?.split(',').map((t) => t.trim()).toList() ?? [];
+        return tags.contains(label);
+      }).toList();
+    }
+
+    return filtered;
+  });
 });
 
 const _defaultNewNoteTitle = 'New Note';
 
-class NotesScreen extends ConsumerWidget {
+class NotesScreen extends ConsumerStatefulWidget {
   const NotesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final notesAsync = ref.watch(allNotesProvider);
+  ConsumerState<NotesScreen> createState() => _NotesScreenState();
+}
+
+class _NotesScreenState extends ConsumerState<NotesScreen> {
+  final _searchController = TextEditingController();
+  bool _searchExpanded = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notesAsync = ref.watch(filteredNotesProvider);
+    final labelsAsync = ref.watch(labelsProvider);
     final repo = ref.watch(notesRepositoryProvider);
+    final selectedLabel = ref.watch(selectedLabelProvider);
 
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
+            // --- Header ---
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.all(24.0),
@@ -55,7 +111,18 @@ class NotesScreen extends ConsumerWidget {
                     ),
                     Row(
                       children: [
-                        _CircleIconButton(icon: Icons.search, onTap: () {}),
+                        _CircleIconButton(
+                          icon: _searchExpanded ? Icons.close : Icons.search,
+                          onTap: () {
+                            setState(() {
+                              _searchExpanded = !_searchExpanded;
+                              if (!_searchExpanded) {
+                                _searchController.clear();
+                                ref.read(searchQueryProvider.notifier).state = '';
+                              }
+                            });
+                          },
+                        ),
                         const SizedBox(width: 12),
                         _CircleIconButton(
                           icon: Icons.menu,
@@ -69,77 +136,158 @@ class NotesScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.search, color: Colors.white38),
-                      SizedBox(width: 12),
-                      Text(
-                        'Search your refined thoughts...',
-                        style: TextStyle(color: Colors.white38, fontSize: 14),
-                      ),
-                    ],
+
+            // --- Search Bar (expandable) ---
+            if (_searchExpanded)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                  child: Builder(
+                    builder: (context) {
+                      final theme = Theme.of(context);
+                      final isDark = theme.brightness == Brightness.dark;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppTheme.surface.withValues(alpha: 0.5)
+                              : Colors.white.withValues(alpha: 0.8),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isDark
+                                ? AppTheme.border
+                                : Colors.black.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: TextField(
+                          controller: _searchController,
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            hintText: 'Search your refined thoughts...',
+                            hintStyle: TextStyle(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.3),
+                              fontSize: 14,
+                            ),
+                            border: InputBorder.none,
+                            icon: Icon(Icons.search,
+                                color: theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.3)),
+                          ),
+                          style: TextStyle(
+                              color: theme.colorScheme.onSurface),
+                          onChanged: (value) {
+                            ref.read(searchQueryProvider.notifier).state =
+                                value;
+                          },
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
-            ),
+
+            // --- Filter Chips (dynamic from labels) ---
             SliverToBoxAdapter(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 child: Row(
                   children: [
                     _FilterChip(
                       label: 'All Notes',
-                      isActive: true,
-                      onTap: () {},
+                      isActive: selectedLabel == null,
+                      onTap: () {
+                        ref.read(selectedLabelProvider.notifier).state = null;
+                      },
                     ),
-                    _FilterChip(label: 'Personal', onTap: () {}),
-                    _FilterChip(label: 'Project Genesis', onTap: () {}),
-                    _FilterChip(label: 'Deep Work', onTap: () {}),
+                    ...labelsAsync.when(
+                      data: (labels) => labels.map(
+                        (label) => _FilterChip(
+                          label: label,
+                          isActive: selectedLabel == label,
+                          onTap: () {
+                            final current =
+                                ref.read(selectedLabelProvider);
+                            ref.read(selectedLabelProvider.notifier).state =
+                                current == label ? null : label;
+                          },
+                        ),
+                      ),
+                      loading: () => const [],
+                      error: (_, __) => const [],
+                    ),
                   ],
                 ),
               ),
             ),
+
+            // --- Notes List with Swipe Gestures ---
             notesAsync.when(
-              data: (notes) => SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final note = notes[index];
-                      return NoteCard(
-                        title: note.title,
-                        content: note.refinedText ?? note.originalText,
-                        originalContent: note.originalText,
-                        time: 'Just now',
-                        aiStatus: _normalizedStatus(note.aiStatus),
-                        aiError: note.aiError,
-                        tags: note.tags?.split(',') ?? const [],
-                        onDelete: () => repo.deleteNote(note.id),
-                        onEdit: () => _showEditNoteDialog(context, ref, note),
-                        onRetry: note.aiStatus == AiNoteStatus.failed
-                            ? () => _retryAiRefinement(ref, note)
-                            : null,
-                      );
-                    },
-                    childCount: notes.length,
+              data: (notes) {
+                if (notes.isEmpty) {
+                  return SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(48.0),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.note_alt_outlined,
+                                size: 64,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.2)),
+                            const SizedBox(height: 16),
+                            Text(
+                              'No notes yet',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.3),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Tap + to capture your first thought',
+                              style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.3),
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                return SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final note = notes[index];
+                        return _buildSwipeableNoteCard(context, ref, note);
+                      },
+                      childCount: notes.length,
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
               loading: () => const SliverFillRemaining(
                 child: Center(
-                  child: CircularProgressIndicator(color: AppTheme.primary),
+                  child:
+                      CircularProgressIndicator(color: AppTheme.primary),
                 ),
               ),
               error: (err, stack) => SliverFillRemaining(
@@ -158,84 +306,217 @@ class NotesScreen extends ConsumerWidget {
     );
   }
 
+  // --- Swipeable Note Card (3C) ---
+  Widget _buildSwipeableNoteCard(
+      BuildContext context, WidgetRef ref, Note note) {
+    final repo = ref.read(notesRepositoryProvider);
+
+    return Dismissible(
+      key: ValueKey('note_${note.id}'),
+      // Swipe left = delete
+      background: Container(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: 24),
+        margin: const EdgeInsets.only(bottom: 16),
+        decoration: BoxDecoration(
+          color: AppTheme.primary.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Icon(
+          note.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+          color: AppTheme.primary,
+        ),
+      ),
+      secondaryBackground: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        margin: const EdgeInsets.only(bottom: 16),
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: const Icon(Icons.delete, color: Colors.redAccent),
+      ),
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.startToEnd) {
+          // Pin/Unpin — don't actually dismiss
+          await repo.togglePin(note.id);
+          return false;
+        } else {
+          // Delete — confirm via snackbar with undo
+          return true;
+        }
+      },
+      onDismissed: (direction) {
+        repo.deleteNote(note.id);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Note "${note.title}" deleted'),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'UNDO',
+              textColor: AppTheme.primary,
+              onPressed: () {
+                // Re-insert the note
+                repo.addNote(
+                  note.title,
+                  note.originalText,
+                  refinedText: note.refinedText,
+                  tags: note.tags,
+                  aiStatus: note.aiStatus,
+                  aiError: note.aiError,
+                );
+              },
+            ),
+          ),
+        );
+      },
+      child: NoteCard(
+        title: note.title,
+        content: note.refinedText ?? note.originalText,
+        originalContent: note.originalText,
+        time: _formatRelativeTime(note.updatedAt),
+        aiStatus: _normalizedStatus(note.aiStatus),
+        aiError: note.aiError,
+        tags: note.tags?.split(',') ?? const [],
+        isPinned: note.isPinned,
+        onEdit: () => _showEditNoteDialog(context, ref, note),
+        onPin: () => repo.togglePin(note.id),
+        onArchive: () {
+          repo.toggleArchive(note.id);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Note archived'),
+              behavior: SnackBarBehavior.floating,
+              action: SnackBarAction(
+                label: 'UNDO',
+                textColor: AppTheme.primary,
+                onPressed: () => repo.toggleArchive(note.id),
+              ),
+            ),
+          );
+        },
+        onDuplicate: () => repo.duplicateNote(note.id),
+        onDelete: () {
+          repo.deleteNote(note.id);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Note "${note.title}" deleted'),
+              behavior: SnackBarBehavior.floating,
+              action: SnackBarAction(
+                label: 'UNDO',
+                textColor: AppTheme.primary,
+                onPressed: () {
+                  repo.addNote(
+                    note.title,
+                    note.originalText,
+                    refinedText: note.refinedText,
+                    tags: note.tags,
+                    aiStatus: note.aiStatus,
+                    aiError: note.aiError,
+                  );
+                },
+              ),
+            ),
+          );
+        },
+        onRetry: note.aiStatus == AiNoteStatus.failed
+            ? () => _retryAiRefinement(ref, note)
+            : null,
+      ),
+    );
+  }
+
+  // --- Dialogs ---
+
   void _showEditNoteDialog(BuildContext context, WidgetRef ref, Note note) {
     final titleController = TextEditingController(text: note.title);
     final contentController = TextEditingController(text: note.originalText);
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title:
-            const Text('Edit Note', style: TextStyle(color: AppTheme.primary)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleController,
-              decoration: const InputDecoration(
-                hintText: 'Title',
-                hintStyle: TextStyle(color: Colors.white24),
+      builder: (context) {
+        final theme = Theme.of(context);
+        return AlertDialog(
+          backgroundColor: theme.colorScheme.surface,
+          title: const Text('Edit Note',
+              style: TextStyle(color: AppTheme.primary)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                decoration: InputDecoration(
+                  hintText: 'Title',
+                  hintStyle: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.3)),
+                ),
+                style: TextStyle(color: theme.colorScheme.onSurface),
               ),
-              style: const TextStyle(color: Colors.white),
+              const SizedBox(height: 12),
+              TextField(
+                controller: contentController,
+                maxLines: 5,
+                decoration: InputDecoration(
+                  hintText: 'Type your messy thoughts...',
+                  hintStyle: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.3)),
+                ),
+                style: TextStyle(color: theme.colorScheme.onSurface),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('CANCEL',
+                  style: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.4))),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: contentController,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: 'Type your messy thoughts...',
-                hintStyle: TextStyle(color: Colors.white24),
+            ElevatedButton(
+              onPressed: () async {
+                final titleText = titleController.text.trim();
+                final content = contentController.text.trim();
+                if (content.isEmpty) return;
+
+                final requestedTitle = _resolvedTitle(titleText);
+                Navigator.pop(context);
+
+                final repo = ref.read(notesRepositoryProvider);
+                final updatedNote = note.copyWith(
+                  title: requestedTitle,
+                  originalText: content,
+                  refinedText: const Value(null),
+                  aiStatus: AiNoteStatus.queued,
+                  aiError: const Value(null),
+                );
+                await repo.updateNote(updatedNote);
+
+                unawaited(
+                  _runAiRefinement(
+                    ref,
+                    noteId: note.id,
+                    content: content,
+                    requestedTitle: requestedTitle,
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary),
+              child: const Text(
+                'SAVE',
+                style: TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              style: const TextStyle(color: Colors.white),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child:
-                const Text('CANCEL', style: TextStyle(color: Colors.white38)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final titleText = titleController.text.trim();
-              final content = contentController.text.trim();
-              if (content.isEmpty) return;
-
-              final requestedTitle = _resolvedTitle(titleText);
-              Navigator.pop(context);
-
-              final repo = ref.read(notesRepositoryProvider);
-              final updatedNote = note.copyWith(
-                title: requestedTitle,
-                originalText: content,
-                refinedText: const Value(null),
-                aiStatus: AiNoteStatus.queued,
-                aiError: const Value(null),
-              );
-              await repo.updateNote(updatedNote);
-
-              unawaited(
-                _runAiRefinement(
-                  ref,
-                  noteId: note.id,
-                  content: content,
-                  requestedTitle: requestedTitle,
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-            child: const Text(
-              'SAVE',
-              style: TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -245,99 +526,125 @@ class NotesScreen extends ConsumerWidget {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: const Text(
-          'New Refinement',
-          style: TextStyle(color: AppTheme.primary),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleController,
-              decoration: const InputDecoration(
-                hintText: 'Title',
-                hintStyle: TextStyle(color: Colors.white24),
+      builder: (context) {
+        final theme = Theme.of(context);
+        return AlertDialog(
+          backgroundColor: theme.colorScheme.surface,
+          title: const Text(
+            'New Refinement',
+            style: TextStyle(color: AppTheme.primary),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                decoration: InputDecoration(
+                  hintText: 'Title',
+                  hintStyle: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.3)),
+                ),
+                style: TextStyle(color: theme.colorScheme.onSurface),
               ),
-              style: const TextStyle(color: Colors.white),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: contentController,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: 'Type your messy thoughts...',
-                hintStyle: TextStyle(color: Colors.white24),
+              const SizedBox(height: 12),
+              TextField(
+                controller: contentController,
+                maxLines: 5,
+                decoration: InputDecoration(
+                  hintText: 'Type your messy thoughts...',
+                  hintStyle: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.3)),
+                ),
+                style: TextStyle(color: theme.colorScheme.onSurface),
               ),
-              style: const TextStyle(color: Colors.white),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _CircleIconButton(
+                    icon: Icons.camera_alt,
+                    onTap: () {},
+                  ),
+                  const SizedBox(width: 8),
+                  _CircleIconButton(
+                    icon: Icons.photo_library,
+                    onTap: () {},
+                  ),
+                  const Spacer(),
+                  Text(
+                    'Optional: Add context',
+                    style: TextStyle(
+                        color: theme.colorScheme.onSurface
+                            .withValues(alpha: 0.4),
+                        fontSize: 12),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('CANCEL',
+                  style: TextStyle(
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.4))),
             ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                _CircleIconButton(
-                  icon: Icons.camera_alt,
-                  onTap: () {},
+            ElevatedButton(
+              onPressed: () async {
+                final titleText = titleController.text.trim();
+                final content = contentController.text.trim();
+                if (content.isEmpty) return;
+
+                final requestedTitle = _resolvedTitle(titleText);
+                Navigator.pop(context);
+
+                final repo = ref.read(notesRepositoryProvider);
+                final id = await repo.addNote(
+                  requestedTitle,
+                  content,
+                  aiStatus: AiNoteStatus.queued,
+                );
+
+                unawaited(
+                  _runAiRefinement(
+                    ref,
+                    noteId: id,
+                    content: content,
+                    requestedTitle: requestedTitle,
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary),
+              child: const Text(
+                'DONE',
+                style: TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.bold,
                 ),
-                const SizedBox(width: 8),
-                _CircleIconButton(
-                  icon: Icons.photo_library,
-                  onTap: () {},
-                ),
-                const Spacer(),
-                const Text(
-                  'Optional: Add context',
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
-              ],
+              ),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child:
-                const Text('CANCEL', style: TextStyle(color: Colors.white38)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final titleText = titleController.text.trim();
-              final content = contentController.text.trim();
-              if (content.isEmpty) return;
-
-              final requestedTitle = _resolvedTitle(titleText);
-              Navigator.pop(context);
-
-              final repo = ref.read(notesRepositoryProvider);
-              final id = await repo.addNote(
-                requestedTitle,
-                content,
-                aiStatus: AiNoteStatus.queued,
-              );
-
-              unawaited(
-                _runAiRefinement(
-                  ref,
-                  noteId: id,
-                  content: content,
-                  requestedTitle: requestedTitle,
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-            child: const Text(
-              'DONE',
-              style: TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
+
+  // --- Helpers ---
+
+  String _formatRelativeTime(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays < 7) return '${diff.inDays}d ago';
+    return '${dt.day}/${dt.month}/${dt.year}';
+  }
 }
+
+// --- Top-level helper functions for AI ---
 
 Future<void> _retryAiRefinement(WidgetRef ref, Note note) async {
   final repo = ref.read(notesRepositoryProvider);
@@ -370,9 +677,7 @@ Future<void> _runAiRefinement(
   final ai = ref.read(aiOrchestratorProvider);
 
   final queuedNote = await repo.getNoteById(noteId);
-  if (queuedNote == null) {
-    return;
-  }
+  if (queuedNote == null) return;
 
   await repo.updateNote(
     queuedNote.copyWith(
@@ -383,9 +688,7 @@ Future<void> _runAiRefinement(
 
   final aiResult = await ai.processNote(content);
   final latestNote = await repo.getNoteById(noteId);
-  if (latestNote == null) {
-    return;
-  }
+  if (latestNote == null) return;
 
   if (aiResult.isSuccess) {
     await repo.updateNote(
@@ -425,6 +728,8 @@ String _normalizedStatus(String status) {
   return AiNoteStatus.isValid(status) ? status : AiNoteStatus.queued;
 }
 
+// --- Reusable Widgets ---
+
 class _CircleIconButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -433,16 +738,24 @@ class _CircleIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
       width: 40,
       height: 40,
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: isDark ? AppTheme.surface : Colors.white,
         shape: BoxShape.circle,
-        border: Border.all(color: AppTheme.border),
+        border: Border.all(
+          color: isDark
+              ? AppTheme.border
+              : Colors.black.withValues(alpha: 0.1),
+        ),
       ),
       child: IconButton(
-        icon: Icon(icon, size: 20),
+        icon: Icon(icon,
+            size: 20,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
         onPressed: onTap,
         padding: EdgeInsets.zero,
       ),
@@ -463,24 +776,35 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.only(right: 12),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          padding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           decoration: BoxDecoration(
-            color: isActive ? AppTheme.primary : AppTheme.surface,
+            color: isActive
+                ? AppTheme.primary
+                : (isDark ? AppTheme.surface : Colors.white),
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isActive ? AppTheme.primary : AppTheme.border,
+              color: isActive
+                  ? AppTheme.primary
+                  : (isDark
+                      ? AppTheme.border
+                      : Colors.black.withValues(alpha: 0.1)),
             ),
           ),
           child: Text(
             label,
             style: TextStyle(
-              color: isActive ? Colors.black : Colors.white38,
+              color: isActive
+                  ? Colors.black
+                  : theme.colorScheme.onSurface.withValues(alpha: 0.5),
               fontSize: 13,
               fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
             ),

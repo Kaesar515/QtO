@@ -1,37 +1,40 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mind_flow/theme/app_theme.dart';
-import 'package:mind_flow/ui/screens/notes_screen.dart';
+import 'package:mind_flow/theme/theme_provider.dart';
 
-// Current active tab provider
-final navigationIndexProvider = StateProvider<int>((ref) => 2); // Default to Notes (index 2)
+class MainNavigation extends StatelessWidget {
+  final StatefulNavigationShell navigationShell;
 
-class MainNavigation extends ConsumerWidget {
-  const MainNavigation({super.key});
+  const MainNavigation({
+    super.key,
+    required this.navigationShell,
+  });
+
+  void _onTap(int index) {
+    navigationShell.goBranch(
+      index,
+      initialLocation: index == navigationShell.currentIndex,
+    );
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final index = ref.watch(navigationIndexProvider);
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
 
     return Scaffold(
       drawer: const _SettingsDrawer(),
-      body: IndexedStack(
-        index: index,
-        children: const [
-          _PlaceholderScreen(title: 'AI Inbox'),
-          _PlaceholderScreen(title: 'Tasks'),
-          NotesScreen(),
-          _PlaceholderScreen(title: 'Routine'),
-          _PlaceholderScreen(title: 'Statistics'),
-        ],
-      ),
+      body: navigationShell,
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Color(0xFF1E293B))),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.colorScheme.outline),
+          ),
         ),
         child: BottomNavigationBar(
-          currentIndex: index,
-          onTap: (val) => ref.read(navigationIndexProvider.notifier).state = val,
+          currentIndex: navigationShell.currentIndex,
+          onTap: _onTap,
           items: const [
             BottomNavigationBarItem(
               icon: Icon(Icons.auto_awesome_outlined),
@@ -59,38 +62,26 @@ class MainNavigation extends ConsumerWidget {
               label: 'STATS',
             ),
           ],
-          selectedLabelStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-          unselectedLabelStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+          selectedLabelStyle: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+          unselectedLabelStyle: const TextStyle(
+              fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
         ),
       ),
     );
   }
 }
 
-class _PlaceholderScreen extends StatelessWidget {
-  final String title;
-  const _PlaceholderScreen({required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.displayLarge,
-      ),
-    );
-  }
-}
-
-class _SettingsDrawer extends StatelessWidget {
+class _SettingsDrawer extends ConsumerWidget {
   const _SettingsDrawer();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    
+    final isDark = theme.brightness == Brightness.dark;
+
     return Drawer(
-      backgroundColor: AppTheme.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       child: SafeArea(
         child: Column(
           children: [
@@ -100,34 +91,84 @@ class _SettingsDrawer extends StatelessWidget {
                 children: [
                   const Icon(Icons.settings, color: AppTheme.primary),
                   const SizedBox(width: 12),
-                  Text('SETTINGS', style: theme.textTheme.titleLarge?.copyWith(fontSize: 18, letterSpacing: 2)),
+                  Text(
+                    'SETTINGS',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontSize: 18,
+                      letterSpacing: 2,
+                    ),
+                  ),
                 ],
               ),
             ),
-            const Divider(color: AppTheme.border),
+            Divider(color: theme.colorScheme.outline),
+
+            // Quick theme toggle
             ListTile(
-              leading: const Icon(Icons.dark_mode, color: Colors.white70),
-              title: const Text('Appearance'),
-              subtitle: const Text('Dark Mode (Master)'),
+              leading: Icon(
+                isDark ? Icons.dark_mode : Icons.light_mode,
+                color: AppTheme.primary,
+              ),
+              title: Text(
+                'Appearance',
+                style: TextStyle(color: theme.colorScheme.onSurface),
+              ),
+              subtitle: Text(
+                isDark ? 'Dark Mode' : 'Light Mode',
+                style: TextStyle(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5)),
+              ),
+              trailing: Switch(
+                value: isDark,
+                onChanged: (val) {
+                  ref.read(themeModeProvider.notifier).state =
+                      val ? ThemeMode.dark : ThemeMode.light;
+                },
+                activeThumbColor: AppTheme.primary,
+              ),
+            ),
+
+            ListTile(
+              leading: Icon(Icons.security,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
+              title: Text('Security & Privacy',
+                  style: TextStyle(color: theme.colorScheme.onSurface)),
               onTap: () {},
             ),
+
             ListTile(
-              leading: const Icon(Icons.security, color: Colors.white70),
-              title: const Text('Security & Privacy'),
+              leading: Icon(Icons.storage,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
+              title: Text('Data & Export',
+                  style: TextStyle(color: theme.colorScheme.onSurface)),
               onTap: () {},
             ),
+
+            const Divider(),
+
             ListTile(
-              leading: const Icon(Icons.storage, color: Colors.white70),
-              title: const Text('Data & Export'),
-              onTap: () {},
+              leading: Icon(Icons.settings_outlined,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
+              title: Text('All Settings',
+                  style: TextStyle(color: theme.colorScheme.onSurface)),
+              trailing: Icon(Icons.chevron_right,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.3)),
+              onTap: () {
+                Navigator.pop(context); // Close drawer
+                context.push('/settings');
+              },
             ),
+
             const Spacer(),
+
             Padding(
               padding: const EdgeInsets.all(24.0),
               child: Text(
-                'MINDFLOW v1.0.0-ALPHA\nLocal AI: Qwen 3.5 0.8B',
+                'MINDFLOW v1.0.0\nLocal AI: Qwen 3.5 0.8B',
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(color: Colors.white24),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                ),
               ),
             ),
           ],

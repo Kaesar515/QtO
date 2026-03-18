@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
-import 'package:mind_flow/ui/main_navigation.dart';
+import 'package:mind_flow/theme/theme_provider.dart';
+import 'package:mind_flow/database/database_seeder.dart';
+import 'package:mind_flow/router/app_router.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +17,9 @@ void main() async {
     ],
   );
 
+  // Seed data if DB is empty
+  await container.read(databaseSeederProvider).seedMockDataIfEmpty();
+
   runApp(
     UncontrolledProviderScope(
       container: container,
@@ -23,16 +28,20 @@ void main() async {
   );
 }
 
-class MindFlowApp extends StatelessWidget {
+class MindFlowApp extends ConsumerWidget {
   const MindFlowApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
+
+    return MaterialApp.router(
       title: 'MindFlow',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
-      home: const MainNavigation(),
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeMode,
+      routerConfig: appRouter,
     );
   }
 }
