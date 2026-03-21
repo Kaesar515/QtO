@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
+import 'package:mind_flow/ui/screens/inbox_screen.dart';
 
-class MainNavigation extends StatelessWidget {
+class MainNavigation extends ConsumerWidget {
   final StatefulNavigationShell navigationShell;
 
   const MainNavigation({
@@ -20,8 +22,12 @@ class MainNavigation extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final pendingCount = ref.watch(pendingSuggestionsProvider).maybeWhen(
+          data: (items) => items.length,
+          orElse: () => 0,
+        );
 
     return Scaffold(
       drawer: const _SettingsDrawer(),
@@ -35,28 +41,34 @@ class MainNavigation extends StatelessWidget {
         child: BottomNavigationBar(
           currentIndex: navigationShell.currentIndex,
           onTap: _onTap,
-          items: const [
+          items: [
             BottomNavigationBarItem(
-              icon: Icon(Icons.auto_awesome_outlined),
-              activeIcon: Icon(Icons.auto_awesome),
+              icon: _InboxNavIcon(
+                active: false,
+                pendingCount: pendingCount,
+              ),
+              activeIcon: _InboxNavIcon(
+                active: true,
+                pendingCount: pendingCount,
+              ),
               label: 'INBOX',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.check_circle_outline),
               activeIcon: Icon(Icons.check_circle),
               label: 'TASKS',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.note_alt_outlined),
               activeIcon: Icon(Icons.note_alt),
               label: 'NOTES',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.schedule_outlined),
               activeIcon: Icon(Icons.schedule),
               label: 'ROUTINE',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.insights_outlined),
               activeIcon: Icon(Icons.insights),
               label: 'STATS',
@@ -68,6 +80,46 @@ class MainNavigation extends StatelessWidget {
               fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
         ),
       ),
+    );
+  }
+}
+
+class _InboxNavIcon extends StatelessWidget {
+  final bool active;
+  final int pendingCount;
+
+  const _InboxNavIcon({
+    required this.active,
+    required this.pendingCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(active ? Icons.auto_awesome : Icons.auto_awesome_outlined),
+        if (pendingCount > 0)
+          Positioned(
+            right: -8,
+            top: -4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppTheme.primary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                pendingCount > 99 ? '99+' : '$pendingCount',
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -164,7 +216,7 @@ class _SettingsDrawer extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.all(24.0),
               child: Text(
-                'MINDFLOW v1.0.0\nLocal AI: Qwen 3.5 0.8B',
+                'MINDFLOW v1.0.0\nLocal AI: $aiActiveModelLabel',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.4),

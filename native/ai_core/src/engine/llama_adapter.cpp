@@ -35,7 +35,7 @@ public:
 
         llama_context_params cparams = llama_context_default_params();
         const int thread_count = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
-        cparams.n_ctx = 1024;
+        cparams.n_ctx = 1536;
         cparams.n_batch = 128;
         cparams.n_ubatch = 128;
         cparams.n_threads = thread_count;
@@ -109,7 +109,7 @@ public:
         std::string response = JSON_RESPONSE_PREFIX;
         llama_token curr_token = -1;
         int n_gen = 0;
-        const int max_gen = 160;
+        const int max_gen = 320;
         llama_batch batch = llama_batch_get_one(&curr_token, 1);
 
         fprintf(stderr, "[CORE] Generating: ");

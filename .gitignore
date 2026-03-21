@@ -64,7 +64,8 @@ app.*.map.json
 /native/android/
 
 # Large Binaries and Bundled Tools
-/tools/
+/tools/*
+!/tools/build_model_variant.ps1
 /model_assets/
 /assets/models/
 /logcat*.txt

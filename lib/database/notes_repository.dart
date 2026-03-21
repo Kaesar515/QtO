@@ -28,6 +28,7 @@ class NotesRepository {
           ..where((t) => t.isArchived.equals(false))
           ..orderBy([
             (t) => OrderingTerm.desc(t.isPinned),
+            (t) => OrderingTerm.asc(t.manualOrder),
             (t) => OrderingTerm.desc(t.updatedAt),
           ]))
         .watch();
@@ -66,17 +67,42 @@ class NotesRepository {
     String? tags,
     String aiStatus = AiNoteStatus.queued,
     String? aiError,
-  }) {
+    int aiRevision = 0,
+    String? aiPrimaryKind,
+    String? aiPrimaryCategory,
+    double? aiConfidence,
+    String? aiIntentClass,
+    String? aiDecisionReason,
+    DateTime? lastAiProcessedAt,
+    int? manualOrder,
+    bool isPinned = false,
+    bool isArchived = false,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) async {
     final now = DateTime.now();
+    final created = createdAt ?? now;
+    final updated = updatedAt ?? created;
+    final resolvedOrder = manualOrder ?? await _nextManualOrder();
     return db.into(db.notes).insert(NotesCompanion.insert(
       title: title,
       originalText: originalText,
       refinedText: Value(refinedText),
       aiStatus: Value(aiStatus),
       aiError: Value(aiError),
-      createdAt: Value(now),
-      updatedAt: Value(now),
+      aiRevision: Value(aiRevision),
+      aiPrimaryKind: Value(aiPrimaryKind),
+      aiPrimaryCategory: Value(aiPrimaryCategory),
+      aiConfidence: Value(aiConfidence),
+      aiIntentClass: Value(aiIntentClass),
+      aiDecisionReason: Value(aiDecisionReason),
+      lastAiProcessedAt: Value(lastAiProcessedAt),
+      createdAt: Value(created),
+      updatedAt: Value(updated),
       tags: Value(tags),
+      manualOrder: Value(resolvedOrder),
+      isPinned: Value(isPinned),
+      isArchived: Value(isArchived),
     ));
   }
 
@@ -92,6 +118,18 @@ class NotesRepository {
 
   Future<int> deleteNote(int id) {
     return (db.delete(db.notes)..where((t) => t.id.equals(id))).go();
+  }
+
+  Future<void> replaceManualOrder(List<int> orderedIds) async {
+    await db.batch((batch) {
+      for (var index = 0; index < orderedIds.length; index++) {
+        batch.update(
+          db.notes,
+          NotesCompanion(manualOrder: Value(index)),
+          where: (table) => table.id.equals(orderedIds[index]),
+        );
+      }
+    });
   }
 
   // --- Pin / Archive / Duplicate ---
@@ -116,15 +154,55 @@ class NotesRepository {
     final note = await getNoteById(id);
     if (note == null) throw Exception('Note not found');
     final now = DateTime.now();
+    final order = await _nextManualOrder();
     return db.into(db.notes).insert(NotesCompanion.insert(
       title: '${note.title} (copy)',
       originalText: note.originalText,
       refinedText: Value(note.refinedText),
       aiStatus: Value(note.aiStatus),
       aiError: Value(note.aiError),
+      aiRevision: Value(note.aiRevision),
+      aiPrimaryKind: Value(note.aiPrimaryKind),
+      aiPrimaryCategory: Value(note.aiPrimaryCategory),
+      aiConfidence: Value(note.aiConfidence),
+      aiIntentClass: Value(note.aiIntentClass),
+      aiDecisionReason: Value(note.aiDecisionReason),
+      lastAiProcessedAt: Value(note.lastAiProcessedAt),
       createdAt: Value(now),
       updatedAt: Value(now),
       tags: Value(note.tags),
+      manualOrder: Value(order),
+      isPinned: Value(note.isPinned),
+      isArchived: Value(note.isArchived),
     ));
+  }
+
+  Future<void> mergeTags(int noteId, Iterable<String> tags) async {
+    final note = await getNoteById(noteId);
+    if (note == null) return;
+
+    final merged = <String>{
+      ...?note.tags
+          ?.split(',')
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty),
+      ...tags.map((item) => item.trim()).where((item) => item.isNotEmpty),
+    }.toList()
+      ..sort();
+
+    await db.update(db.notes).replace(
+          note.copyWith(
+            tags: Value(merged.isEmpty ? null : merged.join(', ')),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<int> _nextManualOrder() async {
+    final maxExpr = db.notes.manualOrder.max();
+    final query = db.selectOnly(db.notes)..addColumns([maxExpr]);
+    final row = await query.getSingleOrNull();
+    final currentMax = row?.read(maxExpr);
+    return (currentMax ?? -1) + 1;
   }
 }

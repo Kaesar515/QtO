@@ -2,38 +2,49 @@ import 'package:flutter/material.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 
+enum NoteCardViewMode { grid, list }
+
+const _aiSuccessColor = Color(0xFF34D27A);
+const _aiWorkingColor = Color(0xFFFFC247);
+
 class NoteCard extends StatefulWidget {
   final String title;
   final String content;
   final String originalContent;
-  final String time;
-  final List<String> tags;
+  final bool isPinned;
+  final NoteCardViewMode viewMode;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onCopy;
+  final VoidCallback? onDelete;
+  final VoidCallback? onSend;
+  final VoidCallback? onPin;
+  final VoidCallback? onReviewAi;
+  final VoidCallback? onAiStatusTap;
   final String aiStatus;
   final String? aiError;
-  final bool isPinned;
-  final VoidCallback? onDelete;
-  final VoidCallback? onEdit;
-  final VoidCallback? onRetry;
-  final VoidCallback? onPin;
-  final VoidCallback? onArchive;
-  final VoidCallback? onDuplicate;
+  final int pendingSuggestionCount;
+  final bool hasAiFailure;
 
   const NoteCard({
     super.key,
     required this.title,
     required this.content,
     required this.originalContent,
-    required this.time,
-    required this.aiStatus,
-    this.aiError,
-    this.tags = const [],
+    required this.viewMode,
     this.isPinned = false,
+    this.onTap,
+    this.onLongPress,
+    this.onCopy,
     this.onDelete,
-    this.onEdit,
-    this.onRetry,
+    this.onSend,
     this.onPin,
-    this.onArchive,
-    this.onDuplicate,
+    this.onReviewAi,
+    this.onAiStatusTap,
+    this.aiStatus = AiNoteStatus.queued,
+    this.aiError,
+    this.pendingSuggestionCount = 0,
+    this.hasAiFailure = false,
   });
 
   @override
@@ -41,53 +52,88 @@ class NoteCard extends StatefulWidget {
 }
 
 class _NoteCardState extends State<NoteCard> {
-  bool _showOriginal = false;
+  bool _showOriginal = true;
 
-  bool get _canShowOriginal => widget.originalContent.trim().isNotEmpty;
-
-  String get _statusLabel {
-    switch (widget.aiStatus) {
-      case AiNoteStatus.succeeded:
-        return 'REFINED AI';
-      case AiNoteStatus.processing:
-        return 'AI REFINING';
-      case AiNoteStatus.failed:
-        return 'AI FAILED';
-      case AiNoteStatus.queued:
-      default:
-        return 'AI QUEUED';
-    }
-  }
-
-  Color _statusColor(bool isDark) {
-    switch (widget.aiStatus) {
-      case AiNoteStatus.succeeded:
-        return AppTheme.primary;
-      case AiNoteStatus.failed:
-        return Colors.redAccent;
-      case AiNoteStatus.processing:
-        return Colors.orangeAccent;
-      case AiNoteStatus.queued:
-      default:
-        return isDark ? Colors.white60 : Colors.black38;
-    }
+  bool get _canToggleOriginal {
+    final original = widget.originalContent.trim();
+    final current = widget.content.trim();
+    return original.isNotEmpty && original != current;
   }
 
   String get _displayContent {
-    if (_showOriginal) {
-      return widget.originalContent;
+    if (_showOriginal || widget.content.trim().isEmpty) {
+      return widget.originalContent.trim().isEmpty
+          ? 'Open the note to add more details.'
+          : widget.originalContent;
     }
+    return widget.content;
+  }
 
+  Widget? _buildStatusBadge({required bool compact}) {
+    if (widget.pendingSuggestionCount > 0) {
+      return _StatusBadge(
+        text: '${widget.pendingSuggestionCount}',
+        icon: Icons.auto_awesome_rounded,
+        color: AppTheme.primary,
+        onTap: widget.onReviewAi,
+        compact: compact,
+      );
+    }
+    return null;
+  }
+
+  Widget _buildAiStateControl({
+    required BuildContext context,
+    required Color defaultColor,
+    required bool compact,
+  }) {
     switch (widget.aiStatus) {
-      case AiNoteStatus.succeeded:
-        return widget.content;
-      case AiNoteStatus.failed:
-        return widget.aiError ?? 'AI refinement failed.';
-      case AiNoteStatus.processing:
-        return 'Refining your note locally...';
       case AiNoteStatus.queued:
+      case AiNoteStatus.processing:
+      case AiNoteStatus.retrying:
+        return _ProcessingAiIndicator(
+          compact: compact,
+          color: _aiWorkingColor,
+        );
+      case AiNoteStatus.failed:
+        return _ActionIcon(
+          icon: Icons.refresh_rounded,
+          onPressed: widget.onAiStatusTap,
+          color: Colors.redAccent,
+          compact: compact,
+        );
+      case AiNoteStatus.succeeded:
+        if (_canToggleOriginal) {
+          return _ActionIcon(
+            icon: Icons.history_toggle_off_rounded,
+            onPressed: () {
+              setState(() {
+                _showOriginal = !_showOriginal;
+              });
+            },
+            color: _aiSuccessColor,
+            compact: compact,
+          );
+        }
+        return _ActionIcon(
+          icon: Icons.check_circle_outline_rounded,
+          onPressed: widget.onAiStatusTap,
+          color: _aiSuccessColor,
+          compact: compact,
+        );
       default:
-        return 'Queued for local AI refinement.';
+        return _ActionIcon(
+          icon: Icons.history_toggle_off_rounded,
+          onPressed: _canToggleOriginal
+              ? () {
+                  setState(() {
+                    _showOriginal = !_showOriginal;
+                  });
+                }
+              : widget.onAiStatusTap,
+          color: defaultColor,
+          compact: compact,
+        );
     }
   }
 
@@ -96,292 +142,284 @@ class _NoteCardState extends State<NoteCard> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final onSurface = theme.colorScheme.onSurface;
-    final dimColor = onSurface.withValues(alpha: 0.4);
-    final subtleColor = onSurface.withValues(alpha: 0.6);
-    final statusCol = _statusColor(isDark);
+    final borderColor = widget.isPinned
+        ? AppTheme.primary.withValues(alpha: 0.75)
+        : (isDark
+            ? AppTheme.border.withValues(alpha: 0.85)
+            : Colors.black.withValues(alpha: 0.08));
+    final backgroundColor = widget.isPinned
+        ? (isDark ? const Color(0xFF110D02) : const Color(0xFFFFF6E3))
+        : (isDark
+            ? const Color(0xFF070A12)
+            : Colors.white.withValues(alpha: 0.96));
+    final iconColor =
+        widget.isPinned ? AppTheme.primary : onSurface.withValues(alpha: 0.42);
+    final cardHeight = widget.viewMode == NoteCardViewMode.grid ? 228.0 : 188.0;
 
-    final cardBg = isDark
-        ? AppTheme.surface.withValues(alpha: 0.4)
-        : Colors.white.withValues(alpha: 0.9);
-    final cardBorder = isDark
-        ? AppTheme.border.withValues(alpha: 0.6)
-        : Colors.black.withValues(alpha: 0.06);
+    return SizedBox(
+      height: cardHeight,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: borderColor),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(13, 13, 13, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compactHeader = constraints.maxWidth < 170;
+                      final statusBadge = _buildStatusBadge(compact: compactHeader);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: cardBorder),
-        boxShadow: isDark
-            ? null
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // --- Header Row: Status + Pin indicator + Menu ---
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    if (widget.isPinned) ...[
-                      const Icon(Icons.push_pin,
-                          color: AppTheme.primary, size: 14),
-                      const SizedBox(width: 4),
-                    ],
-                    Icon(Icons.bolt, color: statusCol, size: 16),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        '$_statusLabel | ${widget.time}',
-                        style: TextStyle(
-                          color: statusCol,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.5,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // Popup menu replaces individual edit/delete buttons
-              PopupMenuButton<String>(
-                icon: Icon(Icons.more_vert, color: dimColor, size: 20),
-                padding: EdgeInsets.zero,
-                color: theme.colorScheme.surface,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'edit':
-                      widget.onEdit?.call();
-                    case 'pin':
-                      widget.onPin?.call();
-                    case 'archive':
-                      widget.onArchive?.call();
-                    case 'duplicate':
-                      widget.onDuplicate?.call();
-                    case 'delete':
-                      widget.onDelete?.call();
-                  }
-                },
-                itemBuilder: (context) => [
-                  if (widget.onEdit != null)
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: Row(
+                      final titleRow = Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.edit_outlined,
-                              size: 18,
-                              color: onSurface.withValues(alpha: 0.7)),
-                          const SizedBox(width: 12),
-                          Text('Edit', style: TextStyle(color: onSurface)),
-                        ],
-                      ),
-                    ),
-                  if (widget.onPin != null)
-                    PopupMenuItem(
-                      value: 'pin',
-                      child: Row(
-                        children: [
-                          Icon(
-                            widget.isPinned
+                          _ActionIcon(
+                            icon: widget.isPinned
                                 ? Icons.push_pin
                                 : Icons.push_pin_outlined,
-                            size: 18,
-                            color: AppTheme.primary,
+                            color: iconColor,
+                            onPressed: widget.onPin,
+                            compact: compactHeader,
                           ),
-                          const SizedBox(width: 12),
-                          Text(widget.isPinned ? 'Unpin' : 'Pin',
-                              style: TextStyle(color: onSurface)),
-                        ],
-                      ),
-                    ),
-                  if (widget.onArchive != null)
-                    PopupMenuItem(
-                      value: 'archive',
-                      child: Row(
-                        children: [
-                          Icon(Icons.archive_outlined,
-                              size: 18,
-                              color: onSurface.withValues(alpha: 0.7)),
-                          const SizedBox(width: 12),
-                          Text('Archive', style: TextStyle(color: onSurface)),
-                        ],
-                      ),
-                    ),
-                  if (widget.onDuplicate != null)
-                    PopupMenuItem(
-                      value: 'duplicate',
-                      child: Row(
-                        children: [
-                          Icon(Icons.copy_outlined,
-                              size: 18,
-                              color: onSurface.withValues(alpha: 0.7)),
-                          const SizedBox(width: 12),
-                          Text('Duplicate', style: TextStyle(color: onSurface)),
-                        ],
-                      ),
-                    ),
-                  if (widget.onDelete != null) ...[
-                    const PopupMenuDivider(),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline,
-                              size: 18, color: Colors.redAccent),
-                          SizedBox(width: 12),
-                          Text('Delete',
-                              style: TextStyle(color: Colors.redAccent)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // --- Title ---
-          Text(
-            widget.title,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: onSurface,
-              height: 1.2,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // --- Content ---
-          Text(
-            _displayContent,
-            style: TextStyle(
-              fontSize: 14,
-              color: widget.aiStatus == AiNoteStatus.failed && !_showOriginal
-                  ? Colors.redAccent.shade100
-                  : subtleColor,
-              height: 1.6,
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // --- Tags + Action Buttons ---
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Wrap(
-                  spacing: 8,
-                  children: widget.tags
-                      .map(
-                        (tag) => Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppTheme.border
-                                : Colors.black.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            '#$tag',
-                            style: TextStyle(
-                              color: dimColor,
-                              fontSize: 10,
+                          SizedBox(width: compactHeader ? 4 : 6),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                widget.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: widget.viewMode == NoteCardViewMode.grid
+                                      ? 15
+                                      : 16,
+                                  height: 1.14,
+                                  fontWeight: FontWeight.w700,
+                                  color: onSurface,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-              Row(
-                children: [
-                  if (widget.aiStatus == AiNoteStatus.failed &&
-                      widget.onRetry != null)
-                    TextButton(
-                      onPressed: widget.onRetry,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        backgroundColor:
-                            Colors.redAccent.withValues(alpha: 0.12),
-                        side: BorderSide(
-                          color: Colors.redAccent.withValues(alpha: 0.25),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      child: const Text(
-                        'RETRY AI',
-                        style: TextStyle(
-                          color: Colors.redAccent,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  if (_canShowOriginal)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        left: widget.aiStatus == AiNoteStatus.failed &&
-                                widget.onRetry != null
-                            ? 8
-                            : 0,
-                      ),
-                      child: TextButton(
-                        onPressed: () =>
-                            setState(() => _showOriginal = !_showOriginal),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 4,
+                          if (!compactHeader && statusBadge != null) ...[
+                            const SizedBox(width: 6),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: statusBadge,
+                            ),
+                          ],
+                        ],
+                      );
+
+                      if (!compactHeader || statusBadge == null) {
+                        return titleRow;
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          titleRow,
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: statusBadge,
                           ),
-                          backgroundColor:
-                              AppTheme.primary.withValues(alpha: 0.1),
-                          side: BorderSide(
-                            color: AppTheme.primary.withValues(alpha: 0.2),
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        child: Text(
-                          _showOriginal ? 'SHOW AI STATE' : 'SHOW ORIGINAL',
-                          style: const TextStyle(
-                            color: AppTheme.primary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: Text(
+                      _displayContent,
+                      maxLines:
+                          widget.viewMode == NoteCardViewMode.grid ? 4 : 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.5,
+                        color: onSurface.withValues(alpha: 0.72),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    height: 1,
+                    color: borderColor.withValues(alpha: 0.42),
+                  ),
+                  const SizedBox(height: 4),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compactActions = constraints.maxWidth < 186;
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              spacing: 1,
+                              runSpacing: 1,
+                              children: [
+                                _ActionIcon(
+                                  icon: Icons.content_copy_outlined,
+                                  onPressed: widget.onCopy,
+                                  color: onSurface.withValues(alpha: 0.52),
+                                  compact: compactActions,
+                                ),
+                                _ActionIcon(
+                                  icon: Icons.send_outlined,
+                                  onPressed: widget.onSend,
+                                  color: onSurface.withValues(alpha: 0.52),
+                                  compact: compactActions,
+                                ),
+                                _ActionIcon(
+                                  icon: Icons.delete_outline_rounded,
+                                  onPressed: widget.onDelete,
+                                  color: onSurface.withValues(alpha: 0.52),
+                                  compact: compactActions,
+                                ),
+                              ],
+                            ),
+                          ),
+                          _buildAiStateControl(
+                            context: context,
+                            defaultColor: onSurface.withValues(alpha: 0.52),
+                            compact: compactActions,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionIcon extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final Color color;
+  final bool compact;
+
+  const _ActionIcon({
+    required this.icon,
+    required this.onPressed,
+    required this.color,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      icon: Icon(icon, size: compact ? 16 : 18, color: color),
+      splashRadius: compact ? 18 : 20,
+      constraints: BoxConstraints.tightFor(
+        width: compact ? 28 : 34,
+        height: compact ? 28 : 34,
+      ),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class _StatusBadge extends StatelessWidget {
+  final String text;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
+  final bool compact;
+
+  const _StatusBadge({
+    required this.text,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 7 : 8,
+          vertical: compact ? 4 : 5,
+        ),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: compact ? 12 : 14, color: color),
+            SizedBox(width: compact ? 3 : 4),
+            Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: compact ? 10 : 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProcessingAiIndicator extends StatelessWidget {
+  final bool compact;
+  final Color color;
+
+  const _ProcessingAiIndicator({
+    required this.compact,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final size = compact ? 18.0 : 20.0;
+    final containerSize = compact ? 28.0 : 34.0;
+
+    return SizedBox(
+      width: containerSize,
+      height: containerSize,
+      child: Center(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: CircularProgressIndicator(
+            strokeWidth: compact ? 2 : 2.2,
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+          ),
+        ),
       ),
     );
   }

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
-import 'package:mind_flow/database/notes_repository.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -21,9 +22,7 @@ class SettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          // --- Appearance Section ---
           _SectionHeader(title: 'APPEARANCE', theme: theme),
-
           _SettingsTile(
             icon: Icons.dark_mode_outlined,
             title: 'Theme',
@@ -31,12 +30,8 @@ class SettingsScreen extends ConsumerWidget {
             theme: theme,
             onTap: () => _showThemePicker(context, ref, themeMode),
           ),
-
           const SizedBox(height: 24),
-
-          // --- App Behavior Section ---
           _SectionHeader(title: 'APP BEHAVIOR', theme: theme),
-
           _SettingsTile(
             icon: Icons.edit_note,
             title: 'Default Note Style',
@@ -44,7 +39,6 @@ class SettingsScreen extends ConsumerWidget {
             theme: theme,
             onTap: () {},
           ),
-
           _SettingsTile(
             icon: Icons.save_outlined,
             title: 'Auto-Save Notes',
@@ -56,12 +50,8 @@ class SettingsScreen extends ConsumerWidget {
               activeThumbColor: AppTheme.primary,
             ),
           ),
-
           const SizedBox(height: 24),
-
-          // --- Data Section ---
           _SectionHeader(title: 'DATA MANAGEMENT', theme: theme),
-
           _SettingsTile(
             icon: Icons.file_download_outlined,
             title: 'Export Notes',
@@ -70,12 +60,12 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                    content: Text('Export coming soon!'),
-                    behavior: SnackBarBehavior.floating),
+                  content: Text('Export coming soon!'),
+                  behavior: SnackBarBehavior.floating,
+                ),
               );
             },
           ),
-
           _SettingsTile(
             icon: Icons.file_upload_outlined,
             title: 'Import Notes',
@@ -84,12 +74,12 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                    content: Text('Import coming soon!'),
-                    behavior: SnackBarBehavior.floating),
+                  content: Text('Import coming soon!'),
+                  behavior: SnackBarBehavior.floating,
+                ),
               );
             },
           ),
-
           _SettingsTile(
             icon: Icons.delete_forever_outlined,
             title: 'Clear All Data',
@@ -98,28 +88,22 @@ class SettingsScreen extends ConsumerWidget {
             iconColor: Colors.redAccent,
             onTap: () => _showClearDataDialog(context, ref),
           ),
-
           const SizedBox(height: 24),
-
-          // --- About Section ---
           _SectionHeader(title: 'ABOUT', theme: theme),
-
           _SettingsTile(
             icon: Icons.info_outline,
             title: 'MindFlow',
-            subtitle: 'v1.0.0 • Local AI: Qwen 3.5 0.8B',
+            subtitle: 'v1.0.0 | Local AI: $aiActiveModelLabel',
             theme: theme,
             onTap: () {},
           ),
-
           _SettingsTile(
             icon: Icons.privacy_tip_outlined,
             title: 'Privacy',
-            subtitle: '100% offline • No cloud • No telemetry',
+            subtitle: '100% offline | No cloud | No telemetry',
             theme: theme,
             onTap: () {},
           ),
-
           const SizedBox(height: 48),
         ],
       ),
@@ -127,7 +111,10 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   void _showThemePicker(
-      BuildContext context, WidgetRef ref, ThemeMode current) {
+    BuildContext context,
+    WidgetRef ref,
+    ThemeMode current,
+  ) {
     final theme = Theme.of(context);
 
     showModalBottomSheet(
@@ -175,7 +162,8 @@ class SettingsScreen extends ConsumerWidget {
                 label: 'System Default',
                 isSelected: current == ThemeMode.system,
                 onTap: () {
-                  ref.read(themeModeProvider.notifier).state = ThemeMode.system;
+                  ref.read(themeModeProvider.notifier).state =
+                      ThemeMode.system;
                   Navigator.pop(context);
                 },
               ),
@@ -205,11 +193,12 @@ class SettingsScreen extends ConsumerWidget {
             TextButton(
               onPressed: () async {
                 final db = ref.read(databaseProvider);
-                // Delete everything
                 await db.delete(db.notes).go();
                 await db.delete(db.tasks).go();
                 await db.delete(db.routineItems).go();
                 await db.delete(db.routineLogs).go();
+                await db.delete(db.aiJobs).go();
+                await db.delete(db.aiSuggestions).go();
                 await db.delete(db.eventSuggestions).go();
 
                 if (context.mounted) {
@@ -222,8 +211,10 @@ class SettingsScreen extends ConsumerWidget {
                   );
                 }
               },
-              child: const Text('DELETE ALL',
-                  style: TextStyle(color: Colors.redAccent)),
+              child: const Text(
+                'DELETE ALL',
+                style: TextStyle(color: Colors.redAccent),
+              ),
             ),
           ],
         );
@@ -243,13 +234,14 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-// --- Helper Widgets ---
-
 class _SectionHeader extends StatelessWidget {
   final String title;
   final ThemeData theme;
 
-  const _SectionHeader({required this.title, required this.theme});
+  const _SectionHeader({
+    required this.title,
+    required this.theme,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -290,19 +282,29 @@ class _SettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Icon(icon,
-          color:
-              iconColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.7)),
-      title: Text(title,
-          style: TextStyle(
-              fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
-      subtitle: Text(subtitle,
-          style: TextStyle(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-              fontSize: 13)),
+      leading: Icon(
+        icon,
+        color: iconColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.7),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: TextStyle(
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+          fontSize: 13,
+        ),
+      ),
       trailing: trailing ??
-          Icon(Icons.chevron_right,
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.3)),
+          Icon(
+            Icons.chevron_right,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+          ),
       onTap: onTap,
     );
   }
@@ -325,10 +327,12 @@ class _ThemeOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListTile(
-      leading: Icon(icon,
-          color: isSelected
-              ? AppTheme.primary
-              : theme.colorScheme.onSurface.withValues(alpha: 0.5)),
+      leading: Icon(
+        icon,
+        color: isSelected
+            ? AppTheme.primary
+            : theme.colorScheme.onSurface.withValues(alpha: 0.5),
+      ),
       title: Text(
         label,
         style: TextStyle(

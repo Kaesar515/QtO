@@ -1,45 +1,58 @@
-import 'package:mind_flow/ai/domain/entities/suggestion_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 
 class CommandDetector {
-  static const List<String> taskCommands = ['make task', 'add task', 'todo'];
-  static const List<String> eventCommands = ['make event', 'add event', 'calendar'];
-  static const List<String> routineCommands = ['make routine', 'add routine', 'habit'];
+  static const _prefixes = ['ai', 'mindflow'];
+  static const Map<AiCommandIntent, List<String>> _commands = {
+    AiCommandIntent.makeTask: ['make task', 'add task', 'todo'],
+    AiCommandIntent.makeEvent: ['make event', 'add event'],
+    AiCommandIntent.addToCalendar: ['add to calendar', 'calendar'],
+    AiCommandIntent.makeRoutine: ['make routine', 'add routine', 'habit'],
+    AiCommandIntent.addIdea: ['add idea'],
+    AiCommandIntent.labelIdea: ['label idea'],
+  };
 
   /// Detects if a note contains a specific command trailing at the end.
-  /// Returns a map with the cleaned content and the detected suggestion type.
+  /// Returns normalized content and the detected command intent.
   Map<String, dynamic> detect(String input) {
-    String lowerInput = input.toLowerCase().trim();
-    
-    for (var command in taskCommands) {
-      if (lowerInput.endsWith('ai $command')) {
-        return {
-          'content': input.substring(0, input.length - (command.length + 3)).trim(),
-          'type': SuggestionType.task,
-        };
-      }
-    }
+    final trimmed = input.trimRight();
+    final lowerInput = trimmed.toLowerCase();
 
-    for (var command in eventCommands) {
-      if (lowerInput.endsWith('ai $command')) {
-        return {
-          'content': input.substring(0, input.length - (command.length + 3)).trim(),
-          'type': SuggestionType.event,
-        };
-      }
-    }
-
-    for (var command in routineCommands) {
-      if (lowerInput.endsWith('ai $command')) {
-        return {
-          'content': input.substring(0, input.length - (command.length + 3)).trim(),
-          'type': SuggestionType.routine,
-        };
+    for (final prefix in _prefixes) {
+      for (final entry in _commands.entries) {
+        for (final command in entry.value) {
+          final suffix = '$prefix $command';
+          if (lowerInput.endsWith(suffix)) {
+            return {
+              'content':
+                  trimmed.substring(0, trimmed.length - suffix.length).trim(),
+              'intent': entry.key,
+            };
+          }
+        }
       }
     }
 
     return {
-      'content': input,
-      'type': null,
+      'content': input.trim(),
+      'intent': AiCommandIntent.none,
     };
+  }
+
+  AiCommandIntent detectIntent(String input) {
+    final result = detect(input);
+    final intent = result['intent'];
+    if (intent is AiCommandIntent) {
+      return intent;
+    }
+    return AiCommandIntent.none;
+  }
+
+  String stripTrailingCommand(String input) {
+    final result = detect(input);
+    final content = result['content'];
+    if (content is String && content.trim().isNotEmpty) {
+      return content.trim();
+    }
+    return input.trim();
   }
 }

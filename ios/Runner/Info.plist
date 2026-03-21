@@ -22,6 +22,12 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>MindFlow uses your calendar only when you confirm creating an event suggestion.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>MindFlow uses your calendar only when you confirm creating an event suggestion.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>MindFlow uses your calendar only when you confirm creating an event suggestion.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

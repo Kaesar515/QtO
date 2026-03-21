@@ -1,19 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 
+enum _TaskScope { today, week, day }
+
 final selectedDateProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();
   return DateTime(now.year, now.month, now.day);
 });
 
-final tasksForDateProvider = StreamProvider.autoDispose<List<Task>>((ref) {
+final selectedTaskScopeProvider = StateProvider<_TaskScope>((ref) {
+  return _TaskScope.today;
+});
+
+final tasksForSelectionProvider = StreamProvider.autoDispose<List<Task>>((ref) {
+  final scope = ref.watch(selectedTaskScopeProvider);
   final date = ref.watch(selectedDateProvider);
-  return ref.watch(tasksRepositoryProvider).watchTasksByDate(date);
+  final repo = ref.watch(tasksRepositoryProvider);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+
+  switch (scope) {
+    case _TaskScope.today:
+      return repo.watchTodayTasks(today);
+    case _TaskScope.week:
+      return repo.watchWeekTasks(date);
+    case _TaskScope.day:
+      return repo.watchTasksByDate(date);
+  }
 });
 
 class TasksScreen extends ConsumerWidget {
@@ -21,12 +40,14 @@ class TasksScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tasksAsync = ref.watch(tasksForDateProvider);
+    final tasksAsync = ref.watch(tasksForSelectionProvider);
     final selectedDate = ref.watch(selectedDateProvider);
+    final scope = ref.watch(selectedTaskScopeProvider);
 
     final today = DateTime.now();
     final todayNorm = DateTime(today.year, today.month, today.day);
     final selectedNorm = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+    final headerDate = scope == _TaskScope.today ? todayNorm : selectedNorm;
 
     return Scaffold(
       body: SafeArea(
@@ -51,7 +72,9 @@ class TasksScreen extends ConsumerWidget {
                           ),
                         ),
                         Text(
-                          _formatHeaderDate(selectedDate),
+                          scope == _TaskScope.week
+                              ? 'Week of ${_formatHeaderDate(headerDate)}'
+                              : _formatHeaderDate(headerDate),
                           style: TextStyle(
                             fontSize: 14,
                             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
@@ -97,48 +120,82 @@ class TasksScreen extends ConsumerWidget {
               ),
             ),
 
-            // --- Date Navigator (Yesterday / Today / Tomorrow + arrows) ---
+            // --- Scope Navigator ---
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 4),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                child: Column(
                   children: [
-                    // Left arrow
-                    _CircleIconButton(
-                      icon: Icons.chevron_left,
-                      onTap: () {
-                        final cur = ref.read(selectedDateProvider);
-                        ref.read(selectedDateProvider.notifier).state =
-                            cur.subtract(const Duration(days: 1));
-                      },
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _ScopeChip(
+                          label: 'Today',
+                          isActive: scope == _TaskScope.today,
+                          onTap: () {
+                            ref.read(selectedTaskScopeProvider.notifier).state =
+                                _TaskScope.today;
+                            ref.read(selectedDateProvider.notifier).state = todayNorm;
+                          },
+                        ),
+                        _ScopeChip(
+                          label: 'Week',
+                          isActive: scope == _TaskScope.week,
+                          onTap: () => ref.read(selectedTaskScopeProvider.notifier).state =
+                              _TaskScope.week,
+                        ),
+                        _ScopeChip(
+                          label: 'Specific day',
+                          isActive: scope == _TaskScope.day,
+                          onTap: () => ref.read(selectedTaskScopeProvider.notifier).state =
+                              _TaskScope.day,
+                        ),
+                      ],
                     ),
-                    _DateNavigator(
-                      label: 'Yesterday',
-                      isActive: selectedNorm == todayNorm.subtract(const Duration(days: 1)),
-                      onTap: () => ref.read(selectedDateProvider.notifier).state =
-                          todayNorm.subtract(const Duration(days: 1)),
-                    ),
-                    _DateNavigator(
-                      label: 'Today',
-                      isActive: selectedNorm == todayNorm,
-                      onTap: () => ref.read(selectedDateProvider.notifier).state = todayNorm,
-                    ),
-                    _DateNavigator(
-                      label: 'Tomorrow',
-                      isActive: selectedNorm == todayNorm.add(const Duration(days: 1)),
-                      onTap: () => ref.read(selectedDateProvider.notifier).state =
-                          todayNorm.add(const Duration(days: 1)),
-                    ),
-                    // Right arrow
-                    _CircleIconButton(
-                      icon: Icons.chevron_right,
-                      onTap: () {
-                        final cur = ref.read(selectedDateProvider);
-                        ref.read(selectedDateProvider.notifier).state =
-                            cur.add(const Duration(days: 1));
-                      },
-                    ),
+                    if (scope == _TaskScope.day) ...[
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _CircleIconButton(
+                            icon: Icons.chevron_left,
+                            onTap: () {
+                              final cur = ref.read(selectedDateProvider);
+                              ref.read(selectedDateProvider.notifier).state =
+                                  cur.subtract(const Duration(days: 1));
+                            },
+                          ),
+                          _DateNavigator(
+                            label: 'Yesterday',
+                            isActive:
+                                selectedNorm == todayNorm.subtract(const Duration(days: 1)),
+                            onTap: () => ref.read(selectedDateProvider.notifier).state =
+                                todayNorm.subtract(const Duration(days: 1)),
+                          ),
+                          _DateNavigator(
+                            label: 'Today',
+                            isActive: selectedNorm == todayNorm,
+                            onTap: () =>
+                                ref.read(selectedDateProvider.notifier).state = todayNorm,
+                          ),
+                          _DateNavigator(
+                            label: 'Tomorrow',
+                            isActive:
+                                selectedNorm == todayNorm.add(const Duration(days: 1)),
+                            onTap: () => ref.read(selectedDateProvider.notifier).state =
+                                todayNorm.add(const Duration(days: 1)),
+                          ),
+                          _CircleIconButton(
+                            icon: Icons.chevron_right,
+                            onTap: () {
+                              final cur = ref.read(selectedDateProvider);
+                              ref.read(selectedDateProvider.notifier).state =
+                                  cur.add(const Duration(days: 1));
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -189,7 +246,11 @@ class TasksScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'No tasks for this day. Tap + to add one.',
+                              scope == _TaskScope.today
+                                  ? 'No tasks for today.'
+                                  : scope == _TaskScope.week
+                                      ? 'No tasks for this week.'
+                                      : 'No tasks for this day. Tap + to add one.',
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
                                 fontSize: 14,
@@ -237,9 +298,11 @@ class TasksScreen extends ConsumerWidget {
                                     onPressed: () {
                                       ref.read(tasksRepositoryProvider).addTask(
                                             title: task.title,
+                                            details: task.details,
                                             category: task.category,
                                             dueAt: task.dueAt,
                                             status: task.status,
+                                            placement: TaskPlacement.fromValue(task.placement),
                                           );
                                     },
                                   ),
@@ -317,6 +380,30 @@ class TasksScreen extends ConsumerWidget {
                                                       fontSize: 12,
                                                       color: AppTheme.primary.withValues(alpha: 0.9),
                                                       fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
+                                                if (task.placement == TaskPlacement.today.value ||
+                                                    task.placement == TaskPlacement.week.value) ...[
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: AppTheme.primary
+                                                          .withValues(alpha: 0.12),
+                                                      borderRadius:
+                                                          BorderRadius.circular(999),
+                                                    ),
+                                                    child: Text(
+                                                      task.placement.toUpperCase(),
+                                                      style: const TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: AppTheme.primary,
+                                                      ),
                                                     ),
                                                   ),
                                                 ],
@@ -668,6 +755,49 @@ class _DateNavigator extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _ScopeChip extends StatelessWidget {
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _ScopeChip({
+    required this.label,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: isActive
+              ? AppTheme.primary.withValues(alpha: 0.14)
+              : Colors.transparent,
+          border: Border.all(
+            color: isActive
+                ? AppTheme.primary.withValues(alpha: 0.35)
+                : Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isActive
+                ? AppTheme.primary
+                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
+        ),
       ),
     );
   }

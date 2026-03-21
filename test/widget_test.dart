@@ -5,6 +5,7 @@
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/main.dart';
@@ -13,21 +14,29 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:drift/native.dart';
 
 void main() {
-  testWidgets('App smoke test - verifies MindFlow title', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    // Use an in-memory database for testing
+  testWidgets('App smoke test loads notes shell', (WidgetTester tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+      ],
+    );
+
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+      await db.close();
+    });
     
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-        ],
+      UncontrolledProviderScope(
+        container: container,
         child: const MindFlowApp(),
       ),
     );
+    await tester.pumpAndSettle();
 
-    // Verify that the title is present.
-    expect(find.text('MindFlow'), findsOneWidget);
+    expect(find.text('Search MindFlow'), findsOneWidget);
+    expect(find.text('No notes yet'), findsOneWidget);
   });
 }

@@ -7,6 +7,11 @@ import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
 
+const _seedMockDataInDebug = bool.fromEnvironment(
+  'SEED_MOCK_DATA',
+  defaultValue: false,
+);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -17,8 +22,9 @@ void main() async {
     ],
   );
 
-  // Seed data if DB is empty
-  await container.read(databaseSeederProvider).seedMockDataIfEmpty();
+  if (_seedMockDataInDebug) {
+    await container.read(databaseSeederProvider).seedMockDataIfEmpty();
+  }
 
   runApp(
     UncontrolledProviderScope(

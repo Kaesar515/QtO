@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'ai_process_result.dart';
 import 'ffi_bridge.dart';
 
@@ -167,12 +169,13 @@ class AiOrchestrator {
 
     if (await localFile.exists()) {
       final size = await localFile.length();
-      // Qwen3.5-0.8B-Q4_K_M.gguf is perfectly 532,517,120 bytes.
-      // Any other size means a previous UI crash cut the copy short.
-      if (size == 532517120) {
+      final expectedSize = aiModelExpectedSizes[modelFileName];
+      if (expectedSize == null || size == expectedSize) {
         return localPath;
       } else {
-        debugPrint("[ORCHESTRATOR] Found corrupted model ($size bytes, expected 532517120). Re-copying...");
+        debugPrint(
+          "[ORCHESTRATOR] Found corrupted model ($size bytes, expected $expectedSize). Re-copying...",
+        );
         await localFile.delete();
       }
     }
@@ -187,14 +190,18 @@ class AiOrchestrator {
     return await compute(_copyModelInBackground, [byteData, localPath]);
   }
 
-  Future<AiProcessResult> processNote(String text) async {
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String modelFileName = aiActiveModelName,
+  }) async {
     _resetIdleTimer();
     _isBusy = true;
 
     try {
       if (_sendPort == null) await initialize();
 
-      final modelPath = await _ensureModelIsLocal('Qwen3.5-0.8B-Q4_K_M.gguf');
+      final modelPath = await _ensureModelIsLocal(modelFileName);
       final replyPort = ReceivePort();
 
       _sendPort!.send([text, modelPath, replyPort.sendPort]);
@@ -206,7 +213,10 @@ class AiOrchestrator {
       debugPrint('[DEBUG] Raw AI Response: "$result"');
 
       if (result is String) {
-        final aiResult = AiProcessResult.fromRawResponse(result);
+        final aiResult = AiProcessResult.fromRawResponse(
+          result,
+          fallbackCommandIntent: fallbackCommandIntent,
+        );
         debugPrint(
           '[DEBUG] AI Parsed Result: stage=${aiResult.stage}, '
           'success=${aiResult.isSuccess}, error=${aiResult.error}',

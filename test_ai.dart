@@ -1,22 +1,34 @@
 import 'dart:ffi';
+import 'dart:io';
+
 import 'package:ffi/ffi.dart';
 
 // Native function signatures
-typedef ai_init_native = Int32 Function(Pointer<Pointer<Void>> out_handle);
-typedef AiInit = int Function(Pointer<Pointer<Void>> out_handle);
+typedef AiInitNative = Int32 Function(Pointer<Pointer<Void>> outHandle);
+typedef AiInit = int Function(Pointer<Pointer<Void>> outHandle);
 
-typedef ai_load_model_native = Int32 Function(
-    Pointer<Void> handle, Pointer<Utf8> model_path);
+typedef AiLoadModelNative = Int32 Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> modelPath,
+);
 typedef AiLoadModel = int Function(
-    Pointer<Void> handle, Pointer<Utf8> model_path);
+  Pointer<Void> handle,
+  Pointer<Utf8> modelPath,
+);
 
-typedef ai_process_note_native = Int32 Function(Pointer<Void> handle,
-    Pointer<Utf8> input_text, Pointer<Pointer<Utf8>> output_json);
-typedef AiProcessNote = int Function(Pointer<Void> handle,
-    Pointer<Utf8> input_text, Pointer<Pointer<Utf8>> output_json);
+typedef AiProcessNoteNative = Int32 Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> inputText,
+  Pointer<Pointer<Utf8>> outputJson,
+);
+typedef AiProcessNote = int Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> inputText,
+  Pointer<Pointer<Utf8>> outputJson,
+);
 
 void main() async {
-  print("Starting standalone AI test...");
+  stdout.writeln('Starting standalone AI test...');
 
   const projectDir = 'C:/NoteAppProject';
   const nativeBuildDir =
@@ -24,59 +36,59 @@ void main() async {
   const dllPath =
       '$projectDir/native/ai_core/build_final_release/Release/ai_core.dll';
 
-  print("Loading dependencies...");
+  stdout.writeln('Loading dependencies...');
   DynamicLibrary.open('$nativeBuildDir/ggml-base.dll');
   DynamicLibrary.open('$nativeBuildDir/ggml-cpu.dll');
   DynamicLibrary.open('$nativeBuildDir/ggml.dll');
   DynamicLibrary.open('$nativeBuildDir/llama.dll');
 
-  print("Loading ai_core.dll from $dllPath");
+  stdout.writeln('Loading ai_core.dll from $dllPath');
   final dylib = DynamicLibrary.open(dllPath);
 
   final aiInit = dylib
-      .lookup<NativeFunction<ai_init_native>>('ai_init')
+      .lookup<NativeFunction<AiInitNative>>('ai_init')
       .asFunction<AiInit>();
   final aiLoadModel = dylib
-      .lookup<NativeFunction<ai_load_model_native>>('ai_load_model')
+      .lookup<NativeFunction<AiLoadModelNative>>('ai_load_model')
       .asFunction<AiLoadModel>();
   final aiProcessNote = dylib
-      .lookup<NativeFunction<ai_process_note_native>>('ai_process_note')
+      .lookup<NativeFunction<AiProcessNoteNative>>('ai_process_note')
       .asFunction<AiProcessNote>();
 
-  print("Calling ai_init...");
+  stdout.writeln('Calling ai_init...');
   final handlePtr = calloc<Pointer<Void>>();
   final initRes = aiInit(handlePtr);
-  print("ai_init returned: $initRes");
+  stdout.writeln('ai_init returned: $initRes');
 
   if (initRes != 0) return;
 
   final handle = handlePtr.value;
 
   const modelPath = r'C:\NoteAppProject\assets\models\Qwen3.5-0.8B-Q4_K_M.gguf';
-  print("Calling ai_load_model with path: $modelPath");
+  stdout.writeln('Calling ai_load_model with path: $modelPath');
 
   // WARNING: This is likely where it crashes
   final pathPtr = modelPath.toNativeUtf8();
 
   try {
     final loadRes = aiLoadModel(handle, pathPtr);
-    print("ai_load_model returned: $loadRes");
+    stdout.writeln('ai_load_model returned: $loadRes');
 
     if (loadRes == 0) {
-      print("Calling processNote...");
-      final inputPtr = "Hello world".toNativeUtf8();
+      stdout.writeln('Calling processNote...');
+      final inputPtr = 'Hello world'.toNativeUtf8();
       final outputPtr = calloc<Pointer<Utf8>>();
 
       final procRes = aiProcessNote(handle, inputPtr, outputPtr);
-      print("ai_process_note returned: $procRes");
+      stdout.writeln('ai_process_note returned: $procRes');
 
       if (procRes == 0 && outputPtr.value != nullptr) {
-        print("Output: ${outputPtr.value.toDartString()}");
+        stdout.writeln('Output: ${outputPtr.value.toDartString()}');
       }
     }
   } catch (e) {
-    print("Caught exception: $e");
+    stdout.writeln('Caught exception: $e');
   }
 
-  print("Standalone test complete.");
+  stdout.writeln('Standalone test complete.');
 }
