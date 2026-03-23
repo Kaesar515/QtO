@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +12,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
+import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
 
 final activeNotesProvider = StreamProvider((ref) {
   return ref.watch(notesRepositoryProvider).watchActiveNotes();
@@ -21,7 +21,6 @@ final pendingSuggestionCountsProvider = StreamProvider((ref) {
   return ref.watch(aiRepositoryProvider).watchPendingSuggestionCountsByNote();
 });
 
-const _defaultNewNoteTitle = 'New Note';
 const _logoAsset = 'assets/logo/resolve_logo_transparent.svg';
 
 enum _NotesViewMode { grid, list }
@@ -63,6 +62,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   @override
   Widget build(BuildContext context) {
     final notesAsync = ref.watch(activeNotesProvider);
+    final attachmentsAsync = ref.watch(noteAttachmentsByNoteProvider);
     final suggestionCountsAsync = ref.watch(pendingSuggestionCountsProvider);
     final query = ref.watch(searchQueryProvider);
 
@@ -81,6 +81,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             notesAsync.when(
               data: (notes) {
                 final suggestionCounts = suggestionCountsAsync.asData?.value ?? const <int, int>{};
+                final attachmentsByNote =
+                    attachmentsAsync.asData?.value ?? const <int, List<NoteAttachment>>{};
                 final visibleNotes = _filterNotes(notes, query);
                 final orderedNotes = _sortNotes(visibleNotes);
                 final pinnedNotes =
@@ -109,6 +111,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                             allActiveNotes: notes,
                             sectionNotes: pinnedNotes,
                             pendingSuggestionCounts: suggestionCounts,
+                            noteAttachmentsByNote: attachmentsByNote,
                           ),
                         if (pinnedNotes.isNotEmpty && regularNotes.isNotEmpty)
                           const _PinnedDivider(),
@@ -118,6 +121,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                             allActiveNotes: notes,
                             sectionNotes: regularNotes,
                             pendingSuggestionCounts: suggestionCounts,
+                            noteAttachmentsByNote: attachmentsByNote,
                           ),
                       ],
                     ),
@@ -249,36 +253,47 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required List<Note> allActiveNotes,
     required List<Note> sectionNotes,
     required Map<int, int> pendingSuggestionCounts,
+    required Map<int, List<NoteAttachment>> noteAttachmentsByNote,
   }) {
     if (_viewMode == _NotesViewMode.list) {
       return Column(
         children: [
           for (final note in sectionNotes) ...[
-            NoteCard(
-              title: note.title,
-              content: note.refinedText ?? note.originalText,
-              originalContent: note.originalText,
-              isPinned: note.isPinned,
-              viewMode: NoteCardViewMode.list,
-              onTap: () => _showEditNoteDialog(context, ref, note),
-              onLongPress: () =>
-                  _showNoteActionsSheet(
-                    context,
-                    note,
-                    allActiveNotes,
-                    pendingSuggestionCounts[note.id] ?? 0,
-                  ),
-              onCopy: () => _copyNote(note),
-              onDelete: () => _deleteNote(context, note),
-              onSend: () => _sendNote(note),
-              onPin: () => _togglePin(note.id),
-              onReviewAi: () => _showAiReviewSheet(context, note),
-              onAiStatusTap: () => _handleAiStatusTap(context, note),
-              aiStatus: note.aiStatus,
-              aiError: note.aiError,
-              pendingSuggestionCount: pendingSuggestionCounts[note.id] ?? 0,
-              hasAiFailure: note.aiStatus == AiNoteStatus.failed,
-            ),
+            (() {
+              final noteAttachments = noteAttachmentsByNote[note.id] ?? const <NoteAttachment>[];
+              return NoteCard(
+                title: note.title,
+                content: note.refinedText ?? note.originalText,
+                originalContent: note.originalText,
+                attachmentPaths: noteAttachments
+                    .map((attachment) => attachment.filePath)
+                    .toList(growable: false),
+                isPinned: note.isPinned,
+                viewMode: NoteCardViewMode.list,
+                onTap: () => _showEditNoteDialog(
+                  context,
+                  ref,
+                  note,
+                  noteAttachments,
+                ),
+                onLongPress: () => _showNoteActionsSheet(
+                  context,
+                  note,
+                  allActiveNotes,
+                  pendingSuggestionCounts[note.id] ?? 0,
+                ),
+                onCopy: () => _copyNote(note),
+                onDelete: () => _deleteNote(context, note, noteAttachments),
+                onSend: () => _sendNote(note),
+                onPin: () => _togglePin(note.id),
+                onReviewAi: () => _showAiReviewSheet(context, note),
+                onAiStatusTap: () => _handleAiStatusTap(context, note),
+                aiStatus: note.aiStatus,
+                aiError: note.aiError,
+                pendingSuggestionCount: pendingSuggestionCounts[note.id] ?? 0,
+                hasAiFailure: note.aiStatus == AiNoteStatus.failed,
+              );
+            })(),
             if (note != sectionNotes.last) const SizedBox(height: 10),
           ],
         ],
@@ -291,7 +306,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         final columns = width >= 860 ? 3 : 2;
         const gap = 12.0;
         final itemWidth = (width - (gap * (columns - 1))) / columns;
-        final childAspectRatio = itemWidth / 228;
+        final childAspectRatio = itemWidth / 248;
 
         return GridView.builder(
           shrinkWrap: true,
@@ -305,13 +320,23 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           ),
           itemBuilder: (context, index) {
             final note = sectionNotes[index];
+            final noteAttachments =
+                noteAttachmentsByNote[note.id] ?? const <NoteAttachment>[];
             return NoteCard(
               title: note.title,
               content: note.refinedText ?? note.originalText,
               originalContent: note.originalText,
+              attachmentPaths: noteAttachments
+                  .map((attachment) => attachment.filePath)
+                  .toList(growable: false),
               isPinned: note.isPinned,
               viewMode: NoteCardViewMode.grid,
-              onTap: () => _showEditNoteDialog(context, ref, note),
+              onTap: () => _showEditNoteDialog(
+                context,
+                ref,
+                note,
+                noteAttachments,
+              ),
               onLongPress: () =>
                   _showNoteActionsSheet(
                     context,
@@ -320,7 +345,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                     pendingSuggestionCounts[note.id] ?? 0,
                   ),
               onCopy: () => _copyNote(note),
-              onDelete: () => _deleteNote(context, note),
+              onDelete: () => _deleteNote(context, note, noteAttachments),
               onSend: () => _sendNote(note),
               onPin: () => _togglePin(note.id),
               onReviewAi: () => _showAiReviewSheet(context, note),
@@ -480,9 +505,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 _NoteActionTile(
                   icon: Icons.edit_outlined,
                   label: 'Open note',
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(sheetContext);
-                    _showEditNoteDialog(context, ref, note);
+                    final attachments = await ref
+                        .read(notesRepositoryProvider)
+                        .getAttachmentsForNote(note.id);
+                    if (!context.mounted) return;
+                    _showEditNoteDialog(context, ref, note, attachments);
                   },
                 ),
                 _NoteActionTile(
@@ -562,9 +591,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                   icon: Icons.delete_outline_rounded,
                   label: 'Delete note',
                   destructive: true,
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(sheetContext);
-                    _deleteNote(context, note);
+                    final attachments = await ref
+                        .read(notesRepositoryProvider)
+                        .getAttachmentsForNote(note.id);
+                    if (!context.mounted) return;
+                    await _deleteNote(context, note, attachments);
                   },
                 ),
               ],
@@ -641,11 +674,22 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     _showSnack('Note archived.');
   }
 
-  void _deleteNote(BuildContext context, Note note) {
+  Future<void> _deleteNote(
+    BuildContext context,
+    Note note,
+    List<NoteAttachment> attachments,
+  ) async {
     final repo = ref.read(notesRepositoryProvider);
-    repo.deleteNote(note.id);
+    final attachmentPaths = attachments
+        .map((attachment) => attachment.filePath)
+        .toList(growable: false);
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    await repo.deleteNote(note.id, deleteFiles: false);
+    if (!context.mounted) return;
+
+    var restored = false;
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = messenger.showSnackBar(
       SnackBar(
         content: Text('Note "${note.title}" deleted'),
         behavior: SnackBarBehavior.floating,
@@ -653,30 +697,22 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           label: 'UNDO',
           textColor: AppTheme.primary,
           onPressed: () {
-            repo.addNote(
-              note.title,
-              note.originalText,
-              refinedText: note.refinedText,
-              tags: note.tags,
-              aiStatus: note.aiStatus,
-              aiError: note.aiError,
-              aiRevision: note.aiRevision,
-              aiPrimaryKind: note.aiPrimaryKind,
-              aiPrimaryCategory: note.aiPrimaryCategory,
-              aiConfidence: note.aiConfidence,
-              aiIntentClass: note.aiIntentClass,
-              aiDecisionReason: note.aiDecisionReason,
-              lastAiProcessedAt: note.lastAiProcessedAt,
-              manualOrder: note.manualOrder,
-              isPinned: note.isPinned,
-              isArchived: note.isArchived,
-              createdAt: note.createdAt,
-              updatedAt: note.updatedAt,
+            restored = true;
+            unawaited(
+              _restoreDeletedNote(
+                note: note,
+                attachmentPaths: attachmentPaths,
+              ),
             );
           },
         ),
       ),
     );
+
+    final closedReason = await controller.closed;
+    if (!restored && closedReason != SnackBarClosedReason.action) {
+      await repo.deleteAttachmentFiles(attachmentPaths);
+    }
   }
 
   void _showSnack(String message) {
@@ -689,205 +725,55 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     );
   }
 
-  void _showEditNoteDialog(BuildContext context, WidgetRef ref, Note note) {
-    final titleController = TextEditingController(text: note.title);
-    final contentController = TextEditingController(text: note.originalText);
-
+  void _showEditNoteDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Note note,
+    List<NoteAttachment> attachments,
+  ) {
     showDialog(
       context: context,
-      builder: (context) {
-        final theme = Theme.of(context);
-        return AlertDialog(
-          backgroundColor: theme.colorScheme.surface,
-          title: const Text(
-            'Edit Note',
-            style: TextStyle(color: AppTheme.primary),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: InputDecoration(
-                  hintText: 'Title',
-                  hintStyle: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
-                  ),
-                ),
-                style: TextStyle(color: theme.colorScheme.onSurface),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: contentController,
-                maxLines: 5,
-                decoration: InputDecoration(
-                  hintText: 'Type your note...',
-                  hintStyle: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
-                  ),
-                ),
-                style: TextStyle(color: theme.colorScheme.onSurface),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'CANCEL',
-                style: TextStyle(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final titleText = titleController.text.trim();
-                final content = contentController.text.trim();
-                if (content.isEmpty) return;
-
-                final requestedTitle = _resolvedTitle(titleText);
-                Navigator.pop(context);
-
-                final repo = ref.read(notesRepositoryProvider);
-                final updatedNote = note.copyWith(
-                  title: requestedTitle,
-                  originalText: content,
-                  refinedText: const Value(null),
-                  aiStatus: AiNoteStatus.queued,
-                  aiError: const Value(null),
-                  aiIntentClass: const Value(null),
-                  aiDecisionReason: const Value(null),
-                );
-                await repo.updateNote(updatedNote);
-
-                unawaited(
-                  ref.read(aiNoteProcessorProvider).queueAndProcess(note.id),
-                );
-              },
-              style:
-                  ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-              child: const Text(
-                'SAVE',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (context) => NoteEditorDialog(
+        note: note,
+        initialAttachments: attachments,
+      ),
     );
   }
 
   void _showAddNoteDialog(BuildContext context, WidgetRef ref) {
-    final titleController = TextEditingController();
-    final contentController = TextEditingController();
-
     showDialog(
       context: context,
-      builder: (context) {
-        final theme = Theme.of(context);
-        return AlertDialog(
-          backgroundColor: theme.colorScheme.surface,
-          title: const Text(
-            'New Note',
-            style: TextStyle(color: AppTheme.primary),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: InputDecoration(
-                  hintText: 'Title',
-                  hintStyle: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
-                  ),
-                ),
-                style: TextStyle(color: theme.colorScheme.onSurface),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: contentController,
-                maxLines: 5,
-                decoration: InputDecoration(
-                  hintText: 'Write your note...',
-                  hintStyle: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
-                  ),
-                ),
-                style: TextStyle(color: theme.colorScheme.onSurface),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  _ToolbarIconButton(
-                    icon: Icons.camera_alt_outlined,
-                    onTap: () {},
-                  ),
-                  const SizedBox(width: 8),
-                  _ToolbarIconButton(
-                    icon: Icons.photo_library_outlined,
-                    onTap: () {},
-                  ),
-                  const Spacer(),
-                  Text(
-                    'Optional attachments later',
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'CANCEL',
-                style: TextStyle(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final titleText = titleController.text.trim();
-                final content = contentController.text.trim();
-                if (content.isEmpty) return;
-
-                final requestedTitle = _resolvedTitle(titleText);
-                Navigator.pop(context);
-
-                final repo = ref.read(notesRepositoryProvider);
-                final id = await repo.addNote(
-                  requestedTitle,
-                  content,
-                  aiStatus: AiNoteStatus.queued,
-                );
-
-                unawaited(
-                  ref.read(aiNoteProcessorProvider).queueAndProcess(id),
-                );
-              },
-              style:
-                  ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-              child: const Text(
-                'DONE',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (context) => const NoteEditorDialog(),
     );
+  }
+
+  Future<void> _restoreDeletedNote({
+    required Note note,
+    required List<String> attachmentPaths,
+  }) async {
+    final repo = ref.read(notesRepositoryProvider);
+    await repo.addNote(
+      note.title,
+      note.originalText,
+      refinedText: note.refinedText,
+      tags: note.tags,
+      aiStatus: note.aiStatus,
+      aiError: note.aiError,
+      aiRevision: note.aiRevision,
+      aiPrimaryKind: note.aiPrimaryKind,
+      aiPrimaryCategory: note.aiPrimaryCategory,
+      aiConfidence: note.aiConfidence,
+      aiIntentClass: note.aiIntentClass,
+      aiDecisionReason: note.aiDecisionReason,
+      lastAiProcessedAt: note.lastAiProcessedAt,
+      manualOrder: note.manualOrder,
+      isPinned: note.isPinned,
+      isArchived: note.isArchived,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      attachmentSourcePaths: attachmentPaths,
+    );
+    await repo.deleteAttachmentFiles(attachmentPaths);
   }
 
   IconData _sortIcon(_NotesSortMode mode) {
@@ -1050,10 +936,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   void _queueAiProcessing(int noteId) {
     unawaited(ref.read(aiNoteProcessorProvider).queueAndProcess(noteId));
   }
-}
-
-String _resolvedTitle(String titleText) {
-  return titleText.isEmpty ? _defaultNewNoteTitle : titleText;
 }
 
 class _ToolbarIconButton extends StatelessWidget {

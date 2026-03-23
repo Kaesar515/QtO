@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
+import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 
 final pendingSuggestionsProvider =
@@ -40,6 +42,11 @@ class InboxScreen extends ConsumerWidget {
           ),
           error: (error, _) => Center(child: Text('Error: $error')),
         ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _openChatSheet(context, ref),
+        shape: const CircleBorder(),
+        child: const Icon(Icons.chat_bubble_rounded, size: 28),
       ),
     );
   }
@@ -271,6 +278,25 @@ class InboxScreen extends ConsumerWidget {
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.92,
         child: AiNoteReviewSheet(note: note),
+      ),
+    );
+  }
+
+  Future<void> _openChatSheet(BuildContext context, WidgetRef ref) async {
+    final conversationId =
+        await ref.read(aiChatServiceProvider).createConversation();
+    if (!context.mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.92,
+        child: AiChatSheet(initialConversationId: conversationId),
       ),
     );
   }

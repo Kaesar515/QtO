@@ -28,6 +28,14 @@
 	<string>MindFlow uses your calendar only when you confirm creating an event suggestion.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>MindFlow uses your calendar only when you confirm creating an event suggestion.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MindFlow uses the microphone when you choose voice input for AI chat.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>MindFlow uses the camera when you choose to take a photo in AI chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>MindFlow uses your photo library so you can attach an image in AI chat.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MindFlow uses speech recognition to turn your voice into chat text before sending.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

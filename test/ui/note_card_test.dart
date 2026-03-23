@@ -15,6 +15,7 @@ void main() {
                 title: 'Meeting Today Morning',
                 content: 'Meeting today morning at 10 am',
                 originalContent: 'Meeting today morning at 10 am',
+                attachmentPaths: const ['C:/temp/preview.png'],
                 viewMode: NoteCardViewMode.grid,
                 aiStatus: AiNoteStatus.succeeded,
                 pendingSuggestionCount: 1,

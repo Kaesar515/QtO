@@ -96,6 +96,52 @@ class AiNoteProcessor {
     required this.hybridSafePolicy,
   });
 
+  Future<AiProcessResult> interpretExplicitAction({
+    required String text,
+    required AiCommandIntent commandIntent,
+    String requestedTitle = 'Chat Action',
+  }) async {
+    final normalizedContent = text.trim();
+    if (normalizedContent.isEmpty) {
+      return AiProcessResult.failure(
+        stage: 'chat_action',
+        error: 'No content provided for the requested action.',
+      );
+    }
+
+    const analysis = HybridSafeAnalysis(
+      noteIntentClass: NoteIntentClass.explicitCommand,
+      decisionReason: '',
+      allowedKinds: <AiSuggestionKind>{},
+      fallbackSuggestions: <AiSuggestionDraft>[],
+    );
+    final requestPayload = jsonEncode({
+      'text': normalizedContent,
+      'command_intent': commandIntent.value,
+      'note_intent_class': analysis.noteIntentClass.value,
+      'allowed_kinds': _allowedKindsForCommand(commandIntent)
+          .map((item) => item.value)
+          .toList(growable: false),
+      'suggestion_mode': 'explicit',
+      'prompt_version': '$aiPromptVersion-chat-action',
+      'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+      'requested_title': requestedTitle,
+      'now_iso': DateTime.now().toIso8601String(),
+    });
+
+    final aiResult = await orchestrator.processNote(
+      requestPayload,
+      fallbackCommandIntent: commandIntent,
+    );
+    return _normalizeResult(
+      aiResult,
+      commandIntent: commandIntent,
+      originalContent: normalizedContent,
+      currentTitle: requestedTitle,
+      analysis: analysis,
+    );
+  }
+
   Future<void> queueAndProcess(int noteId) {
     return _queueAndProcess(noteId, attempt: 0);
   }
@@ -195,6 +241,23 @@ class AiNoteProcessor {
       error: friendlyError,
       rawError: normalizedResult.error,
     );
+  }
+
+  Set<AiSuggestionKind> _allowedKindsForCommand(AiCommandIntent commandIntent) {
+    switch (commandIntent) {
+      case AiCommandIntent.makeTask:
+        return {AiSuggestionKind.task};
+      case AiCommandIntent.makeEvent:
+      case AiCommandIntent.addToCalendar:
+        return {AiSuggestionKind.event};
+      case AiCommandIntent.makeRoutine:
+        return {AiSuggestionKind.routine};
+      case AiCommandIntent.addIdea:
+      case AiCommandIntent.labelIdea:
+        return {AiSuggestionKind.label};
+      case AiCommandIntent.none:
+        return const <AiSuggestionKind>{};
+    }
   }
 
   AiProcessResult _normalizeResult(

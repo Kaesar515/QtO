@@ -26,6 +26,17 @@ typedef AiProcessNote = int Function(
   Pointer<Pointer<Utf8>> outputJson
 );
 
+typedef AiProcessChatNative = Int32 Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> promptText,
+  Pointer<Pointer<Utf8>> outputText,
+);
+typedef AiProcessChat = int Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> promptText,
+  Pointer<Pointer<Utf8>> outputText,
+);
+
 typedef AiLastErrorNative = Pointer<Utf8> Function(Pointer<Void> handle);
 typedef AiLastError = Pointer<Utf8> Function(Pointer<Void> handle);
 
@@ -42,6 +53,7 @@ class FfiBridge {
   late AiShutdown _aiShutdown;
   late AiLoadModel _aiLoadModel;
   late AiProcessNote _aiProcessNote;
+  late AiProcessChat _aiProcessChat;
   late AiLastError _aiLastError;
   late AiFreeString _aiFreeString;
   late AiSetupLogging _aiSetupLogging;
@@ -103,6 +115,7 @@ class FfiBridge {
         _aiShutdown = _dylib.lookup<NativeFunction<AiShutdownNative>>('ai_shutdown').asFunction();
         _aiLoadModel = _dylib.lookup<NativeFunction<AiLoadModelNative>>('ai_load_model').asFunction();
         _aiProcessNote = _dylib.lookup<NativeFunction<AiProcessNoteNative>>('ai_process_note').asFunction();
+        _aiProcessChat = _dylib.lookup<NativeFunction<AiProcessChatNative>>('ai_process_chat').asFunction();
         _aiLastError = _dylib.lookup<NativeFunction<AiLastErrorNative>>('ai_last_error').asFunction();
         _aiFreeString = _dylib.lookup<NativeFunction<AiFreeStringNative>>('ai_free_string').asFunction();
         _aiSetupLogging = _dylib.lookup<NativeFunction<AiSetupLoggingNative>>('ai_setup_logging').asFunction();
@@ -198,6 +211,31 @@ class FfiBridge {
   }
 
   String processNote(String input) {
+    return _processText(
+      stage: 'process_note',
+      input: input,
+      processor: _aiProcessNote,
+    );
+  }
+
+  String processChat(String prompt) {
+    return _processText(
+      stage: 'process_chat',
+      input: prompt,
+      processor: _aiProcessChat,
+    );
+  }
+
+  String _processText({
+    required String stage,
+    required String input,
+    required int Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> inputText,
+      Pointer<Pointer<Utf8>> outputText,
+    )
+        processor,
+  }) {
     if (_handle == null) {
       final error = _lastError ?? 'Handle not initialized';
       return _encodeFailure('bridge_init', error);
@@ -207,7 +245,7 @@ class FfiBridge {
     final outputPtr = calloc<Pointer<Utf8>>();
     
     try {
-      final res = _aiProcessNote(_handle!, inputPtr, outputPtr);
+      final res = processor(_handle!, inputPtr, outputPtr);
       if (res == 0 && outputPtr.value != nullptr) {
         _lastError = null;
         final result = outputPtr.value.toDartString();
@@ -217,7 +255,7 @@ class FfiBridge {
 
       final nativeError = _resolveNativeError();
       _setLastError(nativeError ?? 'Inference failed with code $res');
-      return _encodeFailure('process_note', _lastError ?? 'Inference failed');
+      return _encodeFailure(stage, _lastError ?? 'Inference failed');
     } finally {
       calloc.free(inputPtr);
       calloc.free(outputPtr);

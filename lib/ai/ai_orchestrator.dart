@@ -16,6 +16,18 @@ final aiOrchestratorProvider = Provider<AiOrchestrator>((ref) {
   return AiOrchestrator();
 });
 
+abstract interface class ChatInference {
+  Future<String> processChat(
+    String prompt, {
+    String modelFileName,
+  });
+}
+
+enum _AiRequestKind {
+  note,
+  chat,
+}
+
 String _encodeFailurePayload({
   required String stage,
   required String error,
@@ -26,7 +38,7 @@ String _encodeFailurePayload({
   });
 }
 
-class AiOrchestrator {
+class AiOrchestrator implements ChatInference {
   static final AiOrchestrator _instance = AiOrchestrator._internal();
   factory AiOrchestrator() => _instance;
   AiOrchestrator._internal();
@@ -80,9 +92,10 @@ class AiOrchestrator {
 
     isolateReceivePort.listen((message) {
       if (message is List) {
-        final text = message[0] as String;
-        final modelPath = message[1] as String;
-        final replyPort = message[2] as SendPort;
+        final requestKind = _AiRequestKind.values.byName(message[0] as String);
+        final text = message[1] as String;
+        final modelPath = message[2] as String;
+        final replyPort = message[3] as SendPort;
 
         try {
           bridge ??= FfiBridge();
@@ -121,7 +134,10 @@ class AiOrchestrator {
             return;
           }
 
-          final result = bridge!.processNote(text);
+          final result = switch (requestKind) {
+            _AiRequestKind.note => bridge!.processNote(text),
+            _AiRequestKind.chat => bridge!.processChat(text),
+          };
           replyPort.send(result);
         } catch (e) {
           bridge?.dispose();
@@ -204,7 +220,12 @@ class AiOrchestrator {
       final modelPath = await _ensureModelIsLocal(modelFileName);
       final replyPort = ReceivePort();
 
-      _sendPort!.send([text, modelPath, replyPort.sendPort]);
+      _sendPort!.send([
+        _AiRequestKind.note.name,
+        text,
+        modelPath,
+        replyPort.sendPort,
+      ]);
 
       debugPrint('[ORCHESTRATOR] Waiting for AI refinement result...');
       final result = await replyPort.first.timeout(const Duration(minutes: 2));
@@ -238,6 +259,46 @@ class AiOrchestrator {
         stage: 'orchestrator',
         error: 'AI refinement failed: $e',
       );
+    } finally {
+      _isBusy = false;
+      _resetIdleTimer();
+    }
+  }
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String modelFileName = aiActiveModelName,
+  }) async {
+    _resetIdleTimer();
+    _isBusy = true;
+
+    try {
+      if (_sendPort == null) await initialize();
+
+      final modelPath = await _ensureModelIsLocal(modelFileName);
+      final replyPort = ReceivePort();
+
+      _sendPort!.send([
+        _AiRequestKind.chat.name,
+        prompt,
+        modelPath,
+        replyPort.sendPort,
+      ]);
+
+      final result = await replyPort.first.timeout(const Duration(minutes: 2));
+      replyPort.close();
+
+      if (result is! String) {
+        throw Exception('AI isolate returned an unexpected payload.');
+      }
+      return result;
+    } catch (e) {
+      debugPrint("[ORCHESTRATOR] Error processing chat: $e");
+      _isIsolateInitialized = false;
+      _sendPort = null;
+      _initCompleter = null;
+      rethrow;
     } finally {
       _isBusy = false;
       _resetIdleTimer();

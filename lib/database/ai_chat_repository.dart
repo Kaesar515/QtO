@@ -1,0 +1,168 @@
+import 'package:drift/drift.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
+import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/notes_repository.dart';
+
+final aiChatRepositoryProvider = Provider<AiChatRepository>((ref) {
+  final db = ref.watch(databaseProvider);
+  return AiChatRepository(db);
+});
+
+class AiChatRepository {
+  AiChatRepository(this.db);
+
+  final AppDatabase db;
+
+  Stream<List<AiChatConversation>> watchConversations() {
+    return (db.select(db.aiChatConversations)
+          ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]))
+        .watch();
+  }
+
+  Stream<List<AiChatMessage>> watchMessages(int conversationId) {
+    return (db.select(db.aiChatMessages)
+          ..where((t) => t.conversationId.equals(conversationId))
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt), (t) => OrderingTerm.asc(t.id)]))
+        .watch();
+  }
+
+  Future<List<AiChatMessage>> getMessages(
+    int conversationId, {
+    int? limit,
+  }) async {
+    final query = db.select(db.aiChatMessages)
+      ..where((t) => t.conversationId.equals(conversationId))
+      ..orderBy([(t) => OrderingTerm.desc(t.createdAt), (t) => OrderingTerm.desc(t.id)]);
+    if (limit != null) {
+      query.limit(limit);
+    }
+    final items = await query.get();
+    return items.reversed.toList(growable: false);
+  }
+
+  Future<int> createConversation({String title = 'New chat'}) {
+    final now = DateTime.now();
+    return db.into(db.aiChatConversations).insert(
+          AiChatConversationsCompanion.insert(
+            title: Value(title),
+            createdAt: Value(now),
+            updatedAt: Value(now),
+          ),
+        );
+  }
+
+  Future<int> addMessage({
+    required int conversationId,
+    required AiChatMessageRole role,
+    required String text,
+    String? attachmentPath,
+    String? thinking,
+    AiChatMessageStatus status = AiChatMessageStatus.sent,
+    String? error,
+  }) async {
+    final now = DateTime.now();
+    final messageId = await db.into(db.aiChatMessages).insert(
+          AiChatMessagesCompanion.insert(
+            conversationId: conversationId,
+            role: role.value,
+            content: text,
+            attachmentPath: Value(attachmentPath),
+            thinking: Value(thinking),
+            status: Value(status.value),
+            error: Value(error),
+            createdAt: Value(now),
+          ),
+        );
+
+    await _touchConversation(conversationId, now: now);
+
+    if (role == AiChatMessageRole.user) {
+      await _ensureDerivedTitle(conversationId, text);
+    }
+
+    return messageId;
+  }
+
+  Future<void> updateAssistantMessage({
+    required int messageId,
+    required String text,
+    String? thinking,
+  }) async {
+    final conversationId = await _conversationIdForMessage(messageId);
+    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId))).write(
+      AiChatMessagesCompanion(
+        content: Value(text),
+        thinking: Value(thinking),
+        status: Value(AiChatMessageStatus.sent.value),
+        error: const Value(null),
+      ),
+    );
+    if (conversationId != null) {
+      await _touchConversation(conversationId);
+    }
+  }
+
+  Future<void> markAssistantMessageFailed({
+    required int messageId,
+    required String error,
+  }) async {
+    final conversationId = await _conversationIdForMessage(messageId);
+    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId))).write(
+      AiChatMessagesCompanion(
+        status: Value(AiChatMessageStatus.failed.value),
+        error: Value(error),
+      ),
+    );
+    if (conversationId != null) {
+      await _touchConversation(conversationId);
+    }
+  }
+
+  Future<void> _ensureDerivedTitle(int conversationId, String firstUserMessage) async {
+    final conversation = await (db.select(db.aiChatConversations)
+          ..where((t) => t.id.equals(conversationId)))
+        .getSingleOrNull();
+    if (conversation == null) return;
+
+    final trimmedTitle = conversation.title.trim();
+    if (trimmedTitle.isNotEmpty && trimmedTitle != 'New chat') {
+      return;
+    }
+
+    final lines = firstUserMessage
+        .split(RegExp(r'\r?\n'))
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty);
+    final firstLine = lines.isEmpty ? firstUserMessage.trim() : lines.first;
+    final title = firstLine.length <= 42
+        ? firstLine
+        : '${firstLine.substring(0, 39).trimRight()}...';
+
+    if (title.isEmpty) return;
+
+    await (db.update(db.aiChatConversations)..where((t) => t.id.equals(conversationId))).write(
+      AiChatConversationsCompanion(
+        title: Value(title),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<int?> _conversationIdForMessage(int messageId) async {
+    final row = await (db.selectOnly(db.aiChatMessages)
+          ..addColumns([db.aiChatMessages.conversationId])
+          ..where(db.aiChatMessages.id.equals(messageId)))
+        .getSingleOrNull();
+    return row?.read(db.aiChatMessages.conversationId);
+  }
+
+  Future<void> _touchConversation(int conversationId, {DateTime? now}) {
+    return (db.update(db.aiChatConversations)..where((t) => t.id.equals(conversationId))).write(
+      AiChatConversationsCompanion(
+        updatedAt: Value(now ?? DateTime.now()),
+      ),
+    );
+  }
+}

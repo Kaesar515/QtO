@@ -53,8 +53,20 @@ AI_API int ai_process_note(
 ) {
     if (!handle || !input_text) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = adapter->infer(input_text);
+    std::string result = adapter->infer_note(input_text);
     *output_json = strdup(result.c_str());
+    return 0;
+}
+
+AI_API int ai_process_chat(
+    ai_handle_t handle,
+    const char* prompt_text,
+    char** output_text
+) {
+    if (!handle || !prompt_text) return -1;
+    auto adapter = static_cast<LlamaAdapter*>(handle);
+    std::string result = adapter->infer_chat(prompt_text);
+    *output_text = strdup(result.c_str());
     return 0;
 }
 

@@ -1,0 +1,121 @@
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
+import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/database/ai_chat_repository.dart';
+import 'package:mind_flow/database/app_database.dart';
+
+void main() {
+  group('AiChatRepository', () {
+    late AppDatabase db;
+    late AiChatRepository repository;
+
+    setUp(() {
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      repository = AiChatRepository(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('schema includes chat tables', () async {
+      final rows = await db.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('ai_chat_conversations', 'ai_chat_messages')",
+      ).get();
+
+      expect(rows.map((row) => row.read<String>('name')).toSet(), {
+        'ai_chat_conversations',
+        'ai_chat_messages',
+      });
+    });
+
+    test('creates conversations and orders history by latest update', () async {
+      final firstId = await repository.createConversation(title: 'First chat');
+      final secondId = await repository.createConversation(title: 'Second chat');
+
+      await repository.addMessage(
+        conversationId: firstId,
+        role: AiChatMessageRole.user,
+        text: 'hello from first',
+      );
+
+      final items = await repository.watchConversations().first;
+
+      expect(items.first.id, firstId);
+      expect(items.last.id, secondId);
+    });
+
+    test('derives title from first user message and updates assistant state', () async {
+      final conversationId = await repository.createConversation();
+
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'Plan my week around 3 meetings',
+      );
+      final assistantMessageId = await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      );
+
+      await repository.updateAssistantMessage(
+        messageId: assistantMessageId,
+        text: 'Here is a weekly plan.',
+        thinking: 'First I grouped the meetings.',
+      );
+
+      final conversations = await repository.watchConversations().first;
+      final messages = await repository.getMessages(conversationId);
+
+      expect(conversations.single.title, 'Plan my week around 3 meetings');
+      expect(messages.last.content, 'Here is a weekly plan.');
+      expect(messages.last.thinking, 'First I grouped the meetings.');
+      expect(messages.last.status, AiChatMessageStatus.sent.value);
+    });
+
+    test('marks assistant failure without losing history', () async {
+      final conversationId = await repository.createConversation();
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'Test failure',
+      );
+      final assistantMessageId = await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      );
+
+      await repository.markAssistantMessageFailed(
+        messageId: assistantMessageId,
+        error: 'Model timeout',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages, hasLength(2));
+      expect(messages.last.status, AiChatMessageStatus.failed.value);
+      expect(messages.last.error, 'Model timeout');
+    });
+
+    test('stores attachment path on user messages', () async {
+      final conversationId = await repository.createConversation();
+
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: '',
+        attachmentPath: 'C:/temp/sample.png',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages.single.attachmentPath, 'C:/temp/sample.png');
+      expect(messages.single.content, isEmpty);
+    });
+  });
+}

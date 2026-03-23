@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/theme/app_theme.dart';
@@ -11,6 +13,7 @@ class NoteCard extends StatefulWidget {
   final String title;
   final String content;
   final String originalContent;
+  final List<String> attachmentPaths;
   final bool isPinned;
   final NoteCardViewMode viewMode;
   final VoidCallback? onTap;
@@ -31,6 +34,7 @@ class NoteCard extends StatefulWidget {
     required this.title,
     required this.content,
     required this.originalContent,
+    this.attachmentPaths = const <String>[],
     required this.viewMode,
     this.isPinned = false,
     this.onTap,
@@ -63,7 +67,9 @@ class _NoteCardState extends State<NoteCard> {
   String get _displayContent {
     if (_showOriginal || widget.content.trim().isEmpty) {
       return widget.originalContent.trim().isEmpty
-          ? 'Open the note to add more details.'
+          ? (widget.attachmentPaths.isEmpty
+              ? 'Open the note to add more details.'
+              : 'Photo note')
           : widget.originalContent;
     }
     return widget.content;
@@ -154,7 +160,8 @@ class _NoteCardState extends State<NoteCard> {
             : Colors.white.withValues(alpha: 0.96));
     final iconColor =
         widget.isPinned ? AppTheme.primary : onSurface.withValues(alpha: 0.42);
-    final cardHeight = widget.viewMode == NoteCardViewMode.grid ? 228.0 : 188.0;
+    final cardHeight = widget.viewMode == NoteCardViewMode.grid ? 248.0 : 204.0;
+    final hasAttachments = widget.attachmentPaths.isNotEmpty;
 
     return SizedBox(
       height: cardHeight,
@@ -248,16 +255,30 @@ class _NoteCardState extends State<NoteCard> {
                   ),
                   const SizedBox(height: 8),
                   Expanded(
-                    child: Text(
-                      _displayContent,
-                      maxLines:
-                          widget.viewMode == NoteCardViewMode.grid ? 4 : 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        height: 1.5,
-                        color: onSurface.withValues(alpha: 0.72),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _displayContent,
+                            maxLines: hasAttachments
+                                ? (widget.viewMode == NoteCardViewMode.grid ? 2 : 2)
+                                : 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.5,
+                              color: onSurface.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ),
+                        if (hasAttachments) ...[
+                          const SizedBox(height: 8),
+                          _NoteAttachmentStrip(
+                            attachmentPaths: widget.attachmentPaths,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -420,6 +441,84 @@ class _ProcessingAiIndicator extends StatelessWidget {
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _NoteAttachmentStrip extends StatelessWidget {
+  const _NoteAttachmentStrip({
+    required this.attachmentPaths,
+  });
+
+  final List<String> attachmentPaths;
+
+  @override
+  Widget build(BuildContext context) {
+    final visiblePaths = attachmentPaths.take(3).toList(growable: false);
+
+    return Row(
+      children: [
+        for (var index = 0; index < visiblePaths.length; index++) ...[
+          _NoteAttachmentThumb(
+            imagePath: visiblePaths[index],
+            extraCount: index == 2 && attachmentPaths.length > 3
+                ? attachmentPaths.length - 3
+                : null,
+          ),
+          if (index != visiblePaths.length - 1) const SizedBox(width: 8),
+        ],
+      ],
+    );
+  }
+}
+
+class _NoteAttachmentThumb extends StatelessWidget {
+  const _NoteAttachmentThumb({
+    required this.imagePath,
+    this.extraCount,
+  });
+
+  final String imagePath;
+  final int? extraCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Image.file(
+            File(imagePath),
+            width: 46,
+            height: 46,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) {
+              return Container(
+                width: 46,
+                height: 46,
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                alignment: Alignment.center,
+                child: const Icon(Icons.image_outlined, size: 18),
+              );
+            },
+          ),
+          if (extraCount != null && extraCount! > 0)
+            Container(
+              width: 46,
+              height: 46,
+              color: Colors.black.withValues(alpha: 0.56),
+              alignment: Alignment.center,
+              child: Text(
+                '+$extraCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -32,6 +32,14 @@ class Notes extends Table {
   BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
 }
 
+@DataClassName('NoteAttachment')
+class NoteAttachments extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get noteId => integer().references(Notes, #id, onDelete: KeyAction.cascade)();
+  TextColumn get filePath => text()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
 @DataClassName('Task')
 class Tasks extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -125,15 +133,40 @@ class AiSuggestions extends Table {
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
 }
 
+@DataClassName('AiChatConversation')
+class AiChatConversations extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get title => text().withDefault(const Constant('New chat'))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+@DataClassName('AiChatMessage')
+class AiChatMessages extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get conversationId => integer()
+      .customConstraint('NOT NULL REFERENCES ai_chat_conversations(id)')();
+  TextColumn get role => text()();
+  TextColumn get content => text().named('text')();
+  TextColumn get attachmentPath => text().nullable()();
+  TextColumn get thinking => text().nullable()();
+  TextColumn get status => text().withDefault(const Constant('sent'))();
+  TextColumn get error => text().nullable()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
 @DriftDatabase(
   tables: [
     Notes,
+    NoteAttachments,
     Tasks,
     RoutineItems,
     RoutineLogs,
     EventSuggestions,
     AiJobs,
     AiSuggestions,
+    AiChatConversations,
+    AiChatMessages,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -141,7 +174,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -335,6 +368,41 @@ class AppDatabase extends _$AppDatabase {
               '''
               CREATE INDEX IF NOT EXISTS idx_ai_suggestions_status_surface
               ON ai_suggestions (status, surface_state, created_at)
+              ''',
+            );
+          }
+          if (from < 8) {
+            if (!await _hasTable('ai_chat_conversations')) {
+              await m.createTable(aiChatConversations);
+            }
+            if (!await _hasTable('ai_chat_messages')) {
+              await m.createTable(aiChatMessages);
+            }
+            await customStatement(
+              '''
+              CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_conversation_created
+              ON ai_chat_messages (conversation_id, created_at)
+              ''',
+            );
+          }
+          if (from < 9) {
+            if (!await _hasColumn('ai_chat_messages', 'attachment_path')) {
+              await m.addColumn(aiChatMessages, aiChatMessages.attachmentPath);
+            }
+          }
+          if (from < 10) {
+            if (!await _hasColumn('ai_chat_messages', 'thinking')) {
+              await m.addColumn(aiChatMessages, aiChatMessages.thinking);
+            }
+          }
+          if (from < 11) {
+            if (!await _hasTable('note_attachments')) {
+              await m.createTable(noteAttachments);
+            }
+            await customStatement(
+              '''
+              CREATE INDEX IF NOT EXISTS idx_note_attachments_note_created
+              ON note_attachments (note_id, created_at)
               ''',
             );
           }

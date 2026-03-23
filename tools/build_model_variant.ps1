@@ -19,8 +19,8 @@ $flutterPath = Join-Path $repoRoot 'tools\flutter\bin\flutter.bat'
 
 $models = @{
   '0.8B' = @{
-    FileName       = 'Qwen3.5-0.8B-Q4_K_M.gguf'
-    Label          = 'Qwen 3.5 0.8B'
+    FileName       = 'Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-Q4_K_M.gguf'
+    Label          = 'Qwen 3.5 0.8B Distilled'
     ComparisonKey  = '2B'
   }
   '2B' = @{
@@ -104,9 +104,10 @@ $selectedAssetLine = "    - assets/models/$($active.FileName)"
 $pubspecLines = Get-Content -Path $pubspecPath
 $updatedPubspecLines = New-Object System.Collections.Generic.List[string]
 $replacedModelAsset = $false
+$replaceableModelAssetPattern = '^\s*-\s+assets/models/Qwen3\.5-(?:0\.8B(?:-[A-Za-z0-9.\-]+)?|2B(?:-[A-Za-z0-9.\-]+)?)-Q4_K_M\.gguf\s*$'
 
 foreach ($line in $pubspecLines) {
-  if (-not $replacedModelAsset -and $line -match '^\s*-\s+assets/models/Qwen3\.5-(?:0\.8B|2B)-Q4_K_M\.gguf\s*$') {
+  if (-not $replacedModelAsset -and $line -match $replaceableModelAssetPattern) {
     $updatedPubspecLines.Add($selectedAssetLine)
     $replacedModelAsset = $true
     continue

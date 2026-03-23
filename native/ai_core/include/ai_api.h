@@ -22,6 +22,11 @@ AI_API int ai_process_note(
     const char* input_text,
     char** output_json
 );
+AI_API int ai_process_chat(
+    ai_handle_t handle,
+    const char* prompt_text,
+    char** output_text
+);
 
 AI_API const char* ai_last_error(ai_handle_t handle);
 AI_API void ai_free_string(char* str);

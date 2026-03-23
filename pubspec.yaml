@@ -17,7 +17,7 @@ dependencies:
 
   # Database
   drift: ^2.20.0
-  sqlite3_flutter_libs: any
+  sqlite3: ^3.2.0
   path_provider: ^2.1.3
   path: ^1.9.0
 
@@ -34,6 +34,8 @@ dependencies:
   json_annotation: ^4.9.0
   logger: ^2.3.0
   go_router: ^17.1.0
+  speech_to_text: ^7.0.0
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -49,7 +51,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/Qwen3.5-0.8B-Q4_K_M.gguf
+    - assets/models/Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-Q4_K_M.gguf
     - assets/prompts/
     - assets/images/
     - assets/icons/
