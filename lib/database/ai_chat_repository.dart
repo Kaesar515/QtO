@@ -24,7 +24,10 @@ class AiChatRepository {
   Stream<List<AiChatMessage>> watchMessages(int conversationId) {
     return (db.select(db.aiChatMessages)
           ..where((t) => t.conversationId.equals(conversationId))
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt), (t) => OrderingTerm.asc(t.id)]))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id)
+          ]))
         .watch();
   }
 
@@ -34,7 +37,10 @@ class AiChatRepository {
   }) async {
     final query = db.select(db.aiChatMessages)
       ..where((t) => t.conversationId.equals(conversationId))
-      ..orderBy([(t) => OrderingTerm.desc(t.createdAt), (t) => OrderingTerm.desc(t.id)]);
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.createdAt),
+        (t) => OrderingTerm.desc(t.id)
+      ]);
     if (limit != null) {
       query.limit(limit);
     }
@@ -91,7 +97,8 @@ class AiChatRepository {
     String? thinking,
   }) async {
     final conversationId = await _conversationIdForMessage(messageId);
-    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId))).write(
+    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+        .write(
       AiChatMessagesCompanion(
         content: Value(text),
         thinking: Value(thinking),
@@ -104,12 +111,27 @@ class AiChatRepository {
     }
   }
 
+  Future<void> updateAssistantMessageProgress({
+    required int messageId,
+    required String text,
+  }) {
+    return (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+        .write(
+      AiChatMessagesCompanion(
+        content: Value(text),
+        status: Value(AiChatMessageStatus.pending.value),
+        error: const Value(null),
+      ),
+    );
+  }
+
   Future<void> markAssistantMessageFailed({
     required int messageId,
     required String error,
   }) async {
     final conversationId = await _conversationIdForMessage(messageId);
-    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId))).write(
+    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+        .write(
       AiChatMessagesCompanion(
         status: Value(AiChatMessageStatus.failed.value),
         error: Value(error),
@@ -120,7 +142,8 @@ class AiChatRepository {
     }
   }
 
-  Future<void> _ensureDerivedTitle(int conversationId, String firstUserMessage) async {
+  Future<void> _ensureDerivedTitle(
+      int conversationId, String firstUserMessage) async {
     final conversation = await (db.select(db.aiChatConversations)
           ..where((t) => t.id.equals(conversationId)))
         .getSingleOrNull();
@@ -142,7 +165,9 @@ class AiChatRepository {
 
     if (title.isEmpty) return;
 
-    await (db.update(db.aiChatConversations)..where((t) => t.id.equals(conversationId))).write(
+    await (db.update(db.aiChatConversations)
+          ..where((t) => t.id.equals(conversationId)))
+        .write(
       AiChatConversationsCompanion(
         title: Value(title),
         updatedAt: Value(DateTime.now()),
@@ -159,7 +184,9 @@ class AiChatRepository {
   }
 
   Future<void> _touchConversation(int conversationId, {DateTime? now}) {
-    return (db.update(db.aiChatConversations)..where((t) => t.id.equals(conversationId))).write(
+    return (db.update(db.aiChatConversations)
+          ..where((t) => t.id.equals(conversationId)))
+        .write(
       AiChatConversationsCompanion(
         updatedAt: Value(now ?? DateTime.now()),
       ),

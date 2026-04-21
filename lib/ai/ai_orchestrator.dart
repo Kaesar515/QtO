@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,16 +18,69 @@ final aiOrchestratorProvider = Provider<AiOrchestrator>((ref) {
   return AiOrchestrator();
 });
 
+abstract interface class NoteInference {
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  });
+}
+
 abstract interface class ChatInference {
   Future<String> processChat(
     String prompt, {
-    String modelFileName,
+    String? modelFileName,
+    AiBackendType? backendType,
   });
+
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  });
+}
+
+abstract interface class AiRuntimeEngine
+    implements NoteInference, ChatInference {
+  Future<String> ensureModelIsLocal(String modelFileName);
+
+  Future<bool> removeLocalModelCopy(String modelFileName);
+
+  Future<bool> warmModel({
+    String modelFileName = aiActiveModelName,
+    AiBackendType backendType = AiBackendType.llamaCpu,
+  });
+
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+  });
+
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+  });
+
+  Future<bool> setRuntimeProfile(String runtimeProfile);
+
+  Future<void> unloadCurrentModel();
 }
 
 enum _AiRequestKind {
   note,
   chat,
+  chatStream,
+  warm,
+  probe,
+  benchmark,
+  setRuntimeProfile,
+  unload,
 }
 
 String _encodeFailurePayload({
@@ -38,10 +93,28 @@ String _encodeFailurePayload({
   });
 }
 
-class AiOrchestrator implements ChatInference {
+class AiOrchestrator implements AiRuntimeEngine {
   static final AiOrchestrator _instance = AiOrchestrator._internal();
+  static const MethodChannel _bundledModelAssetChannel =
+      MethodChannel('mindflow/bundled_model_assets');
   factory AiOrchestrator() => _instance;
-  AiOrchestrator._internal();
+  factory AiOrchestrator.detached({
+    String debugLabel = 'background',
+    String runtimeProfile = 'standard',
+  }) =>
+      AiOrchestrator._internal(
+        debugLabel: debugLabel,
+        runtimeProfile: runtimeProfile,
+      );
+
+  AiOrchestrator._internal({
+    String debugLabel = 'primary',
+    String runtimeProfile = 'standard',
+  })  : _debugLabel = debugLabel,
+        _runtimeProfile = runtimeProfile;
+
+  final String _debugLabel;
+  final String _runtimeProfile;
 
   bool _isIsolateInitialized = false;
   SendPort? _sendPort;
@@ -49,7 +122,57 @@ class AiOrchestrator implements ChatInference {
 
   Timer? _idleTimer;
   static const _idleTimeout = Duration(minutes: 10);
+  static const _defaultRequestTimeout = Duration(minutes: 2);
+  static const _largeModelThresholdBytes = 2 * 1024 * 1024 * 1024;
+  static const _veryLargeModelThresholdBytes = 3 * 1024 * 1024 * 1024;
   bool _isBusy = false;
+  final Map<String, Future<String>> _localModelPreparationFutures =
+      <String, Future<String>>{};
+
+  Future<Duration> _timeoutForModelPath(
+    String modelPath,
+    _AiRequestKind requestKind,
+  ) async {
+    int modelSizeBytes = 0;
+    try {
+      modelSizeBytes = await File(modelPath).length();
+    } catch (_) {
+      return _defaultRequestTimeout;
+    }
+
+    if (modelSizeBytes >= _veryLargeModelThresholdBytes) {
+      switch (requestKind) {
+        case _AiRequestKind.note:
+          return const Duration(minutes: 8);
+        case _AiRequestKind.chat:
+        case _AiRequestKind.chatStream:
+          return const Duration(minutes: 6);
+        case _AiRequestKind.benchmark:
+          return const Duration(minutes: 8);
+        case _AiRequestKind.warm:
+          return const Duration(minutes: 4);
+        default:
+          return _defaultRequestTimeout;
+      }
+    }
+
+    if (modelSizeBytes >= _largeModelThresholdBytes) {
+      switch (requestKind) {
+        case _AiRequestKind.note:
+        case _AiRequestKind.chat:
+        case _AiRequestKind.chatStream:
+          return const Duration(minutes: 4);
+        case _AiRequestKind.benchmark:
+          return const Duration(minutes: 5);
+        case _AiRequestKind.warm:
+          return const Duration(minutes: 3);
+        default:
+          return _defaultRequestTimeout;
+      }
+    }
+
+    return _defaultRequestTimeout;
+  }
 
   Future<void> initialize() async {
     if (_isIsolateInitialized && _sendPort != null) return;
@@ -59,8 +182,18 @@ class AiOrchestrator implements ChatInference {
 
     _initCompleter = Completer<void>();
     _isIsolateInitialized = true;
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'initialize_start',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          'runtimeProfile': _runtimeProfile,
+        },
+      ),
+    );
 
-    debugPrint("[ORCHESTRATOR] Spawning AI Isolate...");
+    debugPrint("[ORCHESTRATOR][$_debugLabel] Spawning AI Isolate...");
     final receivePort = ReceivePort();
     await Isolate.spawn(_aiIsolateEntryPoint, receivePort.sendPort,
         debugName: "AiEngineIsolate");
@@ -69,16 +202,43 @@ class AiOrchestrator implements ChatInference {
       if (message is SendPort) {
         _sendPort = message;
         _initCompleter!.complete();
-        debugPrint("[ORCHESTRATOR] AI Isolate Ready.");
+        debugPrint("[ORCHESTRATOR][$_debugLabel] AI Isolate Ready.");
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'initialize_ready',
+            data: <String, Object?>{
+              'label': _debugLabel,
+            },
+          ),
+        );
       } else if (message == "error") {
-        debugPrint("[ORCHESTRATOR] AI Isolate reported error.");
+        debugPrint("[ORCHESTRATOR][$_debugLabel] AI Isolate reported error.");
         _isIsolateInitialized = false;
         _sendPort = null;
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'isolate_error',
+            data: <String, Object?>{
+              'label': _debugLabel,
+            },
+          ),
+        );
       }
     }, onDone: () {
-      debugPrint("[ORCHESTRATOR] AI Isolate terminated.");
+      debugPrint("[ORCHESTRATOR][$_debugLabel] AI Isolate terminated.");
       _isIsolateInitialized = false;
       _sendPort = null;
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'isolate_terminated',
+          data: <String, Object?>{
+            'label': _debugLabel,
+          },
+        ),
+      );
     });
 
     return _initCompleter!.future;
@@ -91,11 +251,17 @@ class AiOrchestrator implements ChatInference {
     FfiBridge? bridge;
 
     isolateReceivePort.listen((message) {
-      if (message is List) {
-        final requestKind = _AiRequestKind.values.byName(message[0] as String);
-        final text = message[1] as String;
-        final modelPath = message[2] as String;
-        final replyPort = message[3] as SendPort;
+      if (message is Map<String, Object?>) {
+        final requestKind =
+            _AiRequestKind.values.byName(message['kind']! as String);
+        final text = (message['text'] as String?) ?? '';
+        final modelPath = (message['modelPath'] as String?) ?? '';
+        final backendType = (message['backendType'] as String?) ?? 'llama_cpu';
+        final operationMode = (message['operationMode'] as String?) ?? 'chat';
+        final runtimeProfile =
+            (message['runtimeProfile'] as String?) ?? 'standard';
+        final maxGenTokens = (message['maxGenTokens'] as int?) ?? 0;
+        final replyPort = message['replyPort'] as SendPort;
 
         try {
           bridge ??= FfiBridge();
@@ -110,7 +276,8 @@ class AiOrchestrator implements ChatInference {
           }
 
           if (!bridge!.isInitialized && !bridge!.init()) {
-            final error = bridge!.lastError ?? 'Failed to initialize AI bridge.';
+            final error =
+                bridge!.lastError ?? 'Failed to initialize AI bridge.';
             bridge = null;
             replyPort.send(
               _encodeFailurePayload(stage: 'bridge_init', error: error),
@@ -123,22 +290,69 @@ class AiOrchestrator implements ChatInference {
           final logPath = p.join(logDir, 'ai_diagnostics.log');
           bridge!.setupLogging(logPath);
 
-          if (!bridge!.loadModel(modelPath)) {
-            final error = bridge!.lastError ??
-                'Failed to load model at $modelPath. Check ai_diagnostics.log for details.';
-            bridge!.dispose();
-            bridge = null;
-            replyPort.send(
-              _encodeFailurePayload(stage: 'model_load', error: error),
-            );
-            return;
+          if (requestKind != _AiRequestKind.unload &&
+              requestKind != _AiRequestKind.setRuntimeProfile) {
+            if (!bridge!.loadModelWithBackend(
+              modelPath,
+              AiBackendType.fromValue(backendType),
+              runtimeProfile: runtimeProfile,
+            )) {
+              final error = bridge!.lastError ??
+                  'Failed to load model at $modelPath. Check ai_diagnostics.log for details.';
+              bridge!.dispose();
+              bridge = null;
+              replyPort.send(
+                _encodeFailurePayload(stage: 'model_load', error: error),
+              );
+              return;
+            }
           }
 
           final result = switch (requestKind) {
             _AiRequestKind.note => bridge!.processNote(text),
             _AiRequestKind.chat => bridge!.processChat(text),
+            _AiRequestKind.chatStream => bridge!.processChatStream(
+                text,
+                onChunk: (chunk) {
+                  replyPort.send(<String, Object?>{
+                    'type': 'chunk',
+                    'text': chunk,
+                  });
+                },
+              ),
+            _AiRequestKind.warm => jsonEncode(<String, Object?>{
+                'success': true,
+              }),
+            _AiRequestKind.probe => jsonEncode(
+                bridge!.probeBackend(
+                  modelPath,
+                  AiBackendType.fromValue(backendType),
+                ),
+              ),
+            _AiRequestKind.benchmark => jsonEncode(
+                bridge!.benchmarkBackend(
+                  modelPath: modelPath,
+                  backendType: AiBackendType.fromValue(backendType),
+                  operationMode: operationMode,
+                  prompt: text,
+                  maxGenTokens: maxGenTokens,
+                ),
+              ),
+            _AiRequestKind.setRuntimeProfile => jsonEncode(<String, Object?>{
+                'success': bridge!.setRuntimeProfile(runtimeProfile),
+              }),
+            _AiRequestKind.unload => jsonEncode(<String, Object?>{
+                'success': bridge!.unloadModel(),
+              }),
           };
-          replyPort.send(result);
+          if (requestKind == _AiRequestKind.chatStream) {
+            replyPort.send(<String, Object?>{
+              'type': 'done',
+              'response': result,
+            });
+          } else {
+            replyPort.send(result);
+          }
         } catch (e) {
           bridge?.dispose();
           bridge = null;
@@ -172,7 +386,73 @@ class AiOrchestrator implements ChatInference {
     return localPath;
   }
 
-  Future<String> _ensureModelIsLocal(String modelFileName) async {
+  Future<Map<String, Object?>> _buildModelLogContext({
+    required String modelFileName,
+    required String modelPath,
+    required AiBackendType backendType,
+    Duration? requestTimeout,
+  }) async {
+    final modelFile = File(modelPath);
+    final nativeLogPath = p.join(p.dirname(modelPath), 'ai_diagnostics.log');
+    final nativeLogFile = File(nativeLogPath);
+
+    var modelExists = false;
+    int? modelSizeBytes;
+    try {
+      modelExists = await modelFile.exists();
+      if (modelExists) {
+        modelSizeBytes = await modelFile.length();
+      }
+    } catch (_) {
+      modelExists = false;
+    }
+
+    var nativeLogExists = false;
+    int? nativeLogBytes;
+    try {
+      nativeLogExists = await nativeLogFile.exists();
+      if (nativeLogExists) {
+        nativeLogBytes = await nativeLogFile.length();
+      }
+    } catch (_) {
+      nativeLogExists = false;
+    }
+
+    return <String, Object?>{
+      'backend': backendType.value,
+      'modelFileName': modelFileName,
+      'runtimeProfile': _runtimeProfile,
+      'modelPath': modelPath,
+      'modelExists': modelExists,
+      if (modelSizeBytes != null) 'modelSizeBytes': modelSizeBytes,
+      'nativeLogPath': nativeLogPath,
+      'nativeLogExists': nativeLogExists,
+      if (nativeLogBytes != null) 'nativeLogBytes': nativeLogBytes,
+      if (requestTimeout != null)
+        'requestTimeoutMs': requestTimeout.inMilliseconds,
+    };
+  }
+
+  @override
+  Future<String> ensureModelIsLocal(String modelFileName) async {
+    final inFlight = _localModelPreparationFutures[modelFileName];
+    if (inFlight != null) {
+      return inFlight;
+    }
+
+    final future = _ensureModelIsLocalInternal(modelFileName);
+    _localModelPreparationFutures[modelFileName] = future;
+    try {
+      return await future;
+    } finally {
+      final current = _localModelPreparationFutures[modelFileName];
+      if (identical(current, future)) {
+        _localModelPreparationFutures.remove(modelFileName);
+      }
+    }
+  }
+
+  Future<String> _ensureModelIsLocalInternal(String modelFileName) async {
     if (Platform.isWindows) {
       // On Windows development, we use the direct path if it exists
       final devPath = p.join(r'C:\NoteAppProject\assets\models', modelFileName);
@@ -187,53 +467,208 @@ class AiOrchestrator implements ChatInference {
       final size = await localFile.length();
       final expectedSize = aiModelExpectedSizes[modelFileName];
       if (expectedSize == null || size == expectedSize) {
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'model_local_hit',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              'modelFileName': modelFileName,
+              'path': localPath,
+              'sizeBytes': size,
+            },
+          ),
+        );
         return localPath;
       } else {
         debugPrint(
-          "[ORCHESTRATOR] Found corrupted model ($size bytes, expected $expectedSize). Re-copying...",
+          "[ORCHESTRATOR][$_debugLabel] Found corrupted model ($size bytes, expected $expectedSize). Re-copying...",
         );
         await localFile.delete();
       }
     }
 
     debugPrint(
-        "[ORCHESTRATOR] Copying $modelFileName to local storage in background...");
+      "[ORCHESTRATOR][$_debugLabel] Copying $modelFileName to local storage in background...",
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'model_copy_start',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          'modelFileName': modelFileName,
+          'path': localPath,
+        },
+      ),
+    );
 
-    // Load asset on main thread (fast memory mapping)
+    if (Platform.isAndroid) {
+      final copiedPath = await _bundledModelAssetChannel.invokeMethod<String>(
+        'copyBundledAssetToFile',
+        <String, Object?>{
+          'assetPath': 'assets/models/$modelFileName',
+          'targetPath': localPath,
+        },
+      );
+      if (copiedPath == null || copiedPath.trim().isEmpty) {
+        throw StateError('Android model asset copy returned no local path.');
+      }
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'model_copy_done',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'modelFileName': modelFileName,
+            'path': copiedPath,
+          },
+        ),
+      );
+      return copiedPath;
+    }
+
+    // Non-Android fallback still uses Flutter asset loading.
     final byteData = await rootBundle.load('assets/models/$modelFileName');
-
-    // Offload the heavy file write to prevent UI freeze
-    return await compute(_copyModelInBackground, [byteData, localPath]);
+    final copiedPath =
+        await compute(_copyModelInBackground, [byteData, localPath]);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'model_copy_done',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          'modelFileName': modelFileName,
+          'path': copiedPath,
+        },
+      ),
+    );
+    return copiedPath;
   }
 
+  @override
+  Future<bool> removeLocalModelCopy(String modelFileName) async {
+    if (Platform.isWindows) {
+      return true;
+    }
+    final docDir = await getApplicationSupportDirectory();
+    final localPath = p.join(docDir.path, 'models', modelFileName);
+    final localFile = File(localPath);
+    if (!await localFile.exists()) {
+      return true;
+    }
+    await localFile.delete();
+    return true;
+  }
+
+  @override
   Future<AiProcessResult> processNote(
     String text, {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
-    String modelFileName = aiActiveModelName,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
   }) async {
     _resetIdleTimer();
     _isBusy = true;
+    final watch = Stopwatch()..start();
 
     try {
       if (_sendPort == null) await initialize();
 
-      final modelPath = await _ensureModelIsLocal(modelFileName);
+      final resolvedModelFileName = modelFileName ?? aiActiveModelName;
+      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final modelPath = await ensureModelIsLocal(resolvedModelFileName);
+      final effectiveRequestTimeout =
+          requestTimeout ??
+          await _timeoutForModelPath(
+            modelPath,
+            _AiRequestKind.note,
+          );
+      final effectiveCancelDrainTimeout =
+          cancelDrainTimeout ?? const Duration(seconds: 30);
+      final modelLogContext = await _buildModelLogContext(
+        modelFileName: resolvedModelFileName,
+        modelPath: modelPath,
+        backendType: resolvedBackendType,
+        requestTimeout: effectiveRequestTimeout,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_note_start',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            ...modelLogContext,
+            'inputChars': text.length,
+          },
+        ),
+      );
       final replyPort = ReceivePort();
 
-      _sendPort!.send([
-        _AiRequestKind.note.name,
-        text,
-        modelPath,
-        replyPort.sendPort,
-      ]);
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.note.name,
+        'text': text,
+        'modelPath': modelPath,
+        'backendType': resolvedBackendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': _runtimeProfile,
+      });
 
-      debugPrint('[ORCHESTRATOR] Waiting for AI refinement result...');
-      final result = await replyPort.first.timeout(const Duration(minutes: 2));
+      debugPrint(
+        '[ORCHESTRATOR][$_debugLabel] Waiting for AI refinement result...',
+      );
+      final replyFuture = replyPort.first;
+      Object? result;
+      try {
+        result = await replyFuture.timeout(effectiveRequestTimeout);
+      } on TimeoutException {
+        final cancelRequested = FfiBridge.requestActiveInferenceCancel();
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'process_note_timeout_cancel_requested',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              ...modelLogContext,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'cancelRequested': cancelRequested,
+            },
+          ),
+        );
+        try {
+          result = await replyFuture.timeout(effectiveCancelDrainTimeout);
+        } on TimeoutException {
+          _isIsolateInitialized = false;
+          _sendPort = null;
+          _initCompleter = null;
+          replyPort.close();
+          return AiProcessResult.failure(
+            stage: 'timeout',
+            error:
+                'AI note processing timed out and cancellation did not finish.',
+          );
+        }
+      }
       replyPort.close();
 
-      debugPrint('[DEBUG] Raw AI Response: "$result"');
+      debugPrint(
+          '[DEBUG] Raw AI response chars: ${result is String ? result.length : 0}');
 
       if (result is String) {
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'process_note_raw_response',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              ...modelLogContext,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'rawResponseChars': result.length,
+            },
+          ),
+        );
         final aiResult = AiProcessResult.fromRawResponse(
           result,
           fallbackCommandIntent: fallbackCommandIntent,
@@ -242,19 +677,59 @@ class AiOrchestrator implements ChatInference {
           '[DEBUG] AI Parsed Result: stage=${aiResult.stage}, '
           'success=${aiResult.isSuccess}, error=${aiResult.error}',
         );
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'process_note_done',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              ...modelLogContext,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'stage': aiResult.stage,
+              'success': aiResult.isSuccess,
+              'error': aiResult.error,
+              'refinedTextChars': aiResult.refinedText?.length,
+              'suggestionCount': aiResult.suggestions.length,
+            },
+          ),
+        );
         return aiResult;
       }
 
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_note_unexpected_payload',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'backend': resolvedBackendType.value,
+            'modelFileName': resolvedModelFileName,
+            'elapsedMs': watch.elapsedMilliseconds,
+            'payloadType': result.runtimeType.toString(),
+          },
+        ),
+      );
       return AiProcessResult.failure(
         stage: 'isolate',
         error: 'AI isolate returned an unexpected payload.',
       );
     } catch (e) {
-      debugPrint("[ORCHESTRATOR] Error processing note: $e");
+      debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing note: $e");
       // Recover isolate state if it crashed
       _isIsolateInitialized = false;
       _sendPort = null;
       _initCompleter = null;
+      unawaited(
+        AppDiagnosticsService.instance.logError(
+          scope: 'ai.orchestrator',
+          event: 'process_note_error',
+          error: e,
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'elapsedMs': watch.elapsedMilliseconds,
+          },
+        ),
+      );
       return AiProcessResult.failure(
         stage: 'orchestrator',
         error: 'AI refinement failed: $e',
@@ -268,38 +743,214 @@ class AiOrchestrator implements ChatInference {
   @override
   Future<String> processChat(
     String prompt, {
-    String modelFileName = aiActiveModelName,
+    String? modelFileName,
+    AiBackendType? backendType,
   }) async {
     _resetIdleTimer();
     _isBusy = true;
+    final watch = Stopwatch()..start();
 
     try {
       if (_sendPort == null) await initialize();
 
-      final modelPath = await _ensureModelIsLocal(modelFileName);
+      final resolvedModelFileName = modelFileName ?? aiActiveModelName;
+      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final modelPath = await ensureModelIsLocal(resolvedModelFileName);
+      final requestTimeout = await _timeoutForModelPath(
+        modelPath,
+        _AiRequestKind.chat,
+      );
+      final modelLogContext = await _buildModelLogContext(
+        modelFileName: resolvedModelFileName,
+        modelPath: modelPath,
+        backendType: resolvedBackendType,
+        requestTimeout: requestTimeout,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_chat_start',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            ...modelLogContext,
+            'promptChars': prompt.length,
+          },
+        ),
+      );
       final replyPort = ReceivePort();
 
-      _sendPort!.send([
-        _AiRequestKind.chat.name,
-        prompt,
-        modelPath,
-        replyPort.sendPort,
-      ]);
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.chat.name,
+        'text': prompt,
+        'modelPath': modelPath,
+        'backendType': resolvedBackendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': _runtimeProfile,
+      });
 
-      final result = await replyPort.first.timeout(const Duration(minutes: 2));
+      final result = await replyPort.first.timeout(requestTimeout);
       replyPort.close();
 
       if (result is! String) {
         throw Exception('AI isolate returned an unexpected payload.');
       }
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_chat_done',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            ...modelLogContext,
+            'elapsedMs': watch.elapsedMilliseconds,
+            'responseChars': result.length,
+          },
+        ),
+      );
       return result;
     } catch (e) {
-      debugPrint("[ORCHESTRATOR] Error processing chat: $e");
+      debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing chat: $e");
       _isIsolateInitialized = false;
       _sendPort = null;
       _initCompleter = null;
+      unawaited(
+        AppDiagnosticsService.instance.logError(
+          scope: 'ai.orchestrator',
+          event: 'process_chat_error',
+          error: e,
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'elapsedMs': watch.elapsedMilliseconds,
+          },
+        ),
+      );
       rethrow;
     } finally {
+      _isBusy = false;
+      _resetIdleTimer();
+    }
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async* {
+    _resetIdleTimer();
+    _isBusy = true;
+    final watch = Stopwatch()..start();
+
+    ReceivePort? replyPort;
+    try {
+      if (_sendPort == null) await initialize();
+
+      final resolvedModelFileName = modelFileName ?? aiActiveModelName;
+      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final modelPath = await ensureModelIsLocal(resolvedModelFileName);
+      final requestTimeout = await _timeoutForModelPath(
+        modelPath,
+        _AiRequestKind.chatStream,
+      );
+      final modelLogContext = await _buildModelLogContext(
+        modelFileName: resolvedModelFileName,
+        modelPath: modelPath,
+        backendType: resolvedBackendType,
+        requestTimeout: requestTimeout,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_chat_stream_start',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            ...modelLogContext,
+            'promptChars': prompt.length,
+          },
+        ),
+      );
+      replyPort = ReceivePort();
+
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.chatStream.name,
+        'text': prompt,
+        'modelPath': modelPath,
+        'backendType': resolvedBackendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': _runtimeProfile,
+      });
+
+      var yieldedAnyChunk = false;
+      await for (final message
+          in replyPort.cast<Object?>().timeout(requestTimeout)) {
+        if (message is Map<String, Object?>) {
+          final type = message['type'] as String?;
+          if (type == 'chunk') {
+            final chunk = (message['text'] as String?) ?? '';
+            if (chunk.isEmpty) {
+              continue;
+            }
+            yieldedAnyChunk = true;
+            yield chunk;
+            continue;
+          }
+          if (type == 'done') {
+            final response = (message['response'] as String?) ?? '';
+            final failurePayload = _decodeFailurePayload(response);
+            if (failurePayload != null) {
+              throw StateError(
+                failurePayload['error']?.toString() ?? 'AI chat failed.',
+              );
+            }
+            if (!yieldedAnyChunk && response.isNotEmpty) {
+              yield response;
+            }
+            unawaited(
+              AppDiagnosticsService.instance.logEvent(
+                scope: 'ai.orchestrator',
+                event: 'process_chat_stream_done',
+                data: <String, Object?>{
+                  'label': _debugLabel,
+                  ...modelLogContext,
+                  'elapsedMs': watch.elapsedMilliseconds,
+                  'yieldedAnyChunk': yieldedAnyChunk,
+                  'responseChars': response.length,
+                },
+              ),
+            );
+            break;
+          }
+        } else if (message is String) {
+          final failurePayload = _decodeFailurePayload(message);
+          if (failurePayload != null) {
+            throw StateError(
+              failurePayload['error']?.toString() ?? 'AI chat failed.',
+            );
+          }
+          if (!yieldedAnyChunk && message.isNotEmpty) {
+            yield message;
+          }
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint("[ORCHESTRATOR][$_debugLabel] Error streaming chat: $e");
+      _isIsolateInitialized = false;
+      _sendPort = null;
+      _initCompleter = null;
+      unawaited(
+        AppDiagnosticsService.instance.logError(
+          scope: 'ai.orchestrator',
+          event: 'process_chat_stream_error',
+          error: e,
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'elapsedMs': watch.elapsedMilliseconds,
+          },
+        ),
+      );
+      rethrow;
+    } finally {
+      replyPort?.close();
       _isBusy = false;
       _resetIdleTimer();
     }
@@ -311,7 +962,8 @@ class AiOrchestrator implements ChatInference {
 
     _idleTimer = Timer(_idleTimeout, () {
       debugPrint(
-          "[ORCHESTRATOR] Idle timeout reached. Shutting down AI engine to save battery.");
+        "[ORCHESTRATOR][$_debugLabel] Idle timeout reached. Shutting down AI engine to save battery.",
+      );
       _sendPort?.send("shutdown");
       _isIsolateInitialized = false;
       _sendPort = null;
@@ -322,5 +974,245 @@ class AiOrchestrator implements ChatInference {
   void dispose() {
     _idleTimer?.cancel();
     _sendPort?.send("shutdown");
+  }
+
+  @override
+  Future<bool> warmModel({
+    String modelFileName = aiActiveModelName,
+    AiBackendType backendType = AiBackendType.llamaCpu,
+  }) async {
+    final watch = Stopwatch()..start();
+    try {
+      if (_sendPort == null) await initialize();
+      final modelPath = await ensureModelIsLocal(modelFileName);
+      final requestTimeout = await _timeoutForModelPath(
+        modelPath,
+        _AiRequestKind.warm,
+      );
+      final replyPort = ReceivePort();
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.warm.name,
+        'modelPath': modelPath,
+        'backendType': backendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': _runtimeProfile,
+      });
+      final result = await replyPort.first.timeout(requestTimeout);
+      replyPort.close();
+      if (result is! String) {
+        return false;
+      }
+      final decoded = _decodeJsonMap(result);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'warm_model_done',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            'backend': backendType.value,
+            'modelFileName': modelFileName,
+            'elapsedMs': watch.elapsedMilliseconds,
+            'success': decoded['success'] == true,
+          },
+        ),
+      );
+      return decoded['success'] == true;
+    } catch (_) {
+      _isIsolateInitialized = false;
+      _sendPort = null;
+      _initCompleter = null;
+      return false;
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+  }) async {
+    final watch = Stopwatch()..start();
+    if (_sendPort == null) await initialize();
+    final modelPath = await ensureModelIsLocal(modelFileName);
+    final requestTimeout = await _timeoutForModelPath(
+      modelPath,
+      _AiRequestKind.benchmark,
+    );
+    final replyPort = ReceivePort();
+    _sendPort!.send(<String, Object?>{
+      'kind': _AiRequestKind.probe.name,
+      'modelPath': modelPath,
+      'backendType': backendType.value,
+      'replyPort': replyPort.sendPort,
+    });
+    final result = await replyPort.first.timeout(requestTimeout);
+    replyPort.close();
+    if (result is! String) {
+      return <String, dynamic>{
+        'success': false,
+        'error': 'Unexpected isolate payload.',
+      };
+    }
+    final decoded = _decodeJsonMap(result);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'probe_backend_done',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          'backend': backendType.value,
+          'modelFileName': modelFileName,
+          'elapsedMs': watch.elapsedMilliseconds,
+          'result': decoded,
+        },
+      ),
+    );
+    return decoded;
+  }
+
+  @override
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+  }) async {
+    final watch = Stopwatch()..start();
+    if (_sendPort == null) await initialize();
+    final modelPath = await ensureModelIsLocal(modelFileName);
+    final modelLogContext = await _buildModelLogContext(
+      modelFileName: modelFileName,
+      modelPath: modelPath,
+      backendType: backendType,
+    );
+    final replyPort = ReceivePort();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'benchmark_backend_start',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          ...modelLogContext,
+          'operationMode': operationMode,
+          'promptChars': prompt.length,
+          'maxGenTokens': maxGenTokens,
+        },
+      ),
+    );
+    _sendPort!.send(<String, Object?>{
+      'kind': _AiRequestKind.benchmark.name,
+      'text': prompt,
+      'modelPath': modelPath,
+      'backendType': backendType.value,
+      'operationMode': operationMode,
+      'maxGenTokens': maxGenTokens,
+      'replyPort': replyPort.sendPort,
+    });
+    final result = await replyPort.first.timeout(const Duration(minutes: 2));
+    replyPort.close();
+    if (result is! String) {
+      return <String, dynamic>{
+        'success': false,
+        'error': 'Unexpected isolate payload.',
+      };
+    }
+    final decoded = _decodeJsonMap(result);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'benchmark_backend_done',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          ...modelLogContext,
+          'elapsedMs': watch.elapsedMilliseconds,
+          'operationMode': operationMode,
+          'promptChars': prompt.length,
+          'maxGenTokens': maxGenTokens,
+          'result': decoded,
+        },
+      ),
+    );
+    return decoded;
+  }
+
+  @override
+  Future<bool> setRuntimeProfile(String runtimeProfile) async {
+    if (_sendPort == null) await initialize();
+    final replyPort = ReceivePort();
+    _sendPort!.send(<String, Object?>{
+      'kind': _AiRequestKind.setRuntimeProfile.name,
+      'replyPort': replyPort.sendPort,
+      'runtimeProfile': runtimeProfile,
+    });
+    final result = await replyPort.first.timeout(const Duration(minutes: 2));
+    replyPort.close();
+    if (result is! String) {
+      return false;
+    }
+    final decoded = _decodeJsonMap(result);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'runtime_profile_set',
+        data: <String, Object?>{
+          'label': _debugLabel,
+          'runtimeProfile': runtimeProfile,
+          'success': decoded['success'] == true,
+        },
+      ),
+    );
+    return decoded['success'] == true;
+  }
+
+  @override
+  Future<void> unloadCurrentModel() async {
+    if (_sendPort == null) {
+      return;
+    }
+    final replyPort = ReceivePort();
+    _sendPort!.send(<String, Object?>{
+      'kind': _AiRequestKind.unload.name,
+      'replyPort': replyPort.sendPort,
+    });
+    await replyPort.first.timeout(const Duration(minutes: 2));
+    replyPort.close();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.orchestrator',
+        event: 'unload_current_model',
+        data: <String, Object?>{
+          'label': _debugLabel,
+        },
+      ),
+    );
+  }
+
+  Map<String, dynamic> _decodeJsonMap(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {
+      // Fall through to error payload.
+    }
+    return <String, dynamic>{
+      'success': false,
+      'error': raw,
+    };
+  }
+
+  Map<String, dynamic>? _decodeFailurePayload(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic> &&
+          decoded['stage'] is String &&
+          decoded['error'] is String) {
+        return decoded;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
   }
 }

@@ -35,7 +35,8 @@ class DatabaseSeeder {
     await notesRepo.addNote(
       'Quarterly Growth Strategy',
       'need to focus on high-intent leads from q3. also use new CRM integration to automate follow up. saves a lot of time like 40%',
-      refinedText: 'Prioritize high-intent leads from the Q3 funnel. Automate follow-up sequences using the new CRM integration to reduce manual overhead by 40%.',
+      refinedText:
+          'Prioritize high-intent leads from the Q3 funnel. Automate follow-up sequences using the new CRM integration to reduce manual overhead by 40%.',
       tags: '#work,#strategy',
       aiStatus: 'succeeded',
     );
@@ -43,14 +44,15 @@ class DatabaseSeeder {
     await notesRepo.addNote(
       'Creative Direction: Project Neon',
       'let make the typo brutalist and use some liquid motion gradients. should feel industrial but also organic at same time.',
-      refinedText: 'Focus on brutalist typography paired with liquid motion gradients. The aesthetic should feel both industrial and organic.',
+      refinedText:
+          'Focus on brutalist typography paired with liquid motion gradients. The aesthetic should feel both industrial and organic.',
       tags: '#Design,#Visuals',
       aiStatus: 'succeeded',
     );
 
     // Seed Tasks (Due today and tomorrow)
     final today = DateTime.now();
-    
+
     await tasksRepo.addTask(
       sourceNoteId: null,
       title: 'Review quarterly projections',
@@ -66,14 +68,16 @@ class DatabaseSeeder {
       category: 'Work',
       dueAt: DateTime(today.year, today.month, today.day, 14, 0),
     ); // Imagine we UI tag it as "High Priority"
-    
+
     // Seed Routines (And mock some logs)
-    final r1Id = await routinesRepo.addRoutine(title: 'Meditation', details: '15 min • 07:30 AM');
-    await routinesRepo.addRoutine(title: 'Deep Work: Reading', details: '45 min • 08:30 AM');
+    final r1Id = await routinesRepo.addRoutine(
+        title: 'Meditation', details: '15 min • 07:30 AM');
+    await routinesRepo.addRoutine(
+        title: 'Deep Work: Reading', details: '45 min • 08:30 AM');
     await routinesRepo.addRoutine(title: 'Drink Water', details: '2L daily');
 
     // Add some logs to act as streaks for the UI Prototype (Routine stats show 4/6 completed)
-    await routinesRepo.toggleRoutineCompletion(r1Id, today, true); 
+    await routinesRepo.toggleRoutineCompletion(r1Id, today, true);
     // Just completing Meditation for today as an example
 
     if (kDebugMode) {

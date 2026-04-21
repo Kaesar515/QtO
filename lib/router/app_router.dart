@@ -6,7 +6,9 @@ import 'package:mind_flow/ui/screens/tasks_screen.dart';
 import 'package:mind_flow/ui/screens/routine_screen.dart';
 import 'package:mind_flow/ui/screens/stats_screen.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/ai_settings_screen.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
+import 'package:mind_flow/ui/screens/trash_screen.dart';
 
 // Placeholder screens for routes not yet implemented
 class PlaceholderScreen extends StatelessWidget {
@@ -25,11 +27,16 @@ class PlaceholderScreen extends StatelessWidget {
 }
 
 final rootNavigatorKey = GlobalKey<NavigatorState>();
-final shellNavigatorKeyInbox = GlobalKey<NavigatorState>(debugLabel: 'shellInbox');
-final shellNavigatorKeyTasks = GlobalKey<NavigatorState>(debugLabel: 'shellTasks');
-final shellNavigatorKeyNotes = GlobalKey<NavigatorState>(debugLabel: 'shellNotes');
-final shellNavigatorKeyRoutine = GlobalKey<NavigatorState>(debugLabel: 'shellRoutine');
-final shellNavigatorKeyStats = GlobalKey<NavigatorState>(debugLabel: 'shellStats');
+final shellNavigatorKeyInbox =
+    GlobalKey<NavigatorState>(debugLabel: 'shellInbox');
+final shellNavigatorKeyTasks =
+    GlobalKey<NavigatorState>(debugLabel: 'shellTasks');
+final shellNavigatorKeyNotes =
+    GlobalKey<NavigatorState>(debugLabel: 'shellNotes');
+final shellNavigatorKeyRoutine =
+    GlobalKey<NavigatorState>(debugLabel: 'shellRoutine');
+final shellNavigatorKeyStats =
+    GlobalKey<NavigatorState>(debugLabel: 'shellStats');
 
 final appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
@@ -41,6 +48,16 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const SettingsScreen(),
     ),
+    GoRoute(
+      path: '/settings/ai',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const AiSettingsScreen(),
+    ),
+    GoRoute(
+      path: '/trash',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const TrashScreen(),
+    ),
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) {
         return MainNavigation(navigationShell: navigationShell);
@@ -51,7 +68,14 @@ final appRouter = GoRouter(
           routes: [
             GoRoute(
               path: '/inbox',
-              builder: (context, state) => const InboxScreen(),
+              builder: (context, state) => InboxScreen(
+                initialNoteId: int.tryParse(
+                  state.uri.queryParameters['noteId'] ?? '',
+                ),
+                initialNoteRevision: int.tryParse(
+                  state.uri.queryParameters['noteRevision'] ?? '',
+                ),
+              ),
             ),
           ],
         ),

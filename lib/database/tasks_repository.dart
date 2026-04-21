@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
@@ -14,14 +15,37 @@ class TasksRepository {
   TasksRepository(this.db);
 
   Stream<List<Task>> watchAllTasks() {
-    return (db.select(db.tasks)..orderBy([(t) => OrderingTerm.asc(t.dueAt)])).watch();
+    return _orderedActiveTasksQuery().watch();
+  }
+
+  Stream<Set<String>> watchTaskDayKeys() {
+    return watchAllTasks().map((tasks) {
+      final dayKeys = <String>{};
+      for (final task in tasks) {
+        final dueAt = task.dueAt;
+        if (dueAt == null) continue;
+        dayKeys.add(_dayKey(dueAt));
+      }
+      return dayKeys;
+    });
+  }
+
+  Stream<List<Task>> watchArchivedTasks() {
+    return (db.select(db.tasks)
+          ..where((t) => t.archivedAt.isNotNull())
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.archivedAt),
+            (t) => OrderingTerm.asc(t.dueAt),
+            (t) => OrderingTerm.asc(t.title),
+          ]))
+        .watch();
   }
 
   Stream<List<Task>> watchTodayTasks(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
 
-    return (db.select(db.tasks)
+    return (_orderedActiveTasksQuery()
           ..where(
             (t) =>
                 t.placement.equals(TaskPlacement.today.value) |
@@ -29,38 +53,32 @@ class TasksRepository {
                     t.placement.equals(TaskPlacement.backlog.value) &
                     t.dueAt.isNull()) |
                 t.dueAt.isBetweenValues(startOfDay, endOfDay),
-          )
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.dueAt),
-            (t) => OrderingTerm.asc(t.title),
-          ]))
+          ))
         .watch();
   }
 
   Stream<List<Task>> watchWeekTasks(DateTime date) {
-    final startOfDay = DateTime(date.year, date.month, date.day);
-    final endOfWeek = startOfDay.add(const Duration(days: 7));
+    final normalized = DateTime(date.year, date.month, date.day);
+    final startOfWeek =
+        normalized.subtract(Duration(days: normalized.weekday - 1));
+    final endOfWeek = startOfWeek.add(const Duration(days: 7));
 
-    return (db.select(db.tasks)
+    return (_orderedActiveTasksQuery()
           ..where(
             (t) =>
                 t.placement.equals(TaskPlacement.week.value) |
-                t.dueAt.isBetweenValues(startOfDay, endOfWeek),
-          )
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.dueAt),
-            (t) => OrderingTerm.asc(t.title),
-          ]))
+                t.dueAt.isBetweenValues(startOfWeek, endOfWeek),
+          ))
         .watch();
   }
 
   Stream<List<Task>> watchTasksByDate(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
-    
-    return (db.select(db.tasks)
-      ..where((t) => t.dueAt.isBetweenValues(startOfDay, endOfDay))
-      ..orderBy([(t) => OrderingTerm.asc(t.dueAt)])).watch();
+
+    return (_orderedActiveTasksQuery()
+          ..where((t) => t.dueAt.isBetweenValues(startOfDay, endOfDay)))
+        .watch();
   }
 
   Future<int> addTask({
@@ -68,31 +86,167 @@ class TasksRepository {
     required String title,
     String? details,
     DateTime? dueAt,
+    DateTime? reminderAt,
     String status = 'pending',
     String? category,
     TaskPlacement? placement,
-  }) {
-    final resolvedPlacement = placement ?? TaskPlacement.fromValue(null, dueAt: dueAt);
+    TaskPriority priority = TaskPriority.important,
+  }) async {
+    final resolvedPlacement =
+        placement ?? TaskPlacement.fromValue(null, dueAt: dueAt);
+    final resolvedDueAt = _resolvedDueAtForPlacement(
+      dueAt: dueAt,
+      placement: resolvedPlacement,
+    );
+    final resolvedReminderAt = _resolvedReminderAtForPlacement(
+      reminderAt: reminderAt,
+      dueAt: resolvedDueAt,
+      placement: resolvedPlacement,
+    );
+    final resolvedOrder = await _nextManualOrder();
     return db.into(db.tasks).insert(TasksCompanion.insert(
-      sourceNoteId: Value(sourceNoteId),
-      title: title,
-      details: Value(details),
-      dueAt: Value(dueAt),
-      status: Value(status),
-      category: Value(category),
-      placement: Value(resolvedPlacement.value),
-    ));
+          sourceNoteId: Value(sourceNoteId),
+          title: title,
+          details: Value(details),
+          dueAt: Value(resolvedDueAt),
+          reminderAt: Value(resolvedReminderAt),
+          status: Value(status),
+          category: Value(category),
+          placement: Value(resolvedPlacement.value),
+          priority: Value(priority.value),
+          manualOrder: Value(resolvedOrder),
+        ));
   }
 
   Future<Task?> getTaskById(int id) {
-    return (db.select(db.tasks)..where((t) => t.id.equals(id))).getSingleOrNull();
+    return (db.select(db.tasks)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
   }
 
   Future<bool> updateTask(Task task) {
     return db.update(db.tasks).replace(task);
   }
 
+  Future<bool> archiveTask(int id) async {
+    final task = await getTaskById(id);
+    if (task == null) return false;
+    return updateTask(task.copyWith(archivedAt: Value(DateTime.now())));
+  }
+
+  Future<bool> restoreTask(int id) async {
+    final task = await getTaskById(id);
+    if (task == null) return false;
+    return updateTask(task.copyWith(archivedAt: const Value(null)));
+  }
+
+  Future<bool> rescheduleTask(
+    int id, {
+    required DateTime? dueAt,
+    TaskPlacement? placement,
+  }) async {
+    final task = await getTaskById(id);
+    if (task == null) return false;
+    final resolvedPlacement =
+        placement ?? TaskPlacement.fromValue(task.placement, dueAt: dueAt);
+    final resolvedDueAt = _resolvedDueAtForPlacement(
+      dueAt: dueAt,
+      placement: resolvedPlacement,
+    );
+    return updateTask(
+      task.copyWith(
+        dueAt: Value(resolvedDueAt),
+        reminderAt: Value(
+          _rescheduledReminderAt(task: task, newDueAt: resolvedDueAt),
+        ),
+        placement: resolvedPlacement.value,
+      ),
+    );
+  }
+
+  Future<void> replaceManualOrder(List<int> orderedIds) async {
+    await db.transaction(() async {
+      for (var index = 0; index < orderedIds.length; index++) {
+        await (db.update(db.tasks)..where((t) => t.id.equals(orderedIds[index])))
+            .write(TasksCompanion(manualOrder: Value(index)));
+      }
+    });
+  }
+
   Future<int> deleteTask(int id) {
     return (db.delete(db.tasks)..where((t) => t.id.equals(id))).go();
+  }
+
+  SimpleSelectStatement<$TasksTable, Task> _orderedActiveTasksQuery() {
+    return db.select(db.tasks)
+      ..where((t) => t.archivedAt.isNull())
+      ..orderBy(_defaultOrderingTerms);
+  }
+
+  List<OrderingTerm Function($TasksTable)> get _defaultOrderingTerms => [
+        (t) => OrderingTerm.asc(t.manualOrder),
+        (t) => OrderingTerm.asc(t.dueAt),
+        (t) => OrderingTerm.asc(t.title),
+      ];
+
+  Future<int> _nextManualOrder() async {
+    final maxExpr = db.tasks.manualOrder.max();
+    final row =
+        await (db.selectOnly(db.tasks)..addColumns([maxExpr])).getSingle();
+    final maxValue = row.read(maxExpr);
+    return (maxValue ?? -1) + 1;
+  }
+
+  DateTime? _resolvedDueAtForPlacement({
+    required DateTime? dueAt,
+    required TaskPlacement placement,
+  }) {
+    if (placement == TaskPlacement.week || placement == TaskPlacement.backlog) {
+      return null;
+    }
+    return dueAt;
+  }
+
+  DateTime? _resolvedReminderAtForPlacement({
+    required DateTime? reminderAt,
+    required DateTime? dueAt,
+    required TaskPlacement placement,
+  }) {
+    if (reminderAt == null) {
+      return null;
+    }
+    if (dueAt == null) {
+      return reminderAt;
+    }
+    return reminderAt.isAfter(dueAt) ? dueAt : reminderAt;
+  }
+
+  DateTime? _rescheduledReminderAt({
+    required Task task,
+    required DateTime? newDueAt,
+  }) {
+    final currentReminderAt = task.reminderAt;
+    if (currentReminderAt == null || newDueAt == null) {
+      return null;
+    }
+
+    final currentDueAt = task.dueAt;
+    if (currentDueAt == null) {
+      return DateTime(
+        newDueAt.year,
+        newDueAt.month,
+        newDueAt.day,
+        currentReminderAt.hour,
+        currentReminderAt.minute,
+      );
+    }
+
+    final offset = currentDueAt.difference(currentReminderAt);
+    final shiftedReminderAt = newDueAt.subtract(offset);
+    return shiftedReminderAt.isAfter(newDueAt) ? newDueAt : shiftedReminderAt;
+  }
+
+  String _dayKey(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
+    return '${normalized.year.toString().padLeft(4, '0')}-${normalized.month.toString().padLeft(2, '0')}-${normalized.day.toString().padLeft(2, '0')}';
   }
 }

@@ -1,27 +1,49 @@
-import 'package:flutter/services.dart';
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 
 typedef ChatPromptLoader = Future<String> Function();
+typedef ChatAttachmentTextLoader = Future<String?> Function(
+    String attachmentPath);
 
-const aiChatPromptVersion = 'mindflow-chat-v2';
+const aiChatPromptVersion = 'mindflow-chat-v4-gemma';
 const _chatPromptAsset = 'assets/prompts/ai_chat_system_prompt.txt';
-const _chatContextWindow = 12;
+const _chatContextWindow = 6;
+const _maxPromptImageTextChars = 1200;
+final _thinkBlockPattern =
+    RegExp(r'<think>[\s\S]*?(</think>|$)', caseSensitive: false);
+final _gemmaThoughtBlockPattern = RegExp(
+  r'<\|channel>thought\s*[\s\S]*?<channel\|>\s*',
+  caseSensitive: false,
+);
+final _gemmaOpenThoughtPattern = RegExp(
+  r'<\|channel>thought[\s\S]*$',
+  caseSensitive: false,
+);
+final _gemmaControlTokenPattern = RegExp(
+  r'<\|channel>(thought|final|analysis|commentary)?|<channel\|>|<channel>',
+  caseSensitive: false,
+);
 
 final chatConversationsProvider =
     StreamProvider.autoDispose<List<AiChatConversation>>((ref) {
   return ref.watch(aiChatRepositoryProvider).watchConversations();
 });
 
-final chatMessagesProvider =
-    StreamProvider.autoDispose.family<List<AiChatMessage>, int>((ref, conversationId) {
+final chatMessagesProvider = StreamProvider.autoDispose
+    .family<List<AiChatMessage>, int>((ref, conversationId) {
   return ref.watch(aiChatRepositoryProvider).watchMessages(conversationId);
 });
 
@@ -29,30 +51,51 @@ final aiChatServiceProvider = Provider<AiChatService>((ref) {
   final repository = ref.watch(aiChatRepositoryProvider);
   final orchestrator = ref.watch(chatInferenceProvider);
   final actionHandler = ref.watch(aiChatActionHandlerProvider);
+  final photoTextExtractor = ref.watch(notePhotoTextExtractorProvider);
   return AiChatService(
     repository: repository,
     orchestrator: orchestrator,
     actionHandler: actionHandler,
     promptLoader: () => rootBundle.loadString(_chatPromptAsset),
+    attachmentTextLoader: (attachmentPath) async {
+      final extracted = await photoTextExtractor.extractTextFromImages(
+        <String>[attachmentPath],
+      );
+      if (extracted.isEmpty) {
+        return null;
+      }
+      final combined = extracted
+          .map((item) => item.text.trim())
+          .where((item) => item.isNotEmpty)
+          .join('\n')
+          .trim();
+      return combined.isEmpty ? null : combined;
+    },
   );
 });
 
 final chatInferenceProvider = Provider<ChatInference>((ref) {
-  return ref.watch(aiOrchestratorProvider);
+  return ref.watch(aiRuntimeManagerProvider);
 });
 
+final aiChatSheetOpenProvider = StateProvider<bool>((ref) => false);
+final lastActiveChatConversationIdProvider = StateProvider<int?>((ref) => null);
+
 class AiChatService {
-  const AiChatService({
+  AiChatService({
     required this.repository,
     required this.orchestrator,
     required this.actionHandler,
     required this.promptLoader,
-  });
+    this.attachmentTextLoader,
+  }) : _attachmentTextCache = <String, Future<String?>>{};
 
   final AiChatRepository repository;
   final ChatInference orchestrator;
   final ChatActionHandler actionHandler;
   final ChatPromptLoader promptLoader;
+  final ChatAttachmentTextLoader? attachmentTextLoader;
+  final Map<String, Future<String?>> _attachmentTextCache;
 
   Future<int> createConversation() {
     return repository.createConversation();
@@ -63,9 +106,12 @@ class AiChatService {
     required String text,
     String? attachmentPath,
   }) async {
+    final totalWatch = Stopwatch()..start();
     final trimmedText = text.trim();
     final normalizedAttachmentPath = attachmentPath?.trim();
-    if (trimmedText.isEmpty && (normalizedAttachmentPath == null || normalizedAttachmentPath.isEmpty)) {
+    if (trimmedText.isEmpty &&
+        (normalizedAttachmentPath == null ||
+            normalizedAttachmentPath.isEmpty)) {
       return;
     }
 
@@ -82,13 +128,39 @@ class AiChatService {
       text: '',
       status: AiChatMessageStatus.pending,
     );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.chat',
+        event: 'message_started',
+        data: <String, Object?>{
+          'conversationId': conversationId,
+          'assistantMessageId': assistantMessageId,
+          'userTextChars': trimmedText.length,
+          'hasAttachment': normalizedAttachmentPath?.isNotEmpty == true,
+        },
+      ),
+    );
 
     try {
-      final actionResult = await actionHandler.tryHandleActionRequest(trimmedText);
+      final actionResult =
+          await actionHandler.tryHandleActionRequest(trimmedText);
       if (actionResult != null) {
         await repository.updateAssistantMessage(
           messageId: assistantMessageId,
           text: actionResult.message,
+        );
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.chat',
+            event: 'message_done',
+            data: <String, Object?>{
+              'conversationId': conversationId,
+              'assistantMessageId': assistantMessageId,
+              'elapsedMs': totalWatch.elapsedMilliseconds,
+              'handledByActionService': true,
+              'visibleResponseChars': actionResult.message.length,
+            },
+          ),
         );
         return;
       }
@@ -96,22 +168,111 @@ class AiChatService {
       final prompt = await _buildPrompt(
         conversationId: conversationId,
       );
-      final response = await orchestrator.processChat(prompt);
-      final normalized = _normalizeAssistantReply(response);
+      final streamResult = await _streamAssistantReply(
+        assistantMessageId: assistantMessageId,
+        responseStream: orchestrator.processChatStream(prompt),
+      );
+      var response = streamResult.rawText;
+      var normalized = _normalizeAssistantReply(response);
+      if (normalized.needsRetry) {
+        final attachmentText =
+            await _loadAttachmentText(normalizedAttachmentPath);
+        await repository.updateAssistantMessageProgress(
+          messageId: assistantMessageId,
+          text: '',
+        );
+        final retryStreamResult = await _streamAssistantReply(
+          assistantMessageId: assistantMessageId,
+          responseStream: orchestrator.processChatStream(
+            _buildDirectRetryPrompt(
+              userText: trimmedText,
+              attachmentPath: normalizedAttachmentPath,
+              attachmentText: attachmentText,
+            ),
+          ),
+        );
+        response = retryStreamResult.rawText;
+        normalized = _normalizeAssistantReply(response);
+      }
       if (normalized.text.isEmpty) {
         throw Exception('AI returned an empty reply.');
       }
       await repository.updateAssistantMessage(
         messageId: assistantMessageId,
         text: normalized.text,
-        thinking: normalized.thinking,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.chat',
+          event: 'message_done',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'elapsedMs': totalWatch.elapsedMilliseconds,
+            'promptChars': prompt.length,
+            'rawResponseChars': response.length,
+            'visibleResponseChars': normalized.text.length,
+            'firstChunkMs': streamResult.firstChunkMs,
+          },
+        ),
       );
     } catch (error) {
       await repository.markAssistantMessageFailed(
         messageId: assistantMessageId,
         error: '$error',
       );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.chat',
+          event: 'message_failed',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'elapsedMs': totalWatch.elapsedMilliseconds,
+            'error': '$error',
+          },
+        ),
+      );
     }
+  }
+
+  Future<_ChatStreamResult> _streamAssistantReply({
+    required int assistantMessageId,
+    required Stream<String> responseStream,
+  }) async {
+    final watch = Stopwatch()..start();
+    final rawBuffer = StringBuffer();
+    var lastVisibleReply = '';
+    int? firstChunkMs;
+
+    await for (final chunk in responseStream) {
+      if (chunk.isEmpty) {
+        continue;
+      }
+      firstChunkMs ??= watch.elapsedMilliseconds;
+      rawBuffer.write(chunk);
+      final visibleReply = _normalizeStreamingReply(rawBuffer.toString());
+      if (visibleReply == lastVisibleReply) {
+        continue;
+      }
+      lastVisibleReply = visibleReply;
+      await repository.updateAssistantMessageProgress(
+        messageId: assistantMessageId,
+        text: visibleReply,
+      );
+    }
+
+    final finalVisibleReply = _normalizeStreamingReply(rawBuffer.toString());
+    if (finalVisibleReply != lastVisibleReply) {
+      await repository.updateAssistantMessageProgress(
+        messageId: assistantMessageId,
+        text: finalVisibleReply,
+      );
+    }
+    return _ChatStreamResult(
+      rawText: rawBuffer.toString(),
+      firstChunkMs: firstChunkMs,
+    );
   }
 
   Future<String> _buildPrompt({
@@ -122,21 +283,7 @@ class AiChatService {
       conversationId,
       limit: _chatContextWindow,
     );
-    final buffer = StringBuffer()
-      ..writeln('<|im_start|>system')
-      ..writeln(systemPrompt.trim())
-      ..writeln()
-      ..writeln('Prompt version: $aiChatPromptVersion')
-      ..writeln('Timezone offset minutes: ${DateTime.now().timeZoneOffset.inMinutes}')
-      ..writeln('Now ISO: ${DateTime.now().toIso8601String()}')
-      ..writeln()
-      ..writeln('Additional rules:')
-      ..writeln('- Reply as a direct helpful assistant.')
-      ..writeln('- Do not output JSON, YAML, XML, or schemas.')
-      ..writeln('- If useful, you may place brief draft reasoning inside <think>...</think> before the final answer.')
-      ..writeln('- Keep any <think> content concise and keep the final answer outside the tags.')
-      ..writeln('- If the user attached an image, acknowledge it and ask for description when visual details matter.')
-      ..writeln('<|im_end|>');
+    final conversation = <Map<String, String>>[];
 
     for (final message in messages) {
       if (message.status == AiChatMessageStatus.failed.value) continue;
@@ -145,53 +292,165 @@ class AiChatService {
           message.status == AiChatMessageStatus.pending.value) {
         continue;
       }
-      final content = _formatMessageContent(message);
+      final content = await _formatMessageContent(message);
       if (content.isEmpty) continue;
-      final speaker = role == AiChatMessageRole.user ? 'user' : 'assistant';
-      buffer
-        ..writeln('<|im_start|>$speaker')
-        ..writeln(content)
-        ..writeln('<|im_end|>');
+      conversation.add(<String, String>{
+        'role': role == AiChatMessageRole.user ? 'user' : 'assistant',
+        'content': content,
+      });
     }
 
-    buffer.writeln('<|im_start|>assistant');
+    return _buildChatRequestPayload(
+      systemPrompt: systemPrompt.trim(),
+      conversation: conversation,
+    );
+  }
 
-    return buffer.toString();
+  String _buildDirectRetryPrompt({
+    required String userText,
+    String? attachmentPath,
+    String? attachmentText,
+  }) {
+    final buffer = StringBuffer();
+
+    final trimmedText = userText.trim();
+    if (trimmedText.isNotEmpty) {
+      buffer.writeln(trimmedText);
+    } else {
+      buffer.writeln('Reply to the attached image briefly.');
+    }
+
+    final normalizedAttachmentPath = attachmentPath?.trim();
+    if (normalizedAttachmentPath != null &&
+        normalizedAttachmentPath.isNotEmpty) {
+      final fileName =
+          normalizedAttachmentPath.replaceAll('\\', '/').split('/').last;
+      buffer.writeln();
+      buffer.writeln('[Image attached: $fileName]');
+      final normalizedAttachmentText = _normalizeAttachmentText(attachmentText);
+      if (normalizedAttachmentText != null) {
+        buffer.writeln();
+        buffer.writeln('[Image text OCR]');
+        buffer.writeln(normalizedAttachmentText);
+      }
+    }
+
+    return _buildChatRequestPayload(
+      systemPrompt:
+          'Answer with only the final reply in plain text. No <think>. One or two short sentences.',
+      conversation: <Map<String, String>>[
+        <String, String>{
+          'role': 'user',
+          'content': buffer.toString().trim(),
+        },
+      ],
+    );
+  }
+
+  String _buildChatRequestPayload({
+    required String systemPrompt,
+    required List<Map<String, String>> conversation,
+  }) {
+    return jsonEncode(<String, Object?>{
+      'system_prompt': systemPrompt,
+      'prompt_version': aiChatPromptVersion,
+      'operation_mode': 'chat_reply',
+      'conversation': conversation,
+    });
   }
 
   _NormalizedAssistantReply _normalizeAssistantReply(String raw) {
-    var trimmed = raw.trim();
-    final thinkingParts = RegExp(
-      r'<think>([\s\S]*?)</think>',
-      caseSensitive: false,
-    ).allMatches(trimmed).map((match) => match.group(1)?.trim() ?? '').where((item) => item.isNotEmpty).toList(growable: false);
-    trimmed = trimmed
-        .replaceAll(RegExp(r'<think>[\s\S]*?</think>\s*', caseSensitive: false), '')
-        .replaceAll('<|im_start|>assistant', '')
-        .replaceAll('<|im_end|>', '')
-        .trim();
+    final hadThinkTag = raw.toLowerCase().contains('<think>');
+    final hadModelControl = _hasModelControlArtifact(raw);
+    var trimmed = _cleanAssistantReplyArtifacts(raw).trim();
     if (trimmed.startsWith('Assistant:')) {
       trimmed = trimmed.substring('Assistant:'.length).trimLeft();
+    }
+    if (_looksLikeReasoningLeak(trimmed)) {
+      return const _NormalizedAssistantReply(text: '', needsRetry: true);
     }
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
       final jsonText = _extractTextFromJsonReply(trimmed);
       if (jsonText != null && jsonText.isNotEmpty) {
-        return _NormalizedAssistantReply(
-          text: jsonText,
-          thinking: thinkingParts.isEmpty ? null : thinkingParts.join('\n\n'),
-        );
+        return _NormalizedAssistantReply(text: jsonText);
       }
       return const _NormalizedAssistantReply(
-        text: 'The model returned note-format output instead of chat text. Try asking again more directly.',
+        text:
+            'The model returned note-format output instead of chat text. Try asking again more directly.',
       );
     }
     return _NormalizedAssistantReply(
       text: trimmed,
-      thinking: thinkingParts.isEmpty ? null : thinkingParts.join('\n\n'),
+      needsRetry: (hadThinkTag || hadModelControl) && trimmed.isEmpty,
     );
   }
 
-  String _formatMessageContent(AiChatMessage message) {
+  String _normalizeStreamingReply(String raw) {
+    final visible = _cleanAssistantReplyArtifacts(raw).trimLeft();
+    if (_looksLikeReasoningLeak(visible)) {
+      return '';
+    }
+    return visible;
+  }
+
+  String _cleanAssistantReplyArtifacts(String raw) {
+    var text = raw
+        .replaceAll(_thinkBlockPattern, '')
+        .replaceAll(_gemmaThoughtBlockPattern, '')
+        .replaceAll(_gemmaOpenThoughtPattern, '')
+        .replaceAll('<|im_start|>assistant', '')
+        .replaceAll('<|im_end|>', '');
+    text = _dropReasoningBeforeLooseGemmaBoundary(text);
+    return text.replaceAll(_gemmaControlTokenPattern, '').trimLeft();
+  }
+
+  String _dropReasoningBeforeLooseGemmaBoundary(String text) {
+    var markerStart = -1;
+    var markerEnd = -1;
+    for (final marker in const <String>[
+      '<channel|>',
+      '<channel>',
+      '<|channel>final',
+    ]) {
+      final index = text.toLowerCase().lastIndexOf(marker.toLowerCase());
+      if (index > markerStart) {
+        markerStart = index;
+        markerEnd = index + marker.length;
+      }
+    }
+    if (markerStart <= 0 || markerEnd <= markerStart) {
+      return text;
+    }
+    final beforeMarker = text.substring(0, markerStart);
+    if (!_looksLikeReasoningLeak(beforeMarker)) {
+      return text;
+    }
+    return text.substring(markerEnd);
+  }
+
+  bool _hasModelControlArtifact(String raw) {
+    return _gemmaControlTokenPattern.hasMatch(raw) ||
+        raw.toLowerCase().contains('<|channel>thought');
+  }
+
+  bool _looksLikeReasoningLeak(String text) {
+    final normalized = text.trimLeft().toLowerCase();
+    if (normalized.isEmpty) {
+      return false;
+    }
+    if (normalized.contains('<|channel') ||
+        normalized.contains('<channel|>') ||
+        normalized.contains('<channel>')) {
+      return true;
+    }
+    return normalized.startsWith('the user said') ||
+        normalized.startsWith('the user asked') ||
+        normalized.startsWith('the user wants') ||
+        normalized.startsWith('i should ') ||
+        normalized.contains(' i should ');
+  }
+
+  Future<String> _formatMessageContent(AiChatMessage message) async {
     final text = message.content.trim();
     final attachmentPath = message.attachmentPath?.trim();
     final buffer = StringBuffer();
@@ -205,8 +464,49 @@ class AiChatService {
       final normalized = attachmentPath.replaceAll('\\', '/');
       final fileName = normalized.split('/').last;
       buffer.writeln('[Image attached: $fileName]');
+      final attachmentText = await _loadAttachmentText(attachmentPath);
+      final normalizedAttachmentText = _normalizeAttachmentText(attachmentText);
+      if (normalizedAttachmentText != null) {
+        buffer.writeln();
+        buffer.writeln('[Image text OCR]');
+        buffer.writeln(normalizedAttachmentText);
+      }
     }
     return buffer.toString().trim();
+  }
+
+  Future<String?> _loadAttachmentText(String? attachmentPath) async {
+    final normalizedAttachmentPath = attachmentPath?.trim();
+    if (normalizedAttachmentPath == null ||
+        normalizedAttachmentPath.isEmpty ||
+        attachmentTextLoader == null) {
+      return null;
+    }
+    final cached = _attachmentTextCache.putIfAbsent(
+      normalizedAttachmentPath,
+      () async {
+        try {
+          final extracted = await attachmentTextLoader!(
+            normalizedAttachmentPath,
+          );
+          return _normalizeAttachmentText(extracted);
+        } catch (_) {
+          return null;
+        }
+      },
+    );
+    return cached;
+  }
+
+  String? _normalizeAttachmentText(String? rawText) {
+    final normalized = rawText?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return null;
+    }
+    if (normalized.length <= _maxPromptImageTextChars) {
+      return normalized;
+    }
+    return '${normalized.substring(0, _maxPromptImageTextChars).trimRight()}...';
   }
 
   String? _extractTextFromJsonReply(String raw) {
@@ -229,9 +529,19 @@ class AiChatService {
 class _NormalizedAssistantReply {
   const _NormalizedAssistantReply({
     required this.text,
-    this.thinking,
+    this.needsRetry = false,
   });
 
   final String text;
-  final String? thinking;
+  final bool needsRetry;
+}
+
+class _ChatStreamResult {
+  const _ChatStreamResult({
+    required this.rawText,
+    required this.firstChunkMs,
+  });
+
+  final String rawText;
+  final int? firstChunkMs;
 }

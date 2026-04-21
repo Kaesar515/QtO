@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mind_flow/theme/app_theme.dart';
 
 class GlassCard extends StatelessWidget {
   final Widget child;
@@ -14,35 +15,19 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    final backgroundColor = isDark 
-        ? Colors.white.withValues(alpha: 0.05) 
-        : Colors.white.withValues(alpha: 0.85);
-        
-    final borderColor = isDark 
-        ? Colors.white.withValues(alpha: 0.1) 
-        : Colors.black.withValues(alpha: 0.08);
-
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(22),
         child: Ink(
           decoration: BoxDecoration(
-            color: backgroundColor,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: borderColor),
-            boxShadow: isDark 
-                ? null 
-                : [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+            color: AppTheme.panelSurfaceColor(context),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.9),
+            ),
+            boxShadow: AppTheme.panelShadow(context),
           ),
           padding: padding,
           child: child,

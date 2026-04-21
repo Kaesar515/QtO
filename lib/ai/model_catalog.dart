@@ -1,15 +1,15 @@
-const aiActiveModelName = 'Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-Q4_K_M.gguf';
-const aiComparisonModelName = 'Qwen3.5-2B-Q4_K_M.gguf';
+const aiActiveModelName = 'gemma-4-E2B-it-Q4_K_M.gguf';
+const aiComparisonModelName = aiActiveModelName;
+const aiGemmaTestModelName = aiActiveModelName;
 
-const aiActiveModelLabel = 'Qwen 3.5 0.8B Distilled';
-const aiComparisonModelLabel = 'Qwen 3.5 2B';
+const aiActiveModelLabel = 'Gemma 4 E2B';
+const aiComparisonModelLabel = aiActiveModelLabel;
+const aiGemmaTestModelLabel = aiActiveModelLabel;
 
 const Map<String, int> aiModelExpectedSizes = {
-  aiActiveModelName: 527499200,
-  aiComparisonModelName: 1280835840,
+  aiActiveModelName: 3427873312,
 };
 
 const List<String> aiKnownModelNames = [
   aiActiveModelName,
-  aiComparisonModelName,
 ];

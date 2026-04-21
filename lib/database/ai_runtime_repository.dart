@@ -1,0 +1,568 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
+import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/notes_repository.dart';
+
+final aiRuntimeRepositoryProvider = Provider<AiRuntimeRepository>((ref) {
+  final db = ref.watch(databaseProvider);
+  return AiRuntimeRepository(db);
+});
+
+class AiNoteRoutePolicyRecord {
+  const AiNoteRoutePolicyRecord({
+    required this.overrideBackend,
+    required this.sourceBackend,
+    required this.reason,
+    required this.updatedAt,
+  });
+
+  final AiBackendType overrideBackend;
+  final AiBackendType sourceBackend;
+  final String reason;
+  final DateTime updatedAt;
+}
+
+class AiRuntimeRepository {
+  AiRuntimeRepository(this.db);
+
+  final AppDatabase db;
+
+  Stream<List<AiManagedModel>> watchModels() {
+    return (db.select(db.aiModelLibrary)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.isActive),
+            (t) => OrderingTerm.desc(t.isPreinstalled),
+            (t) => OrderingTerm.asc(t.displayName),
+          ]))
+        .watch();
+  }
+
+  Stream<AiManagedModel?> watchActiveModel() {
+    return (db.select(db.aiModelLibrary)
+          ..where((t) => t.isActive.equals(true))
+          ..limit(1))
+        .watchSingleOrNull();
+  }
+
+  Future<List<AiManagedModel>> getModels() {
+    return (db.select(db.aiModelLibrary)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.isActive),
+            (t) => OrderingTerm.desc(t.isPreinstalled),
+            (t) => OrderingTerm.asc(t.displayName),
+          ]))
+        .get();
+  }
+
+  Future<AiManagedModel?> getActiveModel() {
+    return (db.select(db.aiModelLibrary)
+          ..where((t) => t.isActive.equals(true))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<AiManagedModel?> getModelById(String modelId) {
+    return (db.select(db.aiModelLibrary)
+          ..where((t) => t.modelId.equals(modelId))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<void> ensureBundledModelsSeeded() async {
+    final existing = await getModels();
+    final existingById = {
+      for (final item in existing) item.modelId: item,
+    };
+    final definedIds = aiAllManagedModelDefinitions
+        .map((definition) => definition.modelId)
+        .toSet();
+    final staleIds = existingById.keys
+        .where((modelId) => !definedIds.contains(modelId))
+        .toList(growable: false);
+    if (staleIds.isNotEmpty) {
+      await (db.delete(db.aiModelLibrary)
+            ..where((t) => t.modelId.isIn(staleIds)))
+          .go();
+    }
+    final existingIds = existingById.keys.toSet();
+    final now = DateTime.now();
+
+    for (final definition in aiAllManagedModelDefinitions) {
+      if (existingIds.contains(definition.modelId)) {
+        final current = existingById[definition.modelId]!;
+        await (db.update(db.aiModelLibrary)
+              ..where((t) => t.modelId.equals(definition.modelId)))
+            .write(
+          AiModelLibraryCompanion(
+            displayName: Value(definition.displayName),
+            modelFileName: Value(definition.fileName),
+            quantization: Value(definition.quantization),
+            runtimeCompatibilityVersion:
+                Value(definition.runtimeCompatibilityVersion),
+            installSource: Value(definition.installSource),
+            bundledAssetPath: Value(
+              definition.installSource == 'bundled_asset'
+                  ? definition.bundleAssetPath
+                  : null,
+            ),
+            artifactManifestJson:
+                Value(definition.encodeArtifactManifestJson()),
+            checksum: Value(definition.checksum),
+            expectedSizeBytes: Value(definition.expectedSizeBytes),
+            installState: Value(
+              definition.preinstalled
+                  ? AiModelInstallState.ready
+                  : current.installState,
+            ),
+            isPreinstalled: Value(definition.preinstalled),
+            installedAt: Value(
+              definition.preinstalled
+                  ? (current.installedAt ?? now)
+                  : current.installedAt,
+            ),
+            updatedAt: Value(now),
+          ),
+        );
+        continue;
+      }
+
+      await db.into(db.aiModelLibrary).insert(
+            AiModelLibraryCompanion.insert(
+              modelId: definition.modelId,
+              displayName: definition.displayName,
+              modelFileName: definition.fileName,
+              quantization: definition.quantization,
+              runtimeCompatibilityVersion:
+                  definition.runtimeCompatibilityVersion,
+              installSource: definition.installSource,
+              bundledAssetPath: Value(
+                definition.installSource == 'bundled_asset'
+                    ? definition.bundleAssetPath
+                    : null,
+              ),
+              artifactManifestJson: definition.encodeArtifactManifestJson(),
+              checksum: Value(definition.checksum),
+              expectedSizeBytes: definition.expectedSizeBytes,
+              installState: Value(
+                defaultInstallStateForManagedModel(definition),
+              ),
+              isActive: Value(definition.defaultActive),
+              isPreinstalled: Value(definition.preinstalled),
+              installedAt: Value(definition.preinstalled ? now : null),
+            ),
+            mode: InsertMode.insertOrReplace,
+          );
+    }
+
+    final activeModel = await getActiveModel();
+    if (activeModel != null) {
+      return;
+    }
+
+    final defaultModel = aiAllManagedModelDefinitions.firstWhere(
+      (item) => item.defaultActive,
+      orElse: () => aiDefaultManagedModelDefinition,
+    );
+    await setActiveModel(defaultModel.modelId);
+  }
+
+  Future<void> setModelInstalled({
+    required String modelId,
+    required String installState,
+    String? installedPath,
+    DateTime? installedAt,
+  }) {
+    return (db.update(db.aiModelLibrary)
+          ..where((t) => t.modelId.equals(modelId)))
+        .write(
+      AiModelLibraryCompanion(
+        installState: Value(installState),
+        installedPath: Value(installedPath),
+        installedAt: Value(installedAt),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> setActiveModel(String modelId) async {
+    await db.transaction(() async {
+      await db.update(db.aiModelLibrary).write(
+            const AiModelLibraryCompanion(
+              isActive: Value(false),
+            ),
+          );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals(modelId)))
+          .write(
+        AiModelLibraryCompanion(
+          isActive: const Value(true),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    });
+  }
+
+  Future<void> upsertProfile(AiRuntimeProfilesCompanion companion) async {
+    final record = await (db.select(db.aiRuntimeProfiles)
+          ..where(
+            (t) =>
+                t.deviceKey.equals(companion.deviceKey.value) &
+                t.modelId.equals(companion.modelId.value) &
+                t.appRuntimeVersion.equals(companion.appRuntimeVersion.value) &
+                t.osVersion.equals(companion.osVersion.value) &
+                t.backendType.equals(companion.backendType.value),
+          ))
+        .getSingleOrNull();
+
+    if (record == null) {
+      await db.into(db.aiRuntimeProfiles).insert(companion);
+      return;
+    }
+
+    await (db.update(db.aiRuntimeProfiles)
+          ..where((t) => t.id.equals(record.id)))
+        .write(companion);
+  }
+
+  Stream<List<AiRuntimeProfileRecord>> watchProfiles({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.select(db.aiRuntimeProfiles)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.score),
+            (t) => OrderingTerm.asc(t.backendType),
+          ]))
+        .watch();
+  }
+
+  Future<List<AiRuntimeProfileRecord>> getProfiles({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.select(db.aiRuntimeProfiles)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.score),
+            (t) => OrderingTerm.asc(t.backendType),
+          ]))
+        .get();
+  }
+
+  Future<void> deleteProfilesForModel({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.delete(db.aiRuntimeProfiles)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          ))
+        .go();
+  }
+
+  Future<void> deleteSelectionForModel({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.delete(db.aiRuntimeSelections)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          ))
+        .go();
+  }
+
+  Future<AiRuntimeSelectionRecord?> getSelection({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.select(db.aiRuntimeSelections)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Stream<AiRuntimeSelectionRecord?> watchSelection({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.select(db.aiRuntimeSelections)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          )
+          ..limit(1))
+        .watchSingleOrNull();
+  }
+
+  Future<void> upsertSelection({
+    required String deviceKey,
+    required String modelId,
+    required AiBackendType selectedBackend,
+    required List<AiBackendType> rankedBackends,
+    required String selectionReason,
+    required AiCalibrationState calibrationState,
+    required String calibrationVersion,
+    required AiPerformanceMode performanceMode,
+    AiBackendType? manualOverrideBackend,
+    String? lastFallbackReason,
+    DateTime? lastBenchAt,
+    DateTime? lastWarmAt,
+  }) async {
+    final existing = await getSelection(deviceKey: deviceKey, modelId: modelId);
+    final rankedJson = jsonEncode(
+      rankedBackends.map((item) => item.value).toList(growable: false),
+    );
+    final companion = AiRuntimeSelectionsCompanion(
+      deviceKey: Value(deviceKey),
+      modelId: Value(modelId),
+      selectedBackend: Value(selectedBackend.value),
+      rankedBackendsJson: Value(rankedJson),
+      selectionReason: Value(selectionReason),
+      calibrationState: Value(calibrationState.value),
+      calibrationVersion: Value(calibrationVersion),
+      performanceMode: Value(performanceMode.value),
+      manualOverrideBackend: Value(manualOverrideBackend?.value),
+      lastFallbackReason: Value(lastFallbackReason),
+      lastBenchAt: Value(lastBenchAt),
+      lastWarmAt: Value(lastWarmAt),
+      updatedAt: Value(DateTime.now()),
+    );
+
+    if (existing == null) {
+      await db.into(db.aiRuntimeSelections).insert(companion);
+      return;
+    }
+
+    await (db.update(db.aiRuntimeSelections)
+          ..where((t) => t.id.equals(existing.id)))
+        .write(companion);
+  }
+
+  Future<void> recordEvent({
+    required String deviceKey,
+    required String modelId,
+    AiBackendType? backendType,
+    required String eventType,
+    required String details,
+    String? failureReason,
+  }) {
+    return db.into(db.aiRuntimeEvents).insert(
+          AiRuntimeEventsCompanion.insert(
+            deviceKey: deviceKey,
+            modelId: modelId,
+            backendType: Value(backendType?.value),
+            eventType: eventType,
+            details: details,
+            failureReason: Value(failureReason),
+          ),
+        );
+  }
+
+  Future<AiNoteRoutePolicyRecord?> getLatestNoteRoutePolicy({
+    required String deviceKey,
+    required String modelId,
+  }) async {
+    final event = await (db.select(db.aiRuntimeEvents)
+          ..where(
+            (t) =>
+                t.deviceKey.equals(deviceKey) &
+                t.modelId.equals(modelId) &
+                t.eventType.isIn(const <String>[
+                  'note_route_policy_set',
+                  'note_route_policy_cleared',
+                ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ])
+          ..limit(1))
+        .getSingleOrNull();
+    if (event == null || event.eventType == 'note_route_policy_cleared') {
+      return null;
+    }
+    final payload = _decodeNoteRoutePolicyPayload(event.details);
+    if (payload == null) {
+      return null;
+    }
+    return AiNoteRoutePolicyRecord(
+      overrideBackend: AiBackendType.fromValue(payload['overrideBackend']!),
+      sourceBackend: AiBackendType.fromValue(payload['sourceBackend']!),
+      reason: payload['reason']!,
+      updatedAt: event.createdAt,
+    );
+  }
+
+  Stream<AiNoteRoutePolicyRecord?> watchLatestNoteRoutePolicy({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.select(db.aiRuntimeEvents)
+          ..where(
+            (t) =>
+                t.deviceKey.equals(deviceKey) &
+                t.modelId.equals(modelId) &
+                t.eventType.isIn(const <String>[
+                  'note_route_policy_set',
+                  'note_route_policy_cleared',
+                ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ])
+          ..limit(1))
+        .watchSingleOrNull()
+        .map(_decodeLatestNoteRoutePolicyEvent);
+  }
+
+  Future<bool> setNoteRoutePolicy({
+    required String deviceKey,
+    required String modelId,
+    required AiBackendType sourceBackend,
+    required AiBackendType overrideBackend,
+    required String reason,
+  }) async {
+    final existing = await getLatestNoteRoutePolicy(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    if (existing != null &&
+        existing.sourceBackend == sourceBackend &&
+        existing.overrideBackend == overrideBackend &&
+        existing.reason == reason) {
+      return false;
+    }
+    await recordEvent(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      backendType: overrideBackend,
+      eventType: 'note_route_policy_set',
+      details: jsonEncode(<String, Object?>{
+        'policy': 'note_route_override',
+        'sourceBackend': sourceBackend.value,
+        'overrideBackend': overrideBackend.value,
+        'reason': reason,
+      }),
+    );
+    return true;
+  }
+
+  Future<bool> clearNoteRoutePolicy({
+    required String deviceKey,
+    required String modelId,
+    required String reason,
+  }) async {
+    final existing = await getLatestNoteRoutePolicy(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    if (existing == null) {
+      return false;
+    }
+    await recordEvent(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      eventType: 'note_route_policy_cleared',
+      details: jsonEncode(<String, Object?>{
+        'policy': 'note_route_override',
+        'reason': reason,
+      }),
+    );
+    return true;
+  }
+
+  Stream<List<AiRuntimeEventRecord>> watchEvents({
+    required String deviceKey,
+    required String modelId,
+    int limit = 20,
+  }) {
+    return (db.select(db.aiRuntimeEvents)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          )
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)])
+          ..limit(limit))
+        .watch();
+  }
+
+  Future<void> deleteEventsForModel({
+    required String deviceKey,
+    required String modelId,
+  }) {
+    return (db.delete(db.aiRuntimeEvents)
+          ..where(
+            (t) => t.deviceKey.equals(deviceKey) & t.modelId.equals(modelId),
+          ))
+        .go();
+  }
+
+  Map<AiBackendType, String?> decodeArtifactManifest(AiManagedModel model) {
+    final decoded = jsonDecode(model.artifactManifestJson);
+    if (decoded is! Map<String, dynamic>) {
+      return const <AiBackendType, String?>{};
+    }
+    return {
+      for (final entry in decoded.entries)
+        AiBackendType.fromValue(entry.key): entry.value?.toString(),
+    };
+  }
+
+  Map<String, String>? _decodeNoteRoutePolicyPayload(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return null;
+      }
+      final overrideBackend = decoded['overrideBackend']?.toString().trim();
+      final sourceBackend = decoded['sourceBackend']?.toString().trim();
+      final reason = decoded['reason']?.toString().trim();
+      if (overrideBackend == null ||
+          overrideBackend.isEmpty ||
+          sourceBackend == null ||
+          sourceBackend.isEmpty ||
+          reason == null ||
+          reason.isEmpty) {
+        return null;
+      }
+      return <String, String>{
+        'overrideBackend': overrideBackend,
+        'sourceBackend': sourceBackend,
+        'reason': reason,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  AiNoteRoutePolicyRecord? _decodeLatestNoteRoutePolicyEvent(
+    AiRuntimeEventRecord? event,
+  ) {
+    if (event == null || event.eventType == 'note_route_policy_cleared') {
+      return null;
+    }
+    final payload = _decodeNoteRoutePolicyPayload(event.details);
+    if (payload == null) {
+      return null;
+    }
+    return AiNoteRoutePolicyRecord(
+      overrideBackend: AiBackendType.fromValue(payload['overrideBackend']!),
+      sourceBackend: AiBackendType.fromValue(payload['sourceBackend']!),
+      reason: payload['reason']!,
+      updatedAt: event.createdAt,
+    );
+  }
+}

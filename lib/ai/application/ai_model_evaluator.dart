@@ -63,7 +63,8 @@ class AiEvaluationSummary {
 
   double get expectedKindMatchRate {
     if (caseResults.isEmpty) return 0;
-    final matches = caseResults.where((item) => item.matchedExpectedKinds).length;
+    final matches =
+        caseResults.where((item) => item.matchedExpectedKinds).length;
     return matches / caseResults.length;
   }
 
@@ -92,11 +93,13 @@ class AiModelEvaluator {
       );
       stopwatch.stop();
 
-      final suggestionKinds = result.suggestions.map((entry) => entry.kind).toSet();
+      final suggestionKinds =
+          result.suggestions.map((entry) => entry.kind).toSet();
       final matchedExpectedKinds = item.expectedSuggestionKinds.isEmpty
           ? suggestionKinds.isEmpty || !item.expectSuggestions
           : suggestionKinds.containsAll(item.expectedSuggestionKinds);
-      final unexpectedSuggestions = !item.expectSuggestions && result.suggestions.isNotEmpty;
+      final unexpectedSuggestions =
+          !item.expectSuggestions && result.suggestions.isNotEmpty;
 
       results.add(
         AiEvaluationCaseResult(
@@ -109,7 +112,8 @@ class AiModelEvaluator {
           unexpectedSuggestions: unexpectedSuggestions,
           hallucinationSignals: _hallucinationSignals(
             input: item.input,
-            suggestionTitles: result.suggestions.map((entry) => entry.title).toList(),
+            suggestionTitles:
+                result.suggestions.map((entry) => entry.title).toList(),
           ),
         ),
       );

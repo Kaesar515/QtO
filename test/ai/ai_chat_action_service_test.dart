@@ -15,6 +15,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 
 class _FakeAiNoteProcessor extends AiNoteProcessor {
@@ -45,7 +46,10 @@ class _FakeAiNoteProcessor extends AiNoteProcessor {
   }
 
   @override
-  Future<void> queueAndProcess(int noteId) async {
+  Future<void> queueAndProcess(
+    int noteId, {
+    bool waitForCompletion = false,
+  }) async {
     queuedNoteIds.add(noteId);
   }
 }
@@ -124,6 +128,7 @@ void main() {
               category: AiCategory.shopping,
               commandIntent: AiCommandIntent.makeTask,
               suggestedDestination: 'today',
+              taskPriority: TaskPriority.mustDo,
             ),
           ],
         ),
@@ -150,6 +155,7 @@ void main() {
       expect(tasks.single.title, 'Buy milk');
       expect(tasks.single.details, 'From the grocery store');
       expect(tasks.single.category, AiCategory.shopping.value);
+      expect(tasks.single.priority, TaskPriority.mustDo.value);
     });
 
     test('creates a routine from explicit chat request using structured AI extraction', () async {
@@ -166,7 +172,8 @@ void main() {
               category: AiCategory.routine,
               commandIntent: AiCommandIntent.makeRoutine,
               suggestedDestination: 'routine',
-              repeatPattern: 'daily',
+              repeatPattern: 'selected_days',
+              repeatDays: <int>[1, 3, 5],
             ),
           ],
         ),
@@ -189,7 +196,8 @@ void main() {
       expect(result!.message, 'Routine created: Stretch.');
       expect(routines, hasLength(1));
       expect(routines.single.title, 'Stretch');
-      expect(routines.single.repeatPattern, 'daily');
+      expect(routines.single.repeatPattern, 'selected_days');
+      expect(routines.single.repeatDaysCsv, '1,3,5');
     });
   });
 }

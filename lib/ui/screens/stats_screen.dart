@@ -1,58 +1,33 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mind_flow/database/stats_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/state/stats_preferences.dart';
 
-// --- Providers ---
-
-final taskCompletionRateProvider = FutureProvider.autoDispose<double>((ref) {
-  return ref.watch(statsRepositoryProvider).getWeeklyTaskCompletionRate();
+final statsDashboardProvider = FutureProvider.autoDispose<StatsDashboardData>((ref) {
+  final includePersonalScore = ref.watch(showPersonalScoreProvider);
+  return ref
+      .watch(statsRepositoryProvider)
+      .getDashboardData(includePersonalScore: includePersonalScore);
 });
-
-final topStreaksProvider =
-    FutureProvider.autoDispose<List<RoutineStreak>>((ref) {
-  return ref.watch(statsRepositoryProvider).getTopRoutineStreaks();
-});
-
-final totalNotesProvider = FutureProvider.autoDispose<int>((ref) {
-  return ref.watch(statsRepositoryProvider).totalNotesCount();
-});
-
-final notesThisWeekProvider = FutureProvider.autoDispose<int>((ref) {
-  return ref.watch(statsRepositoryProvider).notesThisWeek();
-});
-
-final todayTasksProvider = FutureProvider.autoDispose<TodayTasksSummary>((ref) {
-  return ref.watch(statsRepositoryProvider).todayTasksSummary();
-});
-
-final totalTasksCompletedProvider = FutureProvider.autoDispose<int>((ref) {
-  return ref.watch(statsRepositoryProvider).totalTasksCompleted();
-});
-
-// --- Screen ---
 
 class StatsScreen extends ConsumerWidget {
   const StatsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final completionRateAsync = ref.watch(taskCompletionRateProvider);
-    final topStreaksAsync = ref.watch(topStreaksProvider);
-    final totalNotesAsync = ref.watch(totalNotesProvider);
-    final notesWeekAsync = ref.watch(notesThisWeekProvider);
-    final todayTasksAsync = ref.watch(todayTasksProvider);
-    final totalDoneAsync = ref.watch(totalTasksCompletedProvider);
+    final dashboardAsync = ref.watch(statsDashboardProvider);
+    final showPersonalScore = ref.watch(showPersonalScoreProvider);
 
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
-            // --- Header ---
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.all(24.0),
+                padding: const EdgeInsets.all(24),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -81,255 +56,131 @@ class StatsScreen extends ConsumerWidget {
                     ),
                     _CircleIconButton(
                       icon: Icons.menu,
-                      onTap: () => Scaffold.of(context).openDrawer(),
+                      onTap: () => Scaffold.of(context).openEndDrawer(),
                     ),
                   ],
                 ),
               ),
             ),
-
-            // --- Top stats: 2×2 mini cards ---
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StatMiniCard(
-                        icon: Icons.note_alt_outlined,
-                        iconColor: AppTheme.primary,
-                        label: 'Total Notes',
-                        valueAsync: totalNotesAsync,
-                        suffix: '',
-                      ),
+            dashboardAsync.when(
+              data: (dashboard) => SliverList(
+                delegate: SliverChildListDelegate(
+                  [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: _OverviewGrid(dashboard: dashboard),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatMiniCard(
-                        icon: Icons.auto_awesome,
-                        iconColor: Colors.purpleAccent,
-                        label: 'Notes This Week',
-                        valueAsync: notesWeekAsync,
-                        suffix: '',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: todayTasksAsync.when(
-                        data: (summary) => _TodayTasksCard(summary: summary),
-                        loading: () => const _LoadingCard(),
-                        error: (e, __) => _ErrorCard(error: '$e'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatMiniCard(
-                        icon: Icons.check_circle_outline,
-                        iconColor: Colors.greenAccent.shade400,
-                        label: 'All-time Done',
-                        valueAsync: totalDoneAsync,
-                        suffix: 'tasks',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
-
-            // --- Weekly task completion ---
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(24, 0, 24, 0),
-                child: _SectionLabel(label: 'WEEKLY FOCUS'),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: GlassCard(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Builder(builder: (context) {
-                        return Text(
-                          'Task Completion',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.5),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        );
-                      }),
-                      const SizedBox(height: 12),
-                      completionRateAsync.when(
-                        data: (rate) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${(rate * 100).toInt()}%',
-                                  style: const TextStyle(
-                                    fontSize: 40,
-                                    fontWeight: FontWeight.bold,
-                                    height: 1.0,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 6.0),
-                                  child: Text(
-                                    rate >= 0.7
-                                        ? '🔥 great week!'
-                                        : rate >= 0.4
-                                            ? '👍 keep going'
-                                            : 'this week',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: rate >= 0.7
-                                          ? Colors.greenAccent
-                                          : AppTheme.primary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 16),
-                            LinearProgressIndicator(
-                              value: rate,
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
-                                  .withValues(alpha: 0.1),
-                              color: rate >= 0.7
-                                  ? Colors.greenAccent
-                                  : AppTheme.primary,
-                              borderRadius: BorderRadius.circular(6),
-                              minHeight: 10,
-                            ),
-                          ],
-                        ),
-                        loading: () => const SizedBox(
-                          height: 60,
-                          child: Center(
-                              child: CircularProgressIndicator(
-                                  color: AppTheme.primary)),
-                        ),
-                        error: (e, st) => Text('Error: $e'),
+                    if (showPersonalScore && dashboard.personalScore != null) ...[
+                      const SizedBox(height: 24),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: _PersonalScoreCard(score: dashboard.personalScore!),
                       ),
                     ],
-                  ),
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
-
-            // --- Routine Streaks ---
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
-                child: _SectionLabel(label: 'TOP ROUTINE STREAKS'),
-              ),
-            ),
-            topStreaksAsync.when(
-              data: (streaks) {
-                final active = streaks.where((s) => s.streakDays > 0).toList();
-                if (active.isEmpty) {
-                  return SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 24.0, vertical: 12),
-                      child: Text(
-                        'No active streaks yet. Start completing routines daily!',
-                        style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.4)),
-                      ),
+                    const SizedBox(height: 24),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: _SectionLabel(label: 'ROUTINE SIGNALS'),
                     ),
-                  );
-                }
-                return SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final streak = active[index];
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12.0),
-                          child: GlassCard(
-                            padding: const EdgeInsets.all(16),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.local_fire_department,
-                                        color: Colors.orangeAccent),
-                                    const SizedBox(width: 16),
-                                    Text(
-                                      streak.title,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        AppTheme.primary.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                        color: AppTheme.primary
-                                            .withValues(alpha: 0.2)),
-                                  ),
-                                  child: Text(
-                                    '${streak.streakDays} 🔥',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppTheme.primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _CompletionWindowCard(
+                              summary: dashboard.routine7Day,
+                              accent: const Color(0xFF4BC48C),
                             ),
                           ),
-                        );
-                      },
-                      childCount: active.length,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _CompletionWindowCard(
+                              summary: dashboard.routine30Day,
+                              accent: AppTheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: _WeeklyRoutineProgressCard(
+                        summary: dashboard.weeklyRoutineProgress,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: _RoutineHeatmapCard(heatmap: dashboard.heatmap),
+                    ),
+                    const SizedBox(height: 24),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: _SectionLabel(label: 'TASK HEALTH'),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: _TaskProductivityCard(summary: dashboard.weeklyTaskProductivity),
+                    ),
+                    const SizedBox(height: 24),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+                      child: _SectionLabel(label: 'INSIGHTS'),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        children: [
+                          for (final insight in dashboard.insights) ...[
+                            _InsightCard(insight: insight),
+                            const SizedBox(height: 12),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(24, 12, 24, 12),
+                      child: _SectionLabel(label: 'TOP ROUTINE STREAKS'),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        children: [
+                          if (dashboard.topRoutineStreaks.isEmpty)
+                            GlassCard(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                'No active streaks yet. Start completing routines consistently.',
+                                style: TextStyle(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withValues(alpha: 0.55),
+                                ),
+                              ),
+                            )
+                          else
+                            for (final streak in dashboard.topRoutineStreaks.take(5)) ...[
+                              _StreakCard(streak: streak),
+                              const SizedBox(height: 12),
+                            ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 100),
+                  ],
+                ),
+              ),
               loading: () => const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator())),
-              error: (e, st) =>
-                  SliverFillRemaining(child: Center(child: Text('Error: $e'))),
+                child: Center(
+                  child: CircularProgressIndicator(color: AppTheme.primary),
+                ),
+              ),
+              error: (e, __) => SliverFillRemaining(
+                child: Center(child: Text('Error loading stats: $e')),
+              ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 100)),
           ],
         ),
       ),
@@ -339,7 +190,7 @@ class StatsScreen extends ConsumerWidget {
   String _weekLabel() {
     final now = DateTime.now();
     final start = now.subtract(Duration(days: now.weekday - 1));
-    const months = [
+    const months = <String>[
       'Jan',
       'Feb',
       'Mar',
@@ -351,49 +202,107 @@ class StatsScreen extends ConsumerWidget {
       'Sep',
       'Oct',
       'Nov',
-      'Dec'
+      'Dec',
     ];
     return 'Week of ${months[start.month - 1]} ${start.day}';
   }
 }
 
-// --- Mini stat card (number + label) ---
-class _StatMiniCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final AsyncValue<int> valueAsync;
-  final String suffix;
+class _OverviewGrid extends StatelessWidget {
+  const _OverviewGrid({required this.dashboard});
 
-  const _StatMiniCard({
+  final StatsDashboardData dashboard;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _MiniStatCard(
+                icon: Icons.note_alt_outlined,
+                accent: AppTheme.primary,
+                label: 'Total Notes',
+                value: '${dashboard.totalNotes}',
+                onTap: () => context.go('/notes'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _MiniStatCard(
+                icon: Icons.auto_awesome,
+                accent: AppTheme.secondary,
+                label: 'Notes This Week',
+                value: '${dashboard.notesThisWeek}',
+                onTap: () => context.go('/notes'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _MiniStatCard(
+                icon: Icons.today_outlined,
+                accent: const Color(0xFF5A8CFF),
+                label: 'Today Tasks',
+                value: dashboard.todayTasks.total == 0
+                    ? '0'
+                    : '${dashboard.todayTasks.completed}/${dashboard.todayTasks.total}',
+                onTap: () => context.go('/tasks'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _MiniStatCard(
+                icon: Icons.check_circle_outline,
+                accent: const Color(0xFF4BC48C),
+                label: 'All-time Done',
+                value: '${dashboard.totalTasksCompleted}',
+                onTap: () => context.go('/tasks'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniStatCard extends StatelessWidget {
+  const _MiniStatCard({
     required this.icon,
-    required this.iconColor,
+    required this.accent,
     required this.label,
-    required this.valueAsync,
-    required this.suffix,
+    required this.value,
+    this.onTap,
   });
+
+  final IconData icon;
+  final Color accent;
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     return GlassCard(
+      onTap: onTap,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: iconColor, size: 22),
+          Icon(icon, color: accent, size: 22),
           const SizedBox(height: 12),
-          valueAsync.when(
-            data: (v) => Text(
-              suffix.isEmpty ? '$v' : '$v $suffix',
-              style: const TextStyle(
-                  fontSize: 28, fontWeight: FontWeight.bold, height: 1.0),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              height: 1.0,
             ),
-            loading: () => const SizedBox(
-                height: 28,
-                width: 28,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: AppTheme.primary)),
-            error: (_, __) => const Text('–'),
           ),
           const SizedBox(height: 4),
           Text(
@@ -413,64 +322,444 @@ class _StatMiniCard extends StatelessWidget {
   }
 }
 
-// --- Today tasks card ---
-class _TodayTasksCard extends StatelessWidget {
-  final TodayTasksSummary summary;
-  const _TodayTasksCard({required this.summary});
+class _PersonalScoreCard extends StatelessWidget {
+  const _PersonalScoreCard({required this.score});
+
+  final PersonalScoreSummary score;
 
   @override
   Widget build(BuildContext context) {
-    final total = summary.total;
-    final rate = total == 0 ? 0.0 : summary.completed / total;
-
     return GlassCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.all(20),
+      child: Row(
         children: [
-          Icon(Icons.today_outlined,
-              color: Colors.blueAccent.shade100, size: 22),
-          const SizedBox(height: 12),
-          Text(
-            total == 0 ? '–' : '${summary.completed}/$total',
-            style: const TextStyle(
-                fontSize: 28, fontWeight: FontWeight.bold, height: 1.0),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Today\'s Tasks',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context)
-                  .colorScheme
-                  .onSurface
-                  .withValues(alpha: 0.5),
-              fontWeight: FontWeight.w500,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Personal score',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.58),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '${score.score}/100',
+                  style: const TextStyle(
+                    fontSize: 36,
+                    fontWeight: FontWeight.bold,
+                    height: 1,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Routine ${score.routineRate}% • Task ${score.taskRate}% • ${score.tasksCompletedToday} tasks done today',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.58),
+                  ),
+                ),
+              ],
             ),
           ),
-          if (total > 0) ...[
-            const SizedBox(height: 8),
-            LinearProgressIndicator(
-              value: rate,
-              backgroundColor: Theme.of(context)
-                  .colorScheme
-                  .onSurface
-                  .withValues(alpha: 0.1),
-              color: rate == 1.0 ? Colors.greenAccent : Colors.blueAccent,
-              borderRadius: BorderRadius.circular(4),
-              minHeight: 4,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
             ),
-          ],
+            child: const Text(
+              'Opt-in',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.primary,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-// --- Helper widgets ---
-class _SectionLabel extends StatelessWidget {
+class _CompletionWindowCard extends StatelessWidget {
+  const _CompletionWindowCard({
+    required this.summary,
+    required this.accent,
+  });
+
+  final CompletionWindowSummary summary;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            summary.label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '${(summary.rate * 100).round()}%',
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${summary.completed}/${summary.expected} scheduled routines done',
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            value: summary.rate,
+            minHeight: 8,
+            color: accent,
+            backgroundColor:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeeklyRoutineProgressCard extends StatelessWidget {
+  const _WeeklyRoutineProgressCard({required this.summary});
+
+  final CompletionWindowSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Weekly routine progress',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${summary.completed}/${summary.expected} routine checkoffs completed this week.',
+            style: TextStyle(
+              fontSize: 13,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 16),
+          LinearProgressIndicator(
+            value: summary.rate,
+            minHeight: 10,
+            color: const Color(0xFF4BC48C),
+            backgroundColor:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoutineHeatmapCard extends StatelessWidget {
+  const _RoutineHeatmapCard({required this.heatmap});
+
+  final List<RoutineHeatmapCell> heatmap;
+
+  @override
+  Widget build(BuildContext context) {
+    final visibleHeatmap = heatmap.length > 28
+        ? heatmap.sublist(heatmap.length - 28)
+        : heatmap;
+
+    return GlassCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Routine heatmap',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'The last four weeks of routine consistency.',
+            style: TextStyle(
+              fontSize: 13,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final cell in visibleHeatmap)
+                Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(6),
+                    color: _heatmapColor(cell.ratio),
+                    border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: 0.06),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _heatmapColor(double ratio) {
+    if (ratio >= 0.99) {
+      return const Color(0xFF0F9D58);
+    }
+    if (ratio >= 0.6) {
+      return const Color(0xFF4BC48C);
+    }
+    if (ratio > 0) {
+      return const Color(0xFFB6E8CD);
+    }
+    return const Color(0xFF2A2D37);
+  }
+}
+
+class _TaskProductivityCard extends StatelessWidget {
+  const _TaskProductivityCard({required this.summary});
+
+  final TaskProductivitySummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Weekly task productivity',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _TaskMetric(
+                  label: 'Completed',
+                  value: '${summary.completed}/${summary.total}',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _TaskMetric(
+                  label: 'Overdue',
+                  value: '${summary.overdue}',
+                  accent: summary.overdue == 0 ? const Color(0xFF4BC48C) : Colors.orangeAccent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LinearProgressIndicator(
+            value: summary.rate,
+            minHeight: 10,
+            color: const Color(0xFF5A8CFF),
+            backgroundColor:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskMetric extends StatelessWidget {
+  const _TaskMetric({
+    required this.label,
+    required this.value,
+    this.accent,
+  });
+
   final String label;
+  final String value;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(
+          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              color: accent,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.55),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InsightCard extends StatelessWidget {
+  const _InsightCard({required this.insight});
+
+  final RoutineInsightLine insight;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            insight.title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            insight.detail,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.58),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StreakCard extends StatelessWidget {
+  const _StreakCard({required this.streak});
+
+  final RoutineStreak streak;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      onTap: () => context.go('/routine'),
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  streak.title,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${streak.scheduleSummary} • ${(streak.completionRate * 100).round()}% last 30d',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.55),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
+            ),
+            child: Text(
+              '${streak.streakDays} day',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
   const _SectionLabel({required this.label});
+
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -486,61 +775,23 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-class _LoadingCard extends StatelessWidget {
-  const _LoadingCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return const GlassCard(
-      padding: EdgeInsets.all(28),
-      child: Center(
-        child:
-            CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
-      ),
-    );
-  }
-}
-
-class _ErrorCard extends StatelessWidget {
-  final String error;
-  const _ErrorCard({required this.error});
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassCard(
-      padding: const EdgeInsets.all(16),
-      child: Text('Err: $error',
-          style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
-    );
-  }
-}
-
 class _CircleIconButton extends StatelessWidget {
+  const _CircleIconButton({required this.icon, required this.onTap});
+
   final IconData icon;
   final VoidCallback onTap;
-
-  const _CircleIconButton({required this.icon, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Container(
+    return SizedBox(
       width: 40,
       height: 40,
-      decoration: BoxDecoration(
-        color: isDark ? AppTheme.surface : Colors.white,
-        shape: BoxShape.circle,
-        border: Border.all(
-            color:
-                isDark ? AppTheme.border : Colors.black.withValues(alpha: 0.1)),
-      ),
       child: IconButton(
-        icon: Icon(icon,
-            size: 20,
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
         onPressed: onTap,
         padding: EdgeInsets.zero,
+        splashRadius: 20,
       ),
     );
   }

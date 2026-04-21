@@ -4,6 +4,7 @@
 analyzer:
   exclude:
     - tools/**
+    - tmp/**
     - "**/*.g.dart"
 #
 # The issues identified by the analyzer are surfaced in the UI of Dart-enabled

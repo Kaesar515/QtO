@@ -4,9 +4,13 @@ import 'package:drift/drift.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_status.dart';
 import 'package:drift/native.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/domain/task_priority.dart';
+import 'package:mind_flow/database/label_codec.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'labels.dart';
+import 'pinned_labels.dart';
 part 'app_database.g.dart';
 
 @DataClassName('Note')
@@ -15,7 +19,8 @@ class Notes extends Table {
   TextColumn get title => text().withLength(min: 1, max: 255)();
   TextColumn get originalText => text()();
   TextColumn get refinedText => text().nullable()();
-  TextColumn get aiStatus => text().withDefault(const Constant(AiNoteStatus.queued))();
+  TextColumn get aiStatus =>
+      text().withDefault(const Constant(AiNoteStatus.queued))();
   TextColumn get aiError => text().nullable()();
   IntColumn get aiRevision => integer().withDefault(const Constant(0))();
   TextColumn get aiPrimaryKind => text().nullable()();
@@ -30,12 +35,16 @@ class Notes extends Table {
   IntColumn get manualOrder => integer().withDefault(const Constant(0))();
   BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
   BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get trashedAt => dateTime().nullable()();
+  IntColumn get colorIndex => integer().nullable()();
+  BoolColumn get isChecklist => boolean().withDefault(const Constant(false))();
 }
 
 @DataClassName('NoteAttachment')
 class NoteAttachments extends Table {
   IntColumn get id => integer().autoIncrement()();
-  IntColumn get noteId => integer().references(Notes, #id, onDelete: KeyAction.cascade)();
+  IntColumn get noteId =>
+      integer().references(Notes, #id, onDelete: KeyAction.cascade)();
   TextColumn get filePath => text()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
@@ -47,10 +56,14 @@ class Tasks extends Table {
   TextColumn get title => text()();
   TextColumn get details => text().nullable()();
   DateTimeColumn get dueAt => dateTime().nullable()();
+  DateTimeColumn get reminderAt => dateTime().nullable()();
   TextColumn get status => text().withDefault(const Constant('pending'))();
   TextColumn get category => text().nullable()();
-  TextColumn get placement =>
-      text().withDefault(const Constant('backlog'))();
+  TextColumn get placement => text().withDefault(const Constant('backlog'))();
+  TextColumn get priority =>
+      text().withDefault(const Constant('important'))();
+  DateTimeColumn get archivedAt => dateTime().nullable()();
+  IntColumn get manualOrder => integer().withDefault(const Constant(0))();
 }
 
 @DataClassName('RoutineItem')
@@ -60,7 +73,10 @@ class RoutineItems extends Table {
   TextColumn get title => text()();
   TextColumn get details => text().nullable()();
   TextColumn get repeatPattern => text().withDefault(const Constant('daily'))();
+  TextColumn get repeatDaysCsv => text().nullable()();
+  IntColumn get reminderMinutes => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  IntColumn get manualOrder => integer().withDefault(const Constant(0))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
 }
 
@@ -82,7 +98,8 @@ class EventSuggestions extends Table {
   TextColumn get title => text()();
   DateTimeColumn get startAt => dateTime().nullable()();
   DateTimeColumn get endAt => dateTime().nullable()();
-  BoolColumn get confirmedToCalendar => boolean().withDefault(const Constant(false))();
+  BoolColumn get confirmedToCalendar =>
+      boolean().withDefault(const Constant(false))();
 }
 
 @DataClassName('AiJob')
@@ -91,10 +108,10 @@ class AiJobs extends Table {
   IntColumn get noteId =>
       integer().customConstraint('NOT NULL REFERENCES notes(id)')();
   IntColumn get noteRevision => integer()();
-  TextColumn get status =>
-      text().withDefault(const Constant('queued'))();
+  TextColumn get status => text().withDefault(const Constant('queued'))();
   DateTimeColumn get startedAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get finishedAt => dateTime().nullable()();
+  DateTimeColumn get notifiedAt => dateTime().nullable()();
   TextColumn get errorStage => text().nullable()();
   TextColumn get errorMessage => text().nullable()();
   TextColumn get modelName => text().nullable()();
@@ -108,8 +125,7 @@ class AiSuggestions extends Table {
       integer().customConstraint('NOT NULL REFERENCES notes(id)')();
   IntColumn get noteRevision => integer()();
   TextColumn get kind => text()();
-  TextColumn get status =>
-      text().withDefault(const Constant('pending'))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
   TextColumn get title => text()();
   TextColumn get details => text().nullable()();
   TextColumn get category => text().nullable()();
@@ -125,10 +141,8 @@ class AiSuggestions extends Table {
   IntColumn get appliedEntityId => integer().nullable()();
   TextColumn get externalRef => text().nullable()();
   TextColumn get metadataJson => text().nullable()();
-  TextColumn get strength =>
-      text().withDefault(const Constant('explicit'))();
-  TextColumn get surfaceState =>
-      text().withDefault(const Constant('inbox'))();
+  TextColumn get strength => text().withDefault(const Constant('explicit'))();
+  TextColumn get surfaceState => text().withDefault(const Constant('inbox'))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
 }
@@ -155,6 +169,87 @@ class AiChatMessages extends Table {
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
 
+@DataClassName('AiManagedModel')
+class AiModelLibrary extends Table {
+  TextColumn get modelId => text()();
+  TextColumn get displayName => text()();
+  TextColumn get modelFileName => text()();
+  TextColumn get quantization => text()();
+  TextColumn get runtimeCompatibilityVersion => text()();
+  TextColumn get installSource => text()();
+  TextColumn get bundledAssetPath => text().nullable()();
+  TextColumn get artifactManifestJson => text()();
+  TextColumn get checksum => text().nullable()();
+  IntColumn get expectedSizeBytes => integer()();
+  TextColumn get installState =>
+      text().withDefault(const Constant('not_installed'))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(false))();
+  BoolColumn get isPreinstalled => boolean().withDefault(const Constant(false))();
+  TextColumn get installedPath => text().nullable()();
+  DateTimeColumn get installedAt => dateTime().nullable()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column<Object>> get primaryKey => {modelId};
+}
+
+@DataClassName('AiRuntimeProfileRecord')
+class AiRuntimeProfiles extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get deviceKey => text()();
+  TextColumn get modelId => text()();
+  TextColumn get appRuntimeVersion => text()();
+  TextColumn get osVersion => text()();
+  TextColumn get backendType => text()();
+  BoolColumn get available => boolean().withDefault(const Constant(false))();
+  BoolColumn get compatible => boolean().withDefault(const Constant(false))();
+  BoolColumn get successful => boolean().withDefault(const Constant(false))();
+  IntColumn get loadMs => integer().withDefault(const Constant(0))();
+  IntColumn get promptMs => integer().withDefault(const Constant(0))();
+  IntColumn get firstTokenMs => integer().withDefault(const Constant(0))();
+  RealColumn get decodeMsPerToken => real().withDefault(const Constant(0))();
+  IntColumn get realisticCaseMs => integer().withDefault(const Constant(0))();
+  RealColumn get memoryMb => real().withDefault(const Constant(0))();
+  RealColumn get stabilityPenalty => real().withDefault(const Constant(0))();
+  RealColumn get thermalPenalty => real().withDefault(const Constant(0))();
+  RealColumn get score => real().withDefault(const Constant(0))();
+  TextColumn get failureReason => text().nullable()();
+  DateTimeColumn get lastBenchAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+@DataClassName('AiRuntimeSelectionRecord')
+class AiRuntimeSelections extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get deviceKey => text()();
+  TextColumn get modelId => text()();
+  TextColumn get selectedBackend => text()();
+  TextColumn get rankedBackendsJson => text()();
+  TextColumn get selectionReason => text()();
+  TextColumn get calibrationState =>
+      text().withDefault(const Constant('never_run'))();
+  TextColumn get calibrationVersion => text()();
+  TextColumn get performanceMode =>
+      text().withDefault(const Constant('balanced'))();
+  TextColumn get manualOverrideBackend => text().nullable()();
+  TextColumn get lastFallbackReason => text().nullable()();
+  DateTimeColumn get lastBenchAt => dateTime().nullable()();
+  DateTimeColumn get lastWarmAt => dateTime().nullable()();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+}
+
+@DataClassName('AiRuntimeEventRecord')
+class AiRuntimeEvents extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get deviceKey => text()();
+  TextColumn get modelId => text()();
+  TextColumn get backendType => text().nullable()();
+  TextColumn get eventType => text()();
+  TextColumn get details => text()();
+  TextColumn get failureReason => text().nullable()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+}
+
 @DriftDatabase(
   tables: [
     Notes,
@@ -165,8 +260,14 @@ class AiChatMessages extends Table {
     EventSuggestions,
     AiJobs,
     AiSuggestions,
+    Labels,
+    PinnedLabels,
     AiChatConversations,
     AiChatMessages,
+    AiModelLibrary,
+    AiRuntimeProfiles,
+    AiRuntimeSelections,
+    AiRuntimeEvents,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -174,7 +275,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 22;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -406,8 +507,186 @@ class AppDatabase extends _$AppDatabase {
               ''',
             );
           }
+          if (from < 12) {
+            if (!await _hasColumn('notes', 'color_index')) {
+              await m.addColumn(notes, notes.colorIndex);
+            }
+          }
+          if (from < 13) {
+            if (!await _hasTable('pinned_labels')) {
+              await m.createTable(pinnedLabels);
+            }
+          }
+          if (from < 14) {
+            if (!await _hasColumn('notes', 'is_checklist')) {
+              await m.addColumn(notes, notes.isChecklist);
+            }
+          }
+          if (from < 15) {
+            if (!await _hasColumn('notes', 'trashed_at')) {
+              await m.addColumn(notes, notes.trashedAt);
+            }
+            if (!await _hasTable('labels')) {
+              await m.createTable(labels);
+            }
+            await _normalizeStoredLabels();
+          }
+          if (from < 16) {
+            if (!await _hasColumn('tasks', 'priority')) {
+              await m.addColumn(tasks, tasks.priority);
+            }
+            if (!await _hasColumn('tasks', 'archived_at')) {
+              await m.addColumn(tasks, tasks.archivedAt);
+            }
+            if (!await _hasColumn('labels', 'default_color_index')) {
+              await m.addColumn(labels, labels.defaultColorIndex);
+            }
+
+            await customStatement('''
+              UPDATE tasks
+              SET priority = COALESCE(NULLIF(TRIM(priority), ''), '${TaskPriority.important.value}')
+            ''');
+          }
+          if (from < 17) {
+            if (!await _hasColumn('tasks', 'manual_order')) {
+              await m.addColumn(tasks, tasks.manualOrder);
+            }
+
+            final orderedRows = await customSelect(
+              '''
+              SELECT id
+              FROM tasks
+              ORDER BY
+                CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END,
+                manual_order ASC,
+                due_at ASC,
+                title COLLATE NOCASE ASC,
+                id ASC
+              ''',
+            ).get();
+
+            for (var index = 0; index < orderedRows.length; index++) {
+              await customStatement(
+                'UPDATE tasks SET manual_order = ? WHERE id = ?',
+                [index, orderedRows[index].read<int>('id')],
+              );
+            }
+          }
+          if (from < 18) {
+            if (!await _hasColumn('routine_items', 'repeat_days_csv')) {
+              await m.addColumn(routineItems, routineItems.repeatDaysCsv);
+            }
+          }
+          if (from < 19) {
+            if (!await _hasColumn('ai_jobs', 'notified_at')) {
+              await m.addColumn(aiJobs, aiJobs.notifiedAt);
+            }
+          }
+          if (from < 20) {
+            if (!await _hasColumn('routine_items', 'manual_order')) {
+              await m.addColumn(routineItems, routineItems.manualOrder);
+            }
+
+            final orderedRows = await customSelect(
+              '''
+              SELECT id
+              FROM routine_items
+              ORDER BY archived ASC, created_at ASC, id ASC
+              ''',
+            ).get();
+
+            for (var index = 0; index < orderedRows.length; index++) {
+              await customStatement(
+                'UPDATE routine_items SET manual_order = ? WHERE id = ?',
+                [index, orderedRows[index].read<int>('id')],
+              );
+            }
+          }
+          if (from < 21) {
+            if (!await _hasColumn('tasks', 'reminder_at')) {
+              await m.addColumn(tasks, tasks.reminderAt);
+            }
+            if (!await _hasColumn('routine_items', 'reminder_minutes')) {
+              await m.addColumn(routineItems, routineItems.reminderMinutes);
+            }
+          }
+          if (from < 22) {
+            if (!await _hasTable('ai_model_library')) {
+              await m.createTable(aiModelLibrary);
+            }
+            if (!await _hasTable('ai_runtime_profiles')) {
+              await m.createTable(aiRuntimeProfiles);
+            }
+            if (!await _hasTable('ai_runtime_selections')) {
+              await m.createTable(aiRuntimeSelections);
+            }
+            if (!await _hasTable('ai_runtime_events')) {
+              await m.createTable(aiRuntimeEvents);
+            }
+            await customStatement(
+              '''
+              CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_profiles_identity
+              ON ai_runtime_profiles (device_key, model_id, app_runtime_version, os_version, backend_type)
+              ''',
+            );
+            await customStatement(
+              '''
+              CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_selections_identity
+              ON ai_runtime_selections (device_key, model_id)
+              ''',
+            );
+            await customStatement(
+              '''
+              CREATE INDEX IF NOT EXISTS idx_ai_runtime_events_lookup
+              ON ai_runtime_events (device_key, model_id, created_at DESC)
+              ''',
+            );
+          }
         },
       );
+
+  Future<void> _normalizeStoredLabels() async {
+    final allNotes = await select(notes).get();
+    for (final note in allNotes) {
+      final encoded = encodeStoredLabels(decodeStoredLabels(note.tags));
+      if (encoded != note.tags) {
+        await (update(notes)..where((t) => t.id.equals(note.id))).write(
+          NotesCompanion(
+            tags: Value(encoded),
+          ),
+        );
+      }
+
+      for (final label in decodeStoredLabels(encoded)) {
+        await into(labels).insert(
+          LabelsCompanion.insert(name: label),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+    }
+
+    if (!await _hasTable('pinned_labels')) {
+      return;
+    }
+
+    final pinnedRows = await select(pinnedLabels).get();
+    for (final pinned in pinnedRows) {
+      final normalized = normalizeLabelName(pinned.label);
+      await (delete(pinnedLabels)..where((t) => t.label.equals(pinned.label)))
+          .go();
+      if (normalized == null) {
+        continue;
+      }
+      await into(pinnedLabels).insert(
+        PinnedLabelsCompanion.insert(label: normalized),
+        mode: InsertMode.insertOrIgnore,
+      );
+      await into(labels).insert(
+        LabelsCompanion.insert(name: normalized),
+        mode: InsertMode.insertOrIgnore,
+      );
+    }
+  }
 
   Future<bool> _hasTable(String tableName) async {
     final result = await customSelect(

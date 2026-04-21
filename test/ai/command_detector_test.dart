@@ -14,16 +14,26 @@ void main() {
     });
 
     test('detects mindflow add to calendar suffix', () {
-      final result = detector.detect('Meet Sam Friday 5pm mindflow add to calendar');
+      final result =
+          detector.detect('Meet Sam Friday 5pm mindflow add to calendar');
 
       expect(result['content'], 'Meet Sam Friday 5pm');
       expect(result['intent'], AiCommandIntent.addToCalendar);
     });
 
-    test('does not treat inline phrases as commands', () {
-      final result = detector.detect('Need to document why we say ai make task in onboarding');
+    test('detects ai make task prefix', () {
+      final result = detector.detect('AI make task call landlord tomorrow');
 
-      expect(result['content'], 'Need to document why we say ai make task in onboarding');
+      expect(result['content'], 'call landlord tomorrow');
+      expect(result['intent'], AiCommandIntent.makeTask);
+    });
+
+    test('does not treat inline phrases as commands', () {
+      final result = detector
+          .detect('Need to document why we say ai make task in onboarding');
+
+      expect(result['content'],
+          'Need to document why we say ai make task in onboarding');
       expect(result['intent'], AiCommandIntent.none);
     });
   });

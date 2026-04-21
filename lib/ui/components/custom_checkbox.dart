@@ -16,7 +16,7 @@ class CustomCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+
     return GestureDetector(
       onTap: () => onChanged(!value),
       child: Container(
@@ -26,8 +26,8 @@ class CustomCheckbox extends StatelessWidget {
           color: value ? AppTheme.primary : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
-            color: value 
-                ? AppTheme.primary 
+            color: value
+                ? AppTheme.primary
                 : (isDark ? Colors.white24 : Colors.black26),
             width: 2,
           ),
@@ -36,7 +36,8 @@ class CustomCheckbox extends StatelessWidget {
             ? Icon(
                 Icons.check,
                 size: size * 0.7,
-                color: AppTheme.background, // The background color of the checkmark is always the dark background
+                color: AppTheme
+                    .background, // The background color of the checkmark is always the dark background
               )
             : null,
       ),

@@ -1,22 +1,54 @@
 param (
-    [string]$ABI = "arm64-v8a"
+    [string]$ABI = "arm64-v8a",
+    [switch]$Incremental
 )
 
 $ErrorActionPreference = "Stop"
+$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$OriginalLocation = Get-Location
+$OriginalPath = $env:PATH
+$OriginalInclude = $env:INCLUDE
+$OriginalLib = $env:LIB
+$OriginalLibPath = $env:LIBPATH
 
 $NDK_PATH = "C:\NoteAppProject\tools\android-sdk\ndk\28.2.13676358"
 $CMAKE_PATH = "C:\Users\Ali\AppData\Local\Android\Sdk\cmake\4.1.2\bin\cmake.exe"
 $NINJA_PATH = "C:\Users\Ali\AppData\Local\Android\Sdk\cmake\4.1.2\bin\ninja.exe"
+$GLSLC_PATH = Join-Path $NDK_PATH "shader-tools\windows-x86_64\glslc.exe"
 $TOOLCHAIN_BIN = Join-Path $NDK_PATH "toolchains\llvm\prebuilt\windows-x86_64\bin"
+$SHADER_TOOLS_BIN = Join-Path $NDK_PATH "shader-tools\windows-x86_64"
+$DefaultVulkanIncludeDir = Join-Path $NDK_PATH "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\include"
+$VulkanSdkRoot = $env:VULKAN_SDK
+$DetectedVulkanSdkRoot = $null
+if ([string]::IsNullOrWhiteSpace($VulkanSdkRoot) -and (Test-Path "C:\VulkanSDK")) {
+    $DetectedVulkanSdkRoot = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not [string]::IsNullOrWhiteSpace($DetectedVulkanSdkRoot)) {
+        $VulkanSdkRoot = $DetectedVulkanSdkRoot
+    }
+}
+$UserVulkanIncludeDir = $env:VULKAN_HPP_INCLUDE_DIR
+$VULKAN_INCLUDE_DIR = if (-not [string]::IsNullOrWhiteSpace($UserVulkanIncludeDir)) {
+    $UserVulkanIncludeDir
+} elseif (-not [string]::IsNullOrWhiteSpace($VulkanSdkRoot) -and (Test-Path (Join-Path $VulkanSdkRoot "Include"))) {
+    Join-Path $VulkanSdkRoot "Include"
+} else {
+    $DefaultVulkanIncludeDir
+}
+$VULKAN_HPP_HEADER = Join-Path $VULKAN_INCLUDE_DIR "vulkan\vulkan.hpp"
 $SCAN_DEPS_PATH = Join-Path $TOOLCHAIN_BIN "clang-scan-deps.exe"
 $LLVM_AR_PATH = Join-Path $TOOLCHAIN_BIN "llvm-ar.exe"
 $LLVM_RANLIB_PATH = Join-Path $TOOLCHAIN_BIN "llvm-ranlib.exe"
 $LLVM_NM_PATH = Join-Path $TOOLCHAIN_BIN "llvm-nm.exe"
 $LLVM_OBJCOPY_PATH = Join-Path $TOOLCHAIN_BIN "llvm-objcopy.exe"
 $LLVM_STRIP_PATH = Join-Path $TOOLCHAIN_BIN "llvm-strip.exe"
+$VS_DEV_CMD = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat"
 
-$BUILD_DIR = "build-android-$ABI"
-$JNILIBS_DIR = "..\..\android\app\src\main\jniLibs\$ABI"
+$BUILD_DIR = Join-Path $ScriptRoot "build-android-$ABI"
+$JNILIBS_DIR = Join-Path $ScriptRoot "..\..\android\app\src\main\jniLibs\$ABI"
+$STAGING_JNILIBS_DIR = "${JNILIBS_DIR}.__new"
+$BACKUP_JNILIBS_DIR = "${JNILIBS_DIR}.__backup"
 $RequiredLibraries = @(
     "libmindflow_ai.so",
     "libllama.so",
@@ -24,57 +56,349 @@ $RequiredLibraries = @(
     "libggml-cpu.so",
     "libggml-base.so"
 )
-
-Write-Host "Cleaning old build and jniLibs for $ABI..."
-if (Test-Path $BUILD_DIR) { Remove-Item -Recurse -Force $BUILD_DIR }
-# We keep existing jniLibs but replace the specific ABI folder
-if (Test-Path $JNILIBS_DIR) { Remove-Item -Recurse -Force $JNILIBS_DIR }
-
-Write-Host "Using minimal PATH for Android native toolchain resolution..."
-$env:PATH = @(
+$PreferredToolPaths = @(
     $TOOLCHAIN_BIN,
+    $SHADER_TOOLS_BIN,
     (Split-Path $CMAKE_PATH),
     (Split-Path $NINJA_PATH),
     (Join-Path $env:WINDIR "System32"),
     $env:WINDIR
-) -join ";"
+)
 
-Write-Host "Configuring CMake for $ABI..."
-& $CMAKE_PATH -G "Ninja" -B $BUILD_DIR `
-    -DANDROID_ABI="$ABI" `
-    -DANDROID_PLATFORM=android-24 `
-    -DANDROID_USE_LEGACY_TOOLCHAIN_FILE=OFF `
-    -DCMAKE_TOOLCHAIN_FILE="$NDK_PATH\build\cmake\android.toolchain.cmake" `
-    -DCMAKE_MAKE_PROGRAM="$NINJA_PATH" `
-    -DCMAKE_BUILD_TYPE=Release `
-    -DCMAKE_C_COMPILER_CLANG_SCAN_DEPS="$SCAN_DEPS_PATH" `
-    -DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS="$SCAN_DEPS_PATH" `
-    -DCMAKE_AR="$LLVM_AR_PATH" `
-    -DCMAKE_RANLIB="$LLVM_RANLIB_PATH" `
-    -DCMAKE_NM="$LLVM_NM_PATH" `
-    -DCMAKE_OBJCOPY="$LLVM_OBJCOPY_PATH" `
-    -DCMAKE_STRIP="$LLVM_STRIP_PATH" `
-    -DCMAKE_C_COMPILER_AR="$LLVM_AR_PATH" `
-    -DCMAKE_CXX_COMPILER_AR="$LLVM_AR_PATH" `
-    -DCMAKE_C_COMPILER_RANLIB="$LLVM_RANLIB_PATH" `
-    -DCMAKE_CXX_COMPILER_RANLIB="$LLVM_RANLIB_PATH"
+function Find-LatestVersionDirectory {
+    param(
+        [string]$ParentDir
+    )
 
-if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed!" }
+    if ([string]::IsNullOrWhiteSpace($ParentDir) -or -not (Test-Path $ParentDir)) {
+        return $null
+    }
 
-Write-Host "Building mindflow_ai for $ABI..."
-& $CMAKE_PATH --build $BUILD_DIR
+    return Get-ChildItem -Path $ParentDir -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
+}
 
-if ($LASTEXITCODE -ne 0) { throw "CMake build failed!" }
+function Resolve-HexagonSdkRoot {
+    param(
+        [string]$ConfiguredRoot
+    )
 
-Write-Host "Copying all native libraries to jniLibs/$ABI..."
-New-Item -ItemType Directory -Force -Path $JNILIBS_DIR | Out-Null
-Get-ChildItem -Path "$BUILD_DIR" -Filter "*.so" -Recurse | Copy-Item -Destination $JNILIBS_DIR -Force
+    if (-not [string]::IsNullOrWhiteSpace($ConfiguredRoot) -and (Test-Path $ConfiguredRoot)) {
+        return $ConfiguredRoot
+    }
 
-foreach ($Library in $RequiredLibraries) {
-    $LibraryPath = Join-Path $JNILIBS_DIR $Library
-    if (-not (Test-Path $LibraryPath)) {
-        throw "Missing required library after copy: $LibraryPath"
+    $defaultParent = "C:\Qualcomm\Hexagon_SDK"
+    return Find-LatestVersionDirectory -ParentDir $defaultParent
+}
+
+function Resolve-HexagonToolsRoot {
+    param(
+        [string]$SdkRoot,
+        [string]$ConfiguredRoot
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($ConfiguredRoot) -and (Test-Path $ConfiguredRoot)) {
+        return $ConfiguredRoot
+    }
+
+    if ([string]::IsNullOrWhiteSpace($SdkRoot) -or -not (Test-Path $SdkRoot)) {
+        return $null
+    }
+
+    $sdkConfigPath = Join-Path $SdkRoot "hexagon_sdk.json"
+    if (Test-Path $sdkConfigPath) {
+        try {
+            $sdkConfig = Get-Content $sdkConfigPath -Raw | ConvertFrom-Json
+            $relativeToolsPath = $sdkConfig.root.tools.info[0].path
+            if (-not [string]::IsNullOrWhiteSpace($relativeToolsPath)) {
+                $resolvedFromJson = Join-Path $SdkRoot $relativeToolsPath
+                if (Test-Path $resolvedFromJson) {
+                    return $resolvedFromJson
+                }
+            }
+        } catch {
+            Write-Host "Warning: failed to parse $sdkConfigPath for HEXAGON_TOOLS_ROOT auto-detection."
+        }
+    }
+
+    $defaultToolsParent = Join-Path $SdkRoot "tools\HEXAGON_Tools"
+    return Find-LatestVersionDirectory -ParentDir $defaultToolsParent
+}
+
+function Import-CmdEnvironment {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BatchFile,
+        [string]$Arguments = ""
+    )
+
+    if (-not (Test-Path $BatchFile)) {
+        throw "Batch file not found: $BatchFile"
+    }
+
+    $command = "`"$BatchFile`" $Arguments >nul && set"
+    $envLines = & cmd.exe /s /c $command
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to import environment from $BatchFile"
+    }
+
+    foreach ($line in $envLines) {
+        $separator = $line.IndexOf("=")
+        if ($separator -le 0) {
+            continue
+        }
+        $name = $line.Substring(0, $separator)
+        $value = $line.Substring($separator + 1)
+        Set-Item -Path "Env:$name" -Value $value
     }
 }
 
-Write-Host "Done! Native library for $ABI is now prebuilt."
+function Restore-OptionalEnvVar {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [string]$Value
+    )
+
+    if ($null -eq $Value) {
+        Remove-Item -Path "Env:$Name" -ErrorAction SilentlyContinue
+    } else {
+        Set-Item -Path "Env:$Name" -Value $Value
+    }
+}
+
+function Get-CMakeCacheValue {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$CachePath,
+        [Parameter(Mandatory = $true)]
+        [string]$Key
+    )
+
+    if (-not (Test-Path $CachePath)) {
+        return $null
+    }
+
+    $prefix = "${Key}:"
+    $line = Get-Content $CachePath | Where-Object { $_.StartsWith($prefix) } | Select-Object -First 1
+    if (-not $line) {
+        return $null
+    }
+
+    $parts = $line -split "=", 2
+    if ($parts.Count -lt 2) {
+        return $null
+    }
+
+    return $parts[1].Trim()
+}
+
+Push-Location $ScriptRoot
+try {
+    $ResolvedBuildDir = $BUILD_DIR
+    $CachePath = Join-Path $ResolvedBuildDir "CMakeCache.txt"
+    $BuildNinjaPath = Join-Path $ResolvedBuildDir "build.ninja"
+
+    $EnableVulkan = $ABI -eq "arm64-v8a"
+    $VulkanLibraryPath = Join-Path $NDK_PATH "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\24\libvulkan.so"
+    $HexagonSdkRoot = Resolve-HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_SDK_ROOT
+    $HexagonToolsRoot = Resolve-HexagonToolsRoot -SdkRoot $HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_TOOLS_ROOT
+    $EnableHexagon = `
+        -not [string]::IsNullOrWhiteSpace($HexagonSdkRoot) -and `
+        -not [string]::IsNullOrWhiteSpace($HexagonToolsRoot) -and `
+        (Test-Path $HexagonSdkRoot) -and `
+        (Test-Path $HexagonToolsRoot)
+
+    Write-Host "Preparing native Android build for $ABI..."
+    $ForceClean = $false
+    if ($Incremental -and (Test-Path $CachePath)) {
+        $CachedVulkan = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_VULKAN"
+        $CachedHexagon = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_HEXAGON"
+        $DesiredVulkan = $EnableVulkan.ToString().ToUpperInvariant()
+        $DesiredHexagon = $EnableHexagon.ToString().ToUpperInvariant()
+
+        if (($null -ne $CachedVulkan -and $CachedVulkan -ne $DesiredVulkan) -or
+            ($null -ne $CachedHexagon -and $CachedHexagon -ne $DesiredHexagon)) {
+            $ForceClean = $true
+            Write-Host "Detected backend configuration change (cached Vulkan=$CachedVulkan, cached Hexagon=$CachedHexagon; desired Vulkan=$DesiredVulkan, desired Hexagon=$DesiredHexagon)."
+            Write-Host "Cleaning incremental build directory once so CMake can regenerate native targets safely..."
+        }
+
+        if (-not $ForceClean -and (Test-Path $BuildNinjaPath)) {
+            $BuildNinjaContent = Get-Content $BuildNinjaPath -Raw
+            $MissingHexagonTargets = $EnableHexagon -and ($BuildNinjaContent -notmatch 'ggml-hexagon|libggml-htp-v')
+            $MissingVulkanTargets = $EnableVulkan -and ($BuildNinjaContent -notmatch 'ggml-vulkan')
+
+            if ($MissingHexagonTargets -or $MissingVulkanTargets) {
+                $ForceClean = $true
+                Write-Host "Existing incremental generator files do not contain all requested backend targets."
+                Write-Host "Cleaning incremental build directory once so CMake can regenerate the full backend target graph..."
+            }
+        }
+    }
+
+    if (((-not $Incremental) -or $ForceClean) -and (Test-Path $ResolvedBuildDir)) {
+        Write-Host "Cleaning old build directory $ResolvedBuildDir..."
+        Remove-Item -Recurse -Force $ResolvedBuildDir
+    }
+    if (Test-Path $STAGING_JNILIBS_DIR) {
+        Remove-Item -Recurse -Force $STAGING_JNILIBS_DIR
+    }
+    if (Test-Path $BACKUP_JNILIBS_DIR) {
+        Remove-Item -Recurse -Force $BACKUP_JNILIBS_DIR
+    }
+
+    Write-Host "Using minimal PATH for Android native toolchain resolution..."
+    $env:PATH = ($PreferredToolPaths | Select-Object -Unique) -join ";"
+
+    if ($EnableVulkan) {
+        if (-not (Test-Path $GLSLC_PATH)) {
+            throw "glslc.exe was not found at $GLSLC_PATH"
+        }
+        if (-not (Test-Path $VulkanLibraryPath)) {
+            throw "libvulkan.so was not found at $VulkanLibraryPath"
+        }
+        if (-not (Test-Path $VULKAN_INCLUDE_DIR)) {
+            throw "Vulkan include directory was not found at $VULKAN_INCLUDE_DIR"
+        }
+        if (-not (Test-Path $VULKAN_HPP_HEADER)) {
+            throw @"
+The Vulkan backend requires the C++ header vulkan/vulkan.hpp, but it was not found at:
+$VULKAN_HPP_HEADER
+
+The Android NDK on this machine provides vulkan.h, but not the Vulkan-Hpp header set used by llama.cpp's Vulkan backend.
+Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add those headers to the build environment before retrying the Vulkan build.
+"@
+        }
+        Import-CmdEnvironment -BatchFile $VS_DEV_CMD -Arguments "-no_logo -arch=x64 -host_arch=x64"
+        $MergedPathEntries = @(
+            $PreferredToolPaths +
+            ($env:PATH -split ";" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        )
+        $env:PATH = ($MergedPathEntries | Select-Object -Unique) -join ";"
+    }
+
+    if ($EnableHexagon) {
+        Write-Host "Hexagon SDK detected. The Android NPU backend will be built."
+        Write-Host "HEXAGON_SDK_ROOT = $HexagonSdkRoot"
+        Write-Host "HEXAGON_TOOLS_ROOT = $HexagonToolsRoot"
+    } else {
+        Write-Host "Hexagon SDK not detected. The Android NPU backend will stay disabled in this build."
+        Write-Host "Install it with native\\ai_core\\setup_android_qnn_sdk.ps1, or set HEXAGON_SDK_ROOT and HEXAGON_TOOLS_ROOT manually."
+    }
+
+    Write-Host "Configuring CMake for $ABI..."
+    $CmakeArgs = @(
+        "-G", "Ninja",
+        "-S", $ScriptRoot,
+        "-B", $ResolvedBuildDir,
+        "-DANDROID_ABI=$ABI",
+        "-DANDROID_PLATFORM=android-24",
+        "-DANDROID_USE_LEGACY_TOOLCHAIN_FILE=OFF",
+        "-DCMAKE_TOOLCHAIN_FILE=$NDK_PATH\build\cmake\android.toolchain.cmake",
+        "-DCMAKE_MAKE_PROGRAM=$NINJA_PATH",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_C_COMPILER_CLANG_SCAN_DEPS=$SCAN_DEPS_PATH",
+        "-DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=$SCAN_DEPS_PATH",
+        "-DCMAKE_AR=$LLVM_AR_PATH",
+        "-DCMAKE_RANLIB=$LLVM_RANLIB_PATH",
+        "-DCMAKE_NM=$LLVM_NM_PATH",
+        "-DCMAKE_OBJCOPY=$LLVM_OBJCOPY_PATH",
+        "-DCMAKE_STRIP=$LLVM_STRIP_PATH",
+        "-DCMAKE_C_COMPILER_AR=$LLVM_AR_PATH",
+        "-DCMAKE_CXX_COMPILER_AR=$LLVM_AR_PATH",
+        "-DCMAKE_C_COMPILER_RANLIB=$LLVM_RANLIB_PATH",
+        "-DCMAKE_CXX_COMPILER_RANLIB=$LLVM_RANLIB_PATH",
+        "-DGGML_VULKAN=$($EnableVulkan.ToString().ToUpperInvariant())",
+        "-DGGML_HEXAGON=$($EnableHexagon.ToString().ToUpperInvariant())"
+    )
+    if ($EnableVulkan) {
+        $CmakeArgs += "-DVulkan_GLSLC_EXECUTABLE=$GLSLC_PATH"
+        $CmakeArgs += "-DVulkan_LIBRARY=$VulkanLibraryPath"
+        $CmakeArgs += "-DVulkan_INCLUDE_DIR=$VULKAN_INCLUDE_DIR"
+        $CmakeArgs += "-DGGML_VULKAN_HPP_INCLUDE_DIR=$VULKAN_INCLUDE_DIR"
+    }
+    if ($EnableHexagon) {
+        $CmakeArgs += "-DHEXAGON_SDK_ROOT=$HexagonSdkRoot"
+        $CmakeArgs += "-DHEXAGON_TOOLS_ROOT=$HexagonToolsRoot"
+    }
+
+    $PreviousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $ConfigureLogPath = Join-Path $ResolvedBuildDir "cmake-configure.log"
+    $BuildLogPath = Join-Path $ResolvedBuildDir "cmake-build.log"
+    try {
+        Write-Host "Writing configure log to $ConfigureLogPath"
+        & $CMAKE_PATH @CmakeArgs 2>&1 | Tee-Object -FilePath $ConfigureLogPath | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed!" }
+
+        if ($EnableVulkan) {
+            Write-Host "Building Vulkan shader generator with host toolchain..."
+            $ShaderBuildArgs = @("--build", $ResolvedBuildDir, "--target", "vulkan-shaders-gen", "--parallel", "1", "--verbose")
+            & $CMAKE_PATH @ShaderBuildArgs 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw "Vulkan shader-generator build failed!" }
+
+            Write-Host "Restoring clean Android toolchain environment for native library build..."
+            $env:PATH = ($PreferredToolPaths | Select-Object -Unique) -join ";"
+            Restore-OptionalEnvVar -Name "INCLUDE" -Value $OriginalInclude
+            Restore-OptionalEnvVar -Name "LIB" -Value $OriginalLib
+            Restore-OptionalEnvVar -Name "LIBPATH" -Value $OriginalLibPath
+        }
+
+        Write-Host "Building mindflow_ai for $ABI..."
+        $BuildArgs = @("--build", $ResolvedBuildDir, "--verbose")
+        if ($EnableVulkan) {
+            Write-Host "Vulkan build detected. Limiting parallel build jobs for stability..."
+            $BuildArgs += @("--parallel", "1")
+        }
+        Write-Host "Writing build log to $BuildLogPath"
+        & $CMAKE_PATH @BuildArgs 2>&1 | Tee-Object -FilePath $BuildLogPath | ForEach-Object { Write-Host $_ }
+
+        if ($LASTEXITCODE -ne 0) { throw "CMake build failed!" }
+    }
+    finally {
+        $ErrorActionPreference = $PreviousErrorActionPreference
+    }
+
+    Write-Host "Copying all native libraries to staging jniLibs/$ABI..."
+    New-Item -ItemType Directory -Force -Path $STAGING_JNILIBS_DIR | Out-Null
+    Get-ChildItem -Path "$ResolvedBuildDir" -Filter "*.so" -Recurse | Copy-Item -Destination $STAGING_JNILIBS_DIR -Force
+
+    foreach ($Library in $RequiredLibraries) {
+        $LibraryPath = Join-Path $STAGING_JNILIBS_DIR $Library
+        if (-not (Test-Path $LibraryPath)) {
+            throw "Missing required library after copy: $LibraryPath"
+        }
+    }
+    if ($EnableVulkan) {
+        $VulkanLibrary = Join-Path $STAGING_JNILIBS_DIR "libggml-vulkan.so"
+        if (-not (Test-Path $VulkanLibrary)) {
+            throw "Missing Vulkan runtime library after copy: $VulkanLibrary"
+        }
+    }
+    if ($EnableHexagon) {
+        $HexagonLibrary = Join-Path $STAGING_JNILIBS_DIR "libggml-hexagon.so"
+        if (-not (Test-Path $HexagonLibrary)) {
+            throw "Missing Hexagon runtime library after copy: $HexagonLibrary"
+        }
+        $HtpLibraries = Get-ChildItem -Path $STAGING_JNILIBS_DIR -Filter "libggml-htp-v*.so" -ErrorAction SilentlyContinue
+        if (-not $HtpLibraries) {
+            throw "Missing Hexagon HTP runtime libraries after copy."
+        }
+    }
+
+    if (Test-Path $JNILIBS_DIR) {
+        Move-Item -Path $JNILIBS_DIR -Destination $BACKUP_JNILIBS_DIR -Force
+    }
+    Move-Item -Path $STAGING_JNILIBS_DIR -Destination $JNILIBS_DIR -Force
+    if (Test-Path $BACKUP_JNILIBS_DIR) {
+        Remove-Item -Recurse -Force $BACKUP_JNILIBS_DIR
+    }
+
+    Write-Host "Done! Native library for $ABI is now prebuilt."
+}
+finally {
+    $env:PATH = $OriginalPath
+    Pop-Location
+}

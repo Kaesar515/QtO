@@ -144,6 +144,28 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("is_archived" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _trashedAtMeta =
+      const VerificationMeta('trashedAt');
+  @override
+  late final GeneratedColumn<DateTime> trashedAt = GeneratedColumn<DateTime>(
+      'trashed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _colorIndexMeta =
+      const VerificationMeta('colorIndex');
+  @override
+  late final GeneratedColumn<int> colorIndex = GeneratedColumn<int>(
+      'color_index', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _isChecklistMeta =
+      const VerificationMeta('isChecklist');
+  @override
+  late final GeneratedColumn<bool> isChecklist = GeneratedColumn<bool>(
+      'is_checklist', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("is_checklist" IN (0, 1))'),
+      defaultValue: const Constant(false));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -164,7 +186,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         tags,
         manualOrder,
         isPinned,
-        isArchived
+        isArchived,
+        trashedAt,
+        colorIndex,
+        isChecklist
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -277,6 +302,22 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
           isArchived.isAcceptableOrUnknown(
               data['is_archived']!, _isArchivedMeta));
     }
+    if (data.containsKey('trashed_at')) {
+      context.handle(_trashedAtMeta,
+          trashedAt.isAcceptableOrUnknown(data['trashed_at']!, _trashedAtMeta));
+    }
+    if (data.containsKey('color_index')) {
+      context.handle(
+          _colorIndexMeta,
+          colorIndex.isAcceptableOrUnknown(
+              data['color_index']!, _colorIndexMeta));
+    }
+    if (data.containsKey('is_checklist')) {
+      context.handle(
+          _isChecklistMeta,
+          isChecklist.isAcceptableOrUnknown(
+              data['is_checklist']!, _isChecklistMeta));
+    }
     return context;
   }
 
@@ -325,6 +366,12 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
           .read(DriftSqlType.bool, data['${effectivePrefix}is_pinned'])!,
       isArchived: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_archived'])!,
+      trashedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}trashed_at']),
+      colorIndex: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}color_index']),
+      isChecklist: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_checklist'])!,
     );
   }
 
@@ -354,6 +401,9 @@ class Note extends DataClass implements Insertable<Note> {
   final int manualOrder;
   final bool isPinned;
   final bool isArchived;
+  final DateTime? trashedAt;
+  final int? colorIndex;
+  final bool isChecklist;
   const Note(
       {required this.id,
       required this.title,
@@ -373,7 +423,10 @@ class Note extends DataClass implements Insertable<Note> {
       this.tags,
       required this.manualOrder,
       required this.isPinned,
-      required this.isArchived});
+      required this.isArchived,
+      this.trashedAt,
+      this.colorIndex,
+      required this.isChecklist});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -414,6 +467,13 @@ class Note extends DataClass implements Insertable<Note> {
     map['manual_order'] = Variable<int>(manualOrder);
     map['is_pinned'] = Variable<bool>(isPinned);
     map['is_archived'] = Variable<bool>(isArchived);
+    if (!nullToAbsent || trashedAt != null) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt);
+    }
+    if (!nullToAbsent || colorIndex != null) {
+      map['color_index'] = Variable<int>(colorIndex);
+    }
+    map['is_checklist'] = Variable<bool>(isChecklist);
     return map;
   }
 
@@ -454,6 +514,13 @@ class Note extends DataClass implements Insertable<Note> {
       manualOrder: Value(manualOrder),
       isPinned: Value(isPinned),
       isArchived: Value(isArchived),
+      trashedAt: trashedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(trashedAt),
+      colorIndex: colorIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(colorIndex),
+      isChecklist: Value(isChecklist),
     );
   }
 
@@ -482,6 +549,9 @@ class Note extends DataClass implements Insertable<Note> {
       manualOrder: serializer.fromJson<int>(json['manualOrder']),
       isPinned: serializer.fromJson<bool>(json['isPinned']),
       isArchived: serializer.fromJson<bool>(json['isArchived']),
+      trashedAt: serializer.fromJson<DateTime?>(json['trashedAt']),
+      colorIndex: serializer.fromJson<int?>(json['colorIndex']),
+      isChecklist: serializer.fromJson<bool>(json['isChecklist']),
     );
   }
   @override
@@ -507,6 +577,9 @@ class Note extends DataClass implements Insertable<Note> {
       'manualOrder': serializer.toJson<int>(manualOrder),
       'isPinned': serializer.toJson<bool>(isPinned),
       'isArchived': serializer.toJson<bool>(isArchived),
+      'trashedAt': serializer.toJson<DateTime?>(trashedAt),
+      'colorIndex': serializer.toJson<int?>(colorIndex),
+      'isChecklist': serializer.toJson<bool>(isChecklist),
     };
   }
 
@@ -529,7 +602,10 @@ class Note extends DataClass implements Insertable<Note> {
           Value<String?> tags = const Value.absent(),
           int? manualOrder,
           bool? isPinned,
-          bool? isArchived}) =>
+          bool? isArchived,
+          Value<DateTime?> trashedAt = const Value.absent(),
+          Value<int?> colorIndex = const Value.absent(),
+          bool? isChecklist}) =>
       Note(
         id: id ?? this.id,
         title: title ?? this.title,
@@ -559,6 +635,9 @@ class Note extends DataClass implements Insertable<Note> {
         manualOrder: manualOrder ?? this.manualOrder,
         isPinned: isPinned ?? this.isPinned,
         isArchived: isArchived ?? this.isArchived,
+        trashedAt: trashedAt.present ? trashedAt.value : this.trashedAt,
+        colorIndex: colorIndex.present ? colorIndex.value : this.colorIndex,
+        isChecklist: isChecklist ?? this.isChecklist,
       );
   Note copyWithCompanion(NotesCompanion data) {
     return Note(
@@ -599,6 +678,11 @@ class Note extends DataClass implements Insertable<Note> {
       isPinned: data.isPinned.present ? data.isPinned.value : this.isPinned,
       isArchived:
           data.isArchived.present ? data.isArchived.value : this.isArchived,
+      trashedAt: data.trashedAt.present ? data.trashedAt.value : this.trashedAt,
+      colorIndex:
+          data.colorIndex.present ? data.colorIndex.value : this.colorIndex,
+      isChecklist:
+          data.isChecklist.present ? data.isChecklist.value : this.isChecklist,
     );
   }
 
@@ -623,32 +707,39 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('tags: $tags, ')
           ..write('manualOrder: $manualOrder, ')
           ..write('isPinned: $isPinned, ')
-          ..write('isArchived: $isArchived')
+          ..write('isArchived: $isArchived, ')
+          ..write('trashedAt: $trashedAt, ')
+          ..write('colorIndex: $colorIndex, ')
+          ..write('isChecklist: $isChecklist')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
-      id,
-      title,
-      originalText,
-      refinedText,
-      aiStatus,
-      aiError,
-      aiRevision,
-      aiPrimaryKind,
-      aiPrimaryCategory,
-      aiConfidence,
-      aiIntentClass,
-      aiDecisionReason,
-      lastAiProcessedAt,
-      createdAt,
-      updatedAt,
-      tags,
-      manualOrder,
-      isPinned,
-      isArchived);
+  int get hashCode => Object.hashAll([
+        id,
+        title,
+        originalText,
+        refinedText,
+        aiStatus,
+        aiError,
+        aiRevision,
+        aiPrimaryKind,
+        aiPrimaryCategory,
+        aiConfidence,
+        aiIntentClass,
+        aiDecisionReason,
+        lastAiProcessedAt,
+        createdAt,
+        updatedAt,
+        tags,
+        manualOrder,
+        isPinned,
+        isArchived,
+        trashedAt,
+        colorIndex,
+        isChecklist
+      ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -671,7 +762,10 @@ class Note extends DataClass implements Insertable<Note> {
           other.tags == this.tags &&
           other.manualOrder == this.manualOrder &&
           other.isPinned == this.isPinned &&
-          other.isArchived == this.isArchived);
+          other.isArchived == this.isArchived &&
+          other.trashedAt == this.trashedAt &&
+          other.colorIndex == this.colorIndex &&
+          other.isChecklist == this.isChecklist);
 }
 
 class NotesCompanion extends UpdateCompanion<Note> {
@@ -694,6 +788,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<int> manualOrder;
   final Value<bool> isPinned;
   final Value<bool> isArchived;
+  final Value<DateTime?> trashedAt;
+  final Value<int?> colorIndex;
+  final Value<bool> isChecklist;
   const NotesCompanion({
     this.id = const Value.absent(),
     this.title = const Value.absent(),
@@ -714,6 +811,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.manualOrder = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.trashedAt = const Value.absent(),
+    this.colorIndex = const Value.absent(),
+    this.isChecklist = const Value.absent(),
   });
   NotesCompanion.insert({
     this.id = const Value.absent(),
@@ -735,6 +835,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.manualOrder = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.trashedAt = const Value.absent(),
+    this.colorIndex = const Value.absent(),
+    this.isChecklist = const Value.absent(),
   })  : title = Value(title),
         originalText = Value(originalText);
   static Insertable<Note> custom({
@@ -757,6 +860,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<int>? manualOrder,
     Expression<bool>? isPinned,
     Expression<bool>? isArchived,
+    Expression<DateTime>? trashedAt,
+    Expression<int>? colorIndex,
+    Expression<bool>? isChecklist,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -778,6 +884,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (manualOrder != null) 'manual_order': manualOrder,
       if (isPinned != null) 'is_pinned': isPinned,
       if (isArchived != null) 'is_archived': isArchived,
+      if (trashedAt != null) 'trashed_at': trashedAt,
+      if (colorIndex != null) 'color_index': colorIndex,
+      if (isChecklist != null) 'is_checklist': isChecklist,
     });
   }
 
@@ -800,7 +909,10 @@ class NotesCompanion extends UpdateCompanion<Note> {
       Value<String?>? tags,
       Value<int>? manualOrder,
       Value<bool>? isPinned,
-      Value<bool>? isArchived}) {
+      Value<bool>? isArchived,
+      Value<DateTime?>? trashedAt,
+      Value<int?>? colorIndex,
+      Value<bool>? isChecklist}) {
     return NotesCompanion(
       id: id ?? this.id,
       title: title ?? this.title,
@@ -821,6 +933,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
       manualOrder: manualOrder ?? this.manualOrder,
       isPinned: isPinned ?? this.isPinned,
       isArchived: isArchived ?? this.isArchived,
+      trashedAt: trashedAt ?? this.trashedAt,
+      colorIndex: colorIndex ?? this.colorIndex,
+      isChecklist: isChecklist ?? this.isChecklist,
     );
   }
 
@@ -884,6 +999,15 @@ class NotesCompanion extends UpdateCompanion<Note> {
     if (isArchived.present) {
       map['is_archived'] = Variable<bool>(isArchived.value);
     }
+    if (trashedAt.present) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt.value);
+    }
+    if (colorIndex.present) {
+      map['color_index'] = Variable<int>(colorIndex.value);
+    }
+    if (isChecklist.present) {
+      map['is_checklist'] = Variable<bool>(isChecklist.value);
+    }
     return map;
   }
 
@@ -908,7 +1032,10 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('tags: $tags, ')
           ..write('manualOrder: $manualOrder, ')
           ..write('isPinned: $isPinned, ')
-          ..write('isArchived: $isArchived')
+          ..write('isArchived: $isArchived, ')
+          ..write('trashedAt: $trashedAt, ')
+          ..write('colorIndex: $colorIndex, ')
+          ..write('isChecklist: $isChecklist')
           ..write(')'))
         .toString();
   }
@@ -1209,6 +1336,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
   late final GeneratedColumn<DateTime> dueAt = GeneratedColumn<DateTime>(
       'due_at', aliasedName, true,
       type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _reminderAtMeta =
+      const VerificationMeta('reminderAt');
+  @override
+  late final GeneratedColumn<DateTime> reminderAt = GeneratedColumn<DateTime>(
+      'reminder_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -1230,9 +1363,43 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('backlog'));
+  static const VerificationMeta _priorityMeta =
+      const VerificationMeta('priority');
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, sourceNoteId, title, details, dueAt, status, category, placement];
+  late final GeneratedColumn<String> priority = GeneratedColumn<String>(
+      'priority', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('important'));
+  static const VerificationMeta _archivedAtMeta =
+      const VerificationMeta('archivedAt');
+  @override
+  late final GeneratedColumn<DateTime> archivedAt = GeneratedColumn<DateTime>(
+      'archived_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _manualOrderMeta =
+      const VerificationMeta('manualOrder');
+  @override
+  late final GeneratedColumn<int> manualOrder = GeneratedColumn<int>(
+      'manual_order', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        sourceNoteId,
+        title,
+        details,
+        dueAt,
+        reminderAt,
+        status,
+        category,
+        placement,
+        priority,
+        archivedAt,
+        manualOrder
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1266,6 +1433,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       context.handle(
           _dueAtMeta, dueAt.isAcceptableOrUnknown(data['due_at']!, _dueAtMeta));
     }
+    if (data.containsKey('reminder_at')) {
+      context.handle(
+          _reminderAtMeta,
+          reminderAt.isAcceptableOrUnknown(
+              data['reminder_at']!, _reminderAtMeta));
+    }
     if (data.containsKey('status')) {
       context.handle(_statusMeta,
           status.isAcceptableOrUnknown(data['status']!, _statusMeta));
@@ -1277,6 +1450,22 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('placement')) {
       context.handle(_placementMeta,
           placement.isAcceptableOrUnknown(data['placement']!, _placementMeta));
+    }
+    if (data.containsKey('priority')) {
+      context.handle(_priorityMeta,
+          priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta));
+    }
+    if (data.containsKey('archived_at')) {
+      context.handle(
+          _archivedAtMeta,
+          archivedAt.isAcceptableOrUnknown(
+              data['archived_at']!, _archivedAtMeta));
+    }
+    if (data.containsKey('manual_order')) {
+      context.handle(
+          _manualOrderMeta,
+          manualOrder.isAcceptableOrUnknown(
+              data['manual_order']!, _manualOrderMeta));
     }
     return context;
   }
@@ -1297,12 +1486,20 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.string, data['${effectivePrefix}details']),
       dueAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}due_at']),
+      reminderAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}reminder_at']),
       status: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
       category: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}category']),
       placement: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}placement'])!,
+      priority: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}priority'])!,
+      archivedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}archived_at']),
+      manualOrder: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}manual_order'])!,
     );
   }
 
@@ -1318,18 +1515,26 @@ class Task extends DataClass implements Insertable<Task> {
   final String title;
   final String? details;
   final DateTime? dueAt;
+  final DateTime? reminderAt;
   final String status;
   final String? category;
   final String placement;
+  final String priority;
+  final DateTime? archivedAt;
+  final int manualOrder;
   const Task(
       {required this.id,
       this.sourceNoteId,
       required this.title,
       this.details,
       this.dueAt,
+      this.reminderAt,
       required this.status,
       this.category,
-      required this.placement});
+      required this.placement,
+      required this.priority,
+      this.archivedAt,
+      required this.manualOrder});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -1344,11 +1549,19 @@ class Task extends DataClass implements Insertable<Task> {
     if (!nullToAbsent || dueAt != null) {
       map['due_at'] = Variable<DateTime>(dueAt);
     }
+    if (!nullToAbsent || reminderAt != null) {
+      map['reminder_at'] = Variable<DateTime>(reminderAt);
+    }
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || category != null) {
       map['category'] = Variable<String>(category);
     }
     map['placement'] = Variable<String>(placement);
+    map['priority'] = Variable<String>(priority);
+    if (!nullToAbsent || archivedAt != null) {
+      map['archived_at'] = Variable<DateTime>(archivedAt);
+    }
+    map['manual_order'] = Variable<int>(manualOrder);
     return map;
   }
 
@@ -1364,11 +1577,19 @@ class Task extends DataClass implements Insertable<Task> {
           : Value(details),
       dueAt:
           dueAt == null && nullToAbsent ? const Value.absent() : Value(dueAt),
+      reminderAt: reminderAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reminderAt),
       status: Value(status),
       category: category == null && nullToAbsent
           ? const Value.absent()
           : Value(category),
       placement: Value(placement),
+      priority: Value(priority),
+      archivedAt: archivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedAt),
+      manualOrder: Value(manualOrder),
     );
   }
 
@@ -1381,9 +1602,13 @@ class Task extends DataClass implements Insertable<Task> {
       title: serializer.fromJson<String>(json['title']),
       details: serializer.fromJson<String?>(json['details']),
       dueAt: serializer.fromJson<DateTime?>(json['dueAt']),
+      reminderAt: serializer.fromJson<DateTime?>(json['reminderAt']),
       status: serializer.fromJson<String>(json['status']),
       category: serializer.fromJson<String?>(json['category']),
       placement: serializer.fromJson<String>(json['placement']),
+      priority: serializer.fromJson<String>(json['priority']),
+      archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
+      manualOrder: serializer.fromJson<int>(json['manualOrder']),
     );
   }
   @override
@@ -1395,9 +1620,13 @@ class Task extends DataClass implements Insertable<Task> {
       'title': serializer.toJson<String>(title),
       'details': serializer.toJson<String?>(details),
       'dueAt': serializer.toJson<DateTime?>(dueAt),
+      'reminderAt': serializer.toJson<DateTime?>(reminderAt),
       'status': serializer.toJson<String>(status),
       'category': serializer.toJson<String?>(category),
       'placement': serializer.toJson<String>(placement),
+      'priority': serializer.toJson<String>(priority),
+      'archivedAt': serializer.toJson<DateTime?>(archivedAt),
+      'manualOrder': serializer.toJson<int>(manualOrder),
     };
   }
 
@@ -1407,9 +1636,13 @@ class Task extends DataClass implements Insertable<Task> {
           String? title,
           Value<String?> details = const Value.absent(),
           Value<DateTime?> dueAt = const Value.absent(),
+          Value<DateTime?> reminderAt = const Value.absent(),
           String? status,
           Value<String?> category = const Value.absent(),
-          String? placement}) =>
+          String? placement,
+          String? priority,
+          Value<DateTime?> archivedAt = const Value.absent(),
+          int? manualOrder}) =>
       Task(
         id: id ?? this.id,
         sourceNoteId:
@@ -1417,9 +1650,13 @@ class Task extends DataClass implements Insertable<Task> {
         title: title ?? this.title,
         details: details.present ? details.value : this.details,
         dueAt: dueAt.present ? dueAt.value : this.dueAt,
+        reminderAt: reminderAt.present ? reminderAt.value : this.reminderAt,
         status: status ?? this.status,
         category: category.present ? category.value : this.category,
         placement: placement ?? this.placement,
+        priority: priority ?? this.priority,
+        archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
+        manualOrder: manualOrder ?? this.manualOrder,
       );
   Task copyWithCompanion(TasksCompanion data) {
     return Task(
@@ -1430,9 +1667,16 @@ class Task extends DataClass implements Insertable<Task> {
       title: data.title.present ? data.title.value : this.title,
       details: data.details.present ? data.details.value : this.details,
       dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
+      reminderAt:
+          data.reminderAt.present ? data.reminderAt.value : this.reminderAt,
       status: data.status.present ? data.status.value : this.status,
       category: data.category.present ? data.category.value : this.category,
       placement: data.placement.present ? data.placement.value : this.placement,
+      priority: data.priority.present ? data.priority.value : this.priority,
+      archivedAt:
+          data.archivedAt.present ? data.archivedAt.value : this.archivedAt,
+      manualOrder:
+          data.manualOrder.present ? data.manualOrder.value : this.manualOrder,
     );
   }
 
@@ -1444,16 +1688,31 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('title: $title, ')
           ..write('details: $details, ')
           ..write('dueAt: $dueAt, ')
+          ..write('reminderAt: $reminderAt, ')
           ..write('status: $status, ')
           ..write('category: $category, ')
-          ..write('placement: $placement')
+          ..write('placement: $placement, ')
+          ..write('priority: $priority, ')
+          ..write('archivedAt: $archivedAt, ')
+          ..write('manualOrder: $manualOrder')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(
-      id, sourceNoteId, title, details, dueAt, status, category, placement);
+      id,
+      sourceNoteId,
+      title,
+      details,
+      dueAt,
+      reminderAt,
+      status,
+      category,
+      placement,
+      priority,
+      archivedAt,
+      manualOrder);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1463,9 +1722,13 @@ class Task extends DataClass implements Insertable<Task> {
           other.title == this.title &&
           other.details == this.details &&
           other.dueAt == this.dueAt &&
+          other.reminderAt == this.reminderAt &&
           other.status == this.status &&
           other.category == this.category &&
-          other.placement == this.placement);
+          other.placement == this.placement &&
+          other.priority == this.priority &&
+          other.archivedAt == this.archivedAt &&
+          other.manualOrder == this.manualOrder);
 }
 
 class TasksCompanion extends UpdateCompanion<Task> {
@@ -1474,18 +1737,26 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String> title;
   final Value<String?> details;
   final Value<DateTime?> dueAt;
+  final Value<DateTime?> reminderAt;
   final Value<String> status;
   final Value<String?> category;
   final Value<String> placement;
+  final Value<String> priority;
+  final Value<DateTime?> archivedAt;
+  final Value<int> manualOrder;
   const TasksCompanion({
     this.id = const Value.absent(),
     this.sourceNoteId = const Value.absent(),
     this.title = const Value.absent(),
     this.details = const Value.absent(),
     this.dueAt = const Value.absent(),
+    this.reminderAt = const Value.absent(),
     this.status = const Value.absent(),
     this.category = const Value.absent(),
     this.placement = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.archivedAt = const Value.absent(),
+    this.manualOrder = const Value.absent(),
   });
   TasksCompanion.insert({
     this.id = const Value.absent(),
@@ -1493,9 +1764,13 @@ class TasksCompanion extends UpdateCompanion<Task> {
     required String title,
     this.details = const Value.absent(),
     this.dueAt = const Value.absent(),
+    this.reminderAt = const Value.absent(),
     this.status = const Value.absent(),
     this.category = const Value.absent(),
     this.placement = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.archivedAt = const Value.absent(),
+    this.manualOrder = const Value.absent(),
   }) : title = Value(title);
   static Insertable<Task> custom({
     Expression<int>? id,
@@ -1503,9 +1778,13 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? title,
     Expression<String>? details,
     Expression<DateTime>? dueAt,
+    Expression<DateTime>? reminderAt,
     Expression<String>? status,
     Expression<String>? category,
     Expression<String>? placement,
+    Expression<String>? priority,
+    Expression<DateTime>? archivedAt,
+    Expression<int>? manualOrder,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1513,9 +1792,13 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (title != null) 'title': title,
       if (details != null) 'details': details,
       if (dueAt != null) 'due_at': dueAt,
+      if (reminderAt != null) 'reminder_at': reminderAt,
       if (status != null) 'status': status,
       if (category != null) 'category': category,
       if (placement != null) 'placement': placement,
+      if (priority != null) 'priority': priority,
+      if (archivedAt != null) 'archived_at': archivedAt,
+      if (manualOrder != null) 'manual_order': manualOrder,
     });
   }
 
@@ -1525,18 +1808,26 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<String>? title,
       Value<String?>? details,
       Value<DateTime?>? dueAt,
+      Value<DateTime?>? reminderAt,
       Value<String>? status,
       Value<String?>? category,
-      Value<String>? placement}) {
+      Value<String>? placement,
+      Value<String>? priority,
+      Value<DateTime?>? archivedAt,
+      Value<int>? manualOrder}) {
     return TasksCompanion(
       id: id ?? this.id,
       sourceNoteId: sourceNoteId ?? this.sourceNoteId,
       title: title ?? this.title,
       details: details ?? this.details,
       dueAt: dueAt ?? this.dueAt,
+      reminderAt: reminderAt ?? this.reminderAt,
       status: status ?? this.status,
       category: category ?? this.category,
       placement: placement ?? this.placement,
+      priority: priority ?? this.priority,
+      archivedAt: archivedAt ?? this.archivedAt,
+      manualOrder: manualOrder ?? this.manualOrder,
     );
   }
 
@@ -1558,6 +1849,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (dueAt.present) {
       map['due_at'] = Variable<DateTime>(dueAt.value);
     }
+    if (reminderAt.present) {
+      map['reminder_at'] = Variable<DateTime>(reminderAt.value);
+    }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
@@ -1566,6 +1860,15 @@ class TasksCompanion extends UpdateCompanion<Task> {
     }
     if (placement.present) {
       map['placement'] = Variable<String>(placement.value);
+    }
+    if (priority.present) {
+      map['priority'] = Variable<String>(priority.value);
+    }
+    if (archivedAt.present) {
+      map['archived_at'] = Variable<DateTime>(archivedAt.value);
+    }
+    if (manualOrder.present) {
+      map['manual_order'] = Variable<int>(manualOrder.value);
     }
     return map;
   }
@@ -1578,9 +1881,13 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('title: $title, ')
           ..write('details: $details, ')
           ..write('dueAt: $dueAt, ')
+          ..write('reminderAt: $reminderAt, ')
           ..write('status: $status, ')
           ..write('category: $category, ')
-          ..write('placement: $placement')
+          ..write('placement: $placement, ')
+          ..write('priority: $priority, ')
+          ..write('archivedAt: $archivedAt, ')
+          ..write('manualOrder: $manualOrder')
           ..write(')'))
         .toString();
   }
@@ -1626,6 +1933,18 @@ class $RoutineItemsTable extends RoutineItems
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('daily'));
+  static const VerificationMeta _repeatDaysCsvMeta =
+      const VerificationMeta('repeatDaysCsv');
+  @override
+  late final GeneratedColumn<String> repeatDaysCsv = GeneratedColumn<String>(
+      'repeat_days_csv', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _reminderMinutesMeta =
+      const VerificationMeta('reminderMinutes');
+  @override
+  late final GeneratedColumn<int> reminderMinutes = GeneratedColumn<int>(
+      'reminder_minutes', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -1634,6 +1953,14 @@ class $RoutineItemsTable extends RoutineItems
       type: DriftSqlType.dateTime,
       requiredDuringInsert: false,
       defaultValue: currentDateAndTime);
+  static const VerificationMeta _manualOrderMeta =
+      const VerificationMeta('manualOrder');
+  @override
+  late final GeneratedColumn<int> manualOrder = GeneratedColumn<int>(
+      'manual_order', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
   static const VerificationMeta _archivedMeta =
       const VerificationMeta('archived');
   @override
@@ -1645,8 +1972,18 @@ class $RoutineItemsTable extends RoutineItems
           GeneratedColumn.constraintIsAlways('CHECK ("archived" IN (0, 1))'),
       defaultValue: const Constant(false));
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, sourceNoteId, title, details, repeatPattern, createdAt, archived];
+  List<GeneratedColumn> get $columns => [
+        id,
+        sourceNoteId,
+        title,
+        details,
+        repeatPattern,
+        repeatDaysCsv,
+        reminderMinutes,
+        createdAt,
+        manualOrder,
+        archived
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1682,9 +2019,27 @@ class $RoutineItemsTable extends RoutineItems
           repeatPattern.isAcceptableOrUnknown(
               data['repeat_pattern']!, _repeatPatternMeta));
     }
+    if (data.containsKey('repeat_days_csv')) {
+      context.handle(
+          _repeatDaysCsvMeta,
+          repeatDaysCsv.isAcceptableOrUnknown(
+              data['repeat_days_csv']!, _repeatDaysCsvMeta));
+    }
+    if (data.containsKey('reminder_minutes')) {
+      context.handle(
+          _reminderMinutesMeta,
+          reminderMinutes.isAcceptableOrUnknown(
+              data['reminder_minutes']!, _reminderMinutesMeta));
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    if (data.containsKey('manual_order')) {
+      context.handle(
+          _manualOrderMeta,
+          manualOrder.isAcceptableOrUnknown(
+              data['manual_order']!, _manualOrderMeta));
     }
     if (data.containsKey('archived')) {
       context.handle(_archivedMeta,
@@ -1709,8 +2064,14 @@ class $RoutineItemsTable extends RoutineItems
           .read(DriftSqlType.string, data['${effectivePrefix}details']),
       repeatPattern: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}repeat_pattern'])!,
+      repeatDaysCsv: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}repeat_days_csv']),
+      reminderMinutes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}reminder_minutes']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      manualOrder: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}manual_order'])!,
       archived: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}archived'])!,
     );
@@ -1728,7 +2089,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
   final String title;
   final String? details;
   final String repeatPattern;
+  final String? repeatDaysCsv;
+  final int? reminderMinutes;
   final DateTime createdAt;
+  final int manualOrder;
   final bool archived;
   const RoutineItem(
       {required this.id,
@@ -1736,7 +2100,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       required this.title,
       this.details,
       required this.repeatPattern,
+      this.repeatDaysCsv,
+      this.reminderMinutes,
       required this.createdAt,
+      required this.manualOrder,
       required this.archived});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1750,7 +2117,14 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       map['details'] = Variable<String>(details);
     }
     map['repeat_pattern'] = Variable<String>(repeatPattern);
+    if (!nullToAbsent || repeatDaysCsv != null) {
+      map['repeat_days_csv'] = Variable<String>(repeatDaysCsv);
+    }
+    if (!nullToAbsent || reminderMinutes != null) {
+      map['reminder_minutes'] = Variable<int>(reminderMinutes);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['manual_order'] = Variable<int>(manualOrder);
     map['archived'] = Variable<bool>(archived);
     return map;
   }
@@ -1766,7 +2140,14 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           ? const Value.absent()
           : Value(details),
       repeatPattern: Value(repeatPattern),
+      repeatDaysCsv: repeatDaysCsv == null && nullToAbsent
+          ? const Value.absent()
+          : Value(repeatDaysCsv),
+      reminderMinutes: reminderMinutes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reminderMinutes),
       createdAt: Value(createdAt),
+      manualOrder: Value(manualOrder),
       archived: Value(archived),
     );
   }
@@ -1780,7 +2161,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       title: serializer.fromJson<String>(json['title']),
       details: serializer.fromJson<String?>(json['details']),
       repeatPattern: serializer.fromJson<String>(json['repeatPattern']),
+      repeatDaysCsv: serializer.fromJson<String?>(json['repeatDaysCsv']),
+      reminderMinutes: serializer.fromJson<int?>(json['reminderMinutes']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      manualOrder: serializer.fromJson<int>(json['manualOrder']),
       archived: serializer.fromJson<bool>(json['archived']),
     );
   }
@@ -1793,7 +2177,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       'title': serializer.toJson<String>(title),
       'details': serializer.toJson<String?>(details),
       'repeatPattern': serializer.toJson<String>(repeatPattern),
+      'repeatDaysCsv': serializer.toJson<String?>(repeatDaysCsv),
+      'reminderMinutes': serializer.toJson<int?>(reminderMinutes),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'manualOrder': serializer.toJson<int>(manualOrder),
       'archived': serializer.toJson<bool>(archived),
     };
   }
@@ -1804,7 +2191,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           String? title,
           Value<String?> details = const Value.absent(),
           String? repeatPattern,
+          Value<String?> repeatDaysCsv = const Value.absent(),
+          Value<int?> reminderMinutes = const Value.absent(),
           DateTime? createdAt,
+          int? manualOrder,
           bool? archived}) =>
       RoutineItem(
         id: id ?? this.id,
@@ -1813,7 +2203,13 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
         title: title ?? this.title,
         details: details.present ? details.value : this.details,
         repeatPattern: repeatPattern ?? this.repeatPattern,
+        repeatDaysCsv:
+            repeatDaysCsv.present ? repeatDaysCsv.value : this.repeatDaysCsv,
+        reminderMinutes: reminderMinutes.present
+            ? reminderMinutes.value
+            : this.reminderMinutes,
         createdAt: createdAt ?? this.createdAt,
+        manualOrder: manualOrder ?? this.manualOrder,
         archived: archived ?? this.archived,
       );
   RoutineItem copyWithCompanion(RoutineItemsCompanion data) {
@@ -1827,7 +2223,15 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       repeatPattern: data.repeatPattern.present
           ? data.repeatPattern.value
           : this.repeatPattern,
+      repeatDaysCsv: data.repeatDaysCsv.present
+          ? data.repeatDaysCsv.value
+          : this.repeatDaysCsv,
+      reminderMinutes: data.reminderMinutes.present
+          ? data.reminderMinutes.value
+          : this.reminderMinutes,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      manualOrder:
+          data.manualOrder.present ? data.manualOrder.value : this.manualOrder,
       archived: data.archived.present ? data.archived.value : this.archived,
     );
   }
@@ -1840,7 +2244,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           ..write('title: $title, ')
           ..write('details: $details, ')
           ..write('repeatPattern: $repeatPattern, ')
+          ..write('repeatDaysCsv: $repeatDaysCsv, ')
+          ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
+          ..write('manualOrder: $manualOrder, ')
           ..write('archived: $archived')
           ..write(')'))
         .toString();
@@ -1848,7 +2255,16 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
 
   @override
   int get hashCode => Object.hash(
-      id, sourceNoteId, title, details, repeatPattern, createdAt, archived);
+      id,
+      sourceNoteId,
+      title,
+      details,
+      repeatPattern,
+      repeatDaysCsv,
+      reminderMinutes,
+      createdAt,
+      manualOrder,
+      archived);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1858,7 +2274,10 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           other.title == this.title &&
           other.details == this.details &&
           other.repeatPattern == this.repeatPattern &&
+          other.repeatDaysCsv == this.repeatDaysCsv &&
+          other.reminderMinutes == this.reminderMinutes &&
           other.createdAt == this.createdAt &&
+          other.manualOrder == this.manualOrder &&
           other.archived == this.archived);
 }
 
@@ -1868,7 +2287,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
   final Value<String> title;
   final Value<String?> details;
   final Value<String> repeatPattern;
+  final Value<String?> repeatDaysCsv;
+  final Value<int?> reminderMinutes;
   final Value<DateTime> createdAt;
+  final Value<int> manualOrder;
   final Value<bool> archived;
   const RoutineItemsCompanion({
     this.id = const Value.absent(),
@@ -1876,7 +2298,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     this.title = const Value.absent(),
     this.details = const Value.absent(),
     this.repeatPattern = const Value.absent(),
+    this.repeatDaysCsv = const Value.absent(),
+    this.reminderMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.manualOrder = const Value.absent(),
     this.archived = const Value.absent(),
   });
   RoutineItemsCompanion.insert({
@@ -1885,7 +2310,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     required String title,
     this.details = const Value.absent(),
     this.repeatPattern = const Value.absent(),
+    this.repeatDaysCsv = const Value.absent(),
+    this.reminderMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.manualOrder = const Value.absent(),
     this.archived = const Value.absent(),
   }) : title = Value(title);
   static Insertable<RoutineItem> custom({
@@ -1894,7 +2322,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     Expression<String>? title,
     Expression<String>? details,
     Expression<String>? repeatPattern,
+    Expression<String>? repeatDaysCsv,
+    Expression<int>? reminderMinutes,
     Expression<DateTime>? createdAt,
+    Expression<int>? manualOrder,
     Expression<bool>? archived,
   }) {
     return RawValuesInsertable({
@@ -1903,7 +2334,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       if (title != null) 'title': title,
       if (details != null) 'details': details,
       if (repeatPattern != null) 'repeat_pattern': repeatPattern,
+      if (repeatDaysCsv != null) 'repeat_days_csv': repeatDaysCsv,
+      if (reminderMinutes != null) 'reminder_minutes': reminderMinutes,
       if (createdAt != null) 'created_at': createdAt,
+      if (manualOrder != null) 'manual_order': manualOrder,
       if (archived != null) 'archived': archived,
     });
   }
@@ -1914,7 +2348,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       Value<String>? title,
       Value<String?>? details,
       Value<String>? repeatPattern,
+      Value<String?>? repeatDaysCsv,
+      Value<int?>? reminderMinutes,
       Value<DateTime>? createdAt,
+      Value<int>? manualOrder,
       Value<bool>? archived}) {
     return RoutineItemsCompanion(
       id: id ?? this.id,
@@ -1922,7 +2359,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       title: title ?? this.title,
       details: details ?? this.details,
       repeatPattern: repeatPattern ?? this.repeatPattern,
+      repeatDaysCsv: repeatDaysCsv ?? this.repeatDaysCsv,
+      reminderMinutes: reminderMinutes ?? this.reminderMinutes,
       createdAt: createdAt ?? this.createdAt,
+      manualOrder: manualOrder ?? this.manualOrder,
       archived: archived ?? this.archived,
     );
   }
@@ -1945,8 +2385,17 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     if (repeatPattern.present) {
       map['repeat_pattern'] = Variable<String>(repeatPattern.value);
     }
+    if (repeatDaysCsv.present) {
+      map['repeat_days_csv'] = Variable<String>(repeatDaysCsv.value);
+    }
+    if (reminderMinutes.present) {
+      map['reminder_minutes'] = Variable<int>(reminderMinutes.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (manualOrder.present) {
+      map['manual_order'] = Variable<int>(manualOrder.value);
     }
     if (archived.present) {
       map['archived'] = Variable<bool>(archived.value);
@@ -1962,7 +2411,10 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
           ..write('title: $title, ')
           ..write('details: $details, ')
           ..write('repeatPattern: $repeatPattern, ')
+          ..write('repeatDaysCsv: $repeatDaysCsv, ')
+          ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
+          ..write('manualOrder: $manualOrder, ')
           ..write('archived: $archived')
           ..write(')'))
         .toString();
@@ -2676,6 +3128,12 @@ class $AiJobsTable extends AiJobs with TableInfo<$AiJobsTable, AiJob> {
   late final GeneratedColumn<DateTime> finishedAt = GeneratedColumn<DateTime>(
       'finished_at', aliasedName, true,
       type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _notifiedAtMeta =
+      const VerificationMeta('notifiedAt');
+  @override
+  late final GeneratedColumn<DateTime> notifiedAt = GeneratedColumn<DateTime>(
+      'notified_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _errorStageMeta =
       const VerificationMeta('errorStage');
   @override
@@ -2708,6 +3166,7 @@ class $AiJobsTable extends AiJobs with TableInfo<$AiJobsTable, AiJob> {
         status,
         startedAt,
         finishedAt,
+        notifiedAt,
         errorStage,
         errorMessage,
         modelName,
@@ -2754,6 +3213,12 @@ class $AiJobsTable extends AiJobs with TableInfo<$AiJobsTable, AiJob> {
           finishedAt.isAcceptableOrUnknown(
               data['finished_at']!, _finishedAtMeta));
     }
+    if (data.containsKey('notified_at')) {
+      context.handle(
+          _notifiedAtMeta,
+          notifiedAt.isAcceptableOrUnknown(
+              data['notified_at']!, _notifiedAtMeta));
+    }
     if (data.containsKey('error_stage')) {
       context.handle(
           _errorStageMeta,
@@ -2797,6 +3262,8 @@ class $AiJobsTable extends AiJobs with TableInfo<$AiJobsTable, AiJob> {
           .read(DriftSqlType.dateTime, data['${effectivePrefix}started_at'])!,
       finishedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}finished_at']),
+      notifiedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}notified_at']),
       errorStage: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}error_stage']),
       errorMessage: attachedDatabase.typeMapping
@@ -2821,6 +3288,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
   final String status;
   final DateTime startedAt;
   final DateTime? finishedAt;
+  final DateTime? notifiedAt;
   final String? errorStage;
   final String? errorMessage;
   final String? modelName;
@@ -2832,6 +3300,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
       required this.status,
       required this.startedAt,
       this.finishedAt,
+      this.notifiedAt,
       this.errorStage,
       this.errorMessage,
       this.modelName,
@@ -2846,6 +3315,9 @@ class AiJob extends DataClass implements Insertable<AiJob> {
     map['started_at'] = Variable<DateTime>(startedAt);
     if (!nullToAbsent || finishedAt != null) {
       map['finished_at'] = Variable<DateTime>(finishedAt);
+    }
+    if (!nullToAbsent || notifiedAt != null) {
+      map['notified_at'] = Variable<DateTime>(notifiedAt);
     }
     if (!nullToAbsent || errorStage != null) {
       map['error_stage'] = Variable<String>(errorStage);
@@ -2872,6 +3344,9 @@ class AiJob extends DataClass implements Insertable<AiJob> {
       finishedAt: finishedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(finishedAt),
+      notifiedAt: notifiedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notifiedAt),
       errorStage: errorStage == null && nullToAbsent
           ? const Value.absent()
           : Value(errorStage),
@@ -2897,6 +3372,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
       status: serializer.fromJson<String>(json['status']),
       startedAt: serializer.fromJson<DateTime>(json['startedAt']),
       finishedAt: serializer.fromJson<DateTime?>(json['finishedAt']),
+      notifiedAt: serializer.fromJson<DateTime?>(json['notifiedAt']),
       errorStage: serializer.fromJson<String?>(json['errorStage']),
       errorMessage: serializer.fromJson<String?>(json['errorMessage']),
       modelName: serializer.fromJson<String?>(json['modelName']),
@@ -2913,6 +3389,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
       'status': serializer.toJson<String>(status),
       'startedAt': serializer.toJson<DateTime>(startedAt),
       'finishedAt': serializer.toJson<DateTime?>(finishedAt),
+      'notifiedAt': serializer.toJson<DateTime?>(notifiedAt),
       'errorStage': serializer.toJson<String?>(errorStage),
       'errorMessage': serializer.toJson<String?>(errorMessage),
       'modelName': serializer.toJson<String?>(modelName),
@@ -2927,6 +3404,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
           String? status,
           DateTime? startedAt,
           Value<DateTime?> finishedAt = const Value.absent(),
+          Value<DateTime?> notifiedAt = const Value.absent(),
           Value<String?> errorStage = const Value.absent(),
           Value<String?> errorMessage = const Value.absent(),
           Value<String?> modelName = const Value.absent(),
@@ -2938,6 +3416,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
         status: status ?? this.status,
         startedAt: startedAt ?? this.startedAt,
         finishedAt: finishedAt.present ? finishedAt.value : this.finishedAt,
+        notifiedAt: notifiedAt.present ? notifiedAt.value : this.notifiedAt,
         errorStage: errorStage.present ? errorStage.value : this.errorStage,
         errorMessage:
             errorMessage.present ? errorMessage.value : this.errorMessage,
@@ -2956,6 +3435,8 @@ class AiJob extends DataClass implements Insertable<AiJob> {
       startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
       finishedAt:
           data.finishedAt.present ? data.finishedAt.value : this.finishedAt,
+      notifiedAt:
+          data.notifiedAt.present ? data.notifiedAt.value : this.notifiedAt,
       errorStage:
           data.errorStage.present ? data.errorStage.value : this.errorStage,
       errorMessage: data.errorMessage.present
@@ -2977,6 +3458,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
           ..write('status: $status, ')
           ..write('startedAt: $startedAt, ')
           ..write('finishedAt: $finishedAt, ')
+          ..write('notifiedAt: $notifiedAt, ')
           ..write('errorStage: $errorStage, ')
           ..write('errorMessage: $errorMessage, ')
           ..write('modelName: $modelName, ')
@@ -2986,8 +3468,18 @@ class AiJob extends DataClass implements Insertable<AiJob> {
   }
 
   @override
-  int get hashCode => Object.hash(id, noteId, noteRevision, status, startedAt,
-      finishedAt, errorStage, errorMessage, modelName, promptVersion);
+  int get hashCode => Object.hash(
+      id,
+      noteId,
+      noteRevision,
+      status,
+      startedAt,
+      finishedAt,
+      notifiedAt,
+      errorStage,
+      errorMessage,
+      modelName,
+      promptVersion);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2998,6 +3490,7 @@ class AiJob extends DataClass implements Insertable<AiJob> {
           other.status == this.status &&
           other.startedAt == this.startedAt &&
           other.finishedAt == this.finishedAt &&
+          other.notifiedAt == this.notifiedAt &&
           other.errorStage == this.errorStage &&
           other.errorMessage == this.errorMessage &&
           other.modelName == this.modelName &&
@@ -3011,6 +3504,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
   final Value<String> status;
   final Value<DateTime> startedAt;
   final Value<DateTime?> finishedAt;
+  final Value<DateTime?> notifiedAt;
   final Value<String?> errorStage;
   final Value<String?> errorMessage;
   final Value<String?> modelName;
@@ -3022,6 +3516,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
     this.status = const Value.absent(),
     this.startedAt = const Value.absent(),
     this.finishedAt = const Value.absent(),
+    this.notifiedAt = const Value.absent(),
     this.errorStage = const Value.absent(),
     this.errorMessage = const Value.absent(),
     this.modelName = const Value.absent(),
@@ -3034,6 +3529,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
     this.status = const Value.absent(),
     this.startedAt = const Value.absent(),
     this.finishedAt = const Value.absent(),
+    this.notifiedAt = const Value.absent(),
     this.errorStage = const Value.absent(),
     this.errorMessage = const Value.absent(),
     this.modelName = const Value.absent(),
@@ -3047,6 +3543,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
     Expression<String>? status,
     Expression<DateTime>? startedAt,
     Expression<DateTime>? finishedAt,
+    Expression<DateTime>? notifiedAt,
     Expression<String>? errorStage,
     Expression<String>? errorMessage,
     Expression<String>? modelName,
@@ -3059,6 +3556,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
       if (status != null) 'status': status,
       if (startedAt != null) 'started_at': startedAt,
       if (finishedAt != null) 'finished_at': finishedAt,
+      if (notifiedAt != null) 'notified_at': notifiedAt,
       if (errorStage != null) 'error_stage': errorStage,
       if (errorMessage != null) 'error_message': errorMessage,
       if (modelName != null) 'model_name': modelName,
@@ -3073,6 +3571,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
       Value<String>? status,
       Value<DateTime>? startedAt,
       Value<DateTime?>? finishedAt,
+      Value<DateTime?>? notifiedAt,
       Value<String?>? errorStage,
       Value<String?>? errorMessage,
       Value<String?>? modelName,
@@ -3084,6 +3583,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
       status: status ?? this.status,
       startedAt: startedAt ?? this.startedAt,
       finishedAt: finishedAt ?? this.finishedAt,
+      notifiedAt: notifiedAt ?? this.notifiedAt,
       errorStage: errorStage ?? this.errorStage,
       errorMessage: errorMessage ?? this.errorMessage,
       modelName: modelName ?? this.modelName,
@@ -3112,6 +3612,9 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
     if (finishedAt.present) {
       map['finished_at'] = Variable<DateTime>(finishedAt.value);
     }
+    if (notifiedAt.present) {
+      map['notified_at'] = Variable<DateTime>(notifiedAt.value);
+    }
     if (errorStage.present) {
       map['error_stage'] = Variable<String>(errorStage.value);
     }
@@ -3136,6 +3639,7 @@ class AiJobsCompanion extends UpdateCompanion<AiJob> {
           ..write('status: $status, ')
           ..write('startedAt: $startedAt, ')
           ..write('finishedAt: $finishedAt, ')
+          ..write('notifiedAt: $notifiedAt, ')
           ..write('errorStage: $errorStage, ')
           ..write('errorMessage: $errorMessage, ')
           ..write('modelName: $modelName, ')
@@ -4261,6 +4765,434 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
   }
 }
 
+class $LabelsTable extends Labels with TableInfo<$LabelsTable, AppLabel> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LabelsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+      'name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _defaultColorIndexMeta =
+      const VerificationMeta('defaultColorIndex');
+  @override
+  late final GeneratedColumn<int> defaultColorIndex = GeneratedColumn<int>(
+      'default_color_index', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [name, defaultColorIndex, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'labels';
+  @override
+  VerificationContext validateIntegrity(Insertable<AppLabel> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('name')) {
+      context.handle(
+          _nameMeta, name.isAcceptableOrUnknown(data['name']!, _nameMeta));
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('default_color_index')) {
+      context.handle(
+          _defaultColorIndexMeta,
+          defaultColorIndex.isAcceptableOrUnknown(
+              data['default_color_index']!, _defaultColorIndexMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {name};
+  @override
+  AppLabel map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AppLabel(
+      name: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
+      defaultColorIndex: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}default_color_index']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $LabelsTable createAlias(String alias) {
+    return $LabelsTable(attachedDatabase, alias);
+  }
+}
+
+class AppLabel extends DataClass implements Insertable<AppLabel> {
+  final String name;
+  final int? defaultColorIndex;
+  final DateTime createdAt;
+  const AppLabel(
+      {required this.name, this.defaultColorIndex, required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || defaultColorIndex != null) {
+      map['default_color_index'] = Variable<int>(defaultColorIndex);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  LabelsCompanion toCompanion(bool nullToAbsent) {
+    return LabelsCompanion(
+      name: Value(name),
+      defaultColorIndex: defaultColorIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(defaultColorIndex),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory AppLabel.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AppLabel(
+      name: serializer.fromJson<String>(json['name']),
+      defaultColorIndex: serializer.fromJson<int?>(json['defaultColorIndex']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'name': serializer.toJson<String>(name),
+      'defaultColorIndex': serializer.toJson<int?>(defaultColorIndex),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  AppLabel copyWith(
+          {String? name,
+          Value<int?> defaultColorIndex = const Value.absent(),
+          DateTime? createdAt}) =>
+      AppLabel(
+        name: name ?? this.name,
+        defaultColorIndex: defaultColorIndex.present
+            ? defaultColorIndex.value
+            : this.defaultColorIndex,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  AppLabel copyWithCompanion(LabelsCompanion data) {
+    return AppLabel(
+      name: data.name.present ? data.name.value : this.name,
+      defaultColorIndex: data.defaultColorIndex.present
+          ? data.defaultColorIndex.value
+          : this.defaultColorIndex,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AppLabel(')
+          ..write('name: $name, ')
+          ..write('defaultColorIndex: $defaultColorIndex, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(name, defaultColorIndex, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AppLabel &&
+          other.name == this.name &&
+          other.defaultColorIndex == this.defaultColorIndex &&
+          other.createdAt == this.createdAt);
+}
+
+class LabelsCompanion extends UpdateCompanion<AppLabel> {
+  final Value<String> name;
+  final Value<int?> defaultColorIndex;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const LabelsCompanion({
+    this.name = const Value.absent(),
+    this.defaultColorIndex = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LabelsCompanion.insert({
+    required String name,
+    this.defaultColorIndex = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : name = Value(name);
+  static Insertable<AppLabel> custom({
+    Expression<String>? name,
+    Expression<int>? defaultColorIndex,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (name != null) 'name': name,
+      if (defaultColorIndex != null) 'default_color_index': defaultColorIndex,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LabelsCompanion copyWith(
+      {Value<String>? name,
+      Value<int?>? defaultColorIndex,
+      Value<DateTime>? createdAt,
+      Value<int>? rowid}) {
+    return LabelsCompanion(
+      name: name ?? this.name,
+      defaultColorIndex: defaultColorIndex ?? this.defaultColorIndex,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (defaultColorIndex.present) {
+      map['default_color_index'] = Variable<int>(defaultColorIndex.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LabelsCompanion(')
+          ..write('name: $name, ')
+          ..write('defaultColorIndex: $defaultColorIndex, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PinnedLabelsTable extends PinnedLabels
+    with TableInfo<$PinnedLabelsTable, PinnedLabel> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PinnedLabelsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _labelMeta = const VerificationMeta('label');
+  @override
+  late final GeneratedColumn<String> label = GeneratedColumn<String>(
+      'label', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [label, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pinned_labels';
+  @override
+  VerificationContext validateIntegrity(Insertable<PinnedLabel> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('label')) {
+      context.handle(
+          _labelMeta, label.isAcceptableOrUnknown(data['label']!, _labelMeta));
+    } else if (isInserting) {
+      context.missing(_labelMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {label};
+  @override
+  PinnedLabel map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PinnedLabel(
+      label: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}label'])!,
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $PinnedLabelsTable createAlias(String alias) {
+    return $PinnedLabelsTable(attachedDatabase, alias);
+  }
+}
+
+class PinnedLabel extends DataClass implements Insertable<PinnedLabel> {
+  final String label;
+  final DateTime createdAt;
+  const PinnedLabel({required this.label, required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['label'] = Variable<String>(label);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  PinnedLabelsCompanion toCompanion(bool nullToAbsent) {
+    return PinnedLabelsCompanion(
+      label: Value(label),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory PinnedLabel.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PinnedLabel(
+      label: serializer.fromJson<String>(json['label']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'label': serializer.toJson<String>(label),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  PinnedLabel copyWith({String? label, DateTime? createdAt}) => PinnedLabel(
+        label: label ?? this.label,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  PinnedLabel copyWithCompanion(PinnedLabelsCompanion data) {
+    return PinnedLabel(
+      label: data.label.present ? data.label.value : this.label,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PinnedLabel(')
+          ..write('label: $label, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(label, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PinnedLabel &&
+          other.label == this.label &&
+          other.createdAt == this.createdAt);
+}
+
+class PinnedLabelsCompanion extends UpdateCompanion<PinnedLabel> {
+  final Value<String> label;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const PinnedLabelsCompanion({
+    this.label = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PinnedLabelsCompanion.insert({
+    required String label,
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : label = Value(label);
+  static Insertable<PinnedLabel> custom({
+    Expression<String>? label,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (label != null) 'label': label,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PinnedLabelsCompanion copyWith(
+      {Value<String>? label, Value<DateTime>? createdAt, Value<int>? rowid}) {
+    return PinnedLabelsCompanion(
+      label: label ?? this.label,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (label.present) {
+      map['label'] = Variable<String>(label.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PinnedLabelsCompanion(')
+          ..write('label: $label, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $AiChatConversationsTable extends AiChatConversations
     with TableInfo<$AiChatConversationsTable, AiChatConversation> {
   @override
@@ -4982,6 +5914,2941 @@ class AiChatMessagesCompanion extends UpdateCompanion<AiChatMessage> {
   }
 }
 
+class $AiModelLibraryTable extends AiModelLibrary
+    with TableInfo<$AiModelLibraryTable, AiManagedModel> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiModelLibraryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _modelIdMeta =
+      const VerificationMeta('modelId');
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+      'model_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _displayNameMeta =
+      const VerificationMeta('displayName');
+  @override
+  late final GeneratedColumn<String> displayName = GeneratedColumn<String>(
+      'display_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _modelFileNameMeta =
+      const VerificationMeta('modelFileName');
+  @override
+  late final GeneratedColumn<String> modelFileName = GeneratedColumn<String>(
+      'model_file_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _quantizationMeta =
+      const VerificationMeta('quantization');
+  @override
+  late final GeneratedColumn<String> quantization = GeneratedColumn<String>(
+      'quantization', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _runtimeCompatibilityVersionMeta =
+      const VerificationMeta('runtimeCompatibilityVersion');
+  @override
+  late final GeneratedColumn<String> runtimeCompatibilityVersion =
+      GeneratedColumn<String>(
+          'runtime_compatibility_version', aliasedName, false,
+          type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _installSourceMeta =
+      const VerificationMeta('installSource');
+  @override
+  late final GeneratedColumn<String> installSource = GeneratedColumn<String>(
+      'install_source', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _bundledAssetPathMeta =
+      const VerificationMeta('bundledAssetPath');
+  @override
+  late final GeneratedColumn<String> bundledAssetPath = GeneratedColumn<String>(
+      'bundled_asset_path', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _artifactManifestJsonMeta =
+      const VerificationMeta('artifactManifestJson');
+  @override
+  late final GeneratedColumn<String> artifactManifestJson =
+      GeneratedColumn<String>('artifact_manifest_json', aliasedName, false,
+          type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _checksumMeta =
+      const VerificationMeta('checksum');
+  @override
+  late final GeneratedColumn<String> checksum = GeneratedColumn<String>(
+      'checksum', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _expectedSizeBytesMeta =
+      const VerificationMeta('expectedSizeBytes');
+  @override
+  late final GeneratedColumn<int> expectedSizeBytes = GeneratedColumn<int>(
+      'expected_size_bytes', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _installStateMeta =
+      const VerificationMeta('installState');
+  @override
+  late final GeneratedColumn<String> installState = GeneratedColumn<String>(
+      'install_state', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('not_installed'));
+  static const VerificationMeta _isActiveMeta =
+      const VerificationMeta('isActive');
+  @override
+  late final GeneratedColumn<bool> isActive = GeneratedColumn<bool>(
+      'is_active', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("is_active" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  static const VerificationMeta _isPreinstalledMeta =
+      const VerificationMeta('isPreinstalled');
+  @override
+  late final GeneratedColumn<bool> isPreinstalled = GeneratedColumn<bool>(
+      'is_preinstalled', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("is_preinstalled" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  static const VerificationMeta _installedPathMeta =
+      const VerificationMeta('installedPath');
+  @override
+  late final GeneratedColumn<String> installedPath = GeneratedColumn<String>(
+      'installed_path', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _installedAtMeta =
+      const VerificationMeta('installedAt');
+  @override
+  late final GeneratedColumn<DateTime> installedAt = GeneratedColumn<DateTime>(
+      'installed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [
+        modelId,
+        displayName,
+        modelFileName,
+        quantization,
+        runtimeCompatibilityVersion,
+        installSource,
+        bundledAssetPath,
+        artifactManifestJson,
+        checksum,
+        expectedSizeBytes,
+        installState,
+        isActive,
+        isPreinstalled,
+        installedPath,
+        installedAt,
+        createdAt,
+        updatedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_model_library';
+  @override
+  VerificationContext validateIntegrity(Insertable<AiManagedModel> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('model_id')) {
+      context.handle(_modelIdMeta,
+          modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta));
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('display_name')) {
+      context.handle(
+          _displayNameMeta,
+          displayName.isAcceptableOrUnknown(
+              data['display_name']!, _displayNameMeta));
+    } else if (isInserting) {
+      context.missing(_displayNameMeta);
+    }
+    if (data.containsKey('model_file_name')) {
+      context.handle(
+          _modelFileNameMeta,
+          modelFileName.isAcceptableOrUnknown(
+              data['model_file_name']!, _modelFileNameMeta));
+    } else if (isInserting) {
+      context.missing(_modelFileNameMeta);
+    }
+    if (data.containsKey('quantization')) {
+      context.handle(
+          _quantizationMeta,
+          quantization.isAcceptableOrUnknown(
+              data['quantization']!, _quantizationMeta));
+    } else if (isInserting) {
+      context.missing(_quantizationMeta);
+    }
+    if (data.containsKey('runtime_compatibility_version')) {
+      context.handle(
+          _runtimeCompatibilityVersionMeta,
+          runtimeCompatibilityVersion.isAcceptableOrUnknown(
+              data['runtime_compatibility_version']!,
+              _runtimeCompatibilityVersionMeta));
+    } else if (isInserting) {
+      context.missing(_runtimeCompatibilityVersionMeta);
+    }
+    if (data.containsKey('install_source')) {
+      context.handle(
+          _installSourceMeta,
+          installSource.isAcceptableOrUnknown(
+              data['install_source']!, _installSourceMeta));
+    } else if (isInserting) {
+      context.missing(_installSourceMeta);
+    }
+    if (data.containsKey('bundled_asset_path')) {
+      context.handle(
+          _bundledAssetPathMeta,
+          bundledAssetPath.isAcceptableOrUnknown(
+              data['bundled_asset_path']!, _bundledAssetPathMeta));
+    }
+    if (data.containsKey('artifact_manifest_json')) {
+      context.handle(
+          _artifactManifestJsonMeta,
+          artifactManifestJson.isAcceptableOrUnknown(
+              data['artifact_manifest_json']!, _artifactManifestJsonMeta));
+    } else if (isInserting) {
+      context.missing(_artifactManifestJsonMeta);
+    }
+    if (data.containsKey('checksum')) {
+      context.handle(_checksumMeta,
+          checksum.isAcceptableOrUnknown(data['checksum']!, _checksumMeta));
+    }
+    if (data.containsKey('expected_size_bytes')) {
+      context.handle(
+          _expectedSizeBytesMeta,
+          expectedSizeBytes.isAcceptableOrUnknown(
+              data['expected_size_bytes']!, _expectedSizeBytesMeta));
+    } else if (isInserting) {
+      context.missing(_expectedSizeBytesMeta);
+    }
+    if (data.containsKey('install_state')) {
+      context.handle(
+          _installStateMeta,
+          installState.isAcceptableOrUnknown(
+              data['install_state']!, _installStateMeta));
+    }
+    if (data.containsKey('is_active')) {
+      context.handle(_isActiveMeta,
+          isActive.isAcceptableOrUnknown(data['is_active']!, _isActiveMeta));
+    }
+    if (data.containsKey('is_preinstalled')) {
+      context.handle(
+          _isPreinstalledMeta,
+          isPreinstalled.isAcceptableOrUnknown(
+              data['is_preinstalled']!, _isPreinstalledMeta));
+    }
+    if (data.containsKey('installed_path')) {
+      context.handle(
+          _installedPathMeta,
+          installedPath.isAcceptableOrUnknown(
+              data['installed_path']!, _installedPathMeta));
+    }
+    if (data.containsKey('installed_at')) {
+      context.handle(
+          _installedAtMeta,
+          installedAt.isAcceptableOrUnknown(
+              data['installed_at']!, _installedAtMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {modelId};
+  @override
+  AiManagedModel map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiManagedModel(
+      modelId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}model_id'])!,
+      displayName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}display_name'])!,
+      modelFileName: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}model_file_name'])!,
+      quantization: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}quantization'])!,
+      runtimeCompatibilityVersion: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}runtime_compatibility_version'])!,
+      installSource: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}install_source'])!,
+      bundledAssetPath: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}bundled_asset_path']),
+      artifactManifestJson: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}artifact_manifest_json'])!,
+      checksum: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}checksum']),
+      expectedSizeBytes: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}expected_size_bytes'])!,
+      installState: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}install_state'])!,
+      isActive: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_active'])!,
+      isPreinstalled: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}is_preinstalled'])!,
+      installedPath: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}installed_path']),
+      installedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}installed_at']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+    );
+  }
+
+  @override
+  $AiModelLibraryTable createAlias(String alias) {
+    return $AiModelLibraryTable(attachedDatabase, alias);
+  }
+}
+
+class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
+  final String modelId;
+  final String displayName;
+  final String modelFileName;
+  final String quantization;
+  final String runtimeCompatibilityVersion;
+  final String installSource;
+  final String? bundledAssetPath;
+  final String artifactManifestJson;
+  final String? checksum;
+  final int expectedSizeBytes;
+  final String installState;
+  final bool isActive;
+  final bool isPreinstalled;
+  final String? installedPath;
+  final DateTime? installedAt;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const AiManagedModel(
+      {required this.modelId,
+      required this.displayName,
+      required this.modelFileName,
+      required this.quantization,
+      required this.runtimeCompatibilityVersion,
+      required this.installSource,
+      this.bundledAssetPath,
+      required this.artifactManifestJson,
+      this.checksum,
+      required this.expectedSizeBytes,
+      required this.installState,
+      required this.isActive,
+      required this.isPreinstalled,
+      this.installedPath,
+      this.installedAt,
+      required this.createdAt,
+      required this.updatedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['model_id'] = Variable<String>(modelId);
+    map['display_name'] = Variable<String>(displayName);
+    map['model_file_name'] = Variable<String>(modelFileName);
+    map['quantization'] = Variable<String>(quantization);
+    map['runtime_compatibility_version'] =
+        Variable<String>(runtimeCompatibilityVersion);
+    map['install_source'] = Variable<String>(installSource);
+    if (!nullToAbsent || bundledAssetPath != null) {
+      map['bundled_asset_path'] = Variable<String>(bundledAssetPath);
+    }
+    map['artifact_manifest_json'] = Variable<String>(artifactManifestJson);
+    if (!nullToAbsent || checksum != null) {
+      map['checksum'] = Variable<String>(checksum);
+    }
+    map['expected_size_bytes'] = Variable<int>(expectedSizeBytes);
+    map['install_state'] = Variable<String>(installState);
+    map['is_active'] = Variable<bool>(isActive);
+    map['is_preinstalled'] = Variable<bool>(isPreinstalled);
+    if (!nullToAbsent || installedPath != null) {
+      map['installed_path'] = Variable<String>(installedPath);
+    }
+    if (!nullToAbsent || installedAt != null) {
+      map['installed_at'] = Variable<DateTime>(installedAt);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  AiModelLibraryCompanion toCompanion(bool nullToAbsent) {
+    return AiModelLibraryCompanion(
+      modelId: Value(modelId),
+      displayName: Value(displayName),
+      modelFileName: Value(modelFileName),
+      quantization: Value(quantization),
+      runtimeCompatibilityVersion: Value(runtimeCompatibilityVersion),
+      installSource: Value(installSource),
+      bundledAssetPath: bundledAssetPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bundledAssetPath),
+      artifactManifestJson: Value(artifactManifestJson),
+      checksum: checksum == null && nullToAbsent
+          ? const Value.absent()
+          : Value(checksum),
+      expectedSizeBytes: Value(expectedSizeBytes),
+      installState: Value(installState),
+      isActive: Value(isActive),
+      isPreinstalled: Value(isPreinstalled),
+      installedPath: installedPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(installedPath),
+      installedAt: installedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(installedAt),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory AiManagedModel.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiManagedModel(
+      modelId: serializer.fromJson<String>(json['modelId']),
+      displayName: serializer.fromJson<String>(json['displayName']),
+      modelFileName: serializer.fromJson<String>(json['modelFileName']),
+      quantization: serializer.fromJson<String>(json['quantization']),
+      runtimeCompatibilityVersion:
+          serializer.fromJson<String>(json['runtimeCompatibilityVersion']),
+      installSource: serializer.fromJson<String>(json['installSource']),
+      bundledAssetPath: serializer.fromJson<String?>(json['bundledAssetPath']),
+      artifactManifestJson:
+          serializer.fromJson<String>(json['artifactManifestJson']),
+      checksum: serializer.fromJson<String?>(json['checksum']),
+      expectedSizeBytes: serializer.fromJson<int>(json['expectedSizeBytes']),
+      installState: serializer.fromJson<String>(json['installState']),
+      isActive: serializer.fromJson<bool>(json['isActive']),
+      isPreinstalled: serializer.fromJson<bool>(json['isPreinstalled']),
+      installedPath: serializer.fromJson<String?>(json['installedPath']),
+      installedAt: serializer.fromJson<DateTime?>(json['installedAt']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'modelId': serializer.toJson<String>(modelId),
+      'displayName': serializer.toJson<String>(displayName),
+      'modelFileName': serializer.toJson<String>(modelFileName),
+      'quantization': serializer.toJson<String>(quantization),
+      'runtimeCompatibilityVersion':
+          serializer.toJson<String>(runtimeCompatibilityVersion),
+      'installSource': serializer.toJson<String>(installSource),
+      'bundledAssetPath': serializer.toJson<String?>(bundledAssetPath),
+      'artifactManifestJson': serializer.toJson<String>(artifactManifestJson),
+      'checksum': serializer.toJson<String?>(checksum),
+      'expectedSizeBytes': serializer.toJson<int>(expectedSizeBytes),
+      'installState': serializer.toJson<String>(installState),
+      'isActive': serializer.toJson<bool>(isActive),
+      'isPreinstalled': serializer.toJson<bool>(isPreinstalled),
+      'installedPath': serializer.toJson<String?>(installedPath),
+      'installedAt': serializer.toJson<DateTime?>(installedAt),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  AiManagedModel copyWith(
+          {String? modelId,
+          String? displayName,
+          String? modelFileName,
+          String? quantization,
+          String? runtimeCompatibilityVersion,
+          String? installSource,
+          Value<String?> bundledAssetPath = const Value.absent(),
+          String? artifactManifestJson,
+          Value<String?> checksum = const Value.absent(),
+          int? expectedSizeBytes,
+          String? installState,
+          bool? isActive,
+          bool? isPreinstalled,
+          Value<String?> installedPath = const Value.absent(),
+          Value<DateTime?> installedAt = const Value.absent(),
+          DateTime? createdAt,
+          DateTime? updatedAt}) =>
+      AiManagedModel(
+        modelId: modelId ?? this.modelId,
+        displayName: displayName ?? this.displayName,
+        modelFileName: modelFileName ?? this.modelFileName,
+        quantization: quantization ?? this.quantization,
+        runtimeCompatibilityVersion:
+            runtimeCompatibilityVersion ?? this.runtimeCompatibilityVersion,
+        installSource: installSource ?? this.installSource,
+        bundledAssetPath: bundledAssetPath.present
+            ? bundledAssetPath.value
+            : this.bundledAssetPath,
+        artifactManifestJson: artifactManifestJson ?? this.artifactManifestJson,
+        checksum: checksum.present ? checksum.value : this.checksum,
+        expectedSizeBytes: expectedSizeBytes ?? this.expectedSizeBytes,
+        installState: installState ?? this.installState,
+        isActive: isActive ?? this.isActive,
+        isPreinstalled: isPreinstalled ?? this.isPreinstalled,
+        installedPath:
+            installedPath.present ? installedPath.value : this.installedPath,
+        installedAt: installedAt.present ? installedAt.value : this.installedAt,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+  AiManagedModel copyWithCompanion(AiModelLibraryCompanion data) {
+    return AiManagedModel(
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      displayName:
+          data.displayName.present ? data.displayName.value : this.displayName,
+      modelFileName: data.modelFileName.present
+          ? data.modelFileName.value
+          : this.modelFileName,
+      quantization: data.quantization.present
+          ? data.quantization.value
+          : this.quantization,
+      runtimeCompatibilityVersion: data.runtimeCompatibilityVersion.present
+          ? data.runtimeCompatibilityVersion.value
+          : this.runtimeCompatibilityVersion,
+      installSource: data.installSource.present
+          ? data.installSource.value
+          : this.installSource,
+      bundledAssetPath: data.bundledAssetPath.present
+          ? data.bundledAssetPath.value
+          : this.bundledAssetPath,
+      artifactManifestJson: data.artifactManifestJson.present
+          ? data.artifactManifestJson.value
+          : this.artifactManifestJson,
+      checksum: data.checksum.present ? data.checksum.value : this.checksum,
+      expectedSizeBytes: data.expectedSizeBytes.present
+          ? data.expectedSizeBytes.value
+          : this.expectedSizeBytes,
+      installState: data.installState.present
+          ? data.installState.value
+          : this.installState,
+      isActive: data.isActive.present ? data.isActive.value : this.isActive,
+      isPreinstalled: data.isPreinstalled.present
+          ? data.isPreinstalled.value
+          : this.isPreinstalled,
+      installedPath: data.installedPath.present
+          ? data.installedPath.value
+          : this.installedPath,
+      installedAt:
+          data.installedAt.present ? data.installedAt.value : this.installedAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiManagedModel(')
+          ..write('modelId: $modelId, ')
+          ..write('displayName: $displayName, ')
+          ..write('modelFileName: $modelFileName, ')
+          ..write('quantization: $quantization, ')
+          ..write('runtimeCompatibilityVersion: $runtimeCompatibilityVersion, ')
+          ..write('installSource: $installSource, ')
+          ..write('bundledAssetPath: $bundledAssetPath, ')
+          ..write('artifactManifestJson: $artifactManifestJson, ')
+          ..write('checksum: $checksum, ')
+          ..write('expectedSizeBytes: $expectedSizeBytes, ')
+          ..write('installState: $installState, ')
+          ..write('isActive: $isActive, ')
+          ..write('isPreinstalled: $isPreinstalled, ')
+          ..write('installedPath: $installedPath, ')
+          ..write('installedAt: $installedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      modelId,
+      displayName,
+      modelFileName,
+      quantization,
+      runtimeCompatibilityVersion,
+      installSource,
+      bundledAssetPath,
+      artifactManifestJson,
+      checksum,
+      expectedSizeBytes,
+      installState,
+      isActive,
+      isPreinstalled,
+      installedPath,
+      installedAt,
+      createdAt,
+      updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiManagedModel &&
+          other.modelId == this.modelId &&
+          other.displayName == this.displayName &&
+          other.modelFileName == this.modelFileName &&
+          other.quantization == this.quantization &&
+          other.runtimeCompatibilityVersion ==
+              this.runtimeCompatibilityVersion &&
+          other.installSource == this.installSource &&
+          other.bundledAssetPath == this.bundledAssetPath &&
+          other.artifactManifestJson == this.artifactManifestJson &&
+          other.checksum == this.checksum &&
+          other.expectedSizeBytes == this.expectedSizeBytes &&
+          other.installState == this.installState &&
+          other.isActive == this.isActive &&
+          other.isPreinstalled == this.isPreinstalled &&
+          other.installedPath == this.installedPath &&
+          other.installedAt == this.installedAt &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
+  final Value<String> modelId;
+  final Value<String> displayName;
+  final Value<String> modelFileName;
+  final Value<String> quantization;
+  final Value<String> runtimeCompatibilityVersion;
+  final Value<String> installSource;
+  final Value<String?> bundledAssetPath;
+  final Value<String> artifactManifestJson;
+  final Value<String?> checksum;
+  final Value<int> expectedSizeBytes;
+  final Value<String> installState;
+  final Value<bool> isActive;
+  final Value<bool> isPreinstalled;
+  final Value<String?> installedPath;
+  final Value<DateTime?> installedAt;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const AiModelLibraryCompanion({
+    this.modelId = const Value.absent(),
+    this.displayName = const Value.absent(),
+    this.modelFileName = const Value.absent(),
+    this.quantization = const Value.absent(),
+    this.runtimeCompatibilityVersion = const Value.absent(),
+    this.installSource = const Value.absent(),
+    this.bundledAssetPath = const Value.absent(),
+    this.artifactManifestJson = const Value.absent(),
+    this.checksum = const Value.absent(),
+    this.expectedSizeBytes = const Value.absent(),
+    this.installState = const Value.absent(),
+    this.isActive = const Value.absent(),
+    this.isPreinstalled = const Value.absent(),
+    this.installedPath = const Value.absent(),
+    this.installedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiModelLibraryCompanion.insert({
+    required String modelId,
+    required String displayName,
+    required String modelFileName,
+    required String quantization,
+    required String runtimeCompatibilityVersion,
+    required String installSource,
+    this.bundledAssetPath = const Value.absent(),
+    required String artifactManifestJson,
+    this.checksum = const Value.absent(),
+    required int expectedSizeBytes,
+    this.installState = const Value.absent(),
+    this.isActive = const Value.absent(),
+    this.isPreinstalled = const Value.absent(),
+    this.installedPath = const Value.absent(),
+    this.installedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : modelId = Value(modelId),
+        displayName = Value(displayName),
+        modelFileName = Value(modelFileName),
+        quantization = Value(quantization),
+        runtimeCompatibilityVersion = Value(runtimeCompatibilityVersion),
+        installSource = Value(installSource),
+        artifactManifestJson = Value(artifactManifestJson),
+        expectedSizeBytes = Value(expectedSizeBytes);
+  static Insertable<AiManagedModel> custom({
+    Expression<String>? modelId,
+    Expression<String>? displayName,
+    Expression<String>? modelFileName,
+    Expression<String>? quantization,
+    Expression<String>? runtimeCompatibilityVersion,
+    Expression<String>? installSource,
+    Expression<String>? bundledAssetPath,
+    Expression<String>? artifactManifestJson,
+    Expression<String>? checksum,
+    Expression<int>? expectedSizeBytes,
+    Expression<String>? installState,
+    Expression<bool>? isActive,
+    Expression<bool>? isPreinstalled,
+    Expression<String>? installedPath,
+    Expression<DateTime>? installedAt,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (modelId != null) 'model_id': modelId,
+      if (displayName != null) 'display_name': displayName,
+      if (modelFileName != null) 'model_file_name': modelFileName,
+      if (quantization != null) 'quantization': quantization,
+      if (runtimeCompatibilityVersion != null)
+        'runtime_compatibility_version': runtimeCompatibilityVersion,
+      if (installSource != null) 'install_source': installSource,
+      if (bundledAssetPath != null) 'bundled_asset_path': bundledAssetPath,
+      if (artifactManifestJson != null)
+        'artifact_manifest_json': artifactManifestJson,
+      if (checksum != null) 'checksum': checksum,
+      if (expectedSizeBytes != null) 'expected_size_bytes': expectedSizeBytes,
+      if (installState != null) 'install_state': installState,
+      if (isActive != null) 'is_active': isActive,
+      if (isPreinstalled != null) 'is_preinstalled': isPreinstalled,
+      if (installedPath != null) 'installed_path': installedPath,
+      if (installedAt != null) 'installed_at': installedAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiModelLibraryCompanion copyWith(
+      {Value<String>? modelId,
+      Value<String>? displayName,
+      Value<String>? modelFileName,
+      Value<String>? quantization,
+      Value<String>? runtimeCompatibilityVersion,
+      Value<String>? installSource,
+      Value<String?>? bundledAssetPath,
+      Value<String>? artifactManifestJson,
+      Value<String?>? checksum,
+      Value<int>? expectedSizeBytes,
+      Value<String>? installState,
+      Value<bool>? isActive,
+      Value<bool>? isPreinstalled,
+      Value<String?>? installedPath,
+      Value<DateTime?>? installedAt,
+      Value<DateTime>? createdAt,
+      Value<DateTime>? updatedAt,
+      Value<int>? rowid}) {
+    return AiModelLibraryCompanion(
+      modelId: modelId ?? this.modelId,
+      displayName: displayName ?? this.displayName,
+      modelFileName: modelFileName ?? this.modelFileName,
+      quantization: quantization ?? this.quantization,
+      runtimeCompatibilityVersion:
+          runtimeCompatibilityVersion ?? this.runtimeCompatibilityVersion,
+      installSource: installSource ?? this.installSource,
+      bundledAssetPath: bundledAssetPath ?? this.bundledAssetPath,
+      artifactManifestJson: artifactManifestJson ?? this.artifactManifestJson,
+      checksum: checksum ?? this.checksum,
+      expectedSizeBytes: expectedSizeBytes ?? this.expectedSizeBytes,
+      installState: installState ?? this.installState,
+      isActive: isActive ?? this.isActive,
+      isPreinstalled: isPreinstalled ?? this.isPreinstalled,
+      installedPath: installedPath ?? this.installedPath,
+      installedAt: installedAt ?? this.installedAt,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (displayName.present) {
+      map['display_name'] = Variable<String>(displayName.value);
+    }
+    if (modelFileName.present) {
+      map['model_file_name'] = Variable<String>(modelFileName.value);
+    }
+    if (quantization.present) {
+      map['quantization'] = Variable<String>(quantization.value);
+    }
+    if (runtimeCompatibilityVersion.present) {
+      map['runtime_compatibility_version'] =
+          Variable<String>(runtimeCompatibilityVersion.value);
+    }
+    if (installSource.present) {
+      map['install_source'] = Variable<String>(installSource.value);
+    }
+    if (bundledAssetPath.present) {
+      map['bundled_asset_path'] = Variable<String>(bundledAssetPath.value);
+    }
+    if (artifactManifestJson.present) {
+      map['artifact_manifest_json'] =
+          Variable<String>(artifactManifestJson.value);
+    }
+    if (checksum.present) {
+      map['checksum'] = Variable<String>(checksum.value);
+    }
+    if (expectedSizeBytes.present) {
+      map['expected_size_bytes'] = Variable<int>(expectedSizeBytes.value);
+    }
+    if (installState.present) {
+      map['install_state'] = Variable<String>(installState.value);
+    }
+    if (isActive.present) {
+      map['is_active'] = Variable<bool>(isActive.value);
+    }
+    if (isPreinstalled.present) {
+      map['is_preinstalled'] = Variable<bool>(isPreinstalled.value);
+    }
+    if (installedPath.present) {
+      map['installed_path'] = Variable<String>(installedPath.value);
+    }
+    if (installedAt.present) {
+      map['installed_at'] = Variable<DateTime>(installedAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiModelLibraryCompanion(')
+          ..write('modelId: $modelId, ')
+          ..write('displayName: $displayName, ')
+          ..write('modelFileName: $modelFileName, ')
+          ..write('quantization: $quantization, ')
+          ..write('runtimeCompatibilityVersion: $runtimeCompatibilityVersion, ')
+          ..write('installSource: $installSource, ')
+          ..write('bundledAssetPath: $bundledAssetPath, ')
+          ..write('artifactManifestJson: $artifactManifestJson, ')
+          ..write('checksum: $checksum, ')
+          ..write('expectedSizeBytes: $expectedSizeBytes, ')
+          ..write('installState: $installState, ')
+          ..write('isActive: $isActive, ')
+          ..write('isPreinstalled: $isPreinstalled, ')
+          ..write('installedPath: $installedPath, ')
+          ..write('installedAt: $installedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiRuntimeProfilesTable extends AiRuntimeProfiles
+    with TableInfo<$AiRuntimeProfilesTable, AiRuntimeProfileRecord> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiRuntimeProfilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _deviceKeyMeta =
+      const VerificationMeta('deviceKey');
+  @override
+  late final GeneratedColumn<String> deviceKey = GeneratedColumn<String>(
+      'device_key', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _modelIdMeta =
+      const VerificationMeta('modelId');
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+      'model_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _appRuntimeVersionMeta =
+      const VerificationMeta('appRuntimeVersion');
+  @override
+  late final GeneratedColumn<String> appRuntimeVersion =
+      GeneratedColumn<String>('app_runtime_version', aliasedName, false,
+          type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _osVersionMeta =
+      const VerificationMeta('osVersion');
+  @override
+  late final GeneratedColumn<String> osVersion = GeneratedColumn<String>(
+      'os_version', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _backendTypeMeta =
+      const VerificationMeta('backendType');
+  @override
+  late final GeneratedColumn<String> backendType = GeneratedColumn<String>(
+      'backend_type', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _availableMeta =
+      const VerificationMeta('available');
+  @override
+  late final GeneratedColumn<bool> available = GeneratedColumn<bool>(
+      'available', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("available" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  static const VerificationMeta _compatibleMeta =
+      const VerificationMeta('compatible');
+  @override
+  late final GeneratedColumn<bool> compatible = GeneratedColumn<bool>(
+      'compatible', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("compatible" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  static const VerificationMeta _successfulMeta =
+      const VerificationMeta('successful');
+  @override
+  late final GeneratedColumn<bool> successful = GeneratedColumn<bool>(
+      'successful', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("successful" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  static const VerificationMeta _loadMsMeta = const VerificationMeta('loadMs');
+  @override
+  late final GeneratedColumn<int> loadMs = GeneratedColumn<int>(
+      'load_ms', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _promptMsMeta =
+      const VerificationMeta('promptMs');
+  @override
+  late final GeneratedColumn<int> promptMs = GeneratedColumn<int>(
+      'prompt_ms', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _firstTokenMsMeta =
+      const VerificationMeta('firstTokenMs');
+  @override
+  late final GeneratedColumn<int> firstTokenMs = GeneratedColumn<int>(
+      'first_token_ms', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _decodeMsPerTokenMeta =
+      const VerificationMeta('decodeMsPerToken');
+  @override
+  late final GeneratedColumn<double> decodeMsPerToken = GeneratedColumn<double>(
+      'decode_ms_per_token', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _realisticCaseMsMeta =
+      const VerificationMeta('realisticCaseMs');
+  @override
+  late final GeneratedColumn<int> realisticCaseMs = GeneratedColumn<int>(
+      'realistic_case_ms', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _memoryMbMeta =
+      const VerificationMeta('memoryMb');
+  @override
+  late final GeneratedColumn<double> memoryMb = GeneratedColumn<double>(
+      'memory_mb', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _stabilityPenaltyMeta =
+      const VerificationMeta('stabilityPenalty');
+  @override
+  late final GeneratedColumn<double> stabilityPenalty = GeneratedColumn<double>(
+      'stability_penalty', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _thermalPenaltyMeta =
+      const VerificationMeta('thermalPenalty');
+  @override
+  late final GeneratedColumn<double> thermalPenalty = GeneratedColumn<double>(
+      'thermal_penalty', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _scoreMeta = const VerificationMeta('score');
+  @override
+  late final GeneratedColumn<double> score = GeneratedColumn<double>(
+      'score', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _failureReasonMeta =
+      const VerificationMeta('failureReason');
+  @override
+  late final GeneratedColumn<String> failureReason = GeneratedColumn<String>(
+      'failure_reason', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _lastBenchAtMeta =
+      const VerificationMeta('lastBenchAt');
+  @override
+  late final GeneratedColumn<DateTime> lastBenchAt = GeneratedColumn<DateTime>(
+      'last_bench_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        deviceKey,
+        modelId,
+        appRuntimeVersion,
+        osVersion,
+        backendType,
+        available,
+        compatible,
+        successful,
+        loadMs,
+        promptMs,
+        firstTokenMs,
+        decodeMsPerToken,
+        realisticCaseMs,
+        memoryMb,
+        stabilityPenalty,
+        thermalPenalty,
+        score,
+        failureReason,
+        lastBenchAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_runtime_profiles';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<AiRuntimeProfileRecord> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('device_key')) {
+      context.handle(_deviceKeyMeta,
+          deviceKey.isAcceptableOrUnknown(data['device_key']!, _deviceKeyMeta));
+    } else if (isInserting) {
+      context.missing(_deviceKeyMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(_modelIdMeta,
+          modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta));
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('app_runtime_version')) {
+      context.handle(
+          _appRuntimeVersionMeta,
+          appRuntimeVersion.isAcceptableOrUnknown(
+              data['app_runtime_version']!, _appRuntimeVersionMeta));
+    } else if (isInserting) {
+      context.missing(_appRuntimeVersionMeta);
+    }
+    if (data.containsKey('os_version')) {
+      context.handle(_osVersionMeta,
+          osVersion.isAcceptableOrUnknown(data['os_version']!, _osVersionMeta));
+    } else if (isInserting) {
+      context.missing(_osVersionMeta);
+    }
+    if (data.containsKey('backend_type')) {
+      context.handle(
+          _backendTypeMeta,
+          backendType.isAcceptableOrUnknown(
+              data['backend_type']!, _backendTypeMeta));
+    } else if (isInserting) {
+      context.missing(_backendTypeMeta);
+    }
+    if (data.containsKey('available')) {
+      context.handle(_availableMeta,
+          available.isAcceptableOrUnknown(data['available']!, _availableMeta));
+    }
+    if (data.containsKey('compatible')) {
+      context.handle(
+          _compatibleMeta,
+          compatible.isAcceptableOrUnknown(
+              data['compatible']!, _compatibleMeta));
+    }
+    if (data.containsKey('successful')) {
+      context.handle(
+          _successfulMeta,
+          successful.isAcceptableOrUnknown(
+              data['successful']!, _successfulMeta));
+    }
+    if (data.containsKey('load_ms')) {
+      context.handle(_loadMsMeta,
+          loadMs.isAcceptableOrUnknown(data['load_ms']!, _loadMsMeta));
+    }
+    if (data.containsKey('prompt_ms')) {
+      context.handle(_promptMsMeta,
+          promptMs.isAcceptableOrUnknown(data['prompt_ms']!, _promptMsMeta));
+    }
+    if (data.containsKey('first_token_ms')) {
+      context.handle(
+          _firstTokenMsMeta,
+          firstTokenMs.isAcceptableOrUnknown(
+              data['first_token_ms']!, _firstTokenMsMeta));
+    }
+    if (data.containsKey('decode_ms_per_token')) {
+      context.handle(
+          _decodeMsPerTokenMeta,
+          decodeMsPerToken.isAcceptableOrUnknown(
+              data['decode_ms_per_token']!, _decodeMsPerTokenMeta));
+    }
+    if (data.containsKey('realistic_case_ms')) {
+      context.handle(
+          _realisticCaseMsMeta,
+          realisticCaseMs.isAcceptableOrUnknown(
+              data['realistic_case_ms']!, _realisticCaseMsMeta));
+    }
+    if (data.containsKey('memory_mb')) {
+      context.handle(_memoryMbMeta,
+          memoryMb.isAcceptableOrUnknown(data['memory_mb']!, _memoryMbMeta));
+    }
+    if (data.containsKey('stability_penalty')) {
+      context.handle(
+          _stabilityPenaltyMeta,
+          stabilityPenalty.isAcceptableOrUnknown(
+              data['stability_penalty']!, _stabilityPenaltyMeta));
+    }
+    if (data.containsKey('thermal_penalty')) {
+      context.handle(
+          _thermalPenaltyMeta,
+          thermalPenalty.isAcceptableOrUnknown(
+              data['thermal_penalty']!, _thermalPenaltyMeta));
+    }
+    if (data.containsKey('score')) {
+      context.handle(
+          _scoreMeta, score.isAcceptableOrUnknown(data['score']!, _scoreMeta));
+    }
+    if (data.containsKey('failure_reason')) {
+      context.handle(
+          _failureReasonMeta,
+          failureReason.isAcceptableOrUnknown(
+              data['failure_reason']!, _failureReasonMeta));
+    }
+    if (data.containsKey('last_bench_at')) {
+      context.handle(
+          _lastBenchAtMeta,
+          lastBenchAt.isAcceptableOrUnknown(
+              data['last_bench_at']!, _lastBenchAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiRuntimeProfileRecord map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiRuntimeProfileRecord(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      deviceKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}device_key'])!,
+      modelId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}model_id'])!,
+      appRuntimeVersion: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}app_runtime_version'])!,
+      osVersion: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}os_version'])!,
+      backendType: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}backend_type'])!,
+      available: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}available'])!,
+      compatible: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}compatible'])!,
+      successful: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}successful'])!,
+      loadMs: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}load_ms'])!,
+      promptMs: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}prompt_ms'])!,
+      firstTokenMs: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}first_token_ms'])!,
+      decodeMsPerToken: attachedDatabase.typeMapping.read(
+          DriftSqlType.double, data['${effectivePrefix}decode_ms_per_token'])!,
+      realisticCaseMs: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}realistic_case_ms'])!,
+      memoryMb: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}memory_mb'])!,
+      stabilityPenalty: attachedDatabase.typeMapping.read(
+          DriftSqlType.double, data['${effectivePrefix}stability_penalty'])!,
+      thermalPenalty: attachedDatabase.typeMapping.read(
+          DriftSqlType.double, data['${effectivePrefix}thermal_penalty'])!,
+      score: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}score'])!,
+      failureReason: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}failure_reason']),
+      lastBenchAt: attachedDatabase.typeMapping.read(
+          DriftSqlType.dateTime, data['${effectivePrefix}last_bench_at'])!,
+    );
+  }
+
+  @override
+  $AiRuntimeProfilesTable createAlias(String alias) {
+    return $AiRuntimeProfilesTable(attachedDatabase, alias);
+  }
+}
+
+class AiRuntimeProfileRecord extends DataClass
+    implements Insertable<AiRuntimeProfileRecord> {
+  final int id;
+  final String deviceKey;
+  final String modelId;
+  final String appRuntimeVersion;
+  final String osVersion;
+  final String backendType;
+  final bool available;
+  final bool compatible;
+  final bool successful;
+  final int loadMs;
+  final int promptMs;
+  final int firstTokenMs;
+  final double decodeMsPerToken;
+  final int realisticCaseMs;
+  final double memoryMb;
+  final double stabilityPenalty;
+  final double thermalPenalty;
+  final double score;
+  final String? failureReason;
+  final DateTime lastBenchAt;
+  const AiRuntimeProfileRecord(
+      {required this.id,
+      required this.deviceKey,
+      required this.modelId,
+      required this.appRuntimeVersion,
+      required this.osVersion,
+      required this.backendType,
+      required this.available,
+      required this.compatible,
+      required this.successful,
+      required this.loadMs,
+      required this.promptMs,
+      required this.firstTokenMs,
+      required this.decodeMsPerToken,
+      required this.realisticCaseMs,
+      required this.memoryMb,
+      required this.stabilityPenalty,
+      required this.thermalPenalty,
+      required this.score,
+      this.failureReason,
+      required this.lastBenchAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['device_key'] = Variable<String>(deviceKey);
+    map['model_id'] = Variable<String>(modelId);
+    map['app_runtime_version'] = Variable<String>(appRuntimeVersion);
+    map['os_version'] = Variable<String>(osVersion);
+    map['backend_type'] = Variable<String>(backendType);
+    map['available'] = Variable<bool>(available);
+    map['compatible'] = Variable<bool>(compatible);
+    map['successful'] = Variable<bool>(successful);
+    map['load_ms'] = Variable<int>(loadMs);
+    map['prompt_ms'] = Variable<int>(promptMs);
+    map['first_token_ms'] = Variable<int>(firstTokenMs);
+    map['decode_ms_per_token'] = Variable<double>(decodeMsPerToken);
+    map['realistic_case_ms'] = Variable<int>(realisticCaseMs);
+    map['memory_mb'] = Variable<double>(memoryMb);
+    map['stability_penalty'] = Variable<double>(stabilityPenalty);
+    map['thermal_penalty'] = Variable<double>(thermalPenalty);
+    map['score'] = Variable<double>(score);
+    if (!nullToAbsent || failureReason != null) {
+      map['failure_reason'] = Variable<String>(failureReason);
+    }
+    map['last_bench_at'] = Variable<DateTime>(lastBenchAt);
+    return map;
+  }
+
+  AiRuntimeProfilesCompanion toCompanion(bool nullToAbsent) {
+    return AiRuntimeProfilesCompanion(
+      id: Value(id),
+      deviceKey: Value(deviceKey),
+      modelId: Value(modelId),
+      appRuntimeVersion: Value(appRuntimeVersion),
+      osVersion: Value(osVersion),
+      backendType: Value(backendType),
+      available: Value(available),
+      compatible: Value(compatible),
+      successful: Value(successful),
+      loadMs: Value(loadMs),
+      promptMs: Value(promptMs),
+      firstTokenMs: Value(firstTokenMs),
+      decodeMsPerToken: Value(decodeMsPerToken),
+      realisticCaseMs: Value(realisticCaseMs),
+      memoryMb: Value(memoryMb),
+      stabilityPenalty: Value(stabilityPenalty),
+      thermalPenalty: Value(thermalPenalty),
+      score: Value(score),
+      failureReason: failureReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(failureReason),
+      lastBenchAt: Value(lastBenchAt),
+    );
+  }
+
+  factory AiRuntimeProfileRecord.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiRuntimeProfileRecord(
+      id: serializer.fromJson<int>(json['id']),
+      deviceKey: serializer.fromJson<String>(json['deviceKey']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      appRuntimeVersion: serializer.fromJson<String>(json['appRuntimeVersion']),
+      osVersion: serializer.fromJson<String>(json['osVersion']),
+      backendType: serializer.fromJson<String>(json['backendType']),
+      available: serializer.fromJson<bool>(json['available']),
+      compatible: serializer.fromJson<bool>(json['compatible']),
+      successful: serializer.fromJson<bool>(json['successful']),
+      loadMs: serializer.fromJson<int>(json['loadMs']),
+      promptMs: serializer.fromJson<int>(json['promptMs']),
+      firstTokenMs: serializer.fromJson<int>(json['firstTokenMs']),
+      decodeMsPerToken: serializer.fromJson<double>(json['decodeMsPerToken']),
+      realisticCaseMs: serializer.fromJson<int>(json['realisticCaseMs']),
+      memoryMb: serializer.fromJson<double>(json['memoryMb']),
+      stabilityPenalty: serializer.fromJson<double>(json['stabilityPenalty']),
+      thermalPenalty: serializer.fromJson<double>(json['thermalPenalty']),
+      score: serializer.fromJson<double>(json['score']),
+      failureReason: serializer.fromJson<String?>(json['failureReason']),
+      lastBenchAt: serializer.fromJson<DateTime>(json['lastBenchAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'deviceKey': serializer.toJson<String>(deviceKey),
+      'modelId': serializer.toJson<String>(modelId),
+      'appRuntimeVersion': serializer.toJson<String>(appRuntimeVersion),
+      'osVersion': serializer.toJson<String>(osVersion),
+      'backendType': serializer.toJson<String>(backendType),
+      'available': serializer.toJson<bool>(available),
+      'compatible': serializer.toJson<bool>(compatible),
+      'successful': serializer.toJson<bool>(successful),
+      'loadMs': serializer.toJson<int>(loadMs),
+      'promptMs': serializer.toJson<int>(promptMs),
+      'firstTokenMs': serializer.toJson<int>(firstTokenMs),
+      'decodeMsPerToken': serializer.toJson<double>(decodeMsPerToken),
+      'realisticCaseMs': serializer.toJson<int>(realisticCaseMs),
+      'memoryMb': serializer.toJson<double>(memoryMb),
+      'stabilityPenalty': serializer.toJson<double>(stabilityPenalty),
+      'thermalPenalty': serializer.toJson<double>(thermalPenalty),
+      'score': serializer.toJson<double>(score),
+      'failureReason': serializer.toJson<String?>(failureReason),
+      'lastBenchAt': serializer.toJson<DateTime>(lastBenchAt),
+    };
+  }
+
+  AiRuntimeProfileRecord copyWith(
+          {int? id,
+          String? deviceKey,
+          String? modelId,
+          String? appRuntimeVersion,
+          String? osVersion,
+          String? backendType,
+          bool? available,
+          bool? compatible,
+          bool? successful,
+          int? loadMs,
+          int? promptMs,
+          int? firstTokenMs,
+          double? decodeMsPerToken,
+          int? realisticCaseMs,
+          double? memoryMb,
+          double? stabilityPenalty,
+          double? thermalPenalty,
+          double? score,
+          Value<String?> failureReason = const Value.absent(),
+          DateTime? lastBenchAt}) =>
+      AiRuntimeProfileRecord(
+        id: id ?? this.id,
+        deviceKey: deviceKey ?? this.deviceKey,
+        modelId: modelId ?? this.modelId,
+        appRuntimeVersion: appRuntimeVersion ?? this.appRuntimeVersion,
+        osVersion: osVersion ?? this.osVersion,
+        backendType: backendType ?? this.backendType,
+        available: available ?? this.available,
+        compatible: compatible ?? this.compatible,
+        successful: successful ?? this.successful,
+        loadMs: loadMs ?? this.loadMs,
+        promptMs: promptMs ?? this.promptMs,
+        firstTokenMs: firstTokenMs ?? this.firstTokenMs,
+        decodeMsPerToken: decodeMsPerToken ?? this.decodeMsPerToken,
+        realisticCaseMs: realisticCaseMs ?? this.realisticCaseMs,
+        memoryMb: memoryMb ?? this.memoryMb,
+        stabilityPenalty: stabilityPenalty ?? this.stabilityPenalty,
+        thermalPenalty: thermalPenalty ?? this.thermalPenalty,
+        score: score ?? this.score,
+        failureReason:
+            failureReason.present ? failureReason.value : this.failureReason,
+        lastBenchAt: lastBenchAt ?? this.lastBenchAt,
+      );
+  AiRuntimeProfileRecord copyWithCompanion(AiRuntimeProfilesCompanion data) {
+    return AiRuntimeProfileRecord(
+      id: data.id.present ? data.id.value : this.id,
+      deviceKey: data.deviceKey.present ? data.deviceKey.value : this.deviceKey,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      appRuntimeVersion: data.appRuntimeVersion.present
+          ? data.appRuntimeVersion.value
+          : this.appRuntimeVersion,
+      osVersion: data.osVersion.present ? data.osVersion.value : this.osVersion,
+      backendType:
+          data.backendType.present ? data.backendType.value : this.backendType,
+      available: data.available.present ? data.available.value : this.available,
+      compatible:
+          data.compatible.present ? data.compatible.value : this.compatible,
+      successful:
+          data.successful.present ? data.successful.value : this.successful,
+      loadMs: data.loadMs.present ? data.loadMs.value : this.loadMs,
+      promptMs: data.promptMs.present ? data.promptMs.value : this.promptMs,
+      firstTokenMs: data.firstTokenMs.present
+          ? data.firstTokenMs.value
+          : this.firstTokenMs,
+      decodeMsPerToken: data.decodeMsPerToken.present
+          ? data.decodeMsPerToken.value
+          : this.decodeMsPerToken,
+      realisticCaseMs: data.realisticCaseMs.present
+          ? data.realisticCaseMs.value
+          : this.realisticCaseMs,
+      memoryMb: data.memoryMb.present ? data.memoryMb.value : this.memoryMb,
+      stabilityPenalty: data.stabilityPenalty.present
+          ? data.stabilityPenalty.value
+          : this.stabilityPenalty,
+      thermalPenalty: data.thermalPenalty.present
+          ? data.thermalPenalty.value
+          : this.thermalPenalty,
+      score: data.score.present ? data.score.value : this.score,
+      failureReason: data.failureReason.present
+          ? data.failureReason.value
+          : this.failureReason,
+      lastBenchAt:
+          data.lastBenchAt.present ? data.lastBenchAt.value : this.lastBenchAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeProfileRecord(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('appRuntimeVersion: $appRuntimeVersion, ')
+          ..write('osVersion: $osVersion, ')
+          ..write('backendType: $backendType, ')
+          ..write('available: $available, ')
+          ..write('compatible: $compatible, ')
+          ..write('successful: $successful, ')
+          ..write('loadMs: $loadMs, ')
+          ..write('promptMs: $promptMs, ')
+          ..write('firstTokenMs: $firstTokenMs, ')
+          ..write('decodeMsPerToken: $decodeMsPerToken, ')
+          ..write('realisticCaseMs: $realisticCaseMs, ')
+          ..write('memoryMb: $memoryMb, ')
+          ..write('stabilityPenalty: $stabilityPenalty, ')
+          ..write('thermalPenalty: $thermalPenalty, ')
+          ..write('score: $score, ')
+          ..write('failureReason: $failureReason, ')
+          ..write('lastBenchAt: $lastBenchAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      id,
+      deviceKey,
+      modelId,
+      appRuntimeVersion,
+      osVersion,
+      backendType,
+      available,
+      compatible,
+      successful,
+      loadMs,
+      promptMs,
+      firstTokenMs,
+      decodeMsPerToken,
+      realisticCaseMs,
+      memoryMb,
+      stabilityPenalty,
+      thermalPenalty,
+      score,
+      failureReason,
+      lastBenchAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiRuntimeProfileRecord &&
+          other.id == this.id &&
+          other.deviceKey == this.deviceKey &&
+          other.modelId == this.modelId &&
+          other.appRuntimeVersion == this.appRuntimeVersion &&
+          other.osVersion == this.osVersion &&
+          other.backendType == this.backendType &&
+          other.available == this.available &&
+          other.compatible == this.compatible &&
+          other.successful == this.successful &&
+          other.loadMs == this.loadMs &&
+          other.promptMs == this.promptMs &&
+          other.firstTokenMs == this.firstTokenMs &&
+          other.decodeMsPerToken == this.decodeMsPerToken &&
+          other.realisticCaseMs == this.realisticCaseMs &&
+          other.memoryMb == this.memoryMb &&
+          other.stabilityPenalty == this.stabilityPenalty &&
+          other.thermalPenalty == this.thermalPenalty &&
+          other.score == this.score &&
+          other.failureReason == this.failureReason &&
+          other.lastBenchAt == this.lastBenchAt);
+}
+
+class AiRuntimeProfilesCompanion
+    extends UpdateCompanion<AiRuntimeProfileRecord> {
+  final Value<int> id;
+  final Value<String> deviceKey;
+  final Value<String> modelId;
+  final Value<String> appRuntimeVersion;
+  final Value<String> osVersion;
+  final Value<String> backendType;
+  final Value<bool> available;
+  final Value<bool> compatible;
+  final Value<bool> successful;
+  final Value<int> loadMs;
+  final Value<int> promptMs;
+  final Value<int> firstTokenMs;
+  final Value<double> decodeMsPerToken;
+  final Value<int> realisticCaseMs;
+  final Value<double> memoryMb;
+  final Value<double> stabilityPenalty;
+  final Value<double> thermalPenalty;
+  final Value<double> score;
+  final Value<String?> failureReason;
+  final Value<DateTime> lastBenchAt;
+  const AiRuntimeProfilesCompanion({
+    this.id = const Value.absent(),
+    this.deviceKey = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.appRuntimeVersion = const Value.absent(),
+    this.osVersion = const Value.absent(),
+    this.backendType = const Value.absent(),
+    this.available = const Value.absent(),
+    this.compatible = const Value.absent(),
+    this.successful = const Value.absent(),
+    this.loadMs = const Value.absent(),
+    this.promptMs = const Value.absent(),
+    this.firstTokenMs = const Value.absent(),
+    this.decodeMsPerToken = const Value.absent(),
+    this.realisticCaseMs = const Value.absent(),
+    this.memoryMb = const Value.absent(),
+    this.stabilityPenalty = const Value.absent(),
+    this.thermalPenalty = const Value.absent(),
+    this.score = const Value.absent(),
+    this.failureReason = const Value.absent(),
+    this.lastBenchAt = const Value.absent(),
+  });
+  AiRuntimeProfilesCompanion.insert({
+    this.id = const Value.absent(),
+    required String deviceKey,
+    required String modelId,
+    required String appRuntimeVersion,
+    required String osVersion,
+    required String backendType,
+    this.available = const Value.absent(),
+    this.compatible = const Value.absent(),
+    this.successful = const Value.absent(),
+    this.loadMs = const Value.absent(),
+    this.promptMs = const Value.absent(),
+    this.firstTokenMs = const Value.absent(),
+    this.decodeMsPerToken = const Value.absent(),
+    this.realisticCaseMs = const Value.absent(),
+    this.memoryMb = const Value.absent(),
+    this.stabilityPenalty = const Value.absent(),
+    this.thermalPenalty = const Value.absent(),
+    this.score = const Value.absent(),
+    this.failureReason = const Value.absent(),
+    this.lastBenchAt = const Value.absent(),
+  })  : deviceKey = Value(deviceKey),
+        modelId = Value(modelId),
+        appRuntimeVersion = Value(appRuntimeVersion),
+        osVersion = Value(osVersion),
+        backendType = Value(backendType);
+  static Insertable<AiRuntimeProfileRecord> custom({
+    Expression<int>? id,
+    Expression<String>? deviceKey,
+    Expression<String>? modelId,
+    Expression<String>? appRuntimeVersion,
+    Expression<String>? osVersion,
+    Expression<String>? backendType,
+    Expression<bool>? available,
+    Expression<bool>? compatible,
+    Expression<bool>? successful,
+    Expression<int>? loadMs,
+    Expression<int>? promptMs,
+    Expression<int>? firstTokenMs,
+    Expression<double>? decodeMsPerToken,
+    Expression<int>? realisticCaseMs,
+    Expression<double>? memoryMb,
+    Expression<double>? stabilityPenalty,
+    Expression<double>? thermalPenalty,
+    Expression<double>? score,
+    Expression<String>? failureReason,
+    Expression<DateTime>? lastBenchAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (deviceKey != null) 'device_key': deviceKey,
+      if (modelId != null) 'model_id': modelId,
+      if (appRuntimeVersion != null) 'app_runtime_version': appRuntimeVersion,
+      if (osVersion != null) 'os_version': osVersion,
+      if (backendType != null) 'backend_type': backendType,
+      if (available != null) 'available': available,
+      if (compatible != null) 'compatible': compatible,
+      if (successful != null) 'successful': successful,
+      if (loadMs != null) 'load_ms': loadMs,
+      if (promptMs != null) 'prompt_ms': promptMs,
+      if (firstTokenMs != null) 'first_token_ms': firstTokenMs,
+      if (decodeMsPerToken != null) 'decode_ms_per_token': decodeMsPerToken,
+      if (realisticCaseMs != null) 'realistic_case_ms': realisticCaseMs,
+      if (memoryMb != null) 'memory_mb': memoryMb,
+      if (stabilityPenalty != null) 'stability_penalty': stabilityPenalty,
+      if (thermalPenalty != null) 'thermal_penalty': thermalPenalty,
+      if (score != null) 'score': score,
+      if (failureReason != null) 'failure_reason': failureReason,
+      if (lastBenchAt != null) 'last_bench_at': lastBenchAt,
+    });
+  }
+
+  AiRuntimeProfilesCompanion copyWith(
+      {Value<int>? id,
+      Value<String>? deviceKey,
+      Value<String>? modelId,
+      Value<String>? appRuntimeVersion,
+      Value<String>? osVersion,
+      Value<String>? backendType,
+      Value<bool>? available,
+      Value<bool>? compatible,
+      Value<bool>? successful,
+      Value<int>? loadMs,
+      Value<int>? promptMs,
+      Value<int>? firstTokenMs,
+      Value<double>? decodeMsPerToken,
+      Value<int>? realisticCaseMs,
+      Value<double>? memoryMb,
+      Value<double>? stabilityPenalty,
+      Value<double>? thermalPenalty,
+      Value<double>? score,
+      Value<String?>? failureReason,
+      Value<DateTime>? lastBenchAt}) {
+    return AiRuntimeProfilesCompanion(
+      id: id ?? this.id,
+      deviceKey: deviceKey ?? this.deviceKey,
+      modelId: modelId ?? this.modelId,
+      appRuntimeVersion: appRuntimeVersion ?? this.appRuntimeVersion,
+      osVersion: osVersion ?? this.osVersion,
+      backendType: backendType ?? this.backendType,
+      available: available ?? this.available,
+      compatible: compatible ?? this.compatible,
+      successful: successful ?? this.successful,
+      loadMs: loadMs ?? this.loadMs,
+      promptMs: promptMs ?? this.promptMs,
+      firstTokenMs: firstTokenMs ?? this.firstTokenMs,
+      decodeMsPerToken: decodeMsPerToken ?? this.decodeMsPerToken,
+      realisticCaseMs: realisticCaseMs ?? this.realisticCaseMs,
+      memoryMb: memoryMb ?? this.memoryMb,
+      stabilityPenalty: stabilityPenalty ?? this.stabilityPenalty,
+      thermalPenalty: thermalPenalty ?? this.thermalPenalty,
+      score: score ?? this.score,
+      failureReason: failureReason ?? this.failureReason,
+      lastBenchAt: lastBenchAt ?? this.lastBenchAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (deviceKey.present) {
+      map['device_key'] = Variable<String>(deviceKey.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (appRuntimeVersion.present) {
+      map['app_runtime_version'] = Variable<String>(appRuntimeVersion.value);
+    }
+    if (osVersion.present) {
+      map['os_version'] = Variable<String>(osVersion.value);
+    }
+    if (backendType.present) {
+      map['backend_type'] = Variable<String>(backendType.value);
+    }
+    if (available.present) {
+      map['available'] = Variable<bool>(available.value);
+    }
+    if (compatible.present) {
+      map['compatible'] = Variable<bool>(compatible.value);
+    }
+    if (successful.present) {
+      map['successful'] = Variable<bool>(successful.value);
+    }
+    if (loadMs.present) {
+      map['load_ms'] = Variable<int>(loadMs.value);
+    }
+    if (promptMs.present) {
+      map['prompt_ms'] = Variable<int>(promptMs.value);
+    }
+    if (firstTokenMs.present) {
+      map['first_token_ms'] = Variable<int>(firstTokenMs.value);
+    }
+    if (decodeMsPerToken.present) {
+      map['decode_ms_per_token'] = Variable<double>(decodeMsPerToken.value);
+    }
+    if (realisticCaseMs.present) {
+      map['realistic_case_ms'] = Variable<int>(realisticCaseMs.value);
+    }
+    if (memoryMb.present) {
+      map['memory_mb'] = Variable<double>(memoryMb.value);
+    }
+    if (stabilityPenalty.present) {
+      map['stability_penalty'] = Variable<double>(stabilityPenalty.value);
+    }
+    if (thermalPenalty.present) {
+      map['thermal_penalty'] = Variable<double>(thermalPenalty.value);
+    }
+    if (score.present) {
+      map['score'] = Variable<double>(score.value);
+    }
+    if (failureReason.present) {
+      map['failure_reason'] = Variable<String>(failureReason.value);
+    }
+    if (lastBenchAt.present) {
+      map['last_bench_at'] = Variable<DateTime>(lastBenchAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeProfilesCompanion(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('appRuntimeVersion: $appRuntimeVersion, ')
+          ..write('osVersion: $osVersion, ')
+          ..write('backendType: $backendType, ')
+          ..write('available: $available, ')
+          ..write('compatible: $compatible, ')
+          ..write('successful: $successful, ')
+          ..write('loadMs: $loadMs, ')
+          ..write('promptMs: $promptMs, ')
+          ..write('firstTokenMs: $firstTokenMs, ')
+          ..write('decodeMsPerToken: $decodeMsPerToken, ')
+          ..write('realisticCaseMs: $realisticCaseMs, ')
+          ..write('memoryMb: $memoryMb, ')
+          ..write('stabilityPenalty: $stabilityPenalty, ')
+          ..write('thermalPenalty: $thermalPenalty, ')
+          ..write('score: $score, ')
+          ..write('failureReason: $failureReason, ')
+          ..write('lastBenchAt: $lastBenchAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiRuntimeSelectionsTable extends AiRuntimeSelections
+    with TableInfo<$AiRuntimeSelectionsTable, AiRuntimeSelectionRecord> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiRuntimeSelectionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _deviceKeyMeta =
+      const VerificationMeta('deviceKey');
+  @override
+  late final GeneratedColumn<String> deviceKey = GeneratedColumn<String>(
+      'device_key', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _modelIdMeta =
+      const VerificationMeta('modelId');
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+      'model_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _selectedBackendMeta =
+      const VerificationMeta('selectedBackend');
+  @override
+  late final GeneratedColumn<String> selectedBackend = GeneratedColumn<String>(
+      'selected_backend', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _rankedBackendsJsonMeta =
+      const VerificationMeta('rankedBackendsJson');
+  @override
+  late final GeneratedColumn<String> rankedBackendsJson =
+      GeneratedColumn<String>('ranked_backends_json', aliasedName, false,
+          type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _selectionReasonMeta =
+      const VerificationMeta('selectionReason');
+  @override
+  late final GeneratedColumn<String> selectionReason = GeneratedColumn<String>(
+      'selection_reason', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _calibrationStateMeta =
+      const VerificationMeta('calibrationState');
+  @override
+  late final GeneratedColumn<String> calibrationState = GeneratedColumn<String>(
+      'calibration_state', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('never_run'));
+  static const VerificationMeta _calibrationVersionMeta =
+      const VerificationMeta('calibrationVersion');
+  @override
+  late final GeneratedColumn<String> calibrationVersion =
+      GeneratedColumn<String>('calibration_version', aliasedName, false,
+          type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _performanceModeMeta =
+      const VerificationMeta('performanceMode');
+  @override
+  late final GeneratedColumn<String> performanceMode = GeneratedColumn<String>(
+      'performance_mode', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('balanced'));
+  static const VerificationMeta _manualOverrideBackendMeta =
+      const VerificationMeta('manualOverrideBackend');
+  @override
+  late final GeneratedColumn<String> manualOverrideBackend =
+      GeneratedColumn<String>('manual_override_backend', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _lastFallbackReasonMeta =
+      const VerificationMeta('lastFallbackReason');
+  @override
+  late final GeneratedColumn<String> lastFallbackReason =
+      GeneratedColumn<String>('last_fallback_reason', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _lastBenchAtMeta =
+      const VerificationMeta('lastBenchAt');
+  @override
+  late final GeneratedColumn<DateTime> lastBenchAt = GeneratedColumn<DateTime>(
+      'last_bench_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _lastWarmAtMeta =
+      const VerificationMeta('lastWarmAt');
+  @override
+  late final GeneratedColumn<DateTime> lastWarmAt = GeneratedColumn<DateTime>(
+      'last_warm_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        deviceKey,
+        modelId,
+        selectedBackend,
+        rankedBackendsJson,
+        selectionReason,
+        calibrationState,
+        calibrationVersion,
+        performanceMode,
+        manualOverrideBackend,
+        lastFallbackReason,
+        lastBenchAt,
+        lastWarmAt,
+        updatedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_runtime_selections';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<AiRuntimeSelectionRecord> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('device_key')) {
+      context.handle(_deviceKeyMeta,
+          deviceKey.isAcceptableOrUnknown(data['device_key']!, _deviceKeyMeta));
+    } else if (isInserting) {
+      context.missing(_deviceKeyMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(_modelIdMeta,
+          modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta));
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('selected_backend')) {
+      context.handle(
+          _selectedBackendMeta,
+          selectedBackend.isAcceptableOrUnknown(
+              data['selected_backend']!, _selectedBackendMeta));
+    } else if (isInserting) {
+      context.missing(_selectedBackendMeta);
+    }
+    if (data.containsKey('ranked_backends_json')) {
+      context.handle(
+          _rankedBackendsJsonMeta,
+          rankedBackendsJson.isAcceptableOrUnknown(
+              data['ranked_backends_json']!, _rankedBackendsJsonMeta));
+    } else if (isInserting) {
+      context.missing(_rankedBackendsJsonMeta);
+    }
+    if (data.containsKey('selection_reason')) {
+      context.handle(
+          _selectionReasonMeta,
+          selectionReason.isAcceptableOrUnknown(
+              data['selection_reason']!, _selectionReasonMeta));
+    } else if (isInserting) {
+      context.missing(_selectionReasonMeta);
+    }
+    if (data.containsKey('calibration_state')) {
+      context.handle(
+          _calibrationStateMeta,
+          calibrationState.isAcceptableOrUnknown(
+              data['calibration_state']!, _calibrationStateMeta));
+    }
+    if (data.containsKey('calibration_version')) {
+      context.handle(
+          _calibrationVersionMeta,
+          calibrationVersion.isAcceptableOrUnknown(
+              data['calibration_version']!, _calibrationVersionMeta));
+    } else if (isInserting) {
+      context.missing(_calibrationVersionMeta);
+    }
+    if (data.containsKey('performance_mode')) {
+      context.handle(
+          _performanceModeMeta,
+          performanceMode.isAcceptableOrUnknown(
+              data['performance_mode']!, _performanceModeMeta));
+    }
+    if (data.containsKey('manual_override_backend')) {
+      context.handle(
+          _manualOverrideBackendMeta,
+          manualOverrideBackend.isAcceptableOrUnknown(
+              data['manual_override_backend']!, _manualOverrideBackendMeta));
+    }
+    if (data.containsKey('last_fallback_reason')) {
+      context.handle(
+          _lastFallbackReasonMeta,
+          lastFallbackReason.isAcceptableOrUnknown(
+              data['last_fallback_reason']!, _lastFallbackReasonMeta));
+    }
+    if (data.containsKey('last_bench_at')) {
+      context.handle(
+          _lastBenchAtMeta,
+          lastBenchAt.isAcceptableOrUnknown(
+              data['last_bench_at']!, _lastBenchAtMeta));
+    }
+    if (data.containsKey('last_warm_at')) {
+      context.handle(
+          _lastWarmAtMeta,
+          lastWarmAt.isAcceptableOrUnknown(
+              data['last_warm_at']!, _lastWarmAtMeta));
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiRuntimeSelectionRecord map(Map<String, dynamic> data,
+      {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiRuntimeSelectionRecord(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      deviceKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}device_key'])!,
+      modelId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}model_id'])!,
+      selectedBackend: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}selected_backend'])!,
+      rankedBackendsJson: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}ranked_backends_json'])!,
+      selectionReason: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}selection_reason'])!,
+      calibrationState: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}calibration_state'])!,
+      calibrationVersion: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}calibration_version'])!,
+      performanceMode: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}performance_mode'])!,
+      manualOverrideBackend: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}manual_override_backend']),
+      lastFallbackReason: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}last_fallback_reason']),
+      lastBenchAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}last_bench_at']),
+      lastWarmAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}last_warm_at']),
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+    );
+  }
+
+  @override
+  $AiRuntimeSelectionsTable createAlias(String alias) {
+    return $AiRuntimeSelectionsTable(attachedDatabase, alias);
+  }
+}
+
+class AiRuntimeSelectionRecord extends DataClass
+    implements Insertable<AiRuntimeSelectionRecord> {
+  final int id;
+  final String deviceKey;
+  final String modelId;
+  final String selectedBackend;
+  final String rankedBackendsJson;
+  final String selectionReason;
+  final String calibrationState;
+  final String calibrationVersion;
+  final String performanceMode;
+  final String? manualOverrideBackend;
+  final String? lastFallbackReason;
+  final DateTime? lastBenchAt;
+  final DateTime? lastWarmAt;
+  final DateTime updatedAt;
+  const AiRuntimeSelectionRecord(
+      {required this.id,
+      required this.deviceKey,
+      required this.modelId,
+      required this.selectedBackend,
+      required this.rankedBackendsJson,
+      required this.selectionReason,
+      required this.calibrationState,
+      required this.calibrationVersion,
+      required this.performanceMode,
+      this.manualOverrideBackend,
+      this.lastFallbackReason,
+      this.lastBenchAt,
+      this.lastWarmAt,
+      required this.updatedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['device_key'] = Variable<String>(deviceKey);
+    map['model_id'] = Variable<String>(modelId);
+    map['selected_backend'] = Variable<String>(selectedBackend);
+    map['ranked_backends_json'] = Variable<String>(rankedBackendsJson);
+    map['selection_reason'] = Variable<String>(selectionReason);
+    map['calibration_state'] = Variable<String>(calibrationState);
+    map['calibration_version'] = Variable<String>(calibrationVersion);
+    map['performance_mode'] = Variable<String>(performanceMode);
+    if (!nullToAbsent || manualOverrideBackend != null) {
+      map['manual_override_backend'] = Variable<String>(manualOverrideBackend);
+    }
+    if (!nullToAbsent || lastFallbackReason != null) {
+      map['last_fallback_reason'] = Variable<String>(lastFallbackReason);
+    }
+    if (!nullToAbsent || lastBenchAt != null) {
+      map['last_bench_at'] = Variable<DateTime>(lastBenchAt);
+    }
+    if (!nullToAbsent || lastWarmAt != null) {
+      map['last_warm_at'] = Variable<DateTime>(lastWarmAt);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  AiRuntimeSelectionsCompanion toCompanion(bool nullToAbsent) {
+    return AiRuntimeSelectionsCompanion(
+      id: Value(id),
+      deviceKey: Value(deviceKey),
+      modelId: Value(modelId),
+      selectedBackend: Value(selectedBackend),
+      rankedBackendsJson: Value(rankedBackendsJson),
+      selectionReason: Value(selectionReason),
+      calibrationState: Value(calibrationState),
+      calibrationVersion: Value(calibrationVersion),
+      performanceMode: Value(performanceMode),
+      manualOverrideBackend: manualOverrideBackend == null && nullToAbsent
+          ? const Value.absent()
+          : Value(manualOverrideBackend),
+      lastFallbackReason: lastFallbackReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastFallbackReason),
+      lastBenchAt: lastBenchAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastBenchAt),
+      lastWarmAt: lastWarmAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastWarmAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory AiRuntimeSelectionRecord.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiRuntimeSelectionRecord(
+      id: serializer.fromJson<int>(json['id']),
+      deviceKey: serializer.fromJson<String>(json['deviceKey']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      selectedBackend: serializer.fromJson<String>(json['selectedBackend']),
+      rankedBackendsJson:
+          serializer.fromJson<String>(json['rankedBackendsJson']),
+      selectionReason: serializer.fromJson<String>(json['selectionReason']),
+      calibrationState: serializer.fromJson<String>(json['calibrationState']),
+      calibrationVersion:
+          serializer.fromJson<String>(json['calibrationVersion']),
+      performanceMode: serializer.fromJson<String>(json['performanceMode']),
+      manualOverrideBackend:
+          serializer.fromJson<String?>(json['manualOverrideBackend']),
+      lastFallbackReason:
+          serializer.fromJson<String?>(json['lastFallbackReason']),
+      lastBenchAt: serializer.fromJson<DateTime?>(json['lastBenchAt']),
+      lastWarmAt: serializer.fromJson<DateTime?>(json['lastWarmAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'deviceKey': serializer.toJson<String>(deviceKey),
+      'modelId': serializer.toJson<String>(modelId),
+      'selectedBackend': serializer.toJson<String>(selectedBackend),
+      'rankedBackendsJson': serializer.toJson<String>(rankedBackendsJson),
+      'selectionReason': serializer.toJson<String>(selectionReason),
+      'calibrationState': serializer.toJson<String>(calibrationState),
+      'calibrationVersion': serializer.toJson<String>(calibrationVersion),
+      'performanceMode': serializer.toJson<String>(performanceMode),
+      'manualOverrideBackend':
+          serializer.toJson<String?>(manualOverrideBackend),
+      'lastFallbackReason': serializer.toJson<String?>(lastFallbackReason),
+      'lastBenchAt': serializer.toJson<DateTime?>(lastBenchAt),
+      'lastWarmAt': serializer.toJson<DateTime?>(lastWarmAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  AiRuntimeSelectionRecord copyWith(
+          {int? id,
+          String? deviceKey,
+          String? modelId,
+          String? selectedBackend,
+          String? rankedBackendsJson,
+          String? selectionReason,
+          String? calibrationState,
+          String? calibrationVersion,
+          String? performanceMode,
+          Value<String?> manualOverrideBackend = const Value.absent(),
+          Value<String?> lastFallbackReason = const Value.absent(),
+          Value<DateTime?> lastBenchAt = const Value.absent(),
+          Value<DateTime?> lastWarmAt = const Value.absent(),
+          DateTime? updatedAt}) =>
+      AiRuntimeSelectionRecord(
+        id: id ?? this.id,
+        deviceKey: deviceKey ?? this.deviceKey,
+        modelId: modelId ?? this.modelId,
+        selectedBackend: selectedBackend ?? this.selectedBackend,
+        rankedBackendsJson: rankedBackendsJson ?? this.rankedBackendsJson,
+        selectionReason: selectionReason ?? this.selectionReason,
+        calibrationState: calibrationState ?? this.calibrationState,
+        calibrationVersion: calibrationVersion ?? this.calibrationVersion,
+        performanceMode: performanceMode ?? this.performanceMode,
+        manualOverrideBackend: manualOverrideBackend.present
+            ? manualOverrideBackend.value
+            : this.manualOverrideBackend,
+        lastFallbackReason: lastFallbackReason.present
+            ? lastFallbackReason.value
+            : this.lastFallbackReason,
+        lastBenchAt: lastBenchAt.present ? lastBenchAt.value : this.lastBenchAt,
+        lastWarmAt: lastWarmAt.present ? lastWarmAt.value : this.lastWarmAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+  AiRuntimeSelectionRecord copyWithCompanion(
+      AiRuntimeSelectionsCompanion data) {
+    return AiRuntimeSelectionRecord(
+      id: data.id.present ? data.id.value : this.id,
+      deviceKey: data.deviceKey.present ? data.deviceKey.value : this.deviceKey,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      selectedBackend: data.selectedBackend.present
+          ? data.selectedBackend.value
+          : this.selectedBackend,
+      rankedBackendsJson: data.rankedBackendsJson.present
+          ? data.rankedBackendsJson.value
+          : this.rankedBackendsJson,
+      selectionReason: data.selectionReason.present
+          ? data.selectionReason.value
+          : this.selectionReason,
+      calibrationState: data.calibrationState.present
+          ? data.calibrationState.value
+          : this.calibrationState,
+      calibrationVersion: data.calibrationVersion.present
+          ? data.calibrationVersion.value
+          : this.calibrationVersion,
+      performanceMode: data.performanceMode.present
+          ? data.performanceMode.value
+          : this.performanceMode,
+      manualOverrideBackend: data.manualOverrideBackend.present
+          ? data.manualOverrideBackend.value
+          : this.manualOverrideBackend,
+      lastFallbackReason: data.lastFallbackReason.present
+          ? data.lastFallbackReason.value
+          : this.lastFallbackReason,
+      lastBenchAt:
+          data.lastBenchAt.present ? data.lastBenchAt.value : this.lastBenchAt,
+      lastWarmAt:
+          data.lastWarmAt.present ? data.lastWarmAt.value : this.lastWarmAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeSelectionRecord(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('selectedBackend: $selectedBackend, ')
+          ..write('rankedBackendsJson: $rankedBackendsJson, ')
+          ..write('selectionReason: $selectionReason, ')
+          ..write('calibrationState: $calibrationState, ')
+          ..write('calibrationVersion: $calibrationVersion, ')
+          ..write('performanceMode: $performanceMode, ')
+          ..write('manualOverrideBackend: $manualOverrideBackend, ')
+          ..write('lastFallbackReason: $lastFallbackReason, ')
+          ..write('lastBenchAt: $lastBenchAt, ')
+          ..write('lastWarmAt: $lastWarmAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      id,
+      deviceKey,
+      modelId,
+      selectedBackend,
+      rankedBackendsJson,
+      selectionReason,
+      calibrationState,
+      calibrationVersion,
+      performanceMode,
+      manualOverrideBackend,
+      lastFallbackReason,
+      lastBenchAt,
+      lastWarmAt,
+      updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiRuntimeSelectionRecord &&
+          other.id == this.id &&
+          other.deviceKey == this.deviceKey &&
+          other.modelId == this.modelId &&
+          other.selectedBackend == this.selectedBackend &&
+          other.rankedBackendsJson == this.rankedBackendsJson &&
+          other.selectionReason == this.selectionReason &&
+          other.calibrationState == this.calibrationState &&
+          other.calibrationVersion == this.calibrationVersion &&
+          other.performanceMode == this.performanceMode &&
+          other.manualOverrideBackend == this.manualOverrideBackend &&
+          other.lastFallbackReason == this.lastFallbackReason &&
+          other.lastBenchAt == this.lastBenchAt &&
+          other.lastWarmAt == this.lastWarmAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class AiRuntimeSelectionsCompanion
+    extends UpdateCompanion<AiRuntimeSelectionRecord> {
+  final Value<int> id;
+  final Value<String> deviceKey;
+  final Value<String> modelId;
+  final Value<String> selectedBackend;
+  final Value<String> rankedBackendsJson;
+  final Value<String> selectionReason;
+  final Value<String> calibrationState;
+  final Value<String> calibrationVersion;
+  final Value<String> performanceMode;
+  final Value<String?> manualOverrideBackend;
+  final Value<String?> lastFallbackReason;
+  final Value<DateTime?> lastBenchAt;
+  final Value<DateTime?> lastWarmAt;
+  final Value<DateTime> updatedAt;
+  const AiRuntimeSelectionsCompanion({
+    this.id = const Value.absent(),
+    this.deviceKey = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.selectedBackend = const Value.absent(),
+    this.rankedBackendsJson = const Value.absent(),
+    this.selectionReason = const Value.absent(),
+    this.calibrationState = const Value.absent(),
+    this.calibrationVersion = const Value.absent(),
+    this.performanceMode = const Value.absent(),
+    this.manualOverrideBackend = const Value.absent(),
+    this.lastFallbackReason = const Value.absent(),
+    this.lastBenchAt = const Value.absent(),
+    this.lastWarmAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  AiRuntimeSelectionsCompanion.insert({
+    this.id = const Value.absent(),
+    required String deviceKey,
+    required String modelId,
+    required String selectedBackend,
+    required String rankedBackendsJson,
+    required String selectionReason,
+    this.calibrationState = const Value.absent(),
+    required String calibrationVersion,
+    this.performanceMode = const Value.absent(),
+    this.manualOverrideBackend = const Value.absent(),
+    this.lastFallbackReason = const Value.absent(),
+    this.lastBenchAt = const Value.absent(),
+    this.lastWarmAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  })  : deviceKey = Value(deviceKey),
+        modelId = Value(modelId),
+        selectedBackend = Value(selectedBackend),
+        rankedBackendsJson = Value(rankedBackendsJson),
+        selectionReason = Value(selectionReason),
+        calibrationVersion = Value(calibrationVersion);
+  static Insertable<AiRuntimeSelectionRecord> custom({
+    Expression<int>? id,
+    Expression<String>? deviceKey,
+    Expression<String>? modelId,
+    Expression<String>? selectedBackend,
+    Expression<String>? rankedBackendsJson,
+    Expression<String>? selectionReason,
+    Expression<String>? calibrationState,
+    Expression<String>? calibrationVersion,
+    Expression<String>? performanceMode,
+    Expression<String>? manualOverrideBackend,
+    Expression<String>? lastFallbackReason,
+    Expression<DateTime>? lastBenchAt,
+    Expression<DateTime>? lastWarmAt,
+    Expression<DateTime>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (deviceKey != null) 'device_key': deviceKey,
+      if (modelId != null) 'model_id': modelId,
+      if (selectedBackend != null) 'selected_backend': selectedBackend,
+      if (rankedBackendsJson != null)
+        'ranked_backends_json': rankedBackendsJson,
+      if (selectionReason != null) 'selection_reason': selectionReason,
+      if (calibrationState != null) 'calibration_state': calibrationState,
+      if (calibrationVersion != null) 'calibration_version': calibrationVersion,
+      if (performanceMode != null) 'performance_mode': performanceMode,
+      if (manualOverrideBackend != null)
+        'manual_override_backend': manualOverrideBackend,
+      if (lastFallbackReason != null)
+        'last_fallback_reason': lastFallbackReason,
+      if (lastBenchAt != null) 'last_bench_at': lastBenchAt,
+      if (lastWarmAt != null) 'last_warm_at': lastWarmAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+    });
+  }
+
+  AiRuntimeSelectionsCompanion copyWith(
+      {Value<int>? id,
+      Value<String>? deviceKey,
+      Value<String>? modelId,
+      Value<String>? selectedBackend,
+      Value<String>? rankedBackendsJson,
+      Value<String>? selectionReason,
+      Value<String>? calibrationState,
+      Value<String>? calibrationVersion,
+      Value<String>? performanceMode,
+      Value<String?>? manualOverrideBackend,
+      Value<String?>? lastFallbackReason,
+      Value<DateTime?>? lastBenchAt,
+      Value<DateTime?>? lastWarmAt,
+      Value<DateTime>? updatedAt}) {
+    return AiRuntimeSelectionsCompanion(
+      id: id ?? this.id,
+      deviceKey: deviceKey ?? this.deviceKey,
+      modelId: modelId ?? this.modelId,
+      selectedBackend: selectedBackend ?? this.selectedBackend,
+      rankedBackendsJson: rankedBackendsJson ?? this.rankedBackendsJson,
+      selectionReason: selectionReason ?? this.selectionReason,
+      calibrationState: calibrationState ?? this.calibrationState,
+      calibrationVersion: calibrationVersion ?? this.calibrationVersion,
+      performanceMode: performanceMode ?? this.performanceMode,
+      manualOverrideBackend:
+          manualOverrideBackend ?? this.manualOverrideBackend,
+      lastFallbackReason: lastFallbackReason ?? this.lastFallbackReason,
+      lastBenchAt: lastBenchAt ?? this.lastBenchAt,
+      lastWarmAt: lastWarmAt ?? this.lastWarmAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (deviceKey.present) {
+      map['device_key'] = Variable<String>(deviceKey.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (selectedBackend.present) {
+      map['selected_backend'] = Variable<String>(selectedBackend.value);
+    }
+    if (rankedBackendsJson.present) {
+      map['ranked_backends_json'] = Variable<String>(rankedBackendsJson.value);
+    }
+    if (selectionReason.present) {
+      map['selection_reason'] = Variable<String>(selectionReason.value);
+    }
+    if (calibrationState.present) {
+      map['calibration_state'] = Variable<String>(calibrationState.value);
+    }
+    if (calibrationVersion.present) {
+      map['calibration_version'] = Variable<String>(calibrationVersion.value);
+    }
+    if (performanceMode.present) {
+      map['performance_mode'] = Variable<String>(performanceMode.value);
+    }
+    if (manualOverrideBackend.present) {
+      map['manual_override_backend'] =
+          Variable<String>(manualOverrideBackend.value);
+    }
+    if (lastFallbackReason.present) {
+      map['last_fallback_reason'] = Variable<String>(lastFallbackReason.value);
+    }
+    if (lastBenchAt.present) {
+      map['last_bench_at'] = Variable<DateTime>(lastBenchAt.value);
+    }
+    if (lastWarmAt.present) {
+      map['last_warm_at'] = Variable<DateTime>(lastWarmAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeSelectionsCompanion(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('selectedBackend: $selectedBackend, ')
+          ..write('rankedBackendsJson: $rankedBackendsJson, ')
+          ..write('selectionReason: $selectionReason, ')
+          ..write('calibrationState: $calibrationState, ')
+          ..write('calibrationVersion: $calibrationVersion, ')
+          ..write('performanceMode: $performanceMode, ')
+          ..write('manualOverrideBackend: $manualOverrideBackend, ')
+          ..write('lastFallbackReason: $lastFallbackReason, ')
+          ..write('lastBenchAt: $lastBenchAt, ')
+          ..write('lastWarmAt: $lastWarmAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiRuntimeEventsTable extends AiRuntimeEvents
+    with TableInfo<$AiRuntimeEventsTable, AiRuntimeEventRecord> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiRuntimeEventsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _deviceKeyMeta =
+      const VerificationMeta('deviceKey');
+  @override
+  late final GeneratedColumn<String> deviceKey = GeneratedColumn<String>(
+      'device_key', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _modelIdMeta =
+      const VerificationMeta('modelId');
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+      'model_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _backendTypeMeta =
+      const VerificationMeta('backendType');
+  @override
+  late final GeneratedColumn<String> backendType = GeneratedColumn<String>(
+      'backend_type', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _eventTypeMeta =
+      const VerificationMeta('eventType');
+  @override
+  late final GeneratedColumn<String> eventType = GeneratedColumn<String>(
+      'event_type', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _detailsMeta =
+      const VerificationMeta('details');
+  @override
+  late final GeneratedColumn<String> details = GeneratedColumn<String>(
+      'details', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _failureReasonMeta =
+      const VerificationMeta('failureReason');
+  @override
+  late final GeneratedColumn<String> failureReason = GeneratedColumn<String>(
+      'failure_reason', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime,
+      requiredDuringInsert: false,
+      defaultValue: currentDateAndTime);
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        deviceKey,
+        modelId,
+        backendType,
+        eventType,
+        details,
+        failureReason,
+        createdAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_runtime_events';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<AiRuntimeEventRecord> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('device_key')) {
+      context.handle(_deviceKeyMeta,
+          deviceKey.isAcceptableOrUnknown(data['device_key']!, _deviceKeyMeta));
+    } else if (isInserting) {
+      context.missing(_deviceKeyMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(_modelIdMeta,
+          modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta));
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('backend_type')) {
+      context.handle(
+          _backendTypeMeta,
+          backendType.isAcceptableOrUnknown(
+              data['backend_type']!, _backendTypeMeta));
+    }
+    if (data.containsKey('event_type')) {
+      context.handle(_eventTypeMeta,
+          eventType.isAcceptableOrUnknown(data['event_type']!, _eventTypeMeta));
+    } else if (isInserting) {
+      context.missing(_eventTypeMeta);
+    }
+    if (data.containsKey('details')) {
+      context.handle(_detailsMeta,
+          details.isAcceptableOrUnknown(data['details']!, _detailsMeta));
+    } else if (isInserting) {
+      context.missing(_detailsMeta);
+    }
+    if (data.containsKey('failure_reason')) {
+      context.handle(
+          _failureReasonMeta,
+          failureReason.isAcceptableOrUnknown(
+              data['failure_reason']!, _failureReasonMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AiRuntimeEventRecord map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiRuntimeEventRecord(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      deviceKey: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}device_key'])!,
+      modelId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}model_id'])!,
+      backendType: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}backend_type']),
+      eventType: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}event_type'])!,
+      details: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}details'])!,
+      failureReason: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}failure_reason']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $AiRuntimeEventsTable createAlias(String alias) {
+    return $AiRuntimeEventsTable(attachedDatabase, alias);
+  }
+}
+
+class AiRuntimeEventRecord extends DataClass
+    implements Insertable<AiRuntimeEventRecord> {
+  final int id;
+  final String deviceKey;
+  final String modelId;
+  final String? backendType;
+  final String eventType;
+  final String details;
+  final String? failureReason;
+  final DateTime createdAt;
+  const AiRuntimeEventRecord(
+      {required this.id,
+      required this.deviceKey,
+      required this.modelId,
+      this.backendType,
+      required this.eventType,
+      required this.details,
+      this.failureReason,
+      required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['device_key'] = Variable<String>(deviceKey);
+    map['model_id'] = Variable<String>(modelId);
+    if (!nullToAbsent || backendType != null) {
+      map['backend_type'] = Variable<String>(backendType);
+    }
+    map['event_type'] = Variable<String>(eventType);
+    map['details'] = Variable<String>(details);
+    if (!nullToAbsent || failureReason != null) {
+      map['failure_reason'] = Variable<String>(failureReason);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  AiRuntimeEventsCompanion toCompanion(bool nullToAbsent) {
+    return AiRuntimeEventsCompanion(
+      id: Value(id),
+      deviceKey: Value(deviceKey),
+      modelId: Value(modelId),
+      backendType: backendType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(backendType),
+      eventType: Value(eventType),
+      details: Value(details),
+      failureReason: failureReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(failureReason),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory AiRuntimeEventRecord.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiRuntimeEventRecord(
+      id: serializer.fromJson<int>(json['id']),
+      deviceKey: serializer.fromJson<String>(json['deviceKey']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      backendType: serializer.fromJson<String?>(json['backendType']),
+      eventType: serializer.fromJson<String>(json['eventType']),
+      details: serializer.fromJson<String>(json['details']),
+      failureReason: serializer.fromJson<String?>(json['failureReason']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'deviceKey': serializer.toJson<String>(deviceKey),
+      'modelId': serializer.toJson<String>(modelId),
+      'backendType': serializer.toJson<String?>(backendType),
+      'eventType': serializer.toJson<String>(eventType),
+      'details': serializer.toJson<String>(details),
+      'failureReason': serializer.toJson<String?>(failureReason),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  AiRuntimeEventRecord copyWith(
+          {int? id,
+          String? deviceKey,
+          String? modelId,
+          Value<String?> backendType = const Value.absent(),
+          String? eventType,
+          String? details,
+          Value<String?> failureReason = const Value.absent(),
+          DateTime? createdAt}) =>
+      AiRuntimeEventRecord(
+        id: id ?? this.id,
+        deviceKey: deviceKey ?? this.deviceKey,
+        modelId: modelId ?? this.modelId,
+        backendType: backendType.present ? backendType.value : this.backendType,
+        eventType: eventType ?? this.eventType,
+        details: details ?? this.details,
+        failureReason:
+            failureReason.present ? failureReason.value : this.failureReason,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  AiRuntimeEventRecord copyWithCompanion(AiRuntimeEventsCompanion data) {
+    return AiRuntimeEventRecord(
+      id: data.id.present ? data.id.value : this.id,
+      deviceKey: data.deviceKey.present ? data.deviceKey.value : this.deviceKey,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      backendType:
+          data.backendType.present ? data.backendType.value : this.backendType,
+      eventType: data.eventType.present ? data.eventType.value : this.eventType,
+      details: data.details.present ? data.details.value : this.details,
+      failureReason: data.failureReason.present
+          ? data.failureReason.value
+          : this.failureReason,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeEventRecord(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('backendType: $backendType, ')
+          ..write('eventType: $eventType, ')
+          ..write('details: $details, ')
+          ..write('failureReason: $failureReason, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, deviceKey, modelId, backendType,
+      eventType, details, failureReason, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiRuntimeEventRecord &&
+          other.id == this.id &&
+          other.deviceKey == this.deviceKey &&
+          other.modelId == this.modelId &&
+          other.backendType == this.backendType &&
+          other.eventType == this.eventType &&
+          other.details == this.details &&
+          other.failureReason == this.failureReason &&
+          other.createdAt == this.createdAt);
+}
+
+class AiRuntimeEventsCompanion extends UpdateCompanion<AiRuntimeEventRecord> {
+  final Value<int> id;
+  final Value<String> deviceKey;
+  final Value<String> modelId;
+  final Value<String?> backendType;
+  final Value<String> eventType;
+  final Value<String> details;
+  final Value<String?> failureReason;
+  final Value<DateTime> createdAt;
+  const AiRuntimeEventsCompanion({
+    this.id = const Value.absent(),
+    this.deviceKey = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.backendType = const Value.absent(),
+    this.eventType = const Value.absent(),
+    this.details = const Value.absent(),
+    this.failureReason = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  AiRuntimeEventsCompanion.insert({
+    this.id = const Value.absent(),
+    required String deviceKey,
+    required String modelId,
+    this.backendType = const Value.absent(),
+    required String eventType,
+    required String details,
+    this.failureReason = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  })  : deviceKey = Value(deviceKey),
+        modelId = Value(modelId),
+        eventType = Value(eventType),
+        details = Value(details);
+  static Insertable<AiRuntimeEventRecord> custom({
+    Expression<int>? id,
+    Expression<String>? deviceKey,
+    Expression<String>? modelId,
+    Expression<String>? backendType,
+    Expression<String>? eventType,
+    Expression<String>? details,
+    Expression<String>? failureReason,
+    Expression<DateTime>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (deviceKey != null) 'device_key': deviceKey,
+      if (modelId != null) 'model_id': modelId,
+      if (backendType != null) 'backend_type': backendType,
+      if (eventType != null) 'event_type': eventType,
+      if (details != null) 'details': details,
+      if (failureReason != null) 'failure_reason': failureReason,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  AiRuntimeEventsCompanion copyWith(
+      {Value<int>? id,
+      Value<String>? deviceKey,
+      Value<String>? modelId,
+      Value<String?>? backendType,
+      Value<String>? eventType,
+      Value<String>? details,
+      Value<String?>? failureReason,
+      Value<DateTime>? createdAt}) {
+    return AiRuntimeEventsCompanion(
+      id: id ?? this.id,
+      deviceKey: deviceKey ?? this.deviceKey,
+      modelId: modelId ?? this.modelId,
+      backendType: backendType ?? this.backendType,
+      eventType: eventType ?? this.eventType,
+      details: details ?? this.details,
+      failureReason: failureReason ?? this.failureReason,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (deviceKey.present) {
+      map['device_key'] = Variable<String>(deviceKey.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (backendType.present) {
+      map['backend_type'] = Variable<String>(backendType.value);
+    }
+    if (eventType.present) {
+      map['event_type'] = Variable<String>(eventType.value);
+    }
+    if (details.present) {
+      map['details'] = Variable<String>(details.value);
+    }
+    if (failureReason.present) {
+      map['failure_reason'] = Variable<String>(failureReason.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiRuntimeEventsCompanion(')
+          ..write('id: $id, ')
+          ..write('deviceKey: $deviceKey, ')
+          ..write('modelId: $modelId, ')
+          ..write('backendType: $backendType, ')
+          ..write('eventType: $eventType, ')
+          ..write('details: $details, ')
+          ..write('failureReason: $failureReason, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -4995,9 +8862,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $EventSuggestionsTable(this);
   late final $AiJobsTable aiJobs = $AiJobsTable(this);
   late final $AiSuggestionsTable aiSuggestions = $AiSuggestionsTable(this);
+  late final $LabelsTable labels = $LabelsTable(this);
+  late final $PinnedLabelsTable pinnedLabels = $PinnedLabelsTable(this);
   late final $AiChatConversationsTable aiChatConversations =
       $AiChatConversationsTable(this);
   late final $AiChatMessagesTable aiChatMessages = $AiChatMessagesTable(this);
+  late final $AiModelLibraryTable aiModelLibrary = $AiModelLibraryTable(this);
+  late final $AiRuntimeProfilesTable aiRuntimeProfiles =
+      $AiRuntimeProfilesTable(this);
+  late final $AiRuntimeSelectionsTable aiRuntimeSelections =
+      $AiRuntimeSelectionsTable(this);
+  late final $AiRuntimeEventsTable aiRuntimeEvents =
+      $AiRuntimeEventsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -5011,8 +8887,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         eventSuggestions,
         aiJobs,
         aiSuggestions,
+        labels,
+        pinnedLabels,
         aiChatConversations,
-        aiChatMessages
+        aiChatMessages,
+        aiModelLibrary,
+        aiRuntimeProfiles,
+        aiRuntimeSelections,
+        aiRuntimeEvents
       ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
@@ -5048,6 +8930,9 @@ typedef $$NotesTableCreateCompanionBuilder = NotesCompanion Function({
   Value<int> manualOrder,
   Value<bool> isPinned,
   Value<bool> isArchived,
+  Value<DateTime?> trashedAt,
+  Value<int?> colorIndex,
+  Value<bool> isChecklist,
 });
 typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<int> id,
@@ -5069,6 +8954,9 @@ typedef $$NotesTableUpdateCompanionBuilder = NotesCompanion Function({
   Value<int> manualOrder,
   Value<bool> isPinned,
   Value<bool> isArchived,
+  Value<DateTime?> trashedAt,
+  Value<int?> colorIndex,
+  Value<bool> isChecklist,
 });
 
 final class $$NotesTableReferences
@@ -5206,6 +9094,15 @@ class $$NotesTableFilterComposer extends Composer<_$AppDatabase, $NotesTable> {
 
   ColumnFilters<bool> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get colorIndex => $composableBuilder(
+      column: $table.colorIndex, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isChecklist => $composableBuilder(
+      column: $table.isChecklist, builder: (column) => ColumnFilters(column));
 
   Expression<bool> noteAttachmentsRefs(
       Expression<bool> Function($$NoteAttachmentsTableFilterComposer f) f) {
@@ -5364,6 +9261,15 @@ class $$NotesTableOrderingComposer
 
   ColumnOrderings<bool> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get colorIndex => $composableBuilder(
+      column: $table.colorIndex, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get isChecklist => $composableBuilder(
+      column: $table.isChecklist, builder: (column) => ColumnOrderings(column));
 }
 
 class $$NotesTableAnnotationComposer
@@ -5431,6 +9337,15 @@ class $$NotesTableAnnotationComposer
 
   GeneratedColumn<bool> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get trashedAt =>
+      $composableBuilder(column: $table.trashedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get colorIndex => $composableBuilder(
+      column: $table.colorIndex, builder: (column) => column);
+
+  GeneratedColumn<bool> get isChecklist => $composableBuilder(
+      column: $table.isChecklist, builder: (column) => column);
 
   Expression<T> noteAttachmentsRefs<T extends Object>(
       Expression<T> Function($$NoteAttachmentsTableAnnotationComposer a) f) {
@@ -5563,6 +9478,9 @@ class $$NotesTableTableManager extends RootTableManager<
             Value<int> manualOrder = const Value.absent(),
             Value<bool> isPinned = const Value.absent(),
             Value<bool> isArchived = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
+            Value<int?> colorIndex = const Value.absent(),
+            Value<bool> isChecklist = const Value.absent(),
           }) =>
               NotesCompanion(
             id: id,
@@ -5584,6 +9502,9 @@ class $$NotesTableTableManager extends RootTableManager<
             manualOrder: manualOrder,
             isPinned: isPinned,
             isArchived: isArchived,
+            trashedAt: trashedAt,
+            colorIndex: colorIndex,
+            isChecklist: isChecklist,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -5605,6 +9526,9 @@ class $$NotesTableTableManager extends RootTableManager<
             Value<int> manualOrder = const Value.absent(),
             Value<bool> isPinned = const Value.absent(),
             Value<bool> isArchived = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
+            Value<int?> colorIndex = const Value.absent(),
+            Value<bool> isChecklist = const Value.absent(),
           }) =>
               NotesCompanion.insert(
             id: id,
@@ -5626,6 +9550,9 @@ class $$NotesTableTableManager extends RootTableManager<
             manualOrder: manualOrder,
             isPinned: isPinned,
             isArchived: isArchived,
+            trashedAt: trashedAt,
+            colorIndex: colorIndex,
+            isChecklist: isChecklist,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) =>
@@ -5981,9 +9908,13 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   required String title,
   Value<String?> details,
   Value<DateTime?> dueAt,
+  Value<DateTime?> reminderAt,
   Value<String> status,
   Value<String?> category,
   Value<String> placement,
+  Value<String> priority,
+  Value<DateTime?> archivedAt,
+  Value<int> manualOrder,
 });
 typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<int> id,
@@ -5991,9 +9922,13 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<String> title,
   Value<String?> details,
   Value<DateTime?> dueAt,
+  Value<DateTime?> reminderAt,
   Value<String> status,
   Value<String?> category,
   Value<String> placement,
+  Value<String> priority,
+  Value<DateTime?> archivedAt,
+  Value<int> manualOrder,
 });
 
 class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
@@ -6019,6 +9954,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
   ColumnFilters<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<DateTime> get reminderAt => $composableBuilder(
+      column: $table.reminderAt, builder: (column) => ColumnFilters(column));
+
   ColumnFilters<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnFilters(column));
 
@@ -6027,6 +9965,15 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<String> get placement => $composableBuilder(
       column: $table.placement, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get priority => $composableBuilder(
+      column: $table.priority, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => ColumnFilters(column));
 }
 
 class $$TasksTableOrderingComposer
@@ -6054,6 +10001,9 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get reminderAt => $composableBuilder(
+      column: $table.reminderAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get status => $composableBuilder(
       column: $table.status, builder: (column) => ColumnOrderings(column));
 
@@ -6062,6 +10012,15 @@ class $$TasksTableOrderingComposer
 
   ColumnOrderings<String> get placement => $composableBuilder(
       column: $table.placement, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get priority => $composableBuilder(
+      column: $table.priority, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => ColumnOrderings(column));
 }
 
 class $$TasksTableAnnotationComposer
@@ -6088,6 +10047,9 @@ class $$TasksTableAnnotationComposer
   GeneratedColumn<DateTime> get dueAt =>
       $composableBuilder(column: $table.dueAt, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get reminderAt => $composableBuilder(
+      column: $table.reminderAt, builder: (column) => column);
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
@@ -6096,6 +10058,15 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<String> get placement =>
       $composableBuilder(column: $table.placement, builder: (column) => column);
+
+  GeneratedColumn<String> get priority =>
+      $composableBuilder(column: $table.priority, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => column);
 }
 
 class $$TasksTableTableManager extends RootTableManager<
@@ -6126,9 +10097,13 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> title = const Value.absent(),
             Value<String?> details = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
+            Value<DateTime?> reminderAt = const Value.absent(),
             Value<String> status = const Value.absent(),
             Value<String?> category = const Value.absent(),
             Value<String> placement = const Value.absent(),
+            Value<String> priority = const Value.absent(),
+            Value<DateTime?> archivedAt = const Value.absent(),
+            Value<int> manualOrder = const Value.absent(),
           }) =>
               TasksCompanion(
             id: id,
@@ -6136,9 +10111,13 @@ class $$TasksTableTableManager extends RootTableManager<
             title: title,
             details: details,
             dueAt: dueAt,
+            reminderAt: reminderAt,
             status: status,
             category: category,
             placement: placement,
+            priority: priority,
+            archivedAt: archivedAt,
+            manualOrder: manualOrder,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -6146,9 +10125,13 @@ class $$TasksTableTableManager extends RootTableManager<
             required String title,
             Value<String?> details = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
+            Value<DateTime?> reminderAt = const Value.absent(),
             Value<String> status = const Value.absent(),
             Value<String?> category = const Value.absent(),
             Value<String> placement = const Value.absent(),
+            Value<String> priority = const Value.absent(),
+            Value<DateTime?> archivedAt = const Value.absent(),
+            Value<int> manualOrder = const Value.absent(),
           }) =>
               TasksCompanion.insert(
             id: id,
@@ -6156,9 +10139,13 @@ class $$TasksTableTableManager extends RootTableManager<
             title: title,
             details: details,
             dueAt: dueAt,
+            reminderAt: reminderAt,
             status: status,
             category: category,
             placement: placement,
+            priority: priority,
+            archivedAt: archivedAt,
+            manualOrder: manualOrder,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -6186,7 +10173,10 @@ typedef $$RoutineItemsTableCreateCompanionBuilder = RoutineItemsCompanion
   required String title,
   Value<String?> details,
   Value<String> repeatPattern,
+  Value<String?> repeatDaysCsv,
+  Value<int?> reminderMinutes,
   Value<DateTime> createdAt,
+  Value<int> manualOrder,
   Value<bool> archived,
 });
 typedef $$RoutineItemsTableUpdateCompanionBuilder = RoutineItemsCompanion
@@ -6196,7 +10186,10 @@ typedef $$RoutineItemsTableUpdateCompanionBuilder = RoutineItemsCompanion
   Value<String> title,
   Value<String?> details,
   Value<String> repeatPattern,
+  Value<String?> repeatDaysCsv,
+  Value<int?> reminderMinutes,
   Value<DateTime> createdAt,
+  Value<int> manualOrder,
   Value<bool> archived,
 });
 
@@ -6244,8 +10237,18 @@ class $$RoutineItemsTableFilterComposer
   ColumnFilters<String> get repeatPattern => $composableBuilder(
       column: $table.repeatPattern, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get repeatDaysCsv => $composableBuilder(
+      column: $table.repeatDaysCsv, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get reminderMinutes => $composableBuilder(
+      column: $table.reminderMinutes,
+      builder: (column) => ColumnFilters(column));
+
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get archived => $composableBuilder(
       column: $table.archived, builder: (column) => ColumnFilters(column));
@@ -6298,8 +10301,19 @@ class $$RoutineItemsTableOrderingComposer
       column: $table.repeatPattern,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get repeatDaysCsv => $composableBuilder(
+      column: $table.repeatDaysCsv,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get reminderMinutes => $composableBuilder(
+      column: $table.reminderMinutes,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<bool> get archived => $composableBuilder(
       column: $table.archived, builder: (column) => ColumnOrderings(column));
@@ -6329,8 +10343,17 @@ class $$RoutineItemsTableAnnotationComposer
   GeneratedColumn<String> get repeatPattern => $composableBuilder(
       column: $table.repeatPattern, builder: (column) => column);
 
+  GeneratedColumn<String> get repeatDaysCsv => $composableBuilder(
+      column: $table.repeatDaysCsv, builder: (column) => column);
+
+  GeneratedColumn<int> get reminderMinutes => $composableBuilder(
+      column: $table.reminderMinutes, builder: (column) => column);
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get manualOrder => $composableBuilder(
+      column: $table.manualOrder, builder: (column) => column);
 
   GeneratedColumn<bool> get archived =>
       $composableBuilder(column: $table.archived, builder: (column) => column);
@@ -6385,7 +10408,10 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             Value<String> title = const Value.absent(),
             Value<String?> details = const Value.absent(),
             Value<String> repeatPattern = const Value.absent(),
+            Value<String?> repeatDaysCsv = const Value.absent(),
+            Value<int?> reminderMinutes = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
+            Value<int> manualOrder = const Value.absent(),
             Value<bool> archived = const Value.absent(),
           }) =>
               RoutineItemsCompanion(
@@ -6394,7 +10420,10 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             title: title,
             details: details,
             repeatPattern: repeatPattern,
+            repeatDaysCsv: repeatDaysCsv,
+            reminderMinutes: reminderMinutes,
             createdAt: createdAt,
+            manualOrder: manualOrder,
             archived: archived,
           ),
           createCompanionCallback: ({
@@ -6403,7 +10432,10 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             required String title,
             Value<String?> details = const Value.absent(),
             Value<String> repeatPattern = const Value.absent(),
+            Value<String?> repeatDaysCsv = const Value.absent(),
+            Value<int?> reminderMinutes = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
+            Value<int> manualOrder = const Value.absent(),
             Value<bool> archived = const Value.absent(),
           }) =>
               RoutineItemsCompanion.insert(
@@ -6412,7 +10444,10 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             title: title,
             details: details,
             repeatPattern: repeatPattern,
+            repeatDaysCsv: repeatDaysCsv,
+            reminderMinutes: reminderMinutes,
             createdAt: createdAt,
+            manualOrder: manualOrder,
             archived: archived,
           ),
           withReferenceMapper: (p0) => p0
@@ -7025,6 +11060,7 @@ typedef $$AiJobsTableCreateCompanionBuilder = AiJobsCompanion Function({
   Value<String> status,
   Value<DateTime> startedAt,
   Value<DateTime?> finishedAt,
+  Value<DateTime?> notifiedAt,
   Value<String?> errorStage,
   Value<String?> errorMessage,
   Value<String?> modelName,
@@ -7037,6 +11073,7 @@ typedef $$AiJobsTableUpdateCompanionBuilder = AiJobsCompanion Function({
   Value<String> status,
   Value<DateTime> startedAt,
   Value<DateTime?> finishedAt,
+  Value<DateTime?> notifiedAt,
   Value<String?> errorStage,
   Value<String?> errorMessage,
   Value<String?> modelName,
@@ -7085,6 +11122,9 @@ class $$AiJobsTableFilterComposer
 
   ColumnFilters<DateTime> get finishedAt => $composableBuilder(
       column: $table.finishedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get notifiedAt => $composableBuilder(
+      column: $table.notifiedAt, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get errorStage => $composableBuilder(
       column: $table.errorStage, builder: (column) => ColumnFilters(column));
@@ -7144,6 +11184,9 @@ class $$AiJobsTableOrderingComposer
   ColumnOrderings<DateTime> get finishedAt => $composableBuilder(
       column: $table.finishedAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get notifiedAt => $composableBuilder(
+      column: $table.notifiedAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get errorStage => $composableBuilder(
       column: $table.errorStage, builder: (column) => ColumnOrderings(column));
 
@@ -7202,6 +11245,9 @@ class $$AiJobsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get finishedAt => $composableBuilder(
       column: $table.finishedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get notifiedAt => $composableBuilder(
+      column: $table.notifiedAt, builder: (column) => column);
 
   GeneratedColumn<String> get errorStage => $composableBuilder(
       column: $table.errorStage, builder: (column) => column);
@@ -7265,6 +11311,7 @@ class $$AiJobsTableTableManager extends RootTableManager<
             Value<String> status = const Value.absent(),
             Value<DateTime> startedAt = const Value.absent(),
             Value<DateTime?> finishedAt = const Value.absent(),
+            Value<DateTime?> notifiedAt = const Value.absent(),
             Value<String?> errorStage = const Value.absent(),
             Value<String?> errorMessage = const Value.absent(),
             Value<String?> modelName = const Value.absent(),
@@ -7277,6 +11324,7 @@ class $$AiJobsTableTableManager extends RootTableManager<
             status: status,
             startedAt: startedAt,
             finishedAt: finishedAt,
+            notifiedAt: notifiedAt,
             errorStage: errorStage,
             errorMessage: errorMessage,
             modelName: modelName,
@@ -7289,6 +11337,7 @@ class $$AiJobsTableTableManager extends RootTableManager<
             Value<String> status = const Value.absent(),
             Value<DateTime> startedAt = const Value.absent(),
             Value<DateTime?> finishedAt = const Value.absent(),
+            Value<DateTime?> notifiedAt = const Value.absent(),
             Value<String?> errorStage = const Value.absent(),
             Value<String?> errorMessage = const Value.absent(),
             Value<String?> modelName = const Value.absent(),
@@ -7301,6 +11350,7 @@ class $$AiJobsTableTableManager extends RootTableManager<
             status: status,
             startedAt: startedAt,
             finishedAt: finishedAt,
+            notifiedAt: notifiedAt,
             errorStage: errorStage,
             errorMessage: errorMessage,
             modelName: modelName,
@@ -7927,6 +11977,271 @@ typedef $$AiSuggestionsTableProcessedTableManager = ProcessedTableManager<
     (AiSuggestionEntry, $$AiSuggestionsTableReferences),
     AiSuggestionEntry,
     PrefetchHooks Function({bool sourceNoteId})>;
+typedef $$LabelsTableCreateCompanionBuilder = LabelsCompanion Function({
+  required String name,
+  Value<int?> defaultColorIndex,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+typedef $$LabelsTableUpdateCompanionBuilder = LabelsCompanion Function({
+  Value<String> name,
+  Value<int?> defaultColorIndex,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+
+class $$LabelsTableFilterComposer
+    extends Composer<_$AppDatabase, $LabelsTable> {
+  $$LabelsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get defaultColorIndex => $composableBuilder(
+      column: $table.defaultColorIndex,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$LabelsTableOrderingComposer
+    extends Composer<_$AppDatabase, $LabelsTable> {
+  $$LabelsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get name => $composableBuilder(
+      column: $table.name, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get defaultColorIndex => $composableBuilder(
+      column: $table.defaultColorIndex,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$LabelsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $LabelsTable> {
+  $$LabelsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get defaultColorIndex => $composableBuilder(
+      column: $table.defaultColorIndex, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$LabelsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $LabelsTable,
+    AppLabel,
+    $$LabelsTableFilterComposer,
+    $$LabelsTableOrderingComposer,
+    $$LabelsTableAnnotationComposer,
+    $$LabelsTableCreateCompanionBuilder,
+    $$LabelsTableUpdateCompanionBuilder,
+    (AppLabel, BaseReferences<_$AppDatabase, $LabelsTable, AppLabel>),
+    AppLabel,
+    PrefetchHooks Function()> {
+  $$LabelsTableTableManager(_$AppDatabase db, $LabelsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LabelsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LabelsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LabelsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> name = const Value.absent(),
+            Value<int?> defaultColorIndex = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LabelsCompanion(
+            name: name,
+            defaultColorIndex: defaultColorIndex,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String name,
+            Value<int?> defaultColorIndex = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              LabelsCompanion.insert(
+            name: name,
+            defaultColorIndex: defaultColorIndex,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$LabelsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $LabelsTable,
+    AppLabel,
+    $$LabelsTableFilterComposer,
+    $$LabelsTableOrderingComposer,
+    $$LabelsTableAnnotationComposer,
+    $$LabelsTableCreateCompanionBuilder,
+    $$LabelsTableUpdateCompanionBuilder,
+    (AppLabel, BaseReferences<_$AppDatabase, $LabelsTable, AppLabel>),
+    AppLabel,
+    PrefetchHooks Function()>;
+typedef $$PinnedLabelsTableCreateCompanionBuilder = PinnedLabelsCompanion
+    Function({
+  required String label,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+typedef $$PinnedLabelsTableUpdateCompanionBuilder = PinnedLabelsCompanion
+    Function({
+  Value<String> label,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+
+class $$PinnedLabelsTableFilterComposer
+    extends Composer<_$AppDatabase, $PinnedLabelsTable> {
+  $$PinnedLabelsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$PinnedLabelsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PinnedLabelsTable> {
+  $$PinnedLabelsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get label => $composableBuilder(
+      column: $table.label, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$PinnedLabelsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PinnedLabelsTable> {
+  $$PinnedLabelsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get label =>
+      $composableBuilder(column: $table.label, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$PinnedLabelsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $PinnedLabelsTable,
+    PinnedLabel,
+    $$PinnedLabelsTableFilterComposer,
+    $$PinnedLabelsTableOrderingComposer,
+    $$PinnedLabelsTableAnnotationComposer,
+    $$PinnedLabelsTableCreateCompanionBuilder,
+    $$PinnedLabelsTableUpdateCompanionBuilder,
+    (
+      PinnedLabel,
+      BaseReferences<_$AppDatabase, $PinnedLabelsTable, PinnedLabel>
+    ),
+    PinnedLabel,
+    PrefetchHooks Function()> {
+  $$PinnedLabelsTableTableManager(_$AppDatabase db, $PinnedLabelsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PinnedLabelsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PinnedLabelsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PinnedLabelsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> label = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              PinnedLabelsCompanion(
+            label: label,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String label,
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              PinnedLabelsCompanion.insert(
+            label: label,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$PinnedLabelsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $PinnedLabelsTable,
+    PinnedLabel,
+    $$PinnedLabelsTableFilterComposer,
+    $$PinnedLabelsTableOrderingComposer,
+    $$PinnedLabelsTableAnnotationComposer,
+    $$PinnedLabelsTableCreateCompanionBuilder,
+    $$PinnedLabelsTableUpdateCompanionBuilder,
+    (
+      PinnedLabel,
+      BaseReferences<_$AppDatabase, $PinnedLabelsTable, PinnedLabel>
+    ),
+    PinnedLabel,
+    PrefetchHooks Function()>;
 typedef $$AiChatConversationsTableCreateCompanionBuilder
     = AiChatConversationsCompanion Function({
   Value<int> id,
@@ -8504,6 +12819,1320 @@ typedef $$AiChatMessagesTableProcessedTableManager = ProcessedTableManager<
     (AiChatMessage, $$AiChatMessagesTableReferences),
     AiChatMessage,
     PrefetchHooks Function({bool conversationId})>;
+typedef $$AiModelLibraryTableCreateCompanionBuilder = AiModelLibraryCompanion
+    Function({
+  required String modelId,
+  required String displayName,
+  required String modelFileName,
+  required String quantization,
+  required String runtimeCompatibilityVersion,
+  required String installSource,
+  Value<String?> bundledAssetPath,
+  required String artifactManifestJson,
+  Value<String?> checksum,
+  required int expectedSizeBytes,
+  Value<String> installState,
+  Value<bool> isActive,
+  Value<bool> isPreinstalled,
+  Value<String?> installedPath,
+  Value<DateTime?> installedAt,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
+typedef $$AiModelLibraryTableUpdateCompanionBuilder = AiModelLibraryCompanion
+    Function({
+  Value<String> modelId,
+  Value<String> displayName,
+  Value<String> modelFileName,
+  Value<String> quantization,
+  Value<String> runtimeCompatibilityVersion,
+  Value<String> installSource,
+  Value<String?> bundledAssetPath,
+  Value<String> artifactManifestJson,
+  Value<String?> checksum,
+  Value<int> expectedSizeBytes,
+  Value<String> installState,
+  Value<bool> isActive,
+  Value<bool> isPreinstalled,
+  Value<String?> installedPath,
+  Value<DateTime?> installedAt,
+  Value<DateTime> createdAt,
+  Value<DateTime> updatedAt,
+  Value<int> rowid,
+});
+
+class $$AiModelLibraryTableFilterComposer
+    extends Composer<_$AppDatabase, $AiModelLibraryTable> {
+  $$AiModelLibraryTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get displayName => $composableBuilder(
+      column: $table.displayName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get modelFileName => $composableBuilder(
+      column: $table.modelFileName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get quantization => $composableBuilder(
+      column: $table.quantization, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get runtimeCompatibilityVersion => $composableBuilder(
+      column: $table.runtimeCompatibilityVersion,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get installSource => $composableBuilder(
+      column: $table.installSource, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get bundledAssetPath => $composableBuilder(
+      column: $table.bundledAssetPath,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get artifactManifestJson => $composableBuilder(
+      column: $table.artifactManifestJson,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get checksum => $composableBuilder(
+      column: $table.checksum, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get expectedSizeBytes => $composableBuilder(
+      column: $table.expectedSizeBytes,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get installState => $composableBuilder(
+      column: $table.installState, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isActive => $composableBuilder(
+      column: $table.isActive, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get isPreinstalled => $composableBuilder(
+      column: $table.isPreinstalled,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get installedPath => $composableBuilder(
+      column: $table.installedPath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get installedAt => $composableBuilder(
+      column: $table.installedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$AiModelLibraryTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiModelLibraryTable> {
+  $$AiModelLibraryTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get displayName => $composableBuilder(
+      column: $table.displayName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get modelFileName => $composableBuilder(
+      column: $table.modelFileName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get quantization => $composableBuilder(
+      column: $table.quantization,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get runtimeCompatibilityVersion => $composableBuilder(
+      column: $table.runtimeCompatibilityVersion,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get installSource => $composableBuilder(
+      column: $table.installSource,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get bundledAssetPath => $composableBuilder(
+      column: $table.bundledAssetPath,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get artifactManifestJson => $composableBuilder(
+      column: $table.artifactManifestJson,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get checksum => $composableBuilder(
+      column: $table.checksum, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get expectedSizeBytes => $composableBuilder(
+      column: $table.expectedSizeBytes,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get installState => $composableBuilder(
+      column: $table.installState,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get isActive => $composableBuilder(
+      column: $table.isActive, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get isPreinstalled => $composableBuilder(
+      column: $table.isPreinstalled,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get installedPath => $composableBuilder(
+      column: $table.installedPath,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get installedAt => $composableBuilder(
+      column: $table.installedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AiModelLibraryTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiModelLibraryTable> {
+  $$AiModelLibraryTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get displayName => $composableBuilder(
+      column: $table.displayName, builder: (column) => column);
+
+  GeneratedColumn<String> get modelFileName => $composableBuilder(
+      column: $table.modelFileName, builder: (column) => column);
+
+  GeneratedColumn<String> get quantization => $composableBuilder(
+      column: $table.quantization, builder: (column) => column);
+
+  GeneratedColumn<String> get runtimeCompatibilityVersion => $composableBuilder(
+      column: $table.runtimeCompatibilityVersion, builder: (column) => column);
+
+  GeneratedColumn<String> get installSource => $composableBuilder(
+      column: $table.installSource, builder: (column) => column);
+
+  GeneratedColumn<String> get bundledAssetPath => $composableBuilder(
+      column: $table.bundledAssetPath, builder: (column) => column);
+
+  GeneratedColumn<String> get artifactManifestJson => $composableBuilder(
+      column: $table.artifactManifestJson, builder: (column) => column);
+
+  GeneratedColumn<String> get checksum =>
+      $composableBuilder(column: $table.checksum, builder: (column) => column);
+
+  GeneratedColumn<int> get expectedSizeBytes => $composableBuilder(
+      column: $table.expectedSizeBytes, builder: (column) => column);
+
+  GeneratedColumn<String> get installState => $composableBuilder(
+      column: $table.installState, builder: (column) => column);
+
+  GeneratedColumn<bool> get isActive =>
+      $composableBuilder(column: $table.isActive, builder: (column) => column);
+
+  GeneratedColumn<bool> get isPreinstalled => $composableBuilder(
+      column: $table.isPreinstalled, builder: (column) => column);
+
+  GeneratedColumn<String> get installedPath => $composableBuilder(
+      column: $table.installedPath, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get installedAt => $composableBuilder(
+      column: $table.installedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$AiModelLibraryTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AiModelLibraryTable,
+    AiManagedModel,
+    $$AiModelLibraryTableFilterComposer,
+    $$AiModelLibraryTableOrderingComposer,
+    $$AiModelLibraryTableAnnotationComposer,
+    $$AiModelLibraryTableCreateCompanionBuilder,
+    $$AiModelLibraryTableUpdateCompanionBuilder,
+    (
+      AiManagedModel,
+      BaseReferences<_$AppDatabase, $AiModelLibraryTable, AiManagedModel>
+    ),
+    AiManagedModel,
+    PrefetchHooks Function()> {
+  $$AiModelLibraryTableTableManager(
+      _$AppDatabase db, $AiModelLibraryTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiModelLibraryTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiModelLibraryTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiModelLibraryTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> modelId = const Value.absent(),
+            Value<String> displayName = const Value.absent(),
+            Value<String> modelFileName = const Value.absent(),
+            Value<String> quantization = const Value.absent(),
+            Value<String> runtimeCompatibilityVersion = const Value.absent(),
+            Value<String> installSource = const Value.absent(),
+            Value<String?> bundledAssetPath = const Value.absent(),
+            Value<String> artifactManifestJson = const Value.absent(),
+            Value<String?> checksum = const Value.absent(),
+            Value<int> expectedSizeBytes = const Value.absent(),
+            Value<String> installState = const Value.absent(),
+            Value<bool> isActive = const Value.absent(),
+            Value<bool> isPreinstalled = const Value.absent(),
+            Value<String?> installedPath = const Value.absent(),
+            Value<DateTime?> installedAt = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AiModelLibraryCompanion(
+            modelId: modelId,
+            displayName: displayName,
+            modelFileName: modelFileName,
+            quantization: quantization,
+            runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+            installSource: installSource,
+            bundledAssetPath: bundledAssetPath,
+            artifactManifestJson: artifactManifestJson,
+            checksum: checksum,
+            expectedSizeBytes: expectedSizeBytes,
+            installState: installState,
+            isActive: isActive,
+            isPreinstalled: isPreinstalled,
+            installedPath: installedPath,
+            installedAt: installedAt,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String modelId,
+            required String displayName,
+            required String modelFileName,
+            required String quantization,
+            required String runtimeCompatibilityVersion,
+            required String installSource,
+            Value<String?> bundledAssetPath = const Value.absent(),
+            required String artifactManifestJson,
+            Value<String?> checksum = const Value.absent(),
+            required int expectedSizeBytes,
+            Value<String> installState = const Value.absent(),
+            Value<bool> isActive = const Value.absent(),
+            Value<bool> isPreinstalled = const Value.absent(),
+            Value<String?> installedPath = const Value.absent(),
+            Value<DateTime?> installedAt = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AiModelLibraryCompanion.insert(
+            modelId: modelId,
+            displayName: displayName,
+            modelFileName: modelFileName,
+            quantization: quantization,
+            runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+            installSource: installSource,
+            bundledAssetPath: bundledAssetPath,
+            artifactManifestJson: artifactManifestJson,
+            checksum: checksum,
+            expectedSizeBytes: expectedSizeBytes,
+            installState: installState,
+            isActive: isActive,
+            isPreinstalled: isPreinstalled,
+            installedPath: installedPath,
+            installedAt: installedAt,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AiModelLibraryTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AiModelLibraryTable,
+    AiManagedModel,
+    $$AiModelLibraryTableFilterComposer,
+    $$AiModelLibraryTableOrderingComposer,
+    $$AiModelLibraryTableAnnotationComposer,
+    $$AiModelLibraryTableCreateCompanionBuilder,
+    $$AiModelLibraryTableUpdateCompanionBuilder,
+    (
+      AiManagedModel,
+      BaseReferences<_$AppDatabase, $AiModelLibraryTable, AiManagedModel>
+    ),
+    AiManagedModel,
+    PrefetchHooks Function()>;
+typedef $$AiRuntimeProfilesTableCreateCompanionBuilder
+    = AiRuntimeProfilesCompanion Function({
+  Value<int> id,
+  required String deviceKey,
+  required String modelId,
+  required String appRuntimeVersion,
+  required String osVersion,
+  required String backendType,
+  Value<bool> available,
+  Value<bool> compatible,
+  Value<bool> successful,
+  Value<int> loadMs,
+  Value<int> promptMs,
+  Value<int> firstTokenMs,
+  Value<double> decodeMsPerToken,
+  Value<int> realisticCaseMs,
+  Value<double> memoryMb,
+  Value<double> stabilityPenalty,
+  Value<double> thermalPenalty,
+  Value<double> score,
+  Value<String?> failureReason,
+  Value<DateTime> lastBenchAt,
+});
+typedef $$AiRuntimeProfilesTableUpdateCompanionBuilder
+    = AiRuntimeProfilesCompanion Function({
+  Value<int> id,
+  Value<String> deviceKey,
+  Value<String> modelId,
+  Value<String> appRuntimeVersion,
+  Value<String> osVersion,
+  Value<String> backendType,
+  Value<bool> available,
+  Value<bool> compatible,
+  Value<bool> successful,
+  Value<int> loadMs,
+  Value<int> promptMs,
+  Value<int> firstTokenMs,
+  Value<double> decodeMsPerToken,
+  Value<int> realisticCaseMs,
+  Value<double> memoryMb,
+  Value<double> stabilityPenalty,
+  Value<double> thermalPenalty,
+  Value<double> score,
+  Value<String?> failureReason,
+  Value<DateTime> lastBenchAt,
+});
+
+class $$AiRuntimeProfilesTableFilterComposer
+    extends Composer<_$AppDatabase, $AiRuntimeProfilesTable> {
+  $$AiRuntimeProfilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get appRuntimeVersion => $composableBuilder(
+      column: $table.appRuntimeVersion,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get osVersion => $composableBuilder(
+      column: $table.osVersion, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get available => $composableBuilder(
+      column: $table.available, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get compatible => $composableBuilder(
+      column: $table.compatible, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get successful => $composableBuilder(
+      column: $table.successful, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get loadMs => $composableBuilder(
+      column: $table.loadMs, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get promptMs => $composableBuilder(
+      column: $table.promptMs, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get firstTokenMs => $composableBuilder(
+      column: $table.firstTokenMs, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get decodeMsPerToken => $composableBuilder(
+      column: $table.decodeMsPerToken,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get realisticCaseMs => $composableBuilder(
+      column: $table.realisticCaseMs,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get memoryMb => $composableBuilder(
+      column: $table.memoryMb, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get stabilityPenalty => $composableBuilder(
+      column: $table.stabilityPenalty,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get thermalPenalty => $composableBuilder(
+      column: $table.thermalPenalty,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get score => $composableBuilder(
+      column: $table.score, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get failureReason => $composableBuilder(
+      column: $table.failureReason, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$AiRuntimeProfilesTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiRuntimeProfilesTable> {
+  $$AiRuntimeProfilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get appRuntimeVersion => $composableBuilder(
+      column: $table.appRuntimeVersion,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get osVersion => $composableBuilder(
+      column: $table.osVersion, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get available => $composableBuilder(
+      column: $table.available, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get compatible => $composableBuilder(
+      column: $table.compatible, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get successful => $composableBuilder(
+      column: $table.successful, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get loadMs => $composableBuilder(
+      column: $table.loadMs, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get promptMs => $composableBuilder(
+      column: $table.promptMs, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get firstTokenMs => $composableBuilder(
+      column: $table.firstTokenMs,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get decodeMsPerToken => $composableBuilder(
+      column: $table.decodeMsPerToken,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get realisticCaseMs => $composableBuilder(
+      column: $table.realisticCaseMs,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get memoryMb => $composableBuilder(
+      column: $table.memoryMb, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get stabilityPenalty => $composableBuilder(
+      column: $table.stabilityPenalty,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get thermalPenalty => $composableBuilder(
+      column: $table.thermalPenalty,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get score => $composableBuilder(
+      column: $table.score, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get failureReason => $composableBuilder(
+      column: $table.failureReason,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AiRuntimeProfilesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiRuntimeProfilesTable> {
+  $$AiRuntimeProfilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceKey =>
+      $composableBuilder(column: $table.deviceKey, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get appRuntimeVersion => $composableBuilder(
+      column: $table.appRuntimeVersion, builder: (column) => column);
+
+  GeneratedColumn<String> get osVersion =>
+      $composableBuilder(column: $table.osVersion, builder: (column) => column);
+
+  GeneratedColumn<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => column);
+
+  GeneratedColumn<bool> get available =>
+      $composableBuilder(column: $table.available, builder: (column) => column);
+
+  GeneratedColumn<bool> get compatible => $composableBuilder(
+      column: $table.compatible, builder: (column) => column);
+
+  GeneratedColumn<bool> get successful => $composableBuilder(
+      column: $table.successful, builder: (column) => column);
+
+  GeneratedColumn<int> get loadMs =>
+      $composableBuilder(column: $table.loadMs, builder: (column) => column);
+
+  GeneratedColumn<int> get promptMs =>
+      $composableBuilder(column: $table.promptMs, builder: (column) => column);
+
+  GeneratedColumn<int> get firstTokenMs => $composableBuilder(
+      column: $table.firstTokenMs, builder: (column) => column);
+
+  GeneratedColumn<double> get decodeMsPerToken => $composableBuilder(
+      column: $table.decodeMsPerToken, builder: (column) => column);
+
+  GeneratedColumn<int> get realisticCaseMs => $composableBuilder(
+      column: $table.realisticCaseMs, builder: (column) => column);
+
+  GeneratedColumn<double> get memoryMb =>
+      $composableBuilder(column: $table.memoryMb, builder: (column) => column);
+
+  GeneratedColumn<double> get stabilityPenalty => $composableBuilder(
+      column: $table.stabilityPenalty, builder: (column) => column);
+
+  GeneratedColumn<double> get thermalPenalty => $composableBuilder(
+      column: $table.thermalPenalty, builder: (column) => column);
+
+  GeneratedColumn<double> get score =>
+      $composableBuilder(column: $table.score, builder: (column) => column);
+
+  GeneratedColumn<String> get failureReason => $composableBuilder(
+      column: $table.failureReason, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => column);
+}
+
+class $$AiRuntimeProfilesTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AiRuntimeProfilesTable,
+    AiRuntimeProfileRecord,
+    $$AiRuntimeProfilesTableFilterComposer,
+    $$AiRuntimeProfilesTableOrderingComposer,
+    $$AiRuntimeProfilesTableAnnotationComposer,
+    $$AiRuntimeProfilesTableCreateCompanionBuilder,
+    $$AiRuntimeProfilesTableUpdateCompanionBuilder,
+    (
+      AiRuntimeProfileRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeProfilesTable,
+          AiRuntimeProfileRecord>
+    ),
+    AiRuntimeProfileRecord,
+    PrefetchHooks Function()> {
+  $$AiRuntimeProfilesTableTableManager(
+      _$AppDatabase db, $AiRuntimeProfilesTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiRuntimeProfilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiRuntimeProfilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiRuntimeProfilesTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> deviceKey = const Value.absent(),
+            Value<String> modelId = const Value.absent(),
+            Value<String> appRuntimeVersion = const Value.absent(),
+            Value<String> osVersion = const Value.absent(),
+            Value<String> backendType = const Value.absent(),
+            Value<bool> available = const Value.absent(),
+            Value<bool> compatible = const Value.absent(),
+            Value<bool> successful = const Value.absent(),
+            Value<int> loadMs = const Value.absent(),
+            Value<int> promptMs = const Value.absent(),
+            Value<int> firstTokenMs = const Value.absent(),
+            Value<double> decodeMsPerToken = const Value.absent(),
+            Value<int> realisticCaseMs = const Value.absent(),
+            Value<double> memoryMb = const Value.absent(),
+            Value<double> stabilityPenalty = const Value.absent(),
+            Value<double> thermalPenalty = const Value.absent(),
+            Value<double> score = const Value.absent(),
+            Value<String?> failureReason = const Value.absent(),
+            Value<DateTime> lastBenchAt = const Value.absent(),
+          }) =>
+              AiRuntimeProfilesCompanion(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            appRuntimeVersion: appRuntimeVersion,
+            osVersion: osVersion,
+            backendType: backendType,
+            available: available,
+            compatible: compatible,
+            successful: successful,
+            loadMs: loadMs,
+            promptMs: promptMs,
+            firstTokenMs: firstTokenMs,
+            decodeMsPerToken: decodeMsPerToken,
+            realisticCaseMs: realisticCaseMs,
+            memoryMb: memoryMb,
+            stabilityPenalty: stabilityPenalty,
+            thermalPenalty: thermalPenalty,
+            score: score,
+            failureReason: failureReason,
+            lastBenchAt: lastBenchAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String deviceKey,
+            required String modelId,
+            required String appRuntimeVersion,
+            required String osVersion,
+            required String backendType,
+            Value<bool> available = const Value.absent(),
+            Value<bool> compatible = const Value.absent(),
+            Value<bool> successful = const Value.absent(),
+            Value<int> loadMs = const Value.absent(),
+            Value<int> promptMs = const Value.absent(),
+            Value<int> firstTokenMs = const Value.absent(),
+            Value<double> decodeMsPerToken = const Value.absent(),
+            Value<int> realisticCaseMs = const Value.absent(),
+            Value<double> memoryMb = const Value.absent(),
+            Value<double> stabilityPenalty = const Value.absent(),
+            Value<double> thermalPenalty = const Value.absent(),
+            Value<double> score = const Value.absent(),
+            Value<String?> failureReason = const Value.absent(),
+            Value<DateTime> lastBenchAt = const Value.absent(),
+          }) =>
+              AiRuntimeProfilesCompanion.insert(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            appRuntimeVersion: appRuntimeVersion,
+            osVersion: osVersion,
+            backendType: backendType,
+            available: available,
+            compatible: compatible,
+            successful: successful,
+            loadMs: loadMs,
+            promptMs: promptMs,
+            firstTokenMs: firstTokenMs,
+            decodeMsPerToken: decodeMsPerToken,
+            realisticCaseMs: realisticCaseMs,
+            memoryMb: memoryMb,
+            stabilityPenalty: stabilityPenalty,
+            thermalPenalty: thermalPenalty,
+            score: score,
+            failureReason: failureReason,
+            lastBenchAt: lastBenchAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AiRuntimeProfilesTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AiRuntimeProfilesTable,
+    AiRuntimeProfileRecord,
+    $$AiRuntimeProfilesTableFilterComposer,
+    $$AiRuntimeProfilesTableOrderingComposer,
+    $$AiRuntimeProfilesTableAnnotationComposer,
+    $$AiRuntimeProfilesTableCreateCompanionBuilder,
+    $$AiRuntimeProfilesTableUpdateCompanionBuilder,
+    (
+      AiRuntimeProfileRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeProfilesTable,
+          AiRuntimeProfileRecord>
+    ),
+    AiRuntimeProfileRecord,
+    PrefetchHooks Function()>;
+typedef $$AiRuntimeSelectionsTableCreateCompanionBuilder
+    = AiRuntimeSelectionsCompanion Function({
+  Value<int> id,
+  required String deviceKey,
+  required String modelId,
+  required String selectedBackend,
+  required String rankedBackendsJson,
+  required String selectionReason,
+  Value<String> calibrationState,
+  required String calibrationVersion,
+  Value<String> performanceMode,
+  Value<String?> manualOverrideBackend,
+  Value<String?> lastFallbackReason,
+  Value<DateTime?> lastBenchAt,
+  Value<DateTime?> lastWarmAt,
+  Value<DateTime> updatedAt,
+});
+typedef $$AiRuntimeSelectionsTableUpdateCompanionBuilder
+    = AiRuntimeSelectionsCompanion Function({
+  Value<int> id,
+  Value<String> deviceKey,
+  Value<String> modelId,
+  Value<String> selectedBackend,
+  Value<String> rankedBackendsJson,
+  Value<String> selectionReason,
+  Value<String> calibrationState,
+  Value<String> calibrationVersion,
+  Value<String> performanceMode,
+  Value<String?> manualOverrideBackend,
+  Value<String?> lastFallbackReason,
+  Value<DateTime?> lastBenchAt,
+  Value<DateTime?> lastWarmAt,
+  Value<DateTime> updatedAt,
+});
+
+class $$AiRuntimeSelectionsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiRuntimeSelectionsTable> {
+  $$AiRuntimeSelectionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get selectedBackend => $composableBuilder(
+      column: $table.selectedBackend,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get rankedBackendsJson => $composableBuilder(
+      column: $table.rankedBackendsJson,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get selectionReason => $composableBuilder(
+      column: $table.selectionReason,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get calibrationState => $composableBuilder(
+      column: $table.calibrationState,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get calibrationVersion => $composableBuilder(
+      column: $table.calibrationVersion,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get performanceMode => $composableBuilder(
+      column: $table.performanceMode,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get manualOverrideBackend => $composableBuilder(
+      column: $table.manualOverrideBackend,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get lastFallbackReason => $composableBuilder(
+      column: $table.lastFallbackReason,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get lastWarmAt => $composableBuilder(
+      column: $table.lastWarmAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$AiRuntimeSelectionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiRuntimeSelectionsTable> {
+  $$AiRuntimeSelectionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get selectedBackend => $composableBuilder(
+      column: $table.selectedBackend,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get rankedBackendsJson => $composableBuilder(
+      column: $table.rankedBackendsJson,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get selectionReason => $composableBuilder(
+      column: $table.selectionReason,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get calibrationState => $composableBuilder(
+      column: $table.calibrationState,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get calibrationVersion => $composableBuilder(
+      column: $table.calibrationVersion,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get performanceMode => $composableBuilder(
+      column: $table.performanceMode,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get manualOverrideBackend => $composableBuilder(
+      column: $table.manualOverrideBackend,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get lastFallbackReason => $composableBuilder(
+      column: $table.lastFallbackReason,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get lastWarmAt => $composableBuilder(
+      column: $table.lastWarmAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AiRuntimeSelectionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiRuntimeSelectionsTable> {
+  $$AiRuntimeSelectionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceKey =>
+      $composableBuilder(column: $table.deviceKey, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get selectedBackend => $composableBuilder(
+      column: $table.selectedBackend, builder: (column) => column);
+
+  GeneratedColumn<String> get rankedBackendsJson => $composableBuilder(
+      column: $table.rankedBackendsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get selectionReason => $composableBuilder(
+      column: $table.selectionReason, builder: (column) => column);
+
+  GeneratedColumn<String> get calibrationState => $composableBuilder(
+      column: $table.calibrationState, builder: (column) => column);
+
+  GeneratedColumn<String> get calibrationVersion => $composableBuilder(
+      column: $table.calibrationVersion, builder: (column) => column);
+
+  GeneratedColumn<String> get performanceMode => $composableBuilder(
+      column: $table.performanceMode, builder: (column) => column);
+
+  GeneratedColumn<String> get manualOverrideBackend => $composableBuilder(
+      column: $table.manualOverrideBackend, builder: (column) => column);
+
+  GeneratedColumn<String> get lastFallbackReason => $composableBuilder(
+      column: $table.lastFallbackReason, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastBenchAt => $composableBuilder(
+      column: $table.lastBenchAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastWarmAt => $composableBuilder(
+      column: $table.lastWarmAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$AiRuntimeSelectionsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AiRuntimeSelectionsTable,
+    AiRuntimeSelectionRecord,
+    $$AiRuntimeSelectionsTableFilterComposer,
+    $$AiRuntimeSelectionsTableOrderingComposer,
+    $$AiRuntimeSelectionsTableAnnotationComposer,
+    $$AiRuntimeSelectionsTableCreateCompanionBuilder,
+    $$AiRuntimeSelectionsTableUpdateCompanionBuilder,
+    (
+      AiRuntimeSelectionRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeSelectionsTable,
+          AiRuntimeSelectionRecord>
+    ),
+    AiRuntimeSelectionRecord,
+    PrefetchHooks Function()> {
+  $$AiRuntimeSelectionsTableTableManager(
+      _$AppDatabase db, $AiRuntimeSelectionsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiRuntimeSelectionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiRuntimeSelectionsTableOrderingComposer(
+                  $db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiRuntimeSelectionsTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> deviceKey = const Value.absent(),
+            Value<String> modelId = const Value.absent(),
+            Value<String> selectedBackend = const Value.absent(),
+            Value<String> rankedBackendsJson = const Value.absent(),
+            Value<String> selectionReason = const Value.absent(),
+            Value<String> calibrationState = const Value.absent(),
+            Value<String> calibrationVersion = const Value.absent(),
+            Value<String> performanceMode = const Value.absent(),
+            Value<String?> manualOverrideBackend = const Value.absent(),
+            Value<String?> lastFallbackReason = const Value.absent(),
+            Value<DateTime?> lastBenchAt = const Value.absent(),
+            Value<DateTime?> lastWarmAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+          }) =>
+              AiRuntimeSelectionsCompanion(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            selectedBackend: selectedBackend,
+            rankedBackendsJson: rankedBackendsJson,
+            selectionReason: selectionReason,
+            calibrationState: calibrationState,
+            calibrationVersion: calibrationVersion,
+            performanceMode: performanceMode,
+            manualOverrideBackend: manualOverrideBackend,
+            lastFallbackReason: lastFallbackReason,
+            lastBenchAt: lastBenchAt,
+            lastWarmAt: lastWarmAt,
+            updatedAt: updatedAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String deviceKey,
+            required String modelId,
+            required String selectedBackend,
+            required String rankedBackendsJson,
+            required String selectionReason,
+            Value<String> calibrationState = const Value.absent(),
+            required String calibrationVersion,
+            Value<String> performanceMode = const Value.absent(),
+            Value<String?> manualOverrideBackend = const Value.absent(),
+            Value<String?> lastFallbackReason = const Value.absent(),
+            Value<DateTime?> lastBenchAt = const Value.absent(),
+            Value<DateTime?> lastWarmAt = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
+          }) =>
+              AiRuntimeSelectionsCompanion.insert(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            selectedBackend: selectedBackend,
+            rankedBackendsJson: rankedBackendsJson,
+            selectionReason: selectionReason,
+            calibrationState: calibrationState,
+            calibrationVersion: calibrationVersion,
+            performanceMode: performanceMode,
+            manualOverrideBackend: manualOverrideBackend,
+            lastFallbackReason: lastFallbackReason,
+            lastBenchAt: lastBenchAt,
+            lastWarmAt: lastWarmAt,
+            updatedAt: updatedAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AiRuntimeSelectionsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AiRuntimeSelectionsTable,
+    AiRuntimeSelectionRecord,
+    $$AiRuntimeSelectionsTableFilterComposer,
+    $$AiRuntimeSelectionsTableOrderingComposer,
+    $$AiRuntimeSelectionsTableAnnotationComposer,
+    $$AiRuntimeSelectionsTableCreateCompanionBuilder,
+    $$AiRuntimeSelectionsTableUpdateCompanionBuilder,
+    (
+      AiRuntimeSelectionRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeSelectionsTable,
+          AiRuntimeSelectionRecord>
+    ),
+    AiRuntimeSelectionRecord,
+    PrefetchHooks Function()>;
+typedef $$AiRuntimeEventsTableCreateCompanionBuilder = AiRuntimeEventsCompanion
+    Function({
+  Value<int> id,
+  required String deviceKey,
+  required String modelId,
+  Value<String?> backendType,
+  required String eventType,
+  required String details,
+  Value<String?> failureReason,
+  Value<DateTime> createdAt,
+});
+typedef $$AiRuntimeEventsTableUpdateCompanionBuilder = AiRuntimeEventsCompanion
+    Function({
+  Value<int> id,
+  Value<String> deviceKey,
+  Value<String> modelId,
+  Value<String?> backendType,
+  Value<String> eventType,
+  Value<String> details,
+  Value<String?> failureReason,
+  Value<DateTime> createdAt,
+});
+
+class $$AiRuntimeEventsTableFilterComposer
+    extends Composer<_$AppDatabase, $AiRuntimeEventsTable> {
+  $$AiRuntimeEventsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get eventType => $composableBuilder(
+      column: $table.eventType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get details => $composableBuilder(
+      column: $table.details, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get failureReason => $composableBuilder(
+      column: $table.failureReason, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$AiRuntimeEventsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AiRuntimeEventsTable> {
+  $$AiRuntimeEventsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get deviceKey => $composableBuilder(
+      column: $table.deviceKey, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+      column: $table.modelId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get eventType => $composableBuilder(
+      column: $table.eventType, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get details => $composableBuilder(
+      column: $table.details, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get failureReason => $composableBuilder(
+      column: $table.failureReason,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AiRuntimeEventsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AiRuntimeEventsTable> {
+  $$AiRuntimeEventsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceKey =>
+      $composableBuilder(column: $table.deviceKey, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get backendType => $composableBuilder(
+      column: $table.backendType, builder: (column) => column);
+
+  GeneratedColumn<String> get eventType =>
+      $composableBuilder(column: $table.eventType, builder: (column) => column);
+
+  GeneratedColumn<String> get details =>
+      $composableBuilder(column: $table.details, builder: (column) => column);
+
+  GeneratedColumn<String> get failureReason => $composableBuilder(
+      column: $table.failureReason, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$AiRuntimeEventsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AiRuntimeEventsTable,
+    AiRuntimeEventRecord,
+    $$AiRuntimeEventsTableFilterComposer,
+    $$AiRuntimeEventsTableOrderingComposer,
+    $$AiRuntimeEventsTableAnnotationComposer,
+    $$AiRuntimeEventsTableCreateCompanionBuilder,
+    $$AiRuntimeEventsTableUpdateCompanionBuilder,
+    (
+      AiRuntimeEventRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeEventsTable, AiRuntimeEventRecord>
+    ),
+    AiRuntimeEventRecord,
+    PrefetchHooks Function()> {
+  $$AiRuntimeEventsTableTableManager(
+      _$AppDatabase db, $AiRuntimeEventsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiRuntimeEventsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiRuntimeEventsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiRuntimeEventsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> deviceKey = const Value.absent(),
+            Value<String> modelId = const Value.absent(),
+            Value<String?> backendType = const Value.absent(),
+            Value<String> eventType = const Value.absent(),
+            Value<String> details = const Value.absent(),
+            Value<String?> failureReason = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+          }) =>
+              AiRuntimeEventsCompanion(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            backendType: backendType,
+            eventType: eventType,
+            details: details,
+            failureReason: failureReason,
+            createdAt: createdAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String deviceKey,
+            required String modelId,
+            Value<String?> backendType = const Value.absent(),
+            required String eventType,
+            required String details,
+            Value<String?> failureReason = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+          }) =>
+              AiRuntimeEventsCompanion.insert(
+            id: id,
+            deviceKey: deviceKey,
+            modelId: modelId,
+            backendType: backendType,
+            eventType: eventType,
+            details: details,
+            failureReason: failureReason,
+            createdAt: createdAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AiRuntimeEventsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AiRuntimeEventsTable,
+    AiRuntimeEventRecord,
+    $$AiRuntimeEventsTableFilterComposer,
+    $$AiRuntimeEventsTableOrderingComposer,
+    $$AiRuntimeEventsTableAnnotationComposer,
+    $$AiRuntimeEventsTableCreateCompanionBuilder,
+    $$AiRuntimeEventsTableUpdateCompanionBuilder,
+    (
+      AiRuntimeEventRecord,
+      BaseReferences<_$AppDatabase, $AiRuntimeEventsTable, AiRuntimeEventRecord>
+    ),
+    AiRuntimeEventRecord,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -8524,8 +14153,20 @@ class $AppDatabaseManager {
       $$AiJobsTableTableManager(_db, _db.aiJobs);
   $$AiSuggestionsTableTableManager get aiSuggestions =>
       $$AiSuggestionsTableTableManager(_db, _db.aiSuggestions);
+  $$LabelsTableTableManager get labels =>
+      $$LabelsTableTableManager(_db, _db.labels);
+  $$PinnedLabelsTableTableManager get pinnedLabels =>
+      $$PinnedLabelsTableTableManager(_db, _db.pinnedLabels);
   $$AiChatConversationsTableTableManager get aiChatConversations =>
       $$AiChatConversationsTableTableManager(_db, _db.aiChatConversations);
   $$AiChatMessagesTableTableManager get aiChatMessages =>
       $$AiChatMessagesTableTableManager(_db, _db.aiChatMessages);
+  $$AiModelLibraryTableTableManager get aiModelLibrary =>
+      $$AiModelLibraryTableTableManager(_db, _db.aiModelLibrary);
+  $$AiRuntimeProfilesTableTableManager get aiRuntimeProfiles =>
+      $$AiRuntimeProfilesTableTableManager(_db, _db.aiRuntimeProfiles);
+  $$AiRuntimeSelectionsTableTableManager get aiRuntimeSelections =>
+      $$AiRuntimeSelectionsTableTableManager(_db, _db.aiRuntimeSelections);
+  $$AiRuntimeEventsTableTableManager get aiRuntimeEvents =>
+      $$AiRuntimeEventsTableTableManager(_db, _db.aiRuntimeEvents);
 }

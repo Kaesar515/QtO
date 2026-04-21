@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/domain/routine_schedule.dart';
 
 final routinesRepositoryProvider = Provider<RoutinesRepository>((ref) {
   final db = ref.watch(databaseProvider);
@@ -15,7 +16,26 @@ class RoutinesRepository {
   Stream<List<RoutineItem>> watchAllActiveRoutines() {
     return (db.select(db.routineItems)
           ..where((t) => t.archived.equals(false))
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.manualOrder),
+            (t) => OrderingTerm.asc(t.createdAt),
+          ]))
+        .watch();
+  }
+
+  Stream<List<RoutineItem>> watchArchivedRoutines() {
+    return (db.select(db.routineItems)
+          ..where((t) => t.archived.equals(true))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.manualOrder),
+            (t) => OrderingTerm.desc(t.createdAt),
+          ]))
+        .watch();
+  }
+
+  Stream<List<RoutineLog>> watchAllLogs() {
+    return (db.select(db.routineLogs)
+          ..orderBy([(t) => OrderingTerm.desc(t.dayKey)]))
         .watch();
   }
 
@@ -24,13 +44,39 @@ class RoutinesRepository {
     required String title,
     String? details,
     String repeatPattern = 'daily',
-  }) {
+    String? repeatDaysCsv,
+    int? reminderMinutes,
+  }) async {
+    final resolvedOrder = await _nextManualOrder();
     return db.into(db.routineItems).insert(RoutineItemsCompanion.insert(
           sourceNoteId: Value(sourceNoteId),
           title: title,
           details: Value(details),
           repeatPattern: Value(repeatPattern),
+          repeatDaysCsv: Value(repeatDaysCsv),
+          reminderMinutes: Value(reminderMinutes),
+          manualOrder: Value(resolvedOrder),
         ));
+  }
+
+  Future<int> updateRoutine({
+    required int routineId,
+    required String title,
+    String? details,
+    required String repeatPattern,
+    String? repeatDaysCsv,
+    int? reminderMinutes,
+  }) {
+    return (db.update(db.routineItems)..where((t) => t.id.equals(routineId)))
+        .write(
+      RoutineItemsCompanion(
+        title: Value(title),
+        details: Value(details),
+        repeatPattern: Value(repeatPattern),
+        repeatDaysCsv: Value(repeatDaysCsv),
+        reminderMinutes: Value(reminderMinutes),
+      ),
+    );
   }
 
   Future<int> archiveRoutine(int routineId) {
@@ -38,10 +84,30 @@ class RoutinesRepository {
         .write(const RoutineItemsCompanion(archived: Value(true)));
   }
 
+  Future<int> restoreRoutine(int routineId) {
+    return (db.update(db.routineItems)..where((t) => t.id.equals(routineId)))
+        .write(const RoutineItemsCompanion(archived: Value(false)));
+  }
+
   Future<int> deleteRoutine(int id) {
     // Delete logs first to maintain integrity
     (db.delete(db.routineLogs)..where((l) => l.routineItemId.equals(id))).go();
     return (db.delete(db.routineItems)..where((t) => t.id.equals(id))).go();
+  }
+
+  Future<void> replaceManualOrder(List<int> orderedIds) async {
+    await db.transaction(() async {
+      for (var index = 0; index < orderedIds.length; index++) {
+        await (db.update(db.routineItems)
+              ..where((t) => t.id.equals(orderedIds[index])))
+            .write(RoutineItemsCompanion(manualOrder: Value(index)));
+      }
+    });
+  }
+
+  Future<RoutineItem?> getRoutineById(int id) {
+    return (db.select(db.routineItems)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
   }
 
   // --- Logs & Tracking ---
@@ -55,8 +121,17 @@ class RoutinesRepository {
 
   Future<void> toggleRoutineCompletion(
       int routineId, DateTime date, bool completed) async {
-    final dayKey =
-        "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+    final routine = await getRoutineById(routineId);
+    if (routine == null) {
+      return;
+    }
+
+    final normalizedDate = normalizeRoutineDate(date);
+    if (!isRoutineScheduledOnDate(routine, normalizedDate)) {
+      return;
+    }
+
+    final dayKey = routineDayKey(normalizedDate);
 
     // Check if log exists
     final existingLog = await (db.select(db.routineLogs)
@@ -81,5 +156,13 @@ class RoutinesRepository {
             completedAt: Value(completed ? DateTime.now() : null),
           ));
     }
+  }
+
+  Future<int> _nextManualOrder() async {
+    final maxExpr = db.routineItems.manualOrder.max();
+    final row = await (db.selectOnly(db.routineItems)..addColumns([maxExpr]))
+        .getSingle();
+    final maxValue = row.read(maxExpr);
+    return (maxValue ?? -1) + 1;
   }
 }

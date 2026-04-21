@@ -12,6 +12,17 @@ else()
     set(GGML_CPU_AARCH64 OFF CACHE BOOL "Disable ARM64 SIMD on non-ARM ABIs" FORCE)
 endif()
 set(GGML_OPENMP OFF CACHE BOOL "Disable OpenMP for mobile" FORCE)
+if(ANDROID)
+    set(GGML_VULKAN ON CACHE BOOL "Enable Vulkan backend on Android" FORCE)
+else()
+    set(GGML_VULKAN OFF CACHE BOOL "Disable Vulkan backend off Android" FORCE)
+endif()
+
+if(DEFINED HEXAGON_SDK_ROOT AND DEFINED HEXAGON_TOOLS_ROOT)
+    set(GGML_HEXAGON ON CACHE BOOL "Enable Hexagon backend when the SDK is available" FORCE)
+else()
+    set(GGML_HEXAGON OFF CACHE BOOL "Disable Hexagon backend when the SDK is unavailable" FORCE)
+endif()
 
 # Setup llama.cpp
 set(LLAMA_BUILD_COMMON ON CACHE BOOL "Build common utils library" FORCE)
@@ -35,6 +46,16 @@ target_include_directories(mindflow_ai PUBLIC
     third_party/llama.cpp/common
     third_party/llama.cpp/vendor
 )
+
+if(DEFINED Vulkan_INCLUDE_DIR AND EXISTS "${Vulkan_INCLUDE_DIR}")
+    target_include_directories(mindflow_ai PRIVATE "${Vulkan_INCLUDE_DIR}")
+endif()
+
+if(ANDROID AND MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED)
+    target_compile_definitions(mindflow_ai PRIVATE MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED=1)
+else()
+    target_compile_definitions(mindflow_ai PRIVATE MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED=0)
+endif()
 
 # Link llama.cpp
 if(ANDROID)

@@ -1,0 +1,4922 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ffi_bridge.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
+import 'package:mind_flow/app_build_info.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
+import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+const aiRuntimeCalibrationVersion = 'phase8-gemma-v4';
+const _unusableBackendScore = 1000000000.0;
+const _parallelAlwaysOnModelSizeThresholdBytes = 700 * 1024 * 1024;
+const _parallelStrongDeviceModelSizeThresholdBytes = 1600 * 1024 * 1024;
+const _parallelStrongDeviceFirstTokenThresholdMs = 900;
+const _parallelStrongDeviceDecodeMsPerTokenThreshold = 55.0;
+const _parallelStrongDeviceMemoryThresholdMb = 3200.0;
+const _largeModelBenchmarkThresholdBytes = 2 * 1024 * 1024 * 1024;
+const _veryLargeModelBenchmarkThresholdBytes = 3 * 1024 * 1024 * 1024;
+const _noteRuntimeDegradedThreshold = 2;
+const _gemma4ModelId = 'gemma-4-e2b-it-q4_k_m';
+const _gemma4VulkanUnknownFamilyBlockedReason =
+    'Gemma 4 GPU mode stays on CPU for unrecognized Android GPU families until that GPU family is validated for the unified device benchmark path.';
+const _gemma4VulkanAutoDisabledReason =
+    'Gemma 4 Vulkan was turned off on this device after the previous risky GPU session did not finish cleanly.';
+const _gemma4QnnAutoDisabledReason =
+    'Gemma 4 QNN / Hexagon was turned off on this device after the previous risky NPU session did not finish cleanly.';
+const _experimentalGemmaVulkanAutoDisabledReason =
+    'Experimental Gemma GPU was turned off after the previous risky Vulkan session did not finish cleanly on this device.';
+
+enum AiAndroidGpuFamily { unknown, adreno, xclipse, mali, powervr, other }
+
+enum AiRuntimeBenchmarkPlanKind { core, full }
+
+class AiRuntimeBenchmarkPlan {
+  const AiRuntimeBenchmarkPlan._({
+    required this.kind,
+    required this.includeTinyRefine,
+    required this.includePassiveRefine,
+    required this.includeActionableRefine,
+    required this.includeChatFirstToken,
+    required this.includeActionExtract,
+    required this.includeOcrActionExtract,
+  });
+
+  const AiRuntimeBenchmarkPlan.full()
+      : this._(
+          kind: AiRuntimeBenchmarkPlanKind.full,
+          includeTinyRefine: true,
+          includePassiveRefine: true,
+          includeActionableRefine: true,
+          includeChatFirstToken: true,
+          includeActionExtract: true,
+          includeOcrActionExtract: true,
+        );
+
+  const AiRuntimeBenchmarkPlan.core()
+      : this._(
+          kind: AiRuntimeBenchmarkPlanKind.core,
+          includeTinyRefine: false,
+          includePassiveRefine: false,
+          includeActionableRefine: true,
+          includeChatFirstToken: true,
+          includeActionExtract: true,
+          includeOcrActionExtract: false,
+        );
+
+  final AiRuntimeBenchmarkPlanKind kind;
+  final bool includeTinyRefine;
+  final bool includePassiveRefine;
+  final bool includeActionableRefine;
+  final bool includeChatFirstToken;
+  final bool includeActionExtract;
+  final bool includeOcrActionExtract;
+
+  int get caseCount => includedCaseIds.length;
+
+  List<String> get includedCaseIds {
+    return <String>[
+      if (includeTinyRefine) 'tiny_refine',
+      if (includePassiveRefine) 'passive_refine',
+      if (includeActionableRefine) 'actionable_refine',
+      if (includeChatFirstToken) 'chat_first_token',
+      if (includeActionExtract) 'action_extract',
+      if (includeOcrActionExtract) 'ocr_action_extract',
+    ];
+  }
+
+  List<String> get skippedCaseIds {
+    return <String>[
+      if (!includeTinyRefine) 'tiny_refine',
+      if (!includePassiveRefine) 'passive_refine',
+      if (!includeActionableRefine) 'actionable_refine',
+      if (!includeChatFirstToken) 'chat_first_token',
+      if (!includeActionExtract) 'action_extract',
+      if (!includeOcrActionExtract) 'ocr_action_extract',
+    ];
+  }
+}
+
+AiRuntimeBenchmarkPlan buildAiRuntimeBenchmarkPlan({
+  required int expectedModelSizeBytes,
+}) {
+  if (expectedModelSizeBytes >= _veryLargeModelBenchmarkThresholdBytes) {
+    return const AiRuntimeBenchmarkPlan.core();
+  }
+  return const AiRuntimeBenchmarkPlan.full();
+}
+
+List<String> _probeStringList(Object? value) {
+  if (value is Iterable) {
+    return value
+        .map((item) => item?.toString().trim() ?? '')
+        .where((item) => item.isNotEmpty)
+        .toList(growable: false);
+  }
+  final single = value?.toString().trim();
+  if (single == null || single.isEmpty) {
+    return const <String>[];
+  }
+  return <String>[single];
+}
+
+AiAndroidGpuFamily detectAndroidGpuFamilyFromProbe(
+  Map<String, dynamic>? probe,
+) {
+  final fingerprintParts = <String>[
+    ..._probeStringList(probe?['deviceNames']),
+    ..._probeStringList(probe?['deviceDescriptions']),
+    ..._probeStringList(probe?['deviceRegistries']),
+    ..._probeStringList(probe?['deviceDrivers']),
+    if (probe?['reason'] is String) probe!['reason'] as String,
+  ];
+  final fingerprint = fingerprintParts.join(' ').toLowerCase().trim();
+  if (fingerprint.isEmpty) {
+    return AiAndroidGpuFamily.unknown;
+  }
+  if (fingerprint.contains('xclipse') ||
+      (fingerprint.contains('samsung') && fingerprint.contains('amd'))) {
+    return AiAndroidGpuFamily.xclipse;
+  }
+  if (fingerprint.contains('adreno') ||
+      fingerprint.contains('qualcomm') ||
+      fingerprint.contains('snapdragon') ||
+      fingerprint.contains('turnip')) {
+    return AiAndroidGpuFamily.adreno;
+  }
+  if (fingerprint.contains('mali') ||
+      fingerprint.contains('immortalis') ||
+      fingerprint.contains('valhall') ||
+      fingerprint.contains('bifrost')) {
+    return AiAndroidGpuFamily.mali;
+  }
+  if (fingerprint.contains('powervr') || fingerprint.contains('img')) {
+    return AiAndroidGpuFamily.powervr;
+  }
+  return AiAndroidGpuFamily.other;
+}
+
+String? gemma4AndroidVulkanFamilyBlockReason({
+  required String modelId,
+  required bool isAndroidPlatform,
+  required AiBackendType backendType,
+  Map<String, dynamic>? probe,
+}) {
+  if (!isAndroidPlatform ||
+      modelId != _gemma4ModelId ||
+      backendType != AiBackendType.llamaVulkan) {
+    return null;
+  }
+
+  return switch (detectAndroidGpuFamilyFromProbe(probe)) {
+    AiAndroidGpuFamily.adreno => null,
+    AiAndroidGpuFamily.xclipse => null,
+    AiAndroidGpuFamily.mali => null,
+    AiAndroidGpuFamily.unknown ||
+    AiAndroidGpuFamily.powervr ||
+    AiAndroidGpuFamily.other =>
+      _gemma4VulkanUnknownFamilyBlockedReason,
+  };
+}
+
+bool isGemmaExperimentalVulkanBlockedReason(String? reason) {
+  if (reason == null || reason.trim().isEmpty) {
+    return false;
+  }
+  return reason == _gemma4VulkanUnknownFamilyBlockedReason ||
+      reason == _gemma4VulkanAutoDisabledReason ||
+      reason == _experimentalGemmaVulkanAutoDisabledReason;
+}
+
+bool isBackendUsableFromCompatibilityCheck({
+  required String modelId,
+  required bool isAndroidPlatform,
+  required AiBackendType backendType,
+  required bool available,
+  required bool compatible,
+  required bool successful,
+}) {
+  if (!available || !compatible) {
+    return false;
+  }
+  if (successful || backendType.isCpuFallback) {
+    return true;
+  }
+  return isAndroidPlatform &&
+      modelId == _gemma4ModelId &&
+      (backendType == AiBackendType.llamaVulkan ||
+          backendType == AiBackendType.androidQnnNpu);
+}
+
+bool nativeAndroidVulkanBf16ShadersEnabled(
+  Map<String, Object?> nativeRuntimeInfo,
+) {
+  final raw = nativeRuntimeInfo['androidVulkanBf16ShadersEnabled'];
+  if (raw is bool) {
+    return raw;
+  }
+  final normalized = raw?.toString().trim().toLowerCase();
+  return normalized == 'true' || normalized == '1';
+}
+
+bool shouldForceSingleLaneGemmaRuntime({
+  required String modelId,
+  bool? isAndroidPlatform,
+}) {
+  final isAndroid = isAndroidPlatform ?? Platform.isAndroid;
+  return isAndroid && modelId == _gemma4ModelId;
+}
+
+bool shouldIgnoreStaleSelectionForRouting({
+  required AiRuntimeSelectionRecord selection,
+  required int currentProfileCount,
+  String currentCalibrationVersion = aiRuntimeCalibrationVersion,
+}) {
+  if (selection.calibrationVersion == currentCalibrationVersion) {
+    return false;
+  }
+  if (currentProfileCount > 0) {
+    return false;
+  }
+  final selectedBackend = AiBackendType.fromValue(selection.selectedBackend);
+  return !selectedBackend.isCpuFallback ||
+      selection.manualOverrideBackend != null;
+}
+
+AiBackendType effectiveSelectedBackendForCurrentRuntime({
+  required String modelId,
+  required AiRuntimeSelectionRecord selection,
+  required int currentProfileCount,
+  required Map<String, Object?> nativeRuntimeInfo,
+  bool? isAndroidPlatform,
+}) {
+  if (shouldIgnoreStaleSelectionForRouting(
+    selection: selection,
+    currentProfileCount: currentProfileCount,
+  )) {
+    return AiBackendType.llamaCpu;
+  }
+  final selectedBackend = AiBackendType.fromValue(selection.selectedBackend);
+  final isAndroid = isAndroidPlatform ?? Platform.isAndroid;
+  if (isAndroid &&
+      modelId == _gemma4ModelId &&
+      selectedBackend == AiBackendType.llamaVulkan &&
+      !nativeAndroidVulkanBf16ShadersEnabled(nativeRuntimeInfo)) {
+    return AiBackendType.llamaCpu;
+  }
+  return selectedBackend;
+}
+
+int benchmarkGeneratedTokenCount(Map<String, dynamic> payload) {
+  return _benchmarkInt(payload['generatedTokens']);
+}
+
+bool benchmarkHasGeneratedTokens(Map<String, dynamic> payload) {
+  if (payload['success'] != true) {
+    return false;
+  }
+  if (payload.containsKey('generatedTokens')) {
+    return benchmarkGeneratedTokenCount(payload) > 0;
+  }
+  return _benchmarkInt(payload['firstTokenMs']) > 0 ||
+      _benchmarkDouble(payload['decodeMsPerToken']) > 0;
+}
+
+Map<String, dynamic> buildSkippedBenchmarkPayload({
+  required AiRuntimeBenchmarkCase benchmarkCase,
+  required String reason,
+}) {
+  return <String, dynamic>{
+    'success': true,
+    'skipped': true,
+    'skipReason': reason,
+    'promptMs': 0,
+    'firstTokenMs': 0,
+    'decodeMsPerToken': 0,
+    'generatedTokens': 0,
+    'totalMs': 0,
+    'memoryMb': 0,
+    'inputChars': 0,
+    'promptChars': benchmarkCase.prompt.length,
+    'operationMode': benchmarkCase.operationMode,
+  };
+}
+
+Map<String, dynamic>? selectBenchmarkTimingPayloadForProfile({
+  required Map<String, dynamic> tinyRefineResult,
+  required Map<String, dynamic> passiveRefineResult,
+  required Map<String, dynamic> actionableRefineResult,
+  required Map<String, dynamic> chatFirstTokenResult,
+  required Map<String, dynamic> actionExtractResult,
+  required Map<String, dynamic> ocrActionExtractResult,
+}) {
+  for (final payload in <Map<String, dynamic>>[
+    actionExtractResult,
+    ocrActionExtractResult,
+    actionableRefineResult,
+    passiveRefineResult,
+    tinyRefineResult,
+    chatFirstTokenResult,
+  ]) {
+    if (benchmarkHasGeneratedTokens(payload)) {
+      return payload;
+    }
+  }
+  return null;
+}
+
+String? benchmarkTimingPayloadSourceForProfile({
+  required Map<String, dynamic> tinyRefineResult,
+  required Map<String, dynamic> passiveRefineResult,
+  required Map<String, dynamic> actionableRefineResult,
+  required Map<String, dynamic> chatFirstTokenResult,
+  required Map<String, dynamic> actionExtractResult,
+  required Map<String, dynamic> ocrActionExtractResult,
+}) {
+  final payload = selectBenchmarkTimingPayloadForProfile(
+    tinyRefineResult: tinyRefineResult,
+    passiveRefineResult: passiveRefineResult,
+    actionableRefineResult: actionableRefineResult,
+    chatFirstTokenResult: chatFirstTokenResult,
+    actionExtractResult: actionExtractResult,
+    ocrActionExtractResult: ocrActionExtractResult,
+  );
+  if (payload == null) {
+    return null;
+  }
+  if (identical(payload, tinyRefineResult)) {
+    return 'tiny_refine';
+  }
+  if (identical(payload, passiveRefineResult)) {
+    return 'passive_refine';
+  }
+  if (identical(payload, actionableRefineResult)) {
+    return 'actionable_refine';
+  }
+  if (identical(payload, chatFirstTokenResult)) {
+    return 'chat_first_token';
+  }
+  if (identical(payload, actionExtractResult)) {
+    return 'action_extract';
+  }
+  if (identical(payload, ocrActionExtractResult)) {
+    return 'ocr_action_extract';
+  }
+  return null;
+}
+
+int runtimeProfileSelectionTier({
+  required AiBackendType backendType,
+  required bool successful,
+}) {
+  if (successful) {
+    return 0;
+  }
+  if (!backendType.isCpuFallback) {
+    return 1;
+  }
+  return 2;
+}
+
+class AiBenchmarkSummary {
+  const AiBenchmarkSummary({
+    required this.selectedBackend,
+    required this.selectedProfile,
+    required this.benchmarkWinner,
+    required this.benchmarkWinnerBackend,
+    required this.benchmarkedBackends,
+    required this.compatibleWithoutBenchmarkBackends,
+    required this.selectedTimingStatus,
+    required this.selectedCompatibleWithoutBenchmark,
+    required this.visibleProfileRows,
+    required this.totalProfileRows,
+    required this.staleProfileRows,
+    required this.missingRowReason,
+  });
+
+  final AiBackendType? selectedBackend;
+  final AiRuntimeProfileRecord? selectedProfile;
+  final AiRuntimeProfileRecord? benchmarkWinner;
+  final AiBackendType? benchmarkWinnerBackend;
+  final List<AiBackendType> benchmarkedBackends;
+  final List<AiBackendType> compatibleWithoutBenchmarkBackends;
+  final String selectedTimingStatus;
+  final bool selectedCompatibleWithoutBenchmark;
+  final int visibleProfileRows;
+  final int totalProfileRows;
+  final int staleProfileRows;
+  final String? missingRowReason;
+
+  bool get hasVisibleProfiles => visibleProfileRows > 0;
+  bool get selectedHasSuccessfulBenchmark =>
+      selectedProfile?.successful == true;
+}
+
+AiBenchmarkSummary buildAiBenchmarkSummary({
+  required AiRuntimeSelectionRecord? selection,
+  required List<AiRuntimeProfileRecord> profiles,
+  required List<AiRuntimeProfileRecord> allProfiles,
+  required String osVersion,
+  String currentRuntimeVersion = aiRuntimeCalibrationVersion,
+}) {
+  final selectedBackend = selection == null
+      ? null
+      : AiBackendType.fromValue(selection.selectedBackend);
+  final profileByBackend = <AiBackendType, AiRuntimeProfileRecord>{
+    for (final profile in profiles)
+      AiBackendType.fromValue(profile.backendType): profile,
+  };
+  final selectedProfile =
+      selectedBackend == null ? null : profileByBackend[selectedBackend];
+  final benchmarkWinner = pickBestSuccessfulBenchmarkProfile(profiles);
+  final benchmarkWinnerBackend = benchmarkWinner == null
+      ? null
+      : AiBackendType.fromValue(benchmarkWinner.backendType);
+  final benchmarkedBackends = profiles
+      .where(aiRuntimeProfileHasBenchmarkResult)
+      .map((profile) => AiBackendType.fromValue(profile.backendType))
+      .toSet()
+      .toList(growable: false)
+    ..sort((left, right) => left.label.compareTo(right.label));
+  final compatibleWithoutBenchmarkBackends = profiles
+      .where(aiRuntimeProfileIsCompatibleWithoutBenchmark)
+      .map((profile) => AiBackendType.fromValue(profile.backendType))
+      .toSet()
+      .toList(growable: false)
+    ..sort((left, right) => left.label.compareTo(right.label));
+  final selectedTimingStatus = selectedProfile == null
+      ? 'No current row'
+      : aiRuntimeProfileTimingStatusLabel(selectedProfile);
+  final staleProfileRows = countStaleRuntimeProfiles(
+    allProfiles,
+    osVersion: osVersion,
+    currentRuntimeVersion: currentRuntimeVersion,
+  );
+
+  return AiBenchmarkSummary(
+    selectedBackend: selectedBackend,
+    selectedProfile: selectedProfile,
+    benchmarkWinner: benchmarkWinner,
+    benchmarkWinnerBackend: benchmarkWinnerBackend,
+    benchmarkedBackends: benchmarkedBackends,
+    compatibleWithoutBenchmarkBackends: compatibleWithoutBenchmarkBackends,
+    selectedTimingStatus: selectedTimingStatus,
+    selectedCompatibleWithoutBenchmark: selectedProfile != null &&
+        aiRuntimeProfileIsCompatibleWithoutBenchmark(selectedProfile),
+    visibleProfileRows: profiles.length,
+    totalProfileRows: allProfiles.length,
+    staleProfileRows: staleProfileRows,
+    missingRowReason: _benchmarkMissingRowReason(
+      selection: selection,
+      selectedBackend: selectedBackend,
+      selectedProfile: selectedProfile,
+      visibleProfileRows: profiles.length,
+      staleProfileRows: staleProfileRows,
+    ),
+  );
+}
+
+int countStaleRuntimeProfiles(
+  List<AiRuntimeProfileRecord> profiles, {
+  required String osVersion,
+  String currentRuntimeVersion = aiRuntimeCalibrationVersion,
+}) {
+  return profiles
+      .where(
+        (profile) =>
+            profile.appRuntimeVersion != currentRuntimeVersion ||
+            profile.osVersion != osVersion,
+      )
+      .length;
+}
+
+String aiRuntimeProfileTimingStatusLabel(AiRuntimeProfileRecord record) {
+  if (aiRuntimeProfileHasBenchmarkResult(record)) {
+    return record.successful ? 'Measured' : 'Measured, failed';
+  }
+  if (aiRuntimeProfileIsCompatibleWithoutBenchmark(record)) {
+    return 'Compatible, not timed';
+  }
+  if (!record.available) {
+    return 'Unavailable';
+  }
+  if (!record.compatible) {
+    return 'Incompatible';
+  }
+  return 'No timing yet';
+}
+
+AiRuntimeProfileRecord? pickBestSuccessfulBenchmarkProfile(
+  List<AiRuntimeProfileRecord> profiles,
+) {
+  final successfulProfiles = profiles
+      .where(
+        (profile) =>
+            profile.available && profile.compatible && profile.successful,
+      )
+      .toList(growable: false);
+  if (successfulProfiles.isEmpty) {
+    return null;
+  }
+
+  successfulProfiles.sort((left, right) {
+    final scoreComparison = left.score.compareTo(right.score);
+    if (scoreComparison != 0) {
+      return scoreComparison;
+    }
+    return right.lastBenchAt.compareTo(left.lastBenchAt);
+  });
+  return successfulProfiles.first;
+}
+
+bool aiRuntimeProfileHasBenchmarkResult(AiRuntimeProfileRecord record) {
+  return record.successful ||
+      record.loadMs > 0 ||
+      record.promptMs > 0 ||
+      record.firstTokenMs > 0 ||
+      record.realisticCaseMs > 0 ||
+      record.decodeMsPerToken > 0;
+}
+
+bool aiRuntimeProfileHasTokenTiming(AiRuntimeProfileRecord record) {
+  return record.firstTokenMs > 0 || record.decodeMsPerToken > 0;
+}
+
+bool aiRuntimeProfileIsCompatibleWithoutBenchmark(
+  AiRuntimeProfileRecord record,
+) {
+  return record.available &&
+      record.compatible &&
+      !record.successful &&
+      !aiRuntimeProfileHasBenchmarkResult(record);
+}
+
+String? _benchmarkMissingRowReason({
+  required AiRuntimeSelectionRecord? selection,
+  required AiBackendType? selectedBackend,
+  required AiRuntimeProfileRecord? selectedProfile,
+  required int visibleProfileRows,
+  required int staleProfileRows,
+}) {
+  if (selectedBackend != null && selectedProfile == null) {
+    if (staleProfileRows > 0 || selection?.lastBenchAt != null) {
+      return 'No current timing row for ${selectedBackend.label}. Older rows are hidden because the runtime stamp or OS changed.';
+    }
+    return 'No current timing row for ${selectedBackend.label}. Run backend check for compatibility, or speed benchmark for timing numbers.';
+  }
+  if (visibleProfileRows == 0 && selection?.lastBenchAt != null) {
+    return 'A backend-check timestamp exists, but no current rows match this runtime stamp and OS.';
+  }
+  if (visibleProfileRows == 0) {
+    return 'No backend rows are saved for this model/device yet.';
+  }
+  if (selectedProfile != null &&
+      selectedProfile.compatible &&
+      !selectedProfile.successful) {
+    return aiRuntimeProfileIsCompatibleWithoutBenchmark(selectedProfile)
+        ? 'The selected backend is compatible but not timed yet.'
+        : 'The selected backend has no successful speed result yet.';
+  }
+  return null;
+}
+
+int _benchmarkInt(Object? value) {
+  if (value is num) {
+    return value.toInt();
+  }
+  if (value is String) {
+    return int.tryParse(value) ?? 0;
+  }
+  return 0;
+}
+
+double _benchmarkDouble(Object? value) {
+  if (value is num) {
+    return value.toDouble();
+  }
+  if (value is String) {
+    return double.tryParse(value) ?? 0;
+  }
+  return 0;
+}
+
+Map<String, dynamic> resetRiskyBackendRecoveryState(
+  Map<String, dynamic> state, {
+  String? updatedAt,
+}) {
+  final cleared = Map<String, dynamic>.from(state);
+  cleared.remove('autoDisabledRiskyBackends');
+  cleared.remove('pendingBackend');
+  cleared.remove('pendingStartedAt');
+  if (updatedAt != null) {
+    cleared['updatedAt'] = updatedAt;
+  }
+  return cleared;
+}
+
+String androidGpuFamilyLabel(AiAndroidGpuFamily family) {
+  return switch (family) {
+    AiAndroidGpuFamily.adreno => 'Qualcomm Adreno',
+    AiAndroidGpuFamily.xclipse => 'Samsung Xclipse',
+    AiAndroidGpuFamily.mali => 'ARM Mali / Immortalis',
+    AiAndroidGpuFamily.powervr => 'PowerVR',
+    AiAndroidGpuFamily.other => 'Other Android GPU',
+    AiAndroidGpuFamily.unknown => 'Unknown Android GPU',
+  };
+}
+
+bool _probeBackendIsUsable(Map<String, dynamic>? probe) {
+  return probe?['available'] == true && probe?['compatible'] == true;
+}
+
+String _probeReasonOrFallback(Map<String, dynamic>? probe, String fallback) {
+  final reason = probe?['reason']?.toString().trim();
+  if (reason == null || reason.isEmpty) {
+    return fallback;
+  }
+  return reason;
+}
+
+class AiAndroidBackendPlan {
+  const AiAndroidBackendPlan({
+    required this.gpuFamily,
+    required this.preferredBackend,
+    required this.driverApiLabel,
+    required this.headline,
+    required this.details,
+    required this.vulkanStatus,
+    required this.qnnStatus,
+    required this.vulkanReady,
+    required this.qnnReady,
+    required this.experimentalVulkanAvailable,
+    required this.experimentalVulkanEnabled,
+  });
+
+  final AiAndroidGpuFamily gpuFamily;
+  final AiBackendType preferredBackend;
+  final String driverApiLabel;
+  final String headline;
+  final String details;
+  final String vulkanStatus;
+  final String qnnStatus;
+  final bool vulkanReady;
+  final bool qnnReady;
+  final bool experimentalVulkanAvailable;
+  final bool experimentalVulkanEnabled;
+}
+
+AiAndroidBackendPlan buildGemma4AndroidBackendPlan({
+  required Map<String, dynamic>? vulkanProbe,
+  required Map<String, dynamic>? qnnProbe,
+  required bool experimentalVulkanEnabled,
+  required bool nativeVulkanBf16ShadersEnabled,
+  required Set<AiBackendType> autoDisabledBackends,
+}) {
+  final gpuFamily = detectAndroidGpuFamilyFromProbe(vulkanProbe);
+  final familyLabel = androidGpuFamilyLabel(gpuFamily);
+  final vulkanAutoDisabled = autoDisabledBackends.contains(
+    AiBackendType.llamaVulkan,
+  );
+  final qnnAutoDisabled = autoDisabledBackends.contains(
+    AiBackendType.androidQnnNpu,
+  );
+  final vulkanUsable =
+      _probeBackendIsUsable(vulkanProbe) && !vulkanAutoDisabled;
+  final qnnUsable = _probeBackendIsUsable(qnnProbe) && !qnnAutoDisabled;
+  final experimentalVulkanAvailable = gpuFamily == AiAndroidGpuFamily.unknown ||
+      gpuFamily == AiAndroidGpuFamily.other ||
+      gpuFamily == AiAndroidGpuFamily.powervr;
+
+  final vulkanStatus = vulkanAutoDisabled
+      ? _gemma4VulkanAutoDisabledReason
+      : !nativeVulkanBf16ShadersEnabled
+          ? 'This native build does not include the Android Vulkan BF16 shader variants Gemma 4 needs during decode, so CPU or QNN stays intentional for this build.'
+          : vulkanUsable
+              ? 'Vulkan GPU path is available on this device.'
+              : _probeReasonOrFallback(
+                  vulkanProbe,
+                  'Vulkan GPU path is not available on this device.',
+                );
+  final qnnStatus = qnnAutoDisabled
+      ? _gemma4QnnAutoDisabledReason
+      : qnnUsable
+          ? 'Qualcomm QNN / Hexagon path is available on this device.'
+          : _probeReasonOrFallback(
+              qnnProbe,
+              'Qualcomm QNN / Hexagon is not available on this device.',
+            );
+
+  if (experimentalVulkanEnabled && vulkanUsable) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.llamaVulkan,
+      driverApiLabel: 'Vulkan',
+      headline: 'Experimental Vulkan is active for $familyLabel.',
+      details:
+          'The app can benchmark and use Gemma on Vulkan for this GPU family right now. If a risky Vulkan session crashes, the app will automatically disable the experiment and return to CPU-safe mode on the next launch.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: vulkanUsable,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: experimentalVulkanAvailable,
+      experimentalVulkanEnabled: true,
+    );
+  }
+
+  if (qnnUsable) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.androidQnnNpu,
+      driverApiLabel: 'QNN / Hexagon',
+      headline: 'This device can try Gemma on Qualcomm QNN / Hexagon.',
+      details:
+          'The runtime can probe a dedicated Snapdragon NPU path on this device, so auto mode can benchmark both QNN and Vulkan and keep the better backend for the selected performance mode. If a risky QNN session crashes, the app will automatically disable QNN and fall back on the next launch.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: vulkanUsable,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: experimentalVulkanAvailable,
+      experimentalVulkanEnabled: false,
+    );
+  }
+
+  if (!nativeVulkanBf16ShadersEnabled) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.llamaCpu,
+      driverApiLabel: 'CPU',
+      headline: 'Keep Gemma on CPU on this device.',
+      details:
+          'This build is missing the Android Vulkan BF16 shader path Gemma 4 needs, so CPU stays intentional until a BF16-capable native build is installed.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: false,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: experimentalVulkanAvailable,
+      experimentalVulkanEnabled: false,
+    );
+  }
+
+  if (gpuFamily == AiAndroidGpuFamily.adreno && vulkanUsable) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.llamaVulkan,
+      driverApiLabel: 'Vulkan',
+      headline: 'Use Vulkan on this $familyLabel device.',
+      details:
+          'This is the first validated Android GPU family for Gemma 4 in the current runtime, so auto mode should prefer Vulkan when benchmarking confirms it wins on this phone.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: vulkanUsable,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: false,
+      experimentalVulkanEnabled: false,
+    );
+  }
+
+  if ((gpuFamily == AiAndroidGpuFamily.xclipse ||
+          gpuFamily == AiAndroidGpuFamily.mali) &&
+      vulkanUsable) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.llamaVulkan,
+      driverApiLabel: 'Vulkan',
+      headline: 'Use guarded Vulkan on this $familyLabel device.',
+      details:
+          'Gemma Vulkan is now allowed on this GPU family through a conservative safety profile that disables some aggressive Vulkan kernels while keeping GPU acceleration enabled. Auto mode can benchmark and use it, and if a native Vulkan session still crashes, the app will automatically disable Vulkan and fall back to CPU on the next launch.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: vulkanUsable,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: false,
+      experimentalVulkanEnabled: false,
+    );
+  }
+
+  if (experimentalVulkanAvailable) {
+    return AiAndroidBackendPlan(
+      gpuFamily: gpuFamily,
+      preferredBackend: AiBackendType.llamaCpu,
+      driverApiLabel: 'CPU',
+      headline: 'Keep Gemma on CPU on this $familyLabel device.',
+      details:
+          'Vulkan is the only GPU API path available here, but this GPU family is not yet validated for Gemma 4 in the current runtime. CPU stays the default until this device family is promoted into the supported benchmark path.',
+      vulkanStatus: vulkanStatus,
+      qnnStatus: qnnStatus,
+      vulkanReady: vulkanUsable,
+      qnnReady: qnnUsable,
+      experimentalVulkanAvailable: true,
+      experimentalVulkanEnabled: false,
+    );
+  }
+
+  return AiAndroidBackendPlan(
+    gpuFamily: gpuFamily,
+    preferredBackend: AiBackendType.llamaCpu,
+    driverApiLabel: 'CPU',
+    headline: 'Keep Gemma on CPU on this device.',
+    details: nativeVulkanBf16ShadersEnabled
+        ? 'No validated Android accelerator path is available for this hardware in the current runtime, so CPU stays as the safe baseline.'
+        : 'This build is missing the Android Vulkan BF16 shader path Gemma 4 needs, so CPU stays intentional until a BF16-capable native build is installed.',
+    vulkanStatus: vulkanStatus,
+    qnnStatus: qnnStatus,
+    vulkanReady: vulkanUsable,
+    qnnReady: qnnUsable,
+    experimentalVulkanAvailable: false,
+    experimentalVulkanEnabled: false,
+  );
+}
+
+String _buildBenchmarkNotePayload(Map<String, Object?> payload) {
+  return jsonEncode(payload);
+}
+
+final _tinyRefineBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'tiny_refine',
+  operationMode: 'refine_only_note',
+  prompt: _buildBenchmarkNotePayload(<String, Object?>{
+    'operation_mode': 'refine_only_note',
+    'input_text': 'Buy milk tomorrow.',
+    'requested_title': 'Groceries',
+    'command_intent': 'none',
+    'note_intent_class_hint': 'actionable_mixed',
+    'prompt_version': aiPromptVersion,
+    'timezone_offset_minutes': 120,
+    'now_iso': '2026-04-20T09:00:00+02:00',
+  }),
+  maxGenTokens: 48,
+);
+final _passiveRefineBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'passive_refine',
+  operationMode: 'refine_only_note',
+  prompt: _buildBenchmarkNotePayload(<String, Object?>{
+    'operation_mode': 'refine_only_note',
+    'input_text':
+        'The blue notebook idea still feels promising. I want to revisit the quiet library corner after lunch because that space helped me think clearly, and the opening paragraph should stay more personal than polished.',
+    'requested_title': 'Notebook idea',
+    'command_intent': 'none',
+    'note_intent_class_hint': 'passive_note',
+    'prompt_version': aiPromptVersion,
+    'timezone_offset_minutes': 120,
+    'now_iso': '2026-04-20T09:00:00+02:00',
+  }),
+  maxGenTokens: 80,
+);
+final _actionableRefineBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'actionable_refine',
+  operationMode: 'refine_only_note',
+  prompt: _buildBenchmarkNotePayload(<String, Object?>{
+    'operation_mode': 'refine_only_note',
+    'input_text':
+        'Renew the passport this week, send Maya the invoice PDF after lunch, buy printer ink on the way home, and ask the clinic tomorrow morning whether the lab results are ready.',
+    'requested_title': 'Admin errands',
+    'command_intent': 'none',
+    'note_intent_class_hint': 'actionable_mixed',
+    'prompt_version': aiPromptVersion,
+    'timezone_offset_minutes': 120,
+    'now_iso': '2026-04-20T09:00:00+02:00',
+  }),
+  maxGenTokens: 96,
+);
+const _chatFirstTokenBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'chat_first_token',
+  operationMode: 'chat',
+  prompt:
+      'Reply to this chat with one short friendly answer: I just dumped a messy note into the app. Can you tell me if it is still working in the background?',
+  maxGenTokens: 24,
+);
+final _actionExtractBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'action_extract',
+  operationMode: 'extract_actions',
+  prompt: _buildBenchmarkNotePayload(<String, Object?>{
+    'operation_mode': 'extract_actions',
+    'refined_text':
+        'Renew the passport this week. Send Maya the invoice PDF after lunch. Buy printer ink on the way home. Ask the clinic tomorrow morning whether the lab results are ready.',
+    'requested_title': 'Admin errands',
+    'allowed_kinds': const <String>['task', 'routine', 'event', 'label'],
+    'command_intent': 'none',
+    'note_intent_class': 'actionable_mixed',
+    'prompt_version': aiPromptVersion,
+    'timezone_offset_minutes': 120,
+    'now_iso': '2026-04-20T09:00:00+02:00',
+  }),
+  maxGenTokens: 128,
+);
+final _ocrActionExtractBenchmarkCase = AiRuntimeBenchmarkCase(
+  id: 'ocr_action_extract',
+  operationMode: 'extract_actions',
+  prompt: _buildBenchmarkNotePayload(<String, Object?>{
+    'operation_mode': 'extract_actions',
+    'refined_text':
+        'Career fair on Thursday at 10:00 in Hall B. Bring a printed CV. Talk to the visa advisor after the seminar. Follow up with Anna on Friday. Check the scholarship deadline next Tuesday.',
+    'ocr_text':
+        'Career fair Thursday 10:00 Hall B. Bring printed CV. Talk to visa advisor after seminar. Follow up with Anna Friday. Scholarship deadline next Tuesday.',
+    'requested_title': 'Career fair follow-up',
+    'allowed_kinds': const <String>['task', 'routine', 'event', 'label'],
+    'command_intent': 'none',
+    'note_intent_class': 'actionable_mixed',
+    'prompt_version': aiPromptVersion,
+    'timezone_offset_minutes': 120,
+    'now_iso': '2026-04-20T09:00:00+02:00',
+  }),
+  maxGenTokens: 128,
+);
+
+bool shouldEnableParallelAiLanes({
+  required int expectedSizeBytes,
+  required AiBackendType backendType,
+  int? measuredFirstTokenMs,
+  double? measuredDecodeMsPerToken,
+  double? measuredMemoryMb,
+}) {
+  if (expectedSizeBytes <= 0) {
+    return false;
+  }
+  if (expectedSizeBytes <= _parallelAlwaysOnModelSizeThresholdBytes) {
+    return true;
+  }
+  if (!backendType.isCpuFallback &&
+      expectedSizeBytes > _parallelStrongDeviceModelSizeThresholdBytes) {
+    return false;
+  }
+  if (expectedSizeBytes > _parallelStrongDeviceModelSizeThresholdBytes) {
+    return false;
+  }
+  if (measuredFirstTokenMs == null ||
+      measuredDecodeMsPerToken == null ||
+      measuredMemoryMb == null) {
+    return false;
+  }
+  return measuredFirstTokenMs <= _parallelStrongDeviceFirstTokenThresholdMs &&
+      measuredDecodeMsPerToken <=
+          _parallelStrongDeviceDecodeMsPerTokenThreshold &&
+      measuredMemoryMb <= _parallelStrongDeviceMemoryThresholdMb;
+}
+
+AiBackendType backgroundNoteBackendForSelection({
+  required String modelId,
+  required AiBackendType selectedBackend,
+  bool? isAndroidPlatform,
+  bool androidVulkanBf16ShadersEnabled = true,
+}) {
+  final isAndroid = isAndroidPlatform ?? Platform.isAndroid;
+  if (isAndroid &&
+      modelId == _gemma4ModelId &&
+      selectedBackend == AiBackendType.llamaVulkan &&
+      !androidVulkanBf16ShadersEnabled) {
+    return AiBackendType.llamaCpu;
+  }
+  return selectedBackend;
+}
+
+List<AiBackendType> rankedNoteBackendsForSelection({
+  required String modelId,
+  required List<AiBackendType> rankedBackends,
+  bool? isAndroidPlatform,
+  bool androidVulkanBf16ShadersEnabled = true,
+}) {
+  final noteBackends = <AiBackendType>[];
+  for (final backend in rankedBackends) {
+    final noteBackend = backgroundNoteBackendForSelection(
+      modelId: modelId,
+      selectedBackend: backend,
+      isAndroidPlatform: isAndroidPlatform,
+      androidVulkanBf16ShadersEnabled: androidVulkanBf16ShadersEnabled,
+    );
+    if (!noteBackends.contains(noteBackend)) {
+      noteBackends.add(noteBackend);
+    }
+  }
+  if (!noteBackends.contains(AiBackendType.llamaCpu)) {
+    noteBackends.add(AiBackendType.llamaCpu);
+  }
+  return noteBackends;
+}
+
+AiBackendType noteRouteFallbackBackendForFailure({
+  required String modelId,
+  required AiBackendType failingBackend,
+  required List<AiBackendType> rankedBackends,
+  bool? isAndroidPlatform,
+  bool androidVulkanBf16ShadersEnabled = true,
+}) {
+  final noteBackends = rankedNoteBackendsForSelection(
+    modelId: modelId,
+    rankedBackends: rankedBackends,
+    isAndroidPlatform: isAndroidPlatform,
+    androidVulkanBf16ShadersEnabled: androidVulkanBf16ShadersEnabled,
+  );
+  for (final backend in noteBackends) {
+    if (backend != failingBackend) {
+      return backend;
+    }
+  }
+  return failingBackend;
+}
+
+bool aiNoteFailureCountsAsRuntimeFailure(AiProcessResult result) {
+  switch (result.stage) {
+    case 'timeout':
+    case 'cancelled':
+    case 'bridge_init':
+    case 'library_load':
+    case 'model_load':
+    case 'orchestrator':
+    case 'runtime_manager':
+    case 'process_note':
+    case 'inference_exception':
+      return true;
+  }
+
+  final lowerError = (result.error ?? '').toLowerCase();
+  return lowerError.contains('failed to decode prompt') &&
+      (lowerError.contains('cancelled') ||
+          lowerError.contains('canceled') ||
+          lowerError.contains('abort'));
+}
+
+bool aiNoteRuntimeFailureCountIsDegraded(int count) {
+  return count >= _noteRuntimeDegradedThreshold;
+}
+
+final aiRuntimeManagerProvider = Provider<AiRuntimeManager>((ref) {
+  return AiRuntimeManager(
+    repository: ref.watch(aiRuntimeRepositoryProvider),
+    orchestrator: ref.watch(aiOrchestratorProvider),
+  );
+});
+
+final aiRuntimeModelsProvider =
+    StreamProvider.autoDispose<List<AiManagedModel>>((ref) {
+  return ref.watch(aiRuntimeRepositoryProvider).watchModels();
+});
+
+final aiRuntimeActiveModelProvider =
+    StreamProvider.autoDispose<AiManagedModel?>((ref) {
+  return ref.watch(aiRuntimeRepositoryProvider).watchActiveModel();
+});
+
+final currentAiModelLabelProvider = Provider<String>((ref) {
+  return ref.watch(aiRuntimeActiveModelProvider).maybeWhen(
+        data: (model) => model?.displayName ?? aiActiveModelLabel,
+        orElse: () => aiActiveModelLabel,
+      );
+});
+
+final aiRuntimeSelectionProvider =
+    StreamProvider.autoDispose<AiRuntimeSelectionRecord?>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield null;
+    return;
+  }
+
+  final repository = ref.watch(aiRuntimeRepositoryProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  yield* repository.watchSelection(
+    deviceKey: manager.deviceKey,
+    modelId: activeModel.modelId,
+  );
+});
+
+final aiNoteRoutePolicyProvider =
+    StreamProvider.autoDispose<AiNoteRoutePolicyRecord?>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield null;
+    return;
+  }
+
+  final repository = ref.watch(aiRuntimeRepositoryProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  yield* repository.watchLatestNoteRoutePolicy(
+    deviceKey: manager.deviceKey,
+    modelId: activeModel.modelId,
+  );
+});
+
+final aiRuntimeProfilesProvider =
+    StreamProvider.autoDispose<List<AiRuntimeProfileRecord>>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield const <AiRuntimeProfileRecord>[];
+    return;
+  }
+
+  final repository = ref.watch(aiRuntimeRepositoryProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  yield* repository
+      .watchProfiles(
+        deviceKey: manager.deviceKey,
+        modelId: activeModel.modelId,
+      )
+      .map(
+        (rows) => rows
+            .where(
+              (row) =>
+                  row.appRuntimeVersion == aiRuntimeCalibrationVersion &&
+                  row.osVersion == manager.osVersion,
+            )
+            .toList(growable: false),
+      );
+});
+
+final aiRuntimeAllProfilesProvider =
+    StreamProvider.autoDispose<List<AiRuntimeProfileRecord>>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield const <AiRuntimeProfileRecord>[];
+    return;
+  }
+
+  final repository = ref.watch(aiRuntimeRepositoryProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  yield* repository.watchProfiles(
+    deviceKey: manager.deviceKey,
+    modelId: activeModel.modelId,
+  );
+});
+
+final aiRuntimeBenchmarkSummaryProvider =
+    Provider.autoDispose<AsyncValue<AiBenchmarkSummary>>((ref) {
+  final selectionAsync = ref.watch(aiRuntimeSelectionProvider);
+  final profilesAsync = ref.watch(aiRuntimeProfilesProvider);
+  final allProfilesAsync = ref.watch(aiRuntimeAllProfilesProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+
+  if (selectionAsync.hasError) {
+    return AsyncValue.error(
+      selectionAsync.error!,
+      selectionAsync.stackTrace ?? StackTrace.current,
+    );
+  }
+  if (profilesAsync.hasError) {
+    return AsyncValue.error(
+      profilesAsync.error!,
+      profilesAsync.stackTrace ?? StackTrace.current,
+    );
+  }
+  if (allProfilesAsync.hasError) {
+    return AsyncValue.error(
+      allProfilesAsync.error!,
+      allProfilesAsync.stackTrace ?? StackTrace.current,
+    );
+  }
+  if (!selectionAsync.hasValue ||
+      !profilesAsync.hasValue ||
+      !allProfilesAsync.hasValue) {
+    return const AsyncValue.loading();
+  }
+
+  return AsyncValue.data(
+    buildAiBenchmarkSummary(
+      selection: selectionAsync.valueOrNull,
+      profiles: profilesAsync.requireValue,
+      allProfiles: allProfilesAsync.requireValue,
+      osVersion: manager.osVersion,
+    ),
+  );
+});
+
+final aiRuntimeEventsProvider =
+    StreamProvider.autoDispose<List<AiRuntimeEventRecord>>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield const <AiRuntimeEventRecord>[];
+    return;
+  }
+
+  final repository = ref.watch(aiRuntimeRepositoryProvider);
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  yield* repository.watchEvents(
+    deviceKey: manager.deviceKey,
+    modelId: activeModel.modelId,
+  );
+});
+
+final aiRuntimeExperimentalGemmaVulkanProvider =
+    FutureProvider.autoDispose<bool>((ref) async {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    return false;
+  }
+  return ref
+      .watch(aiRuntimeManagerProvider)
+      .isExperimentalGemmaVulkanEnabled(modelId: activeModel.modelId);
+});
+
+final aiRuntimeAndroidBackendPlanProvider =
+    FutureProvider.autoDispose<AiAndroidBackendPlan?>((ref) async {
+  if (!Platform.isAndroid) {
+    return null;
+  }
+  return ref.watch(aiRuntimeManagerProvider).describeActiveAndroidBackendPlan();
+});
+
+final aiRuntimeWorkStatusProvider =
+    StreamProvider.autoDispose<AiWorkSchedulerStatus>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).watchWorkStatus();
+});
+
+class AiRuntimeManager implements NoteInference, ChatInference {
+  AiRuntimeManager({
+    required this.repository,
+    required this.orchestrator,
+    AiRuntimeEngine? backgroundOrchestrator,
+    Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
+  })  : _backgroundOrchestrator = backgroundOrchestrator,
+        _manualLocalModelDetector = manualLocalModelDetector;
+
+  final AiRuntimeRepository repository;
+  final AiRuntimeEngine orchestrator;
+  AiRuntimeEngine? _backgroundOrchestrator;
+  final Future<String?> Function(AiManagedModel model)?
+      _manualLocalModelDetector;
+  final AiWorkScheduler _workScheduler = AiWorkScheduler();
+
+  Future<void>? _initializeFuture;
+  Future<void>? _calibrationFuture;
+  int _activeInferenceCount = 0;
+  int _activeBackgroundInferenceCount = 0;
+  int _activeInteractiveInferenceCount = 0;
+
+  final Map<String, int> _loadFailureCounts = <String, int>{};
+  final Map<String, int> _invalidOutputCounts = <String, int>{};
+  final Map<String, int> _noteRuntimeFailureCounts = <String, int>{};
+  final Map<String, bool> _experimentalGemmaVulkanEnabledCache =
+      <String, bool>{};
+  final Map<String, Set<AiBackendType>> _autoDisabledRiskyBackendsCache =
+      <String, Set<AiBackendType>>{};
+
+  late final String deviceKey = _buildDeviceKey();
+  late final String osVersion = Platform.operatingSystemVersion;
+  late final Map<String, Object?> _nativeRuntimeInfo =
+      Map<String, Object?>.unmodifiable(FfiBridge().nativeRuntimeInfo());
+
+  static const String _standardRuntimeProfile = 'standard';
+  static const String _backgroundLowImpactRuntimeProfile =
+      'background_low_impact';
+
+  Stream<AiWorkSchedulerStatus> watchWorkStatus() {
+    return _workScheduler.watchStatus();
+  }
+
+  Map<String, Object?> nativeRuntimeInfo() {
+    return _nativeRuntimeInfo;
+  }
+
+  AiBackgroundPauseHandle pauseBackgroundRefinement(String reason) {
+    return _workScheduler.pauseBackground(reason);
+  }
+
+  Future<bool> requestBackgroundRefinementYield(String reason) async {
+    if (_activeBackgroundInferenceCount <= 0) {
+      return false;
+    }
+    if (_activeInteractiveInferenceCount > 0) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'background_yield_skipped',
+          data: <String, Object?>{
+            'reason': reason,
+            'activeInteractive': _activeInteractiveInferenceCount,
+            'activeBackground': _activeBackgroundInferenceCount,
+          },
+        ),
+      );
+      return false;
+    }
+    final cancelRequested = FfiBridge.requestActiveInferenceCancel();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'background_yield_requested',
+        data: <String, Object?>{
+          'reason': reason,
+          'cancelRequested': cancelRequested,
+          'activeBackground': _activeBackgroundInferenceCount,
+        },
+      ),
+    );
+    return cancelRequested;
+  }
+
+  Future<void> initialize() {
+    final current = _initializeFuture;
+    if (current != null) {
+      return current;
+    }
+
+    late final Future<void> initializing;
+    initializing = _initializeInternal().catchError((
+      Object error,
+      StackTrace stackTrace,
+    ) {
+      if (identical(_initializeFuture, initializing)) {
+        _initializeFuture = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _initializeFuture = initializing;
+    return initializing;
+  }
+
+  Future<String> getActiveModelFileName() async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    return activeModel.modelFileName;
+  }
+
+  Future<void> installModel(String modelId) async {
+    await repository.ensureBundledModelsSeeded();
+    await _refreshManualLocalModels();
+    final model = await repository.getModelById(modelId);
+    if (model == null) {
+      throw ArgumentError.value(modelId, 'modelId', 'Unknown AI model.');
+    }
+    await _ensureModelSupportedByCurrentRuntime(model);
+    await _prepareModelLocalCopy(
+      model,
+      updateInstallState: !model.isPreinstalled,
+    );
+  }
+
+  Future<bool> isExperimentalGemmaVulkanEnabled({String? modelId}) async {
+    final resolvedModelId =
+        modelId ?? (await _ensureActiveModelInstalled()).modelId;
+    if (resolvedModelId != _gemma4ModelId) {
+      return false;
+    }
+    return _loadExperimentalGemmaVulkanEnabled(resolvedModelId);
+  }
+
+  Future<void> setExperimentalGemmaVulkanEnabled(bool enabled) async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    if (activeModel.modelId != _gemma4ModelId) {
+      throw StateError('Experimental GPU is only supported for Gemma 4.');
+    }
+
+    await _persistExperimentalGemmaVulkanEnabled(activeModel.modelId, enabled);
+    await _clearExperimentalGpuRiskMarker(activeModel.modelId);
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: AiBackendType.llamaVulkan,
+      eventType:
+          enabled ? 'experimental_gpu_enabled' : 'experimental_gpu_disabled',
+      details: enabled
+          ? 'Experimental Gemma Vulkan testing was enabled for this device.'
+          : 'Experimental Gemma Vulkan testing was disabled for this device.',
+    );
+  }
+
+  Future<AiAndroidBackendPlan?> describeActiveAndroidBackendPlan() async {
+    if (!Platform.isAndroid) {
+      return null;
+    }
+
+    await repository.ensureBundledModelsSeeded();
+    await _refreshManualLocalModels();
+    final activeModel = await _ensureActiveModelInstalled();
+    if (activeModel.modelId != _gemma4ModelId) {
+      return null;
+    }
+
+    final artifactManifest = repository.decodeArtifactManifest(activeModel);
+    final vulkanArtifactFileName = _resolveArtifactFileName(
+      fallbackModelFileName: activeModel.modelFileName,
+      artifactAssetPath: artifactManifest[AiBackendType.llamaVulkan],
+      installSource: activeModel.installSource,
+    );
+    final qnnArtifactFileName = _resolveArtifactFileName(
+      fallbackModelFileName: activeModel.modelFileName,
+      artifactAssetPath: artifactManifest[AiBackendType.androidQnnNpu],
+      installSource: activeModel.installSource,
+    );
+
+    final vulkanProbe = vulkanArtifactFileName == null
+        ? <String, dynamic>{
+            'available': false,
+            'compatible': false,
+            'reason': _missingBackendReason(AiBackendType.llamaVulkan),
+          }
+        : await _runMaintenance(
+            AiWorkType.benchmark,
+            () => orchestrator.probeBackend(
+              modelFileName: vulkanArtifactFileName,
+              backendType: AiBackendType.llamaVulkan,
+            ),
+          );
+    final qnnProbe = qnnArtifactFileName == null
+        ? <String, dynamic>{
+            'available': false,
+            'compatible': false,
+            'reason': _missingBackendReason(AiBackendType.androidQnnNpu),
+          }
+        : await _runMaintenance(
+            AiWorkType.benchmark,
+            () => orchestrator.probeBackend(
+              modelFileName: qnnArtifactFileName,
+              backendType: AiBackendType.androidQnnNpu,
+            ),
+          );
+    final experimentalEnabled = await isExperimentalGemmaVulkanEnabled(
+      modelId: activeModel.modelId,
+    );
+
+    return buildGemma4AndroidBackendPlan(
+      vulkanProbe: vulkanProbe,
+      qnnProbe: qnnProbe,
+      experimentalVulkanEnabled: experimentalEnabled,
+      nativeVulkanBf16ShadersEnabled: nativeAndroidVulkanBf16ShadersEnabled(
+        _nativeRuntimeInfo,
+      ),
+      autoDisabledBackends: await _loadAutoDisabledRiskyBackends(
+        activeModel.modelId,
+      ),
+    );
+  }
+
+  Future<void> removeModel(String modelId) async {
+    await initialize();
+    final model = await repository.getModelById(modelId);
+    if (model == null) {
+      return;
+    }
+    if (model.isActive) {
+      throw StateError('The active AI model cannot be removed.');
+    }
+    if (model.isPreinstalled) {
+      throw StateError('The bundled default AI model cannot be removed.');
+    }
+
+    await orchestrator.removeLocalModelCopy(model.modelFileName);
+    await repository.setModelInstalled(
+      modelId: modelId,
+      installState: AiModelInstallState.notDownloaded,
+      installedPath: null,
+      installedAt: null,
+    );
+    await repository.deleteProfilesForModel(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    await repository.deleteSelectionForModel(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    await repository.deleteEventsForModel(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+  }
+
+  Future<void> switchActiveModel(String modelId) async {
+    await initialize();
+    final currentModel = await repository.getActiveModel();
+    if (currentModel?.modelId == modelId) {
+      return;
+    }
+    final model = await _ensureInstalledModelById(modelId);
+    final previousSelection = currentModel == null
+        ? null
+        : await repository.getSelection(
+            deviceKey: deviceKey,
+            modelId: currentModel.modelId,
+          );
+    final existingTargetSelection = await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    final carriedPerformanceMode = previousSelection == null
+        ? AiPerformanceMode.balanced
+        : AiPerformanceMode.fromValue(previousSelection.performanceMode);
+    final carriedBackend = previousSelection == null
+        ? AiBackendType.llamaCpu
+        : AiBackendType.fromValue(previousSelection.selectedBackend);
+    final carriedManualOverride = previousSelection?.manualOverrideBackend ==
+            null
+        ? null
+        : AiBackendType.fromValue(previousSelection!.manualOverrideBackend!);
+
+    await repository.setActiveModel(modelId);
+
+    if (existingTargetSelection == null) {
+      final selectedBackend = carriedBackend.isCpuFallback
+          ? carriedBackend
+          : AiBackendType.llamaCpu;
+      final rankedBackends = selectedBackend.isCpuFallback
+          ? <AiBackendType>[selectedBackend]
+          : const <AiBackendType>[AiBackendType.llamaCpu];
+      final manualOverrideBackend =
+          carriedManualOverride != null && carriedManualOverride.isCpuFallback
+              ? carriedManualOverride
+              : null;
+      await _persistSelection(
+        modelId: modelId,
+        selectedBackend: selectedBackend,
+        rankedBackends: rankedBackends,
+        selectionReason:
+            'Fast model switch kept ${selectedBackend.label} active. Benchmarking is now manual unless you rerun it from AI Settings.',
+        calibrationState: AiCalibrationState.ready,
+        performanceMode: carriedPerformanceMode,
+        manualOverrideBackend: manualOverrideBackend,
+      );
+    } else {
+      await _persistSelection(
+        modelId: modelId,
+        selectedBackend: AiBackendType.fromValue(
+          existingTargetSelection.selectedBackend,
+        ),
+        rankedBackends: _decodeRankedBackends(
+          existingTargetSelection.rankedBackendsJson,
+        ),
+        selectionReason:
+            'Reusing the saved runtime choice for a fast model switch. Benchmarking stays manual until you rerun it from AI Settings.',
+        calibrationState: AiCalibrationState.ready,
+        performanceMode: AiPerformanceMode.fromValue(
+          existingTargetSelection.performanceMode,
+        ),
+        manualOverrideBackend:
+            existingTargetSelection.manualOverrideBackend == null
+                ? null
+                : AiBackendType.fromValue(
+                    existingTargetSelection.manualOverrideBackend!,
+                  ),
+        lastFallbackReason: existingTargetSelection.lastFallbackReason,
+        lastBenchAt: existingTargetSelection.lastBenchAt,
+        lastWarmAt: existingTargetSelection.lastWarmAt,
+      );
+    }
+
+    await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
+
+    final targetSelection = await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    final selectedBackend = targetSelection == null
+        ? AiBackendType.llamaCpu
+        : AiBackendType.fromValue(targetSelection.selectedBackend);
+    await _updateParallelSupport(model, selectedBackend);
+    final warmed = await _warmBackend(
+      modelFileName: model.modelFileName,
+      backendType: selectedBackend,
+    );
+    if (!warmed && !selectedBackend.isCpuFallback) {
+      final fallbackRankedBackends = existingTargetSelection == null
+          ? const <AiBackendType>[AiBackendType.llamaCpu]
+          : _decodeRankedBackends(targetSelection!.rankedBackendsJson);
+      await _persistSelection(
+        modelId: modelId,
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: fallbackRankedBackends,
+        selectionReason:
+            'Fell back to CPU while switching models because ${selectedBackend.label} failed to warm.',
+        calibrationState: AiCalibrationState.ready,
+        performanceMode: targetSelection == null
+            ? carriedPerformanceMode
+            : AiPerformanceMode.fromValue(targetSelection.performanceMode),
+        manualOverrideBackend: null,
+        lastFallbackReason:
+            'Failed to warm ${selectedBackend.label} during fast model switch.',
+        lastBenchAt: targetSelection?.lastBenchAt,
+      );
+      await _warmBackend(
+        modelFileName: model.modelFileName,
+        backendType: AiBackendType.llamaCpu,
+      );
+      await _updateParallelSupport(model, AiBackendType.llamaCpu);
+    }
+  }
+
+  Future<void> setPerformanceMode(AiPerformanceMode mode) async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final profiles = await _currentProfiles(activeModel.modelId);
+    if (profiles.isEmpty) {
+      await _persistSelection(
+        modelId: activeModel.modelId,
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Using CPU until benchmark data is available.',
+        calibrationState: AiCalibrationState.running,
+        performanceMode: mode,
+        manualOverrideBackend: null,
+        lastBenchAt: selection.lastBenchAt,
+        lastWarmAt: selection.lastWarmAt,
+      );
+      await _updateParallelSupport(activeModel, AiBackendType.llamaCpu);
+      unawaited(
+        runCalibration(
+          trigger: AiCalibrationTrigger.manualRerun,
+          probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
+        ),
+      );
+      return;
+    }
+
+    final rescored = await _rescoreProfiles(
+      modelId: activeModel.modelId,
+      profiles: profiles,
+      performanceMode: mode,
+    );
+    final decision = _chooseBackend(
+      modelId: activeModel.modelId,
+      profiles: rescored,
+      performanceMode: mode,
+      manualOverride: selection.manualOverrideBackend == null
+          ? null
+          : AiBackendType.fromValue(selection.manualOverrideBackend!),
+    );
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: decision.selectedBackend,
+      rankedBackends: decision.rankedBackends,
+      selectionReason: decision.reason,
+      calibrationState: AiCalibrationState.ready,
+      performanceMode: mode,
+      manualOverrideBackend: decision.manualOverrideBackend,
+      lastBenchAt: selection.lastBenchAt ?? DateTime.now(),
+      lastWarmAt: selection.lastWarmAt,
+    );
+    await _updateParallelSupport(activeModel, decision.selectedBackend);
+    if (_activeInferenceCount == 0) {
+      await _warmBackend(
+        modelFileName: activeModel.modelFileName,
+        backendType: decision.selectedBackend,
+      );
+    }
+  }
+
+  Future<void> setManualOverride(AiBackendType? backendType) async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final profiles = await _currentProfiles(activeModel.modelId);
+    final mode = AiPerformanceMode.fromValue(selection.performanceMode);
+
+    if (backendType == null) {
+      final decision = _chooseBackend(
+        modelId: activeModel.modelId,
+        profiles: profiles,
+        performanceMode: mode,
+        manualOverride: null,
+      );
+      await _persistSelection(
+        modelId: activeModel.modelId,
+        selectedBackend: decision.selectedBackend,
+        rankedBackends: decision.rankedBackends,
+        selectionReason: decision.reason,
+        calibrationState: AiCalibrationState.fromValue(
+          selection.calibrationState,
+        ),
+        performanceMode: mode,
+        manualOverrideBackend: null,
+        lastBenchAt: selection.lastBenchAt,
+        lastWarmAt: selection.lastWarmAt,
+      );
+      await _clearPersistedNoteRoutePolicy(
+        modelId: activeModel.modelId,
+        reason: 'Manual runtime selection returned to automatic mode.',
+      );
+      await _updateParallelSupport(activeModel, decision.selectedBackend);
+      return;
+    }
+
+    final blockedReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: backendType,
+    );
+    if (blockedReason != null) {
+      throw StateError(blockedReason);
+    }
+
+    _ProfileSnapshot? matchingProfile;
+    for (final profile in profiles) {
+      if (profile.backendType == backendType) {
+        matchingProfile = profile;
+        break;
+      }
+    }
+    if (matchingProfile == null ||
+        !isBackendUsableFromCompatibilityCheck(
+          modelId: activeModel.modelId,
+          isAndroidPlatform: Platform.isAndroid,
+          backendType: backendType,
+          available: matchingProfile.available,
+          compatible: matchingProfile.compatible,
+          successful: matchingProfile.successful,
+        )) {
+      throw StateError(
+        'The selected backend is not compatible with this model.',
+      );
+    }
+
+    final ranked = _rankBackends(activeModel.modelId, profiles);
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: backendType,
+      rankedBackends: ranked,
+      selectionReason: 'Manual override keeps ${backendType.label} active.',
+      calibrationState: AiCalibrationState.fromValue(
+        selection.calibrationState,
+      ),
+      performanceMode: mode,
+      manualOverrideBackend: backendType,
+      lastBenchAt: selection.lastBenchAt,
+      lastWarmAt: selection.lastWarmAt,
+    );
+    await _clearPersistedNoteRoutePolicy(
+      modelId: activeModel.modelId,
+      reason: 'Manual runtime selection changed.',
+    );
+    await _updateParallelSupport(activeModel, backendType);
+    if (_activeInferenceCount == 0) {
+      await _warmBackend(
+        modelFileName: activeModel.modelFileName,
+        backendType: backendType,
+      );
+    }
+  }
+
+  Future<void> resetToAuto() {
+    return setManualOverride(null);
+  }
+
+  Future<void> clearAcceleratorLock() async {
+    await initialize();
+    final activeModelRecord = await repository.getActiveModel();
+    if (activeModelRecord == null) {
+      throw StateError('No active AI model is configured.');
+    }
+    final activeModel = await _ensureInstalledModelById(
+      activeModelRecord.modelId,
+    );
+    final existingSelection = await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+    );
+    final performanceMode = existingSelection == null
+        ? AiPerformanceMode.balanced
+        : AiPerformanceMode.fromValue(existingSelection.performanceMode);
+    final previousState = await _readExperimentalGemmaVulkanState(
+      activeModel.modelId,
+    );
+    final clearedState = resetRiskyBackendRecoveryState(
+      previousState,
+      updatedAt: DateTime.now().toIso8601String(),
+    );
+    await _writeExperimentalGemmaVulkanState(activeModel.modelId, clearedState);
+    _autoDisabledRiskyBackendsCache[activeModel.modelId] = <AiBackendType>{};
+    _experimentalGemmaVulkanEnabledCache[activeModel.modelId] =
+        clearedState['allowExperimentalGemmaVulkan'] == true;
+
+    await repository.deleteProfilesForModel(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+    );
+    await _unloadAllRuntimeModels();
+
+    const resetReason =
+        'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.llamaCpu,
+      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectionReason: resetReason,
+      calibrationState: AiCalibrationState.neverRun,
+      performanceMode: performanceMode,
+      manualOverrideBackend: null,
+      lastBenchAt: null,
+      lastWarmAt: existingSelection?.lastWarmAt,
+    );
+    await _clearPersistedNoteRoutePolicy(
+      modelId: activeModel.modelId,
+      reason: resetReason,
+    );
+    await _updateParallelSupport(activeModel, AiBackendType.llamaCpu);
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: AiBackendType.llamaCpu,
+      eventType: 'accelerator_lock_cleared',
+      details: resetReason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'accelerator_lock_cleared',
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'backend': AiBackendType.llamaCpu.value,
+          'selectionReason': resetReason,
+        },
+      ),
+    );
+    await runCalibration(
+      trigger: AiCalibrationTrigger.manualRerun,
+      targetModelId: activeModel.modelId,
+      probeOnly: true,
+    );
+  }
+
+  Future<void> runBenchmarkNow() {
+    return runCalibration(trigger: AiCalibrationTrigger.manualRerun);
+  }
+
+  Future<void> runSpeedBenchmarkNow() {
+    return runCalibration(
+      trigger: AiCalibrationTrigger.manualRerun,
+      allowFullBenchmark: true,
+    );
+  }
+
+  Future<void> recheckCompatibility() async {
+    await initialize();
+    await runCalibration(
+      trigger: AiCalibrationTrigger.manualRerun,
+      probeOnly: true,
+    );
+  }
+
+  Future<void> runCalibration({
+    required AiCalibrationTrigger trigger,
+    String? targetModelId,
+    bool probeOnly = false,
+    bool allowFullBenchmark = false,
+  }) {
+    return _calibrationFuture ??= _runCalibrationInternal(
+      trigger: trigger,
+      targetModelId: targetModelId,
+      probeOnly: probeOnly,
+      allowFullBenchmark: allowFullBenchmark,
+    ).whenComplete(() {
+      _calibrationFuture = null;
+    });
+  }
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    final permit = await _workScheduler.acquire(AiWorkType.noteRefine);
+    final watch = Stopwatch()..start();
+    try {
+      await initialize();
+      final selectedRoute = await _resolveRoute(
+        requestedModelFileName: modelFileName,
+        requestedBackendType: backendType,
+      );
+      final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
+      final route = await _applyPersistedNoteRoutePolicy(baseRoute);
+      final engine = _engineForWork(AiWorkType.noteRefine, route);
+      final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'process_note_start',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'modelDisplayName': route.modelDisplayName,
+            'modelFileName': route.modelFileName,
+            'backend': route.backendType.value,
+            'selectedBackend': selectedRoute.backendType.value,
+            'usingBackgroundEngine': usingBackgroundEngine,
+            'inputChars': text.length,
+            'fallbackCommandIntent': fallbackCommandIntent.value,
+            'requestTimeoutMs': requestTimeout?.inMilliseconds,
+          },
+        ),
+      );
+      if (usingBackgroundEngine) {
+        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+      }
+
+      _activeInferenceCount++;
+      _activeBackgroundInferenceCount++;
+      try {
+        final result = await _runWithExperimentalGpuGuard(
+          modelId: route.modelId,
+          backendType: route.backendType,
+          operation: () => engine.processNote(
+            text,
+            fallbackCommandIntent: fallbackCommandIntent,
+            modelFileName: route.modelFileName,
+            backendType: route.backendType,
+            requestTimeout: requestTimeout,
+            cancelDrainTimeout: cancelDrainTimeout,
+          ),
+        );
+        final routedResult = _annotateRoutedNoteFailure(route, result);
+        if (routedResult.isSuccess) {
+          _clearNoteFailureCounts(route.sessionKey);
+          unawaited(
+            AppDiagnosticsService.instance.logEvent(
+              scope: 'ai.runtime',
+              event: 'process_note_done',
+              data: <String, Object?>{
+                'modelId': route.modelId,
+                'modelDisplayName': route.modelDisplayName,
+                'modelFileName': route.modelFileName,
+                'backend': route.backendType.value,
+                'elapsedMs': watch.elapsedMilliseconds,
+                'success': true,
+                'stage': routedResult.stage,
+              },
+            ),
+          );
+          return routedResult;
+        }
+
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.runtime',
+            event: 'process_note_failed',
+            data: <String, Object?>{
+              'modelId': route.modelId,
+              'modelDisplayName': route.modelDisplayName,
+              'modelFileName': route.modelFileName,
+              'backend': route.backendType.value,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'success': false,
+              'stage': routedResult.stage,
+              'error': routedResult.error,
+            },
+          ),
+        );
+        await _handleNoteFailure(route: route, result: routedResult);
+        return routedResult;
+      } catch (error) {
+        final failure = AiProcessResult.failure(
+          stage: 'runtime_manager',
+          error: '$error',
+        );
+        unawaited(
+          AppDiagnosticsService.instance.logError(
+            scope: 'ai.runtime',
+            event: 'process_note_exception',
+            error: error,
+            data: <String, Object?>{
+              'modelId': route.modelId,
+              'modelDisplayName': route.modelDisplayName,
+              'modelFileName': route.modelFileName,
+              'backend': route.backendType.value,
+              'elapsedMs': watch.elapsedMilliseconds,
+            },
+          ),
+        );
+        await _recordNoteRuntimeFailure(
+          route: route,
+          reason: '$error',
+          stage: failure.stage,
+        );
+        return failure;
+      } finally {
+        _activeInferenceCount--;
+        if (_activeBackgroundInferenceCount > 0) {
+          _activeBackgroundInferenceCount--;
+        }
+        if (usingBackgroundEngine) {
+          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+        }
+      }
+    } finally {
+      permit.release();
+    }
+  }
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async {
+    final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
+    final watch = Stopwatch()..start();
+    try {
+      await initialize();
+      final route = await _resolveRoute(
+        requestedModelFileName: modelFileName,
+        requestedBackendType: backendType,
+      );
+      final engine = _engineForWork(AiWorkType.chatInteractive, route);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'process_chat_start',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'modelDisplayName': route.modelDisplayName,
+            'modelFileName': route.modelFileName,
+            'backend': route.backendType.value,
+            'promptChars': prompt.length,
+          },
+        ),
+      );
+      if (_workScheduler.isParallelSupported) {
+        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+      }
+
+      _activeInferenceCount++;
+      _activeInteractiveInferenceCount++;
+      try {
+        final response = await _runWithExperimentalGpuGuard(
+          modelId: route.modelId,
+          backendType: route.backendType,
+          operation: () => engine.processChat(
+            prompt,
+            modelFileName: route.modelFileName,
+            backendType: route.backendType,
+          ),
+        );
+        final failurePayload = _decodeFailurePayload(response);
+        if (failurePayload != null) {
+          await _recordBackendFailure(
+            route: route,
+            reason: failurePayload['error']?.toString() ??
+                'The backend returned an error payload.',
+            invalidOutput: false,
+          );
+          throw StateError(
+            failurePayload['error']?.toString() ?? 'AI chat failed.',
+          );
+        }
+        if (response.trim().isEmpty) {
+          await _recordBackendFailure(
+            route: route,
+            reason: 'The backend returned an empty reply.',
+            invalidOutput: true,
+          );
+          throw StateError('AI returned an empty reply.');
+        }
+        _clearFailureCounts(route.sessionKey);
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.runtime',
+            event: 'process_chat_done',
+            data: <String, Object?>{
+              'modelId': route.modelId,
+              'modelDisplayName': route.modelDisplayName,
+              'modelFileName': route.modelFileName,
+              'backend': route.backendType.value,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'responseChars': response.length,
+            },
+          ),
+        );
+        return response;
+      } catch (error) {
+        unawaited(
+          AppDiagnosticsService.instance.logError(
+            scope: 'ai.runtime',
+            event: 'process_chat_error',
+            error: error,
+            data: <String, Object?>{
+              'modelId': route.modelId,
+              'modelDisplayName': route.modelDisplayName,
+              'modelFileName': route.modelFileName,
+              'backend': route.backendType.value,
+              'elapsedMs': watch.elapsedMilliseconds,
+            },
+          ),
+        );
+        if (error is! StateError) {
+          await _recordBackendFailure(
+            route: route,
+            reason: '$error',
+            invalidOutput: false,
+          );
+        }
+        rethrow;
+      } finally {
+        _activeInferenceCount--;
+        if (_activeInteractiveInferenceCount > 0) {
+          _activeInteractiveInferenceCount--;
+        }
+        if (_workScheduler.isParallelSupported) {
+          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+        }
+      }
+    } finally {
+      permit.release();
+    }
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async* {
+    final schedulerWaitWatch = Stopwatch()..start();
+    final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
+    final watch = Stopwatch()..start();
+    try {
+      await initialize();
+      final route = await _resolveRoute(
+        requestedModelFileName: modelFileName,
+        requestedBackendType: backendType,
+      );
+      final engine = _engineForWork(AiWorkType.chatInteractive, route);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'process_chat_stream_start',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'modelDisplayName': route.modelDisplayName,
+            'modelFileName': route.modelFileName,
+            'backend': route.backendType.value,
+            'promptChars': prompt.length,
+            'schedulerWaitMs': schedulerWaitWatch.elapsedMilliseconds,
+          },
+        ),
+      );
+      if (_workScheduler.isParallelSupported) {
+        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+      }
+
+      _activeInferenceCount++;
+      _activeInteractiveInferenceCount++;
+      final rawBuffer = StringBuffer();
+      int? firstChunkMs;
+      final shouldGuardExperimentalGpu = _shouldGuardRiskyGemmaBackend(
+        modelId: route.modelId,
+        backendType: route.backendType,
+      );
+      try {
+        if (shouldGuardExperimentalGpu) {
+          await _armExperimentalGpuRiskMarker(route.modelId, route.backendType);
+        }
+        await for (final chunk in engine.processChatStream(
+          prompt,
+          modelFileName: route.modelFileName,
+          backendType: route.backendType,
+        )) {
+          firstChunkMs ??= watch.elapsedMilliseconds;
+          rawBuffer.write(chunk);
+          yield chunk;
+        }
+        if (rawBuffer.toString().trim().isEmpty) {
+          await _recordBackendFailure(
+            route: route,
+            reason: 'The backend returned an empty streamed reply.',
+            invalidOutput: true,
+          );
+          throw StateError('AI returned an empty reply.');
+        }
+        _clearFailureCounts(route.sessionKey);
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.runtime',
+            event: 'process_chat_stream_done',
+            data: <String, Object?>{
+              'modelId': route.modelId,
+              'modelDisplayName': route.modelDisplayName,
+              'modelFileName': route.modelFileName,
+              'backend': route.backendType.value,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'firstChunkMs': firstChunkMs,
+              'responseChars': rawBuffer.length,
+            },
+          ),
+        );
+        if (shouldGuardExperimentalGpu) {
+          await _clearExperimentalGpuRiskMarker(route.modelId);
+        }
+      } catch (error) {
+        if (shouldGuardExperimentalGpu) {
+          await _clearExperimentalGpuRiskMarker(route.modelId);
+        }
+        if (error is StateError) {
+          await _recordBackendFailure(
+            route: route,
+            reason: '$error',
+            invalidOutput: rawBuffer.toString().trim().isEmpty,
+          );
+        } else {
+          await _recordBackendFailure(
+            route: route,
+            reason: '$error',
+            invalidOutput: false,
+          );
+        }
+        rethrow;
+      } finally {
+        _activeInferenceCount--;
+        if (_activeInteractiveInferenceCount > 0) {
+          _activeInteractiveInferenceCount--;
+        }
+        if (_workScheduler.isParallelSupported) {
+          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+        }
+      }
+    } finally {
+      permit.release();
+    }
+  }
+
+  Future<T> _runMaintenance<T>(
+    AiWorkType workType,
+    Future<T> Function() operation,
+  ) async {
+    final permit = await _workScheduler.acquire(workType);
+    try {
+      return await operation();
+    } finally {
+      permit.release();
+    }
+  }
+
+  Future<void> _initializeInternal() async {
+    final nativeInfo = nativeRuntimeInfo();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'initialize_start',
+        data: <String, Object?>{
+          'deviceKey': deviceKey,
+          'osVersion': osVersion,
+          'appVersion': mindFlowAppVersion,
+          'appBuildStamp': mindFlowBuildStamp,
+          'runtimeCalibrationVersion': aiRuntimeCalibrationVersion,
+          'notePromptVersion': aiPromptVersion,
+          'nativeRuntimeInfo': nativeInfo,
+        },
+      ),
+    );
+    await repository.ensureBundledModelsSeeded();
+    await _refreshManualLocalModels();
+    final activeModel = await _ensureActiveModelInstalled();
+    final recoveredExperimentalGpuCrash =
+        await _recoverUnfinishedRiskyBackendSession(activeModel.modelId);
+    final selection = recoveredExperimentalGpuCrash
+        ? await _forceCpuSelectionAfterRiskyBackendRecovery(activeModel.modelId)
+        : await _getOrCreateSelection(activeModel.modelId);
+    final currentProfiles = await _currentProfiles(activeModel.modelId);
+    final selectedBackend = effectiveSelectedBackendForCurrentRuntime(
+      modelId: activeModel.modelId,
+      selection: selection,
+      currentProfileCount: currentProfiles.length,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
+    );
+    await _updateParallelSupport(
+      activeModel,
+      selectedBackend,
+    );
+    await _warmBackend(
+      modelFileName: activeModel.modelFileName,
+      backendType: selectedBackend,
+    );
+
+    final trigger = await _resolveCalibrationTrigger(
+      activeModel.modelId,
+      selection,
+    );
+    if (trigger != null) {
+      unawaited(
+        runCalibration(
+          trigger: trigger,
+          probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
+        ),
+      );
+    }
+    unawaited(_prepareInactiveBundledModels(activeModel.modelId));
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'initialize_done',
+        data: <String, Object?>{
+          'activeModelId': activeModel.modelId,
+          'activeModelDisplayName': activeModel.displayName,
+          'activeModelFileName': activeModel.modelFileName,
+          'selectedBackend': selectedBackend.value,
+          'parallelSupported': _workScheduler.isParallelSupported,
+          'appVersion': mindFlowAppVersion,
+          'appBuildStamp': mindFlowBuildStamp,
+          'runtimeCalibrationVersion': aiRuntimeCalibrationVersion,
+          'notePromptVersion': aiPromptVersion,
+          'nativeRuntimeInfo': nativeInfo,
+        },
+      ),
+    );
+  }
+
+  Future<AiManagedModel> _ensureActiveModelInstalled() async {
+    await repository.ensureBundledModelsSeeded();
+    await _refreshManualLocalModels();
+    var activeModel = await repository.getActiveModel();
+    if (activeModel == null) {
+      final fallbackDefinition = aiDefaultManagedModelDefinition;
+      await repository.setActiveModel(fallbackDefinition.modelId);
+      activeModel = await repository.getActiveModel();
+    }
+    if (activeModel == null) {
+      throw StateError('No AI model is available.');
+    }
+    final unsupportedReason = unsupportedReasonForManagedModelId(
+      activeModel.modelId,
+    );
+    if (unsupportedReason != null) {
+      final fallbackDefinition = aiDefaultManagedModelDefinition;
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: activeModel.modelId,
+        eventType: 'model_runtime_unsupported',
+        details:
+            'Falling back to ${fallbackDefinition.displayName} because ${activeModel.displayName} is not supported by the current native runtime.',
+        failureReason: unsupportedReason,
+      );
+      if (fallbackDefinition.modelId != activeModel.modelId) {
+        await repository.setActiveModel(fallbackDefinition.modelId);
+        activeModel = await repository.getActiveModel();
+      }
+    }
+    if (activeModel == null) {
+      throw StateError('No supported AI model is available.');
+    }
+    if (!_hasPreparedLocalCopy(activeModel)) {
+      final currentModel = activeModel;
+      try {
+        await _prepareModelLocalCopy(
+          currentModel,
+          updateInstallState: !currentModel.isPreinstalled,
+        );
+        activeModel =
+            await repository.getModelById(currentModel.modelId) ?? currentModel;
+      } catch (error) {
+        rethrow;
+      }
+    }
+    return activeModel;
+  }
+
+  Future<AiManagedModel> _ensureInstalledModelById(String modelId) async {
+    await installModel(modelId);
+    final model = await repository.getModelById(modelId);
+    if (model == null) {
+      throw StateError('Failed to prepare the requested AI model.');
+    }
+    return model;
+  }
+
+  Future<AiRuntimeSelectionRecord> _getOrCreateSelection(String modelId) async {
+    final existing = await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    if (existing != null) {
+      return existing;
+    }
+
+    await _persistSelection(
+      modelId: modelId,
+      selectedBackend: AiBackendType.llamaCpu,
+      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectionReason: 'CPU fallback is active until calibration finishes.',
+      calibrationState: AiCalibrationState.neverRun,
+      performanceMode: AiPerformanceMode.balanced,
+      manualOverrideBackend: null,
+    );
+    return (await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    ))!;
+  }
+
+  Future<AiCalibrationTrigger?> _resolveCalibrationTrigger(
+    String modelId,
+    AiRuntimeSelectionRecord selection,
+  ) async {
+    final currentState = AiCalibrationState.fromValue(
+      selection.calibrationState,
+    );
+    if (currentState == AiCalibrationState.neverRun) {
+      return AiCalibrationTrigger.firstLaunch;
+    }
+    if (selection.calibrationVersion != aiRuntimeCalibrationVersion) {
+      return AiCalibrationTrigger.appUpdate;
+    }
+    final profiles = await _currentProfiles(modelId);
+    if (profiles.isEmpty) {
+      if (selection.lastBenchAt == null) {
+        return null;
+      }
+      return AiCalibrationTrigger.osChange;
+    }
+    return null;
+  }
+
+  Future<void> _prepareInactiveBundledModels(String activeModelId) async {
+    final models = await repository.getModels();
+    for (final model in models) {
+      if (model.installSource != 'bundled_asset' ||
+          !model.isPreinstalled ||
+          model.modelId == activeModelId) {
+        continue;
+      }
+      try {
+        await _prepareModelLocalCopy(model, updateInstallState: false);
+      } catch (error) {
+        await repository.recordEvent(
+          deviceKey: deviceKey,
+          modelId: model.modelId,
+          eventType: 'model_prepare_failed',
+          details:
+              'Background local preparation failed for ${model.displayName}.',
+          failureReason: '$error',
+        );
+      }
+    }
+  }
+
+  bool _hasPreparedLocalCopy(AiManagedModel model) {
+    final path = model.installedPath?.trim();
+    if (path == null || path.isEmpty) {
+      return false;
+    }
+    final file = File(path);
+    if (!file.existsSync()) {
+      return false;
+    }
+    final expectedSize = model.expectedSizeBytes;
+    if (expectedSize <= 0) {
+      return true;
+    }
+    return file.lengthSync() == expectedSize;
+  }
+
+  Future<void> _prepareModelLocalCopy(
+    AiManagedModel model, {
+    required bool updateInstallState,
+  }) async {
+    await _ensureModelSupportedByCurrentRuntime(model);
+    if (_hasPreparedLocalCopy(model)) {
+      return;
+    }
+
+    if (updateInstallState) {
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.verifying,
+        installedPath: null,
+        installedAt: model.installedAt,
+      );
+    }
+
+    try {
+      final localPath = model.installSource == 'manual_local_file'
+          ? await _ensureManualLocalModelPath(model)
+          : await orchestrator.ensureModelIsLocal(model.modelFileName);
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.ready,
+        installedPath: localPath,
+        installedAt: model.installedAt ?? DateTime.now(),
+      );
+    } catch (_) {
+      if (updateInstallState) {
+        await repository.setModelInstalled(
+          modelId: model.modelId,
+          installState: AiModelInstallState.failed,
+          installedPath: null,
+          installedAt: null,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _refreshManualLocalModels() async {
+    final models = await repository.getModels();
+    for (final model in models) {
+      if (model.installSource != 'manual_local_file') {
+        continue;
+      }
+      final detectedPath = await _detectManualLocalModelPath(model);
+      if (detectedPath != null) {
+        if (!AiModelInstallState.isReady(model.installState) ||
+            model.installedPath != detectedPath) {
+          await repository.setModelInstalled(
+            modelId: model.modelId,
+            installState: AiModelInstallState.ready,
+            installedPath: detectedPath,
+            installedAt: model.installedAt ?? DateTime.now(),
+          );
+        }
+        continue;
+      }
+      if (AiModelInstallState.isReady(model.installState) ||
+          model.installedPath != null) {
+        await repository.setModelInstalled(
+          modelId: model.modelId,
+          installState: AiModelInstallState.notDownloaded,
+          installedPath: null,
+          installedAt: null,
+        );
+      }
+    }
+  }
+
+  Future<String> _ensureManualLocalModelPath(AiManagedModel model) async {
+    final detectedPath = await _detectManualLocalModelPath(model);
+    if (detectedPath != null) {
+      return detectedPath;
+    }
+    final expectedPath = await _expectedLocalModelPath(model.modelFileName);
+    throw StateError(
+      'Local model file not found for ${model.displayName}. Copy ${model.modelFileName} to $expectedPath and tap Verify in AI Settings.',
+    );
+  }
+
+  Future<String?> _detectManualLocalModelPath(AiManagedModel model) async {
+    final detectorOverride = _manualLocalModelDetector;
+    if (detectorOverride != null) {
+      return detectorOverride(model);
+    }
+    if (Platform.isWindows) {
+      final devPath = p.join(
+        r'C:\NoteAppProject\assets\models',
+        model.modelFileName,
+      );
+      if (await _matchesExpectedModelFile(devPath, model.expectedSizeBytes)) {
+        return devPath;
+      }
+    }
+    final expectedPath = await _expectedLocalModelPath(model.modelFileName);
+    if (await _matchesExpectedModelFile(
+      expectedPath,
+      model.expectedSizeBytes,
+    )) {
+      return expectedPath;
+    }
+    return null;
+  }
+
+  Future<File> _experimentalGemmaVulkanStateFile(String modelId) async {
+    final baseDir = await getApplicationDocumentsDirectory();
+    final runtimeStateDir = Directory(
+      p.join(baseDir.path, 'ai_runtime_state', 'gpu_policy'),
+    );
+    if (!runtimeStateDir.existsSync()) {
+      runtimeStateDir.createSync(recursive: true);
+    }
+    return File(p.join(runtimeStateDir.path, '$modelId.json'));
+  }
+
+  Future<Map<String, dynamic>> _readExperimentalGemmaVulkanState(
+    String modelId,
+  ) async {
+    final stateFile = await _experimentalGemmaVulkanStateFile(modelId);
+    if (!stateFile.existsSync()) {
+      return <String, dynamic>{};
+    }
+    try {
+      final decoded = jsonDecode(await stateFile.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {
+      // Treat invalid state files as empty and overwrite on next write.
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<void> _writeExperimentalGemmaVulkanState(
+    String modelId,
+    Map<String, dynamic> state,
+  ) async {
+    final stateFile = await _experimentalGemmaVulkanStateFile(modelId);
+    await stateFile.writeAsString(jsonEncode(state));
+  }
+
+  bool _isExperimentalGemmaVulkanEnabledSync(String modelId) {
+    return _experimentalGemmaVulkanEnabledCache[modelId] == true;
+  }
+
+  Set<AiBackendType> _decodeAutoDisabledRiskyBackends(
+    Map<String, dynamic> state,
+  ) {
+    final raw = state['autoDisabledRiskyBackends'];
+    if (raw is! Iterable) {
+      return <AiBackendType>{};
+    }
+    return raw
+        .map((item) => AiBackendType.fromValue(item?.toString()))
+        .where((item) => !item.isCpuFallback)
+        .toSet();
+  }
+
+  Future<Set<AiBackendType>> _loadAutoDisabledRiskyBackends(
+    String modelId,
+  ) async {
+    final cached = _autoDisabledRiskyBackendsCache[modelId];
+    if (cached != null) {
+      return cached;
+    }
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    final disabled = _decodeAutoDisabledRiskyBackends(state);
+    _autoDisabledRiskyBackendsCache[modelId] = disabled;
+    return disabled;
+  }
+
+  bool _isRiskyBackendAutoDisabledSync(
+    String modelId,
+    AiBackendType backendType,
+  ) {
+    return _autoDisabledRiskyBackendsCache[modelId]?.contains(backendType) ==
+        true;
+  }
+
+  String _autoDisabledRiskyBackendReason(AiBackendType backendType) {
+    return switch (backendType) {
+      AiBackendType.llamaVulkan => _gemma4VulkanAutoDisabledReason,
+      AiBackendType.androidQnnNpu => _gemma4QnnAutoDisabledReason,
+      _ => _experimentalGemmaVulkanAutoDisabledReason,
+    };
+  }
+
+  Future<bool> _loadExperimentalGemmaVulkanEnabled(String modelId) async {
+    if (_experimentalGemmaVulkanEnabledCache.containsKey(modelId)) {
+      return _experimentalGemmaVulkanEnabledCache[modelId] == true;
+    }
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    final enabled = state['allowExperimentalGemmaVulkan'] == true;
+    _experimentalGemmaVulkanEnabledCache[modelId] = enabled;
+    return enabled;
+  }
+
+  Future<void> _persistExperimentalGemmaVulkanEnabled(
+    String modelId,
+    bool enabled,
+  ) async {
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    state['allowExperimentalGemmaVulkan'] = enabled;
+    state['updatedAt'] = DateTime.now().toIso8601String();
+    if (!enabled) {
+      state.remove('pendingBackend');
+      state.remove('pendingStartedAt');
+    }
+    await _writeExperimentalGemmaVulkanState(modelId, state);
+    _experimentalGemmaVulkanEnabledCache[modelId] = enabled;
+  }
+
+  bool _shouldGuardRiskyGemmaBackend({
+    required String modelId,
+    required AiBackendType backendType,
+  }) {
+    return Platform.isAndroid &&
+        modelId == _gemma4ModelId &&
+        !backendType.isCpuFallback &&
+        !_isRiskyBackendAutoDisabledSync(modelId, backendType);
+  }
+
+  Future<void> _armExperimentalGpuRiskMarker(
+    String modelId,
+    AiBackendType backendType,
+  ) async {
+    if (!_shouldGuardRiskyGemmaBackend(
+      modelId: modelId,
+      backendType: backendType,
+    )) {
+      return;
+    }
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    state['pendingBackend'] = backendType.value;
+    state['pendingStartedAt'] = DateTime.now().toIso8601String();
+    await _writeExperimentalGemmaVulkanState(modelId, state);
+  }
+
+  Future<void> _clearExperimentalGpuRiskMarker(String modelId) async {
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    if (!state.containsKey('pendingBackend') &&
+        !state.containsKey('pendingStartedAt')) {
+      return;
+    }
+    state.remove('pendingBackend');
+    state.remove('pendingStartedAt');
+    await _writeExperimentalGemmaVulkanState(modelId, state);
+  }
+
+  Future<bool> _recoverUnfinishedRiskyBackendSession(String modelId) async {
+    if (modelId != _gemma4ModelId) {
+      return false;
+    }
+    final state = await _readExperimentalGemmaVulkanState(modelId);
+    final pendingBackendValue = state['pendingBackend']?.toString();
+    final pendingBackend = pendingBackendValue == null
+        ? null
+        : AiBackendType.fromValue(pendingBackendValue);
+    final experimentalEnabled = state['allowExperimentalGemmaVulkan'] == true;
+    _experimentalGemmaVulkanEnabledCache[modelId] = experimentalEnabled;
+    final disabledBackends = _decodeAutoDisabledRiskyBackends(state);
+    _autoDisabledRiskyBackendsCache[modelId] = disabledBackends;
+    if (pendingBackend == null || pendingBackend.isCpuFallback) {
+      return false;
+    }
+
+    disabledBackends.add(pendingBackend);
+    state['autoDisabledRiskyBackends'] =
+        disabledBackends.map((item) => item.value).toList(growable: false);
+    if (pendingBackend == AiBackendType.llamaVulkan && experimentalEnabled) {
+      state['allowExperimentalGemmaVulkan'] = false;
+    }
+    state.remove('pendingBackend');
+    state.remove('pendingStartedAt');
+    state['updatedAt'] = DateTime.now().toIso8601String();
+    await _writeExperimentalGemmaVulkanState(modelId, state);
+    if (pendingBackend == AiBackendType.llamaVulkan && experimentalEnabled) {
+      _experimentalGemmaVulkanEnabledCache[modelId] = false;
+    }
+    _autoDisabledRiskyBackendsCache[modelId] = disabledBackends;
+
+    final failureReason =
+        pendingBackend == AiBackendType.llamaVulkan && experimentalEnabled
+            ? _experimentalGemmaVulkanAutoDisabledReason
+            : _autoDisabledRiskyBackendReason(pendingBackend);
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      backendType: pendingBackend,
+      eventType: 'risky_backend_auto_disabled',
+      details: failureReason,
+      failureReason: failureReason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'risky_backend_auto_disabled',
+        data: <String, Object?>{
+          'modelId': modelId,
+          'backend': pendingBackend.value,
+          'reason': failureReason,
+        },
+      ),
+    );
+    return true;
+  }
+
+  Future<AiRuntimeSelectionRecord> _forceCpuSelectionAfterRiskyBackendRecovery(
+    String modelId,
+  ) async {
+    await repository.deleteProfilesForModel(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    final existing = await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    final performanceMode = existing == null
+        ? AiPerformanceMode.balanced
+        : AiPerformanceMode.fromValue(existing.performanceMode);
+    final disabledBackends = await _loadAutoDisabledRiskyBackends(modelId);
+    final failureReason = disabledBackends.contains(AiBackendType.llamaVulkan)
+        ? _gemma4VulkanAutoDisabledReason
+        : disabledBackends.contains(AiBackendType.androidQnnNpu)
+            ? _gemma4QnnAutoDisabledReason
+            : _experimentalGemmaVulkanAutoDisabledReason;
+    await _persistSelection(
+      modelId: modelId,
+      selectedBackend: AiBackendType.llamaCpu,
+      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectionReason: failureReason,
+      calibrationState: AiCalibrationState.neverRun,
+      performanceMode: performanceMode,
+      manualOverrideBackend: null,
+      lastFallbackReason: failureReason,
+      lastBenchAt: existing?.lastBenchAt,
+      lastWarmAt: existing?.lastWarmAt,
+    );
+    return (await repository.getSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    ))!;
+  }
+
+  Future<T> _runWithExperimentalGpuGuard<T>({
+    required String modelId,
+    required AiBackendType backendType,
+    required Future<T> Function() operation,
+  }) async {
+    final shouldGuard = _shouldGuardRiskyGemmaBackend(
+      modelId: modelId,
+      backendType: backendType,
+    );
+    if (!shouldGuard) {
+      return operation();
+    }
+    await _armExperimentalGpuRiskMarker(modelId, backendType);
+    try {
+      final result = await operation();
+      await _clearExperimentalGpuRiskMarker(modelId);
+      return result;
+    } catch (_) {
+      await _clearExperimentalGpuRiskMarker(modelId);
+      rethrow;
+    }
+  }
+
+  Future<String> _expectedLocalModelPath(String modelFileName) async {
+    final supportDir = await getApplicationSupportDirectory();
+    return p.join(supportDir.path, 'models', modelFileName);
+  }
+
+  Future<void> _ensureModelSupportedByCurrentRuntime(
+    AiManagedModel model,
+  ) async {
+    final unsupportedReason = unsupportedReasonForManagedModelId(model.modelId);
+    if (unsupportedReason == null) {
+      return;
+    }
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: model.modelId,
+      eventType: 'model_runtime_unsupported',
+      details:
+          '${model.displayName} is blocked because the current native runtime does not support it.',
+      failureReason: unsupportedReason,
+    );
+    throw StateError(unsupportedReason);
+  }
+
+  Future<bool> _matchesExpectedModelFile(
+    String filePath,
+    int expectedSize,
+  ) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      return false;
+    }
+    if (expectedSize <= 0) {
+      return true;
+    }
+    return await file.length() == expectedSize;
+  }
+
+  Future<void> _runCalibrationInternal({
+    required AiCalibrationTrigger trigger,
+    String? targetModelId,
+    required bool probeOnly,
+    required bool allowFullBenchmark,
+  }) async {
+    await repository.ensureBundledModelsSeeded();
+    final activeModel = targetModelId == null
+        ? await _ensureActiveModelInstalled()
+        : await _ensureInstalledModelById(targetModelId);
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final performanceMode = AiPerformanceMode.fromValue(
+      selection.performanceMode,
+    );
+    final manualOverride = selection.manualOverrideBackend == null
+        ? null
+        : AiBackendType.fromValue(selection.manualOverrideBackend!);
+    final effectiveProbeOnly = probeOnly ||
+        (!allowFullBenchmark &&
+            _shouldPreferProbeOnlyCalibration(activeModel.modelId));
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.calibration',
+        event: 'start',
+        data: <String, Object?>{
+          'trigger': trigger.value,
+          'probeOnly': effectiveProbeOnly,
+          'requestedProbeOnly': probeOnly,
+          'allowFullBenchmark': allowFullBenchmark,
+          'modelId': activeModel.modelId,
+          'modelFileName': activeModel.modelFileName,
+          'performanceMode': performanceMode.value,
+          'manualOverride': manualOverride?.value,
+        },
+      ),
+    );
+
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.llamaCpu,
+      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectionReason: 'AI optimizing in background.',
+      calibrationState: AiCalibrationState.running,
+      performanceMode: performanceMode,
+      manualOverrideBackend: manualOverride,
+      lastBenchAt: selection.lastBenchAt,
+      lastWarmAt: selection.lastWarmAt,
+    );
+
+    final profiles = <_ProfileSnapshot>[];
+    final currentProfiles = {
+      for (final profile in await _currentProfiles(activeModel.modelId))
+        profile.backendType: profile,
+    };
+    final artifactManifest = repository.decodeArtifactManifest(activeModel);
+
+    for (final backend in _candidateBackends()) {
+      final blockedReason = _blockedBackendReason(
+        modelId: activeModel.modelId,
+        backendType: backend,
+      );
+      if (blockedReason != null) {
+        final blockedProfile = _ProfileSnapshot(
+          backendType: backend,
+          available: true,
+          compatible: false,
+          successful: false,
+          loadMs: 0,
+          promptMs: 0,
+          firstTokenMs: 0,
+          decodeMsPerToken: 0,
+          realisticCaseMs: 0,
+          memoryMb: 0,
+          stabilityPenalty: 0,
+          thermalPenalty: 0,
+          score: _unusableBackendScore,
+          failureReason: blockedReason,
+        );
+        profiles.add(blockedProfile);
+        await _persistProfile(activeModel.modelId, blockedProfile);
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.calibration',
+            event: 'backend_blocked',
+            data: <String, Object?>{
+              'modelId': activeModel.modelId,
+              'modelDisplayName': activeModel.displayName,
+              'backend': backend.value,
+              'reason': blockedReason,
+            },
+          ),
+        );
+        continue;
+      }
+
+      final artifactAsset = artifactManifest[backend];
+      final artifactFileName = _resolveArtifactFileName(
+        fallbackModelFileName: activeModel.modelFileName,
+        artifactAssetPath: artifactAsset,
+        installSource: activeModel.installSource,
+      );
+
+      if (artifactFileName == null) {
+        final unavailableProfile = _ProfileSnapshot(
+          backendType: backend,
+          available: false,
+          compatible: false,
+          successful: false,
+          loadMs: 0,
+          promptMs: 0,
+          firstTokenMs: 0,
+          decodeMsPerToken: 0,
+          realisticCaseMs: 0,
+          memoryMb: 0,
+          stabilityPenalty: 0,
+          thermalPenalty: 0,
+          score: _unusableBackendScore,
+          failureReason: _missingBackendReason(backend),
+        );
+        profiles.add(unavailableProfile);
+        await _persistProfile(activeModel.modelId, unavailableProfile);
+        continue;
+      }
+
+      final probe = await _runMaintenance(
+        AiWorkType.benchmark,
+        () => orchestrator.probeBackend(
+          modelFileName: artifactFileName,
+          backendType: backend,
+        ),
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.calibration',
+          event: 'probe_result',
+          data: <String, Object?>{
+            'modelId': activeModel.modelId,
+            'backend': backend.value,
+            'artifactFileName': artifactFileName,
+            'detectedGpuFamily': detectAndroidGpuFamilyFromProbe(probe).name,
+            'probe': probe,
+          },
+        ),
+      );
+      final available = probe['available'] == true;
+      final compatible = probe['compatible'] == true;
+      final failureReason = probe['reason']?.toString();
+
+      if (!available || !compatible) {
+        final profile = _ProfileSnapshot(
+          backendType: backend,
+          available: available,
+          compatible: compatible,
+          successful: false,
+          loadMs: 0,
+          promptMs: 0,
+          firstTokenMs: 0,
+          decodeMsPerToken: 0,
+          realisticCaseMs: 0,
+          memoryMb: _asDouble(probe['memoryMb']),
+          stabilityPenalty: 0,
+          thermalPenalty: 0,
+          score: _unusableBackendScore,
+          failureReason: failureReason ?? 'Backend probe failed.',
+        );
+        profiles.add(profile);
+        await _persistProfile(activeModel.modelId, profile);
+        continue;
+      }
+
+      final probeBlockedReason = _probeBlockedBackendReason(
+        modelId: activeModel.modelId,
+        backendType: backend,
+        probe: probe,
+      );
+      if (probeBlockedReason != null) {
+        final profile = _ProfileSnapshot(
+          backendType: backend,
+          available: true,
+          compatible: false,
+          successful: false,
+          loadMs: 0,
+          promptMs: 0,
+          firstTokenMs: 0,
+          decodeMsPerToken: 0,
+          realisticCaseMs: 0,
+          memoryMb: _asDouble(probe['memoryMb']),
+          stabilityPenalty: 0,
+          thermalPenalty: 0,
+          score: _unusableBackendScore,
+          failureReason: probeBlockedReason,
+        );
+        profiles.add(profile);
+        await _persistProfile(activeModel.modelId, profile);
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.calibration',
+            event: 'backend_family_blocked',
+            data: <String, Object?>{
+              'modelId': activeModel.modelId,
+              'modelDisplayName': activeModel.displayName,
+              'backend': backend.value,
+              'reason': probeBlockedReason,
+              'detectedGpuFamily': detectAndroidGpuFamilyFromProbe(probe).name,
+              'probe': probe,
+            },
+          ),
+        );
+        continue;
+      }
+
+      if (effectiveProbeOnly) {
+        final existing = currentProfiles[backend];
+        final profile = _ProfileSnapshot(
+          backendType: backend,
+          available: true,
+          compatible: true,
+          successful: existing?.successful ?? false,
+          loadMs: existing?.loadMs ?? 0,
+          promptMs: existing?.promptMs ?? 0,
+          firstTokenMs: existing?.firstTokenMs ?? 0,
+          decodeMsPerToken: existing?.decodeMsPerToken ?? 0,
+          realisticCaseMs: existing?.realisticCaseMs ?? 0,
+          memoryMb: existing?.memoryMb ?? _asDouble(probe['memoryMb']),
+          stabilityPenalty: existing?.stabilityPenalty ?? 0,
+          thermalPenalty: existing?.thermalPenalty ?? 0,
+          score: existing?.score ?? _unusableBackendScore,
+          failureReason: existing?.failureReason,
+        );
+        final rescored = profile.copyWith(
+          score: _scoreProfile(profile, performanceMode),
+        );
+        profiles.add(rescored);
+        await _persistProfile(activeModel.modelId, rescored);
+        continue;
+      }
+
+      final measured = await _benchmarkCandidate(
+        modelId: activeModel.modelId,
+        modelFileName: artifactFileName,
+        backendType: backend,
+        performanceMode: performanceMode,
+        probeMemoryMb: _asDouble(probe['memoryMb']),
+        expectedModelSizeBytes: activeModel.expectedSizeBytes,
+      );
+      profiles.add(measured);
+    }
+
+    final decision = _chooseBackend(
+      modelId: activeModel.modelId,
+      profiles: profiles,
+      performanceMode: performanceMode,
+      manualOverride: manualOverride,
+    );
+    final benchAt = DateTime.now();
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: decision.selectedBackend,
+      rankedBackends: decision.rankedBackends,
+      selectionReason: decision.reason,
+      calibrationState: AiCalibrationState.ready,
+      performanceMode: performanceMode,
+      manualOverrideBackend: decision.manualOverrideBackend,
+      lastBenchAt: benchAt,
+      lastWarmAt: selection.lastWarmAt,
+    );
+    await _clearPersistedNoteRoutePolicy(
+      modelId: activeModel.modelId,
+      reason: effectiveProbeOnly
+          ? 'Successful compatibility recheck cleared the saved note route override.'
+          : 'Successful benchmark calibration cleared the saved note route override.',
+    );
+    await _updateParallelSupport(activeModel, decision.selectedBackend);
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: decision.selectedBackend,
+      eventType: 'calibration',
+      details: effectiveProbeOnly
+          ? 'Compatibility recheck finished after ${trigger.value}.'
+          : 'Benchmark calibration finished after ${trigger.value}.',
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.calibration',
+        event: 'done',
+        data: <String, Object?>{
+          'trigger': trigger.value,
+          'probeOnly': effectiveProbeOnly,
+          'requestedProbeOnly': probeOnly,
+          'allowFullBenchmark': allowFullBenchmark,
+          'modelId': activeModel.modelId,
+          'selectedBackend': decision.selectedBackend.value,
+          'rankedBackends': decision.rankedBackends
+              .map((item) => item.value)
+              .toList(growable: false),
+          'selectionReason': decision.reason,
+        },
+      ),
+    );
+
+    if (_activeInferenceCount == 0) {
+      await _warmBackend(
+        modelFileName: activeModel.modelFileName,
+        backendType: decision.selectedBackend,
+      );
+    }
+  }
+
+  Future<_ProfileSnapshot> _benchmarkCandidate({
+    required String modelId,
+    required String modelFileName,
+    required AiBackendType backendType,
+    required AiPerformanceMode performanceMode,
+    required double probeMemoryMb,
+    required int expectedModelSizeBytes,
+  }) async {
+    final benchmarkPlan = buildAiRuntimeBenchmarkPlan(
+      expectedModelSizeBytes: expectedModelSizeBytes,
+    );
+    final skippedBenchmarkReason =
+        benchmarkPlan.kind == AiRuntimeBenchmarkPlanKind.core
+            ? 'Skipped in the core speed benchmark plan for very large models.'
+            : 'Skipped in the current benchmark plan.';
+    await _runMaintenance(AiWorkType.benchmark, _unloadAllRuntimeModels);
+    final loadWatch = Stopwatch()..start();
+    final warmed = await _runWithExperimentalGpuGuard(
+      modelId: modelId,
+      backendType: backendType,
+      operation: () => _runMaintenance(
+        AiWorkType.warmup,
+        () => orchestrator.warmModel(
+          modelFileName: modelFileName,
+          backendType: backendType,
+        ),
+      ),
+    );
+    loadWatch.stop();
+    if (!warmed) {
+      final failedProfile = _ProfileSnapshot(
+        backendType: backendType,
+        available: true,
+        compatible: true,
+        successful: false,
+        loadMs: loadWatch.elapsedMilliseconds,
+        promptMs: 0,
+        firstTokenMs: 0,
+        decodeMsPerToken: 0,
+        realisticCaseMs: 0,
+        memoryMb: probeMemoryMb,
+        stabilityPenalty: 1,
+        thermalPenalty: 0,
+        score: _unusableBackendScore,
+        failureReason: 'The backend could not load the model.',
+      );
+      await _persistProfile(modelId, failedProfile);
+      return failedProfile;
+    }
+
+    final tinyRefineMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _tinyRefineBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 16,
+      largeCap: 20,
+    );
+    final passiveRefineMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _passiveRefineBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 24,
+      largeCap: 32,
+    );
+    final actionableRefineMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _actionableRefineBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 24,
+      largeCap: 32,
+    );
+    final chatMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _chatFirstTokenBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 16,
+      largeCap: 20,
+    );
+    final actionExtractMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _actionExtractBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 40,
+      largeCap: 56,
+    );
+    final ocrActionExtractMaxTokens = _benchmarkMaxTokens(
+      defaultTokens: _ocrActionExtractBenchmarkCase.maxGenTokens,
+      expectedModelSizeBytes: expectedModelSizeBytes,
+      veryLargeCap: 40,
+      largeCap: 56,
+    );
+
+    final tinyRefineResult = benchmarkPlan.includeTinyRefine
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _tinyRefineBenchmarkCase.operationMode,
+                prompt: _tinyRefineBenchmarkCase.prompt,
+                maxGenTokens: tinyRefineMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _tinyRefineBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final passiveRefineResult = benchmarkPlan.includePassiveRefine
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _passiveRefineBenchmarkCase.operationMode,
+                prompt: _passiveRefineBenchmarkCase.prompt,
+                maxGenTokens: passiveRefineMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _passiveRefineBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final actionableRefineResult = benchmarkPlan.includeActionableRefine
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _actionableRefineBenchmarkCase.operationMode,
+                prompt: _actionableRefineBenchmarkCase.prompt,
+                maxGenTokens: actionableRefineMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _actionableRefineBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final chatFirstTokenResult = benchmarkPlan.includeChatFirstToken
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _chatFirstTokenBenchmarkCase.operationMode,
+                prompt: _chatFirstTokenBenchmarkCase.prompt,
+                maxGenTokens: chatMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _chatFirstTokenBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final actionExtractResult = benchmarkPlan.includeActionExtract
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _actionExtractBenchmarkCase.operationMode,
+                prompt: _actionExtractBenchmarkCase.prompt,
+                maxGenTokens: actionExtractMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _actionExtractBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final ocrActionExtractResult = benchmarkPlan.includeOcrActionExtract
+        ? await _runWithExperimentalGpuGuard(
+            modelId: modelId,
+            backendType: backendType,
+            operation: () => _runMaintenance(
+              AiWorkType.benchmark,
+              () => orchestrator.benchmarkBackend(
+                modelFileName: modelFileName,
+                backendType: backendType,
+                operationMode: _ocrActionExtractBenchmarkCase.operationMode,
+                prompt: _ocrActionExtractBenchmarkCase.prompt,
+                maxGenTokens: ocrActionExtractMaxTokens,
+              ),
+            ),
+          )
+        : buildSkippedBenchmarkPayload(
+            benchmarkCase: _ocrActionExtractBenchmarkCase,
+            reason: skippedBenchmarkReason,
+          );
+    final timingResult = selectBenchmarkTimingPayloadForProfile(
+      tinyRefineResult: tinyRefineResult,
+      passiveRefineResult: passiveRefineResult,
+      actionableRefineResult: actionableRefineResult,
+      chatFirstTokenResult: chatFirstTokenResult,
+      actionExtractResult: actionExtractResult,
+      ocrActionExtractResult: ocrActionExtractResult,
+    );
+    final timingSource = benchmarkTimingPayloadSourceForProfile(
+      tinyRefineResult: tinyRefineResult,
+      passiveRefineResult: passiveRefineResult,
+      actionableRefineResult: actionableRefineResult,
+      chatFirstTokenResult: chatFirstTokenResult,
+      actionExtractResult: actionExtractResult,
+      ocrActionExtractResult: ocrActionExtractResult,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.calibration',
+        event: 'benchmark_case_results',
+        data: <String, Object?>{
+          'modelId': modelId,
+          'backend': backendType.value,
+          'benchmarkPlan': benchmarkPlan.kind.name,
+          'benchmarkCaseCount': benchmarkPlan.caseCount,
+          'skippedCases': benchmarkPlan.skippedCaseIds,
+          'loadMs': loadWatch.elapsedMilliseconds,
+          'tinyRefineResult': tinyRefineResult,
+          'passiveRefineResult': passiveRefineResult,
+          'actionableRefineResult': actionableRefineResult,
+          'chatFirstTokenResult': chatFirstTokenResult,
+          'actionExtractResult': actionExtractResult,
+          'ocrActionExtractResult': ocrActionExtractResult,
+          'timingSource': timingSource,
+          'timingGeneratedTokens': timingResult == null
+              ? 0
+              : benchmarkGeneratedTokenCount(timingResult),
+        },
+      ),
+    );
+
+    final failedPayload = _firstFailedBenchmark(
+      tinyRefineResult,
+      passiveRefineResult,
+      actionableRefineResult,
+      chatFirstTokenResult,
+      actionExtractResult,
+      ocrActionExtractResult,
+    );
+    if (failedPayload != null) {
+      await _recordBenchmarkCaseSummary(
+        modelId: modelId,
+        backendType: backendType,
+        tinyRefineResult: tinyRefineResult,
+        passiveRefineResult: passiveRefineResult,
+        actionableRefineResult: actionableRefineResult,
+        chatFirstTokenResult: chatFirstTokenResult,
+        actionExtractResult: actionExtractResult,
+        ocrActionExtractResult: ocrActionExtractResult,
+        benchmarkPlan: benchmarkPlan,
+        timingSource: timingSource,
+        timingGeneratedTokens: timingResult == null
+            ? 0
+            : benchmarkGeneratedTokenCount(timingResult),
+      );
+      final failedTimingResult = timingResult ?? chatFirstTokenResult;
+      return _ProfileSnapshot(
+        backendType: backendType,
+        available: true,
+        compatible: true,
+        successful: false,
+        loadMs: loadWatch.elapsedMilliseconds,
+        promptMs: _asInt(actionableRefineResult['totalMs']),
+        firstTokenMs: _asInt(failedTimingResult['firstTokenMs']),
+        decodeMsPerToken: _asDouble(failedTimingResult['decodeMsPerToken']),
+        realisticCaseMs: _asInt(actionExtractResult['totalMs']),
+        memoryMb: _largestDouble(<double>[
+          probeMemoryMb,
+          _asDouble(tinyRefineResult['memoryMb']),
+          _asDouble(passiveRefineResult['memoryMb']),
+          _asDouble(actionableRefineResult['memoryMb']),
+          _asDouble(chatFirstTokenResult['memoryMb']),
+          _asDouble(actionExtractResult['memoryMb']),
+          _asDouble(ocrActionExtractResult['memoryMb']),
+        ]),
+        stabilityPenalty: 1,
+        thermalPenalty: 0,
+        score: _unusableBackendScore,
+        failureReason:
+            failedPayload['error']?.toString() ?? 'Benchmark execution failed.',
+      );
+    }
+
+    if (timingResult == null) {
+      await _recordBenchmarkCaseSummary(
+        modelId: modelId,
+        backendType: backendType,
+        tinyRefineResult: tinyRefineResult,
+        passiveRefineResult: passiveRefineResult,
+        actionableRefineResult: actionableRefineResult,
+        chatFirstTokenResult: chatFirstTokenResult,
+        actionExtractResult: actionExtractResult,
+        ocrActionExtractResult: ocrActionExtractResult,
+        benchmarkPlan: benchmarkPlan,
+        timingSource: null,
+        timingGeneratedTokens: 0,
+      );
+      final profile = _ProfileSnapshot(
+        backendType: backendType,
+        available: true,
+        compatible: true,
+        successful: false,
+        loadMs: loadWatch.elapsedMilliseconds,
+        promptMs: _asInt(actionableRefineResult['totalMs']),
+        firstTokenMs: 0,
+        decodeMsPerToken: 0,
+        realisticCaseMs: _asInt(actionExtractResult['totalMs']),
+        memoryMb: _largestDouble(<double>[
+          probeMemoryMb,
+          _asDouble(tinyRefineResult['memoryMb']),
+          _asDouble(passiveRefineResult['memoryMb']),
+          _asDouble(actionableRefineResult['memoryMb']),
+          _asDouble(chatFirstTokenResult['memoryMb']),
+          _asDouble(actionExtractResult['memoryMb']),
+          _asDouble(ocrActionExtractResult['memoryMb']),
+        ]),
+        stabilityPenalty: 1,
+        thermalPenalty: 0,
+        score: _unusableBackendScore,
+        failureReason:
+            'Benchmark finished without generated tokens, so timing is not valid.',
+      );
+      await _persistProfile(modelId, profile);
+      return profile;
+    }
+
+    final profile = _ProfileSnapshot(
+      backendType: backendType,
+      available: true,
+      compatible: true,
+      successful: true,
+      loadMs: loadWatch.elapsedMilliseconds,
+      promptMs: _asInt(actionableRefineResult['totalMs']),
+      firstTokenMs: _asInt(timingResult['firstTokenMs']),
+      decodeMsPerToken: _asDouble(timingResult['decodeMsPerToken']),
+      realisticCaseMs: _asInt(actionExtractResult['totalMs']),
+      memoryMb: _largestDouble(<double>[
+        probeMemoryMb,
+        _asDouble(tinyRefineResult['memoryMb']),
+        _asDouble(passiveRefineResult['memoryMb']),
+        _asDouble(actionableRefineResult['memoryMb']),
+        _asDouble(chatFirstTokenResult['memoryMb']),
+        _asDouble(actionExtractResult['memoryMb']),
+        _asDouble(ocrActionExtractResult['memoryMb']),
+      ]),
+      stabilityPenalty: 0,
+      thermalPenalty: 0,
+      score: 0,
+      failureReason: null,
+    );
+    final rescored = profile.copyWith(
+      score: _scoreProfile(profile, performanceMode),
+    );
+    await _recordBenchmarkCaseSummary(
+      modelId: modelId,
+      backendType: backendType,
+      tinyRefineResult: tinyRefineResult,
+      passiveRefineResult: passiveRefineResult,
+      actionableRefineResult: actionableRefineResult,
+      chatFirstTokenResult: chatFirstTokenResult,
+      actionExtractResult: actionExtractResult,
+      ocrActionExtractResult: ocrActionExtractResult,
+      benchmarkPlan: benchmarkPlan,
+      timingSource: timingSource,
+      timingGeneratedTokens: benchmarkGeneratedTokenCount(timingResult),
+    );
+    await _persistProfile(modelId, rescored);
+    return rescored;
+  }
+
+  Future<void> _recordBenchmarkCaseSummary({
+    required String modelId,
+    required AiBackendType backendType,
+    required Map<String, dynamic> tinyRefineResult,
+    required Map<String, dynamic> passiveRefineResult,
+    required Map<String, dynamic> actionableRefineResult,
+    required Map<String, dynamic> chatFirstTokenResult,
+    required Map<String, dynamic> actionExtractResult,
+    required Map<String, dynamic> ocrActionExtractResult,
+    required AiRuntimeBenchmarkPlan benchmarkPlan,
+    required String? timingSource,
+    required int timingGeneratedTokens,
+  }) {
+    final details = jsonEncode(<String, Object?>{
+      'benchmark_plan': benchmarkPlan.kind.name,
+      'benchmark_case_count': benchmarkPlan.caseCount,
+      'benchmark_skipped_cases': benchmarkPlan.skippedCaseIds,
+      'tiny_refine_total_ms': tinyRefineResult['totalMs'],
+      'tiny_refine_generated_tokens':
+          benchmarkGeneratedTokenCount(tinyRefineResult),
+      'tiny_refine_prompt_chars': tinyRefineResult['promptChars'],
+      'passive_refine_total_ms': passiveRefineResult['totalMs'],
+      'passive_refine_generated_tokens':
+          benchmarkGeneratedTokenCount(passiveRefineResult),
+      'passive_refine_prompt_chars': passiveRefineResult['promptChars'],
+      'actionable_refine_total_ms': actionableRefineResult['totalMs'],
+      'actionable_refine_generated_tokens':
+          benchmarkGeneratedTokenCount(actionableRefineResult),
+      'actionable_refine_prompt_chars': actionableRefineResult['promptChars'],
+      'chat_first_token_ms': chatFirstTokenResult['firstTokenMs'],
+      'chat_decode_ms_per_token': chatFirstTokenResult['decodeMsPerToken'],
+      'chat_total_ms': chatFirstTokenResult['totalMs'],
+      'chat_generated_tokens':
+          benchmarkGeneratedTokenCount(chatFirstTokenResult),
+      'chat_prompt_chars': chatFirstTokenResult['promptChars'],
+      'action_extract_total_ms': actionExtractResult['totalMs'],
+      'action_extract_generated_tokens':
+          benchmarkGeneratedTokenCount(actionExtractResult),
+      'action_extract_prompt_chars': actionExtractResult['promptChars'],
+      'ocr_action_extract_total_ms': ocrActionExtractResult['totalMs'],
+      'ocr_action_extract_generated_tokens':
+          benchmarkGeneratedTokenCount(ocrActionExtractResult),
+      'ocr_action_extract_prompt_chars': ocrActionExtractResult['promptChars'],
+      'profile_timing_source': timingSource,
+      'profile_timing_generated_tokens': timingGeneratedTokens,
+    });
+    return repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      backendType: backendType,
+      eventType: 'benchmark_cases',
+      details: details,
+    );
+  }
+
+  int _benchmarkMaxTokens({
+    required int defaultTokens,
+    required int expectedModelSizeBytes,
+    required int veryLargeCap,
+    required int largeCap,
+  }) {
+    if (expectedModelSizeBytes >= _veryLargeModelBenchmarkThresholdBytes) {
+      return defaultTokens < veryLargeCap ? defaultTokens : veryLargeCap;
+    }
+    if (expectedModelSizeBytes >= _largeModelBenchmarkThresholdBytes) {
+      return defaultTokens < largeCap ? defaultTokens : largeCap;
+    }
+    return defaultTokens;
+  }
+
+  Future<List<_ProfileSnapshot>> _currentProfiles(String modelId) async {
+    final rows = await repository.getProfiles(
+      deviceKey: deviceKey,
+      modelId: modelId,
+    );
+    return rows
+        .where(
+          (row) =>
+              row.appRuntimeVersion == aiRuntimeCalibrationVersion &&
+              row.osVersion == osVersion,
+        )
+        .map(_ProfileSnapshot.fromRecord)
+        .toList(growable: false);
+  }
+
+  Future<List<_ProfileSnapshot>> _rescoreProfiles({
+    required String modelId,
+    required List<_ProfileSnapshot> profiles,
+    required AiPerformanceMode performanceMode,
+  }) async {
+    final rescored = profiles
+        .map(
+          (profile) =>
+              profile.copyWith(score: _scoreProfile(profile, performanceMode)),
+        )
+        .toList(growable: false);
+    for (final profile in rescored) {
+      await _persistProfile(modelId, profile);
+    }
+    return rescored;
+  }
+
+  Future<void> _persistProfile(String modelId, _ProfileSnapshot profile) {
+    return repository.upsertProfile(
+      AiRuntimeProfilesCompanion.insert(
+        deviceKey: deviceKey,
+        modelId: modelId,
+        appRuntimeVersion: aiRuntimeCalibrationVersion,
+        osVersion: osVersion,
+        backendType: profile.backendType.value,
+        available: Value(profile.available),
+        compatible: Value(profile.compatible),
+        successful: Value(profile.successful),
+        loadMs: Value(profile.loadMs),
+        promptMs: Value(profile.promptMs),
+        firstTokenMs: Value(profile.firstTokenMs),
+        decodeMsPerToken: Value(profile.decodeMsPerToken),
+        realisticCaseMs: Value(profile.realisticCaseMs),
+        memoryMb: Value(profile.memoryMb),
+        stabilityPenalty: Value(profile.stabilityPenalty),
+        thermalPenalty: Value(profile.thermalPenalty),
+        score: Value(profile.score),
+        failureReason: Value(profile.failureReason),
+        lastBenchAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  _AiRuntimeDecision _chooseBackend({
+    required String modelId,
+    required List<_ProfileSnapshot> profiles,
+    required AiPerformanceMode performanceMode,
+    required AiBackendType? manualOverride,
+  }) {
+    final rankedProfiles = _rankUsableProfiles(modelId, profiles);
+    final rankedBackends = rankedProfiles.isEmpty
+        ? const <AiBackendType>[AiBackendType.llamaCpu]
+        : rankedProfiles
+            .map((item) => item.backendType)
+            .toList(growable: false);
+
+    if (manualOverride != null) {
+      if (_blockedBackendReason(
+            modelId: modelId,
+            backendType: manualOverride,
+          ) !=
+          null) {
+        return const _AiRuntimeDecision(
+          selectedBackend: AiBackendType.llamaCpu,
+          rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
+          reason:
+              'CPU fallback stays active because no other backend is usable.',
+          manualOverrideBackend: null,
+        );
+      }
+      _ProfileSnapshot? overrideProfile;
+      for (final profile in rankedProfiles) {
+        if (profile.backendType == manualOverride) {
+          overrideProfile = profile;
+          break;
+        }
+      }
+      if (overrideProfile != null) {
+        return _AiRuntimeDecision(
+          selectedBackend: manualOverride,
+          rankedBackends: rankedBackends,
+          reason: overrideProfile.successful
+              ? 'Manual override keeps ${manualOverride.label} active for ${performanceMode.label.toLowerCase()}.'
+              : 'Manual override keeps ${manualOverride.label} active from the device compatibility check while benchmark timing is still missing.',
+          manualOverrideBackend: manualOverride,
+        );
+      }
+    }
+
+    if (rankedProfiles.isEmpty) {
+      return const _AiRuntimeDecision(
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
+        reason: 'CPU fallback stays active because no other backend is usable.',
+        manualOverrideBackend: null,
+      );
+    }
+
+    final winner = rankedProfiles.first;
+    return _AiRuntimeDecision(
+      selectedBackend: winner.backendType,
+      rankedBackends: rankedBackends,
+      reason: winner.backendType.isCpuFallback
+          ? winner.successful
+              ? 'CPU ranked first for ${performanceMode.label.toLowerCase()} on this device.'
+              : 'CPU fallback stays active because no accelerator is ready yet.'
+          : winner.successful
+              ? '${winner.backendType.label} ranked first for ${performanceMode.label.toLowerCase()} on this device.'
+              : '${winner.backendType.label} is already compatible on this device, so auto mode keeps acceleration active even before benchmark timing is saved.',
+      manualOverrideBackend: null,
+    );
+  }
+
+  List<AiBackendType> _rankBackends(
+    String modelId,
+    List<_ProfileSnapshot> profiles,
+  ) {
+    final viable = _rankUsableProfiles(
+      modelId,
+      profiles,
+    ).map((item) => item.backendType).toList(growable: false);
+    if (viable.isEmpty) {
+      return const <AiBackendType>[AiBackendType.llamaCpu];
+    }
+    return viable;
+  }
+
+  double _scoreProfile(_ProfileSnapshot profile, AiPerformanceMode mode) {
+    if (!profile.available || !profile.compatible || !profile.successful) {
+      return _unusableBackendScore;
+    }
+
+    final firstToken = profile.firstTokenMs.toDouble();
+    final decode = profile.decodeMsPerToken;
+    final realistic = profile.realisticCaseMs.toDouble();
+    final load = profile.loadMs.toDouble();
+    final memory = profile.memoryMb;
+    final stability = profile.stabilityPenalty * 100;
+    final thermal = profile.thermalPenalty * 100;
+
+    switch (mode) {
+      case AiPerformanceMode.balanced:
+        return (firstToken * 0.20) +
+            (decode * 0.15) +
+            (realistic * 0.45) +
+            (load * 0.10) +
+            ((stability + (memory / 10)) * 0.10);
+      case AiPerformanceMode.fastestResponse:
+        return (firstToken * 0.35) +
+            (decode * 0.25) +
+            (realistic * 0.25) +
+            (load * 0.05) +
+            (stability * 0.10);
+      case AiPerformanceMode.batterySaver:
+        return (firstToken * 0.15) +
+            (decode * 0.10) +
+            (realistic * 0.25) +
+            (load * 0.10) +
+            (memory * 0.25) +
+            (thermal * 0.15);
+      case AiPerformanceMode.stable:
+        return (stability * 0.35) +
+            (firstToken * 0.15) +
+            (decode * 0.10) +
+            (realistic * 0.25) +
+            (load * 0.05) +
+            ((memory + thermal) * 0.10);
+    }
+  }
+
+  List<_ProfileSnapshot> _rankUsableProfiles(
+    String modelId,
+    List<_ProfileSnapshot> profiles,
+  ) {
+    final usableProfiles = profiles
+        .where(
+          (profile) => _isUsableProfile(modelId: modelId, profile: profile),
+        )
+        .toList(growable: false);
+    usableProfiles.sort((left, right) {
+      final leftTier = runtimeProfileSelectionTier(
+        backendType: left.backendType,
+        successful: left.successful,
+      );
+      final rightTier = runtimeProfileSelectionTier(
+        backendType: right.backendType,
+        successful: right.successful,
+      );
+      final tierComparison = leftTier.compareTo(rightTier);
+      if (tierComparison != 0) {
+        return tierComparison;
+      }
+      if (leftTier == 1) {
+        return _probeCompatibleBackendPriority(
+          left.backendType,
+        ).compareTo(_probeCompatibleBackendPriority(right.backendType));
+      }
+      return left.score.compareTo(right.score);
+    });
+    return usableProfiles;
+  }
+
+  bool _isUsableProfile({
+    required String modelId,
+    required _ProfileSnapshot profile,
+  }) {
+    if (_blockedBackendReason(
+          modelId: modelId,
+          backendType: profile.backendType,
+        ) !=
+        null) {
+      return false;
+    }
+    return isBackendUsableFromCompatibilityCheck(
+      modelId: modelId,
+      isAndroidPlatform: Platform.isAndroid,
+      backendType: profile.backendType,
+      available: profile.available,
+      compatible: profile.compatible,
+      successful: profile.successful,
+    );
+  }
+
+  int _probeCompatibleBackendPriority(AiBackendType backendType) {
+    return switch (backendType) {
+      AiBackendType.androidQnnNpu => 0,
+      AiBackendType.llamaVulkan => 1,
+      _ => 9,
+    };
+  }
+
+  Future<_AiRuntimeRoute> _resolveRoute({
+    String? requestedModelFileName,
+    AiBackendType? requestedBackendType,
+  }) async {
+    if (requestedModelFileName != null || requestedBackendType != null) {
+      final resolvedFileName =
+          requestedModelFileName ?? await getActiveModelFileName();
+      final resolvedDefinition = managedModelDefinitionByFileName(
+        resolvedFileName,
+      );
+      final resolvedModelId = resolvedDefinition?.modelId ?? 'manual';
+      final requestedBackend = requestedBackendType ?? AiBackendType.llamaCpu;
+      final resolvedProfiles = resolvedModelId == 'manual'
+          ? const <_ProfileSnapshot>[]
+          : await _currentProfiles(resolvedModelId);
+      final resolvedBackend = _canRouteToRequestedBackend(
+        modelId: resolvedModelId,
+        backendType: requestedBackend,
+        profiles: resolvedProfiles,
+      )
+          ? requestedBackend
+          : AiBackendType.llamaCpu;
+      return _AiRuntimeRoute(
+        modelId: resolvedModelId,
+        modelDisplayName: resolvedDefinition?.displayName ??
+            p.basenameWithoutExtension(resolvedFileName),
+        modelFileName: resolvedFileName,
+        backendType: resolvedBackend,
+        sessionKey: '$resolvedFileName:${resolvedBackend.value}',
+      );
+    }
+
+    final activeModel = await _ensureActiveModelInstalled();
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final performanceMode = AiPerformanceMode.fromValue(
+      selection.performanceMode,
+    );
+    final currentProfiles = await _currentProfiles(activeModel.modelId);
+    var backendType = effectiveSelectedBackendForCurrentRuntime(
+      modelId: activeModel.modelId,
+      selection: selection,
+      currentProfileCount: currentProfiles.length,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
+    );
+    final blockedReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: backendType,
+    );
+    if (blockedReason != null) {
+      final decision = _chooseBackend(
+        modelId: activeModel.modelId,
+        profiles: currentProfiles,
+        performanceMode: performanceMode,
+        manualOverride: null,
+      );
+      backendType = decision.selectedBackend;
+      await _persistSelection(
+        modelId: activeModel.modelId,
+        selectedBackend: backendType,
+        rankedBackends: decision.rankedBackends,
+        selectionReason: '${decision.reason} $blockedReason',
+        calibrationState: AiCalibrationState.fromValue(
+          selection.calibrationState,
+        ),
+        performanceMode: performanceMode,
+        manualOverrideBackend: null,
+        lastFallbackReason: blockedReason,
+        lastBenchAt: selection.lastBenchAt,
+        lastWarmAt: selection.lastWarmAt,
+      );
+    }
+    await _updateParallelSupport(activeModel, backendType);
+    return _AiRuntimeRoute(
+      modelId: activeModel.modelId,
+      modelDisplayName: activeModel.displayName,
+      modelFileName: activeModel.modelFileName,
+      backendType: backendType,
+      sessionKey: '${activeModel.modelId}:${backendType.value}',
+    );
+  }
+
+  AiProcessResult _annotateRoutedNoteFailure(
+    _AiRuntimeRoute route,
+    AiProcessResult result,
+  ) {
+    if (result.isSuccess) {
+      return result;
+    }
+    if (result.stage != 'timeout' && result.stage != 'cancelled') {
+      return result;
+    }
+    final currentError = result.error?.trim();
+    if (currentError == null || currentError.isEmpty) {
+      return result.copyWith(
+        error: _routeFailureTag(route),
+      );
+    }
+    if (currentError.contains('[route=')) {
+      return result;
+    }
+    return result.copyWith(
+      error: '$currentError ${_routeFailureTag(route)}',
+    );
+  }
+
+  String _routeFailureTag(_AiRuntimeRoute route) {
+    final lane =
+        route.sessionKey.endsWith(':background') ? 'background' : 'interactive';
+    return '[route=${route.backendType.value}; lane=$lane; model=${route.modelId}]';
+  }
+
+  Future<void> _handleNoteFailure({
+    required _AiRuntimeRoute route,
+    required AiProcessResult result,
+  }) async {
+    final reason = result.error ?? 'AI note processing failed.';
+    if (aiNoteFailureCountsAsRuntimeFailure(result)) {
+      return _recordNoteRuntimeFailure(
+        route: route,
+        reason: reason,
+        stage: result.stage,
+      );
+    }
+    if (result.stage == 'parse') {
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: route.modelId,
+        backendType: route.backendType,
+        eventType: 'note_invalid_output',
+        details: reason,
+        failureReason: reason,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'note_invalid_output',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'modelDisplayName': route.modelDisplayName,
+            'backend': route.backendType.value,
+            'sessionKey': route.sessionKey,
+            'stage': result.stage,
+            'reason': reason,
+          },
+        ),
+      );
+      return;
+    }
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: route.backendType,
+      eventType: 'note_output_issue',
+      details: reason,
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_output_issue',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'backend': route.backendType.value,
+          'sessionKey': route.sessionKey,
+          'stage': result.stage,
+          'reason': reason,
+        },
+      ),
+    );
+  }
+
+  Future<void> _recordNoteRuntimeFailure({
+    required _AiRuntimeRoute route,
+    required String reason,
+    required String stage,
+  }) async {
+    final nextCount = (_noteRuntimeFailureCounts[route.sessionKey] ?? 0) + 1;
+    _noteRuntimeFailureCounts[route.sessionKey] = nextCount;
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: route.backendType,
+      eventType: 'note_runtime_failure',
+      details: 'Stage $stage failed on note route.',
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_runtime_failure',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'backend': route.backendType.value,
+          'sessionKey': route.sessionKey,
+          'stage': stage,
+          'reason': reason,
+          'failureCount': nextCount,
+        },
+      ),
+    );
+
+    if (!aiNoteRuntimeFailureCountIsDegraded(nextCount) ||
+        nextCount != _noteRuntimeDegradedThreshold) {
+      return;
+    }
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: route.backendType,
+      eventType: 'note_runtime_degraded',
+      details: 'Repeated note runtime failures left this note route unhealthy.',
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_runtime_degraded',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'backend': route.backendType.value,
+          'sessionKey': route.sessionKey,
+          'stage': stage,
+          'reason': reason,
+          'failureCount': nextCount,
+        },
+      ),
+    );
+
+    await _persistNoteRouteContainment(route: route, reason: reason);
+  }
+
+  Future<void> _recordBackendFailure({
+    required _AiRuntimeRoute route,
+    required String reason,
+    required bool invalidOutput,
+  }) async {
+    final failureMap =
+        invalidOutput ? _invalidOutputCounts : _loadFailureCounts;
+    final nextCount = (failureMap[route.sessionKey] ?? 0) + 1;
+    failureMap[route.sessionKey] = nextCount;
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: route.backendType,
+      eventType: invalidOutput ? 'invalid_output' : 'backend_failure',
+      details: reason,
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: invalidOutput ? 'invalid_output' : 'backend_failure',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'backend': route.backendType.value,
+          'sessionKey': route.sessionKey,
+          'reason': reason,
+          'failureCount': nextCount,
+        },
+      ),
+    );
+
+    if (nextCount < 2) {
+      return;
+    }
+
+    await _demoteBackend(route: route, reason: reason);
+    _clearFailureCounts(route.sessionKey);
+  }
+
+  Future<void> _demoteBackend({
+    required _AiRuntimeRoute route,
+    required String reason,
+  }) async {
+    if (route.modelId == 'manual') {
+      return;
+    }
+
+    final selection = await _getOrCreateSelection(route.modelId);
+    final profiles = await _currentProfiles(route.modelId);
+    final ranked = _rankBackends(route.modelId, profiles);
+    final currentIndex = ranked.indexOf(route.backendType);
+    final fallbackBackend =
+        currentIndex >= 0 && currentIndex + 1 < ranked.length
+            ? ranked[currentIndex + 1]
+            : AiBackendType.llamaCpu;
+    final performanceMode = AiPerformanceMode.fromValue(
+      selection.performanceMode,
+    );
+
+    await _persistSelection(
+      modelId: route.modelId,
+      selectedBackend: fallbackBackend,
+      rankedBackends: ranked,
+      selectionReason:
+          'Switched to ${fallbackBackend.label} after repeated backend failures.',
+      calibrationState: AiCalibrationState.ready,
+      performanceMode: performanceMode,
+      manualOverrideBackend: null,
+      lastFallbackReason: reason,
+      lastBenchAt: selection.lastBenchAt,
+      lastWarmAt: selection.lastWarmAt,
+    );
+    final model = await repository.getModelById(route.modelId);
+    if (model != null) {
+      await _updateParallelSupport(model, fallbackBackend);
+    }
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: fallbackBackend,
+      eventType: 'fallback',
+      details: 'Fallback activated after repeated failures.',
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'fallback_activated',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'fromBackend': route.backendType.value,
+          'toBackend': fallbackBackend.value,
+          'reason': reason,
+        },
+      ),
+    );
+
+    if (_activeInferenceCount == 0) {
+      if (model != null) {
+        await _warmBackend(
+          modelFileName: model.modelFileName,
+          backendType: fallbackBackend,
+        );
+      }
+    }
+  }
+
+  Future<bool> _warmBackend({
+    required String modelFileName,
+    required AiBackendType backendType,
+  }) async {
+    final activeModelDefinition = managedModelDefinitionByFileName(
+      modelFileName,
+    );
+    final activeModelId = activeModelDefinition?.modelId ?? 'manual';
+    final warmed = await _runWithExperimentalGpuGuard(
+      modelId: activeModelId,
+      backendType: backendType,
+      operation: () => _runMaintenance(
+        AiWorkType.warmup,
+        () => orchestrator.warmModel(
+          modelFileName: modelFileName,
+          backendType: backendType,
+        ),
+      ),
+    );
+    final activeModel = activeModelDefinition == null
+        ? null
+        : await repository.getModelById(activeModelDefinition.modelId);
+    if (warmed && activeModel != null) {
+      final backgroundBackend = backgroundNoteBackendForSelection(
+        modelId: activeModel.modelId,
+        selectedBackend: backendType,
+        androidVulkanBf16ShadersEnabled: nativeAndroidVulkanBf16ShadersEnabled(
+          _nativeRuntimeInfo,
+        ),
+      );
+      final shouldWarmBackground = await _supportsParallelRuntime(
+        activeModel,
+        backgroundBackend,
+      );
+      if (shouldWarmBackground) {
+        unawaited(
+          _backgroundEngine.warmModel(
+            modelFileName: modelFileName,
+            backendType: backgroundBackend,
+          ),
+        );
+      }
+    }
+    if (warmed && activeModelDefinition != null) {
+      final selection = await repository.getSelection(
+        deviceKey: deviceKey,
+        modelId: activeModelDefinition.modelId,
+      );
+      if (selection != null) {
+        await _persistSelection(
+          modelId: activeModelDefinition.modelId,
+          selectedBackend: AiBackendType.fromValue(selection.selectedBackend),
+          rankedBackends: _decodeRankedBackends(selection.rankedBackendsJson),
+          selectionReason: selection.selectionReason,
+          calibrationState: AiCalibrationState.fromValue(
+            selection.calibrationState,
+          ),
+          performanceMode: AiPerformanceMode.fromValue(
+            selection.performanceMode,
+          ),
+          manualOverrideBackend: selection.manualOverrideBackend == null
+              ? null
+              : AiBackendType.fromValue(selection.manualOverrideBackend!),
+          lastFallbackReason: selection.lastFallbackReason,
+          lastBenchAt: selection.lastBenchAt,
+          lastWarmAt: DateTime.now(),
+        );
+      }
+    }
+    return warmed;
+  }
+
+  Future<_AiRuntimeRoute> _applyPersistedNoteRoutePolicy(
+    _AiRuntimeRoute route,
+  ) async {
+    final policy = await repository.getLatestNoteRoutePolicy(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+    );
+    if (policy == null || policy.overrideBackend == route.backendType) {
+      return route;
+    }
+    final overridden = _copyRouteWithBackend(route, policy.overrideBackend);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_route_policy_applied',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'fromBackend': route.backendType.value,
+          'toBackend': policy.overrideBackend.value,
+          'sessionKey': overridden.sessionKey,
+          'reason': policy.reason,
+        },
+      ),
+    );
+    return overridden;
+  }
+
+  Future<void> _persistNoteRouteContainment({
+    required _AiRuntimeRoute route,
+    required String reason,
+  }) async {
+    final selection = await _getOrCreateSelection(route.modelId);
+    final rankedBackends = _decodeRankedBackends(selection.rankedBackendsJson);
+    final fallbackBackend = noteRouteFallbackBackendForFailure(
+      modelId: route.modelId,
+      failingBackend: route.backendType,
+      rankedBackends: rankedBackends,
+      isAndroidPlatform: Platform.isAndroid,
+      androidVulkanBf16ShadersEnabled: nativeAndroidVulkanBf16ShadersEnabled(
+        _nativeRuntimeInfo,
+      ),
+    );
+    if (fallbackBackend == route.backendType) {
+      return;
+    }
+    final policyReason =
+        'Repeated note runtime failures moved note work to ${fallbackBackend.label}.';
+    final changed = await repository.setNoteRoutePolicy(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      sourceBackend: route.backendType,
+      overrideBackend: fallbackBackend,
+      reason: policyReason,
+    );
+    if (!changed) {
+      return;
+    }
+    _clearNoteFailureStateForModel(route.modelId);
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: route.modelId,
+      backendType: fallbackBackend,
+      eventType: 'note_route_fallback',
+      details: policyReason,
+      failureReason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_route_policy_set',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'fromBackend': route.backendType.value,
+          'toBackend': fallbackBackend.value,
+          'reason': policyReason,
+          'failureReason': reason,
+        },
+      ),
+    );
+  }
+
+  AiRuntimeEngine get _backgroundEngine => _backgroundOrchestrator ??=
+      AiOrchestrator.detached(debugLabel: 'background');
+
+  _AiRuntimeRoute _routeForWork(AiWorkType workType, _AiRuntimeRoute route) {
+    if (workType.priority != AiWorkPriority.background) {
+      return route;
+    }
+    final backgroundBackend = backgroundNoteBackendForSelection(
+      modelId: route.modelId,
+      selectedBackend: route.backendType,
+      androidVulkanBf16ShadersEnabled: nativeAndroidVulkanBf16ShadersEnabled(
+        _nativeRuntimeInfo,
+      ),
+    );
+    if (backgroundBackend == route.backendType &&
+        !_workScheduler.isParallelSupported) {
+      return route;
+    }
+    if (backgroundBackend == route.backendType) {
+      return route;
+    }
+    return _AiRuntimeRoute(
+      modelId: route.modelId,
+      modelDisplayName: route.modelDisplayName,
+      modelFileName: route.modelFileName,
+      backendType: backgroundBackend,
+      sessionKey: '${route.modelId}:${backgroundBackend.value}:background',
+    );
+  }
+
+  AiRuntimeEngine _engineForWork(AiWorkType workType, _AiRuntimeRoute route) {
+    if (workType.priority == AiWorkPriority.background &&
+        _workScheduler.isParallelSupported) {
+      return _backgroundEngine;
+    }
+    return orchestrator;
+  }
+
+  Future<bool> _supportsParallelRuntime(
+    AiManagedModel model,
+    AiBackendType backendType,
+  ) async {
+    if (shouldForceSingleLaneGemmaRuntime(modelId: model.modelId)) {
+      return false;
+    }
+    _ProfileSnapshot? matchingProfile;
+    final profiles = await _currentProfiles(model.modelId);
+    for (final profile in profiles) {
+      if (profile.backendType == backendType) {
+        matchingProfile = profile;
+        break;
+      }
+    }
+    return shouldEnableParallelAiLanes(
+      expectedSizeBytes: model.expectedSizeBytes,
+      backendType: backendType,
+      measuredFirstTokenMs: matchingProfile?.firstTokenMs,
+      measuredDecodeMsPerToken: matchingProfile?.decodeMsPerToken,
+      measuredMemoryMb: matchingProfile?.memoryMb,
+    );
+  }
+
+  Future<void> _updateParallelSupport(
+    AiManagedModel model,
+    AiBackendType backendType,
+  ) async {
+    _workScheduler.updateParallelSupport(
+      await _supportsParallelRuntime(model, backendType),
+    );
+  }
+
+  Future<void> _setBackgroundRuntimeProfile(String runtimeProfile) async {
+    final background = _backgroundOrchestrator;
+    if (background == null) {
+      return;
+    }
+    await background.setRuntimeProfile(runtimeProfile);
+  }
+
+  Future<void> _unloadAllRuntimeModels() async {
+    await orchestrator.unloadCurrentModel();
+    final background = _backgroundOrchestrator;
+    if (background != null) {
+      await background.unloadCurrentModel();
+    }
+  }
+
+  Future<void> _persistSelection({
+    required String modelId,
+    required AiBackendType selectedBackend,
+    required List<AiBackendType> rankedBackends,
+    required String selectionReason,
+    required AiCalibrationState calibrationState,
+    required AiPerformanceMode performanceMode,
+    required AiBackendType? manualOverrideBackend,
+    String? lastFallbackReason,
+    DateTime? lastBenchAt,
+    DateTime? lastWarmAt,
+  }) async {
+    await repository.upsertSelection(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      selectedBackend: selectedBackend,
+      rankedBackends: rankedBackends,
+      selectionReason: selectionReason,
+      calibrationState: calibrationState,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: performanceMode,
+      manualOverrideBackend: manualOverrideBackend,
+      lastFallbackReason: lastFallbackReason,
+      lastBenchAt: lastBenchAt,
+      lastWarmAt: lastWarmAt,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'selection_persisted',
+        data: <String, Object?>{
+          'modelId': modelId,
+          'modelDisplayName':
+              managedModelDefinitionById(modelId)?.displayName ?? modelId,
+          'modelFileName':
+              managedModelDefinitionById(modelId)?.fileName ?? modelId,
+          'selectedBackend': selectedBackend.value,
+          'rankedBackends':
+              rankedBackends.map((item) => item.value).toList(growable: false),
+          'selectionReason': selectionReason,
+          'calibrationState': calibrationState.value,
+          'performanceMode': performanceMode.value,
+          'manualOverrideBackend': manualOverrideBackend?.value,
+          'lastFallbackReason': lastFallbackReason,
+          'lastBenchAt': lastBenchAt?.toIso8601String(),
+          'lastWarmAt': lastWarmAt?.toIso8601String(),
+        },
+      ),
+    );
+  }
+
+  Future<void> _clearPersistedNoteRoutePolicy({
+    required String modelId,
+    required String reason,
+  }) async {
+    final cleared = await repository.clearNoteRoutePolicy(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      reason: reason,
+    );
+    if (!cleared) {
+      return;
+    }
+    _clearNoteFailureStateForModel(modelId);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_route_policy_cleared',
+        data: <String, Object?>{
+          'modelId': modelId,
+          'reason': reason,
+        },
+      ),
+    );
+  }
+
+  Map<String, dynamic>? _decodeFailurePayload(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic> &&
+          decoded['stage'] is String &&
+          decoded['error'] is String) {
+        return decoded;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  void _clearFailureCounts(String sessionKey) {
+    _loadFailureCounts.remove(sessionKey);
+    _invalidOutputCounts.remove(sessionKey);
+  }
+
+  void _clearNoteFailureStateForModel(String modelId) {
+    final prefix = '$modelId:';
+    _noteRuntimeFailureCounts.removeWhere(
+      (sessionKey, _) => sessionKey.startsWith(prefix),
+    );
+  }
+
+  void _clearNoteFailureCounts(String sessionKey) {
+    _noteRuntimeFailureCounts.remove(sessionKey);
+  }
+
+  _AiRuntimeRoute _copyRouteWithBackend(
+    _AiRuntimeRoute route,
+    AiBackendType backendType,
+  ) {
+    final lane =
+        route.sessionKey.endsWith(':background') ? 'background' : 'interactive';
+    return _AiRuntimeRoute(
+      modelId: route.modelId,
+      modelDisplayName: route.modelDisplayName,
+      modelFileName: route.modelFileName,
+      backendType: backendType,
+      sessionKey: '${route.modelId}:${backendType.value}:$lane',
+    );
+  }
+
+  List<AiBackendType> _candidateBackends() {
+    if (Platform.isAndroid) {
+      return const <AiBackendType>[
+        AiBackendType.llamaCpu,
+        AiBackendType.llamaVulkan,
+        AiBackendType.androidQnnNpu,
+      ];
+    }
+    if (Platform.isIOS) {
+      return const <AiBackendType>[
+        AiBackendType.llamaCpu,
+        AiBackendType.iosCoreMlCpuOnly,
+        AiBackendType.iosCoreMlCpuGpu,
+        AiBackendType.iosCoreMlCpuNe,
+        AiBackendType.iosCoreMlAll,
+      ];
+    }
+    return const <AiBackendType>[AiBackendType.llamaCpu];
+  }
+
+  String _buildDeviceKey() {
+    final normalizedVersion = Platform.operatingSystemVersion
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_')
+        .replaceAll(RegExp(r'_+'), '_')
+        .trim();
+    return '${Platform.operatingSystem}-${Platform.numberOfProcessors}-$normalizedVersion';
+  }
+
+  String? _resolveArtifactFileName({
+    required String fallbackModelFileName,
+    required String? artifactAssetPath,
+    required String installSource,
+  }) {
+    final normalized = artifactAssetPath?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return installSource == 'manual_local_file'
+          ? fallbackModelFileName
+          : null;
+    }
+    final resolvedBaseName = p.basename(normalized);
+    if (resolvedBaseName.trim().isEmpty) {
+      return fallbackModelFileName;
+    }
+    return resolvedBaseName;
+  }
+
+  double _asDouble(Object? value) {
+    if (value is num) {
+      return value.toDouble();
+    }
+    if (value is String) {
+      return double.tryParse(value) ?? 0;
+    }
+    return 0;
+  }
+
+  int _asInt(Object? value) {
+    if (value is num) {
+      return value.toInt();
+    }
+    if (value is String) {
+      return int.tryParse(value) ?? 0;
+    }
+    return 0;
+  }
+
+  double _largestDouble(List<double> values) {
+    if (values.isEmpty) {
+      return 0;
+    }
+    var current = values.first;
+    for (final value in values.skip(1)) {
+      if (value > current) {
+        current = value;
+      }
+    }
+    return current;
+  }
+
+  Map<String, dynamic>? _firstFailedBenchmark(
+    Map<String, dynamic> tinyRefine,
+    Map<String, dynamic> passiveRefine,
+    Map<String, dynamic> actionableRefine,
+    Map<String, dynamic> chatFirstToken,
+    Map<String, dynamic> actionExtract,
+    Map<String, dynamic> ocrActionExtract,
+  ) {
+    for (final payload in <Map<String, dynamic>>[
+      tinyRefine,
+      passiveRefine,
+      actionableRefine,
+      chatFirstToken,
+      actionExtract,
+      ocrActionExtract,
+    ]) {
+      if (payload['success'] != true) {
+        return payload;
+      }
+    }
+    return null;
+  }
+
+  String? _blockedBackendReason({
+    required String modelId,
+    required AiBackendType backendType,
+  }) {
+    if (!Platform.isAndroid || modelId != _gemma4ModelId) {
+      return null;
+    }
+    if (_isRiskyBackendAutoDisabledSync(modelId, backendType)) {
+      return _autoDisabledRiskyBackendReason(backendType);
+    }
+    return null;
+  }
+
+  String? _probeBlockedBackendReason({
+    required String modelId,
+    required AiBackendType backendType,
+    required Map<String, dynamic> probe,
+  }) {
+    final staticBlockedReason = _blockedBackendReason(
+      modelId: modelId,
+      backendType: backendType,
+    );
+    if (staticBlockedReason != null) {
+      return staticBlockedReason;
+    }
+    if (modelId == _gemma4ModelId &&
+        backendType == AiBackendType.llamaVulkan &&
+        _isExperimentalGemmaVulkanEnabledSync(modelId)) {
+      final gpuFamily = detectAndroidGpuFamilyFromProbe(probe);
+      if (gpuFamily == AiAndroidGpuFamily.unknown ||
+          gpuFamily == AiAndroidGpuFamily.other ||
+          gpuFamily == AiAndroidGpuFamily.powervr) {
+        return null;
+      }
+    }
+    return gemma4AndroidVulkanFamilyBlockReason(
+      modelId: modelId,
+      isAndroidPlatform: Platform.isAndroid,
+      backendType: backendType,
+      probe: probe,
+    );
+  }
+
+  bool _canRouteToRequestedBackend({
+    required String modelId,
+    required AiBackendType backendType,
+    required List<_ProfileSnapshot> profiles,
+  }) {
+    if (backendType.isCpuFallback) {
+      return true;
+    }
+    if (_blockedBackendReason(modelId: modelId, backendType: backendType) !=
+        null) {
+      return false;
+    }
+    for (final profile in profiles) {
+      if (profile.backendType == backendType) {
+        return isBackendUsableFromCompatibilityCheck(
+          modelId: modelId,
+          isAndroidPlatform: Platform.isAndroid,
+          backendType: backendType,
+          available: profile.available,
+          compatible: profile.compatible,
+          successful: profile.successful,
+        );
+      }
+    }
+    return false;
+  }
+
+  bool _shouldPreferProbeOnlyCalibration(String modelId) {
+    return Platform.isAndroid && modelId == _gemma4ModelId;
+  }
+
+  String _missingBackendReason(AiBackendType backend) {
+    return switch (backend) {
+      AiBackendType.llamaVulkan =>
+        'No Vulkan runtime artifact is registered for this model.',
+      AiBackendType.androidQnnNpu =>
+        'No Android NPU runtime artifact is registered for this model.',
+      AiBackendType.iosCoreMlCpuOnly ||
+      AiBackendType.iosCoreMlCpuGpu ||
+      AiBackendType.iosCoreMlCpuNe ||
+      AiBackendType.iosCoreMlAll =>
+        'This app build does not include Core ML inference yet.',
+      AiBackendType.llamaCpu => 'CPU inference is available.',
+    };
+  }
+
+  List<AiBackendType> _decodeRankedBackends(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<String>()
+            .map(AiBackendType.fromValue)
+            .toList(growable: false);
+      }
+    } catch (_) {
+      // Fall back to CPU below.
+    }
+    return const <AiBackendType>[AiBackendType.llamaCpu];
+  }
+}
+
+class _AiRuntimeRoute {
+  const _AiRuntimeRoute({
+    required this.modelId,
+    required this.modelDisplayName,
+    required this.modelFileName,
+    required this.backendType,
+    required this.sessionKey,
+  });
+
+  final String modelId;
+  final String modelDisplayName;
+  final String modelFileName;
+  final AiBackendType backendType;
+  final String sessionKey;
+}
+
+class _AiRuntimeDecision {
+  const _AiRuntimeDecision({
+    required this.selectedBackend,
+    required this.rankedBackends,
+    required this.reason,
+    required this.manualOverrideBackend,
+  });
+
+  final AiBackendType selectedBackend;
+  final List<AiBackendType> rankedBackends;
+  final String reason;
+  final AiBackendType? manualOverrideBackend;
+}
+
+class _ProfileSnapshot {
+  const _ProfileSnapshot({
+    required this.backendType,
+    required this.available,
+    required this.compatible,
+    required this.successful,
+    required this.loadMs,
+    required this.promptMs,
+    required this.firstTokenMs,
+    required this.decodeMsPerToken,
+    required this.realisticCaseMs,
+    required this.memoryMb,
+    required this.stabilityPenalty,
+    required this.thermalPenalty,
+    required this.score,
+    required this.failureReason,
+  });
+
+  factory _ProfileSnapshot.fromRecord(AiRuntimeProfileRecord record) {
+    return _ProfileSnapshot(
+      backendType: AiBackendType.fromValue(record.backendType),
+      available: record.available,
+      compatible: record.compatible,
+      successful: record.successful,
+      loadMs: record.loadMs,
+      promptMs: record.promptMs,
+      firstTokenMs: record.firstTokenMs,
+      decodeMsPerToken: record.decodeMsPerToken,
+      realisticCaseMs: record.realisticCaseMs,
+      memoryMb: record.memoryMb,
+      stabilityPenalty: record.stabilityPenalty,
+      thermalPenalty: record.thermalPenalty,
+      score: record.score,
+      failureReason: record.failureReason,
+    );
+  }
+
+  final AiBackendType backendType;
+  final bool available;
+  final bool compatible;
+  final bool successful;
+  final int loadMs;
+  final int promptMs;
+  final int firstTokenMs;
+  final double decodeMsPerToken;
+  final int realisticCaseMs;
+  final double memoryMb;
+  final double stabilityPenalty;
+  final double thermalPenalty;
+  final double score;
+  final String? failureReason;
+
+  _ProfileSnapshot copyWith({
+    bool? available,
+    bool? compatible,
+    bool? successful,
+    int? loadMs,
+    int? promptMs,
+    int? firstTokenMs,
+    double? decodeMsPerToken,
+    int? realisticCaseMs,
+    double? memoryMb,
+    double? stabilityPenalty,
+    double? thermalPenalty,
+    double? score,
+    String? failureReason,
+  }) {
+    return _ProfileSnapshot(
+      backendType: backendType,
+      available: available ?? this.available,
+      compatible: compatible ?? this.compatible,
+      successful: successful ?? this.successful,
+      loadMs: loadMs ?? this.loadMs,
+      promptMs: promptMs ?? this.promptMs,
+      firstTokenMs: firstTokenMs ?? this.firstTokenMs,
+      decodeMsPerToken: decodeMsPerToken ?? this.decodeMsPerToken,
+      realisticCaseMs: realisticCaseMs ?? this.realisticCaseMs,
+      memoryMb: memoryMb ?? this.memoryMb,
+      stabilityPenalty: stabilityPenalty ?? this.stabilityPenalty,
+      thermalPenalty: thermalPenalty ?? this.thermalPenalty,
+      score: score ?? this.score,
+      failureReason: failureReason ?? this.failureReason,
+    );
+  }
+}

@@ -4,7 +4,6 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/domain/entities/ai_job_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_status.dart';
-import 'package:mind_flow/ai/domain/entities/suggestion_surface_state.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 
@@ -13,13 +12,25 @@ final aiRepositoryProvider = Provider<AiRepository>((ref) {
   return AiRepository(db);
 });
 
+typedef DismissNoteActivity = Future<bool> Function({
+  required int noteId,
+  required int expectedRevision,
+});
+
+final dismissNoteActivityProvider = Provider<DismissNoteActivity>((ref) {
+  final repository = ref.watch(aiRepositoryProvider);
+  return repository.dismissNoteActivity;
+});
+
 class QueuedAiNote {
   final Note note;
   final int jobId;
+  final String modelName;
 
   const QueuedAiNote({
     required this.note,
     required this.jobId,
+    required this.modelName,
   });
 }
 
@@ -33,16 +44,9 @@ class AiRepository {
   Stream<List<AiSuggestionEntry>> watchPendingSuggestions({
     Duration softPromotionDelay = const Duration(hours: 6),
   }) {
-    final promotionCutoff = DateTime.now().subtract(softPromotionDelay);
     return (db.select(db.aiSuggestions)
           ..where(
-            (t) =>
-                t.status.equals(AiSuggestionStatus.pending.value) &
-                (t.surfaceState.equals(SuggestionSurfaceState.inbox.value) |
-                    (t.surfaceState.equals(
-                          SuggestionSurfaceState.noteOnly.value,
-                        ) &
-                        t.createdAt.isSmallerOrEqualValue(promotionCutoff))),
+            (t) => t.status.equals(AiSuggestionStatus.pending.value),
           )
           ..orderBy([
             (t) => OrderingTerm.desc(t.noteRevision),
@@ -83,6 +87,18 @@ class AiRepository {
     });
   }
 
+  Stream<int> watchPendingSuggestionCountForNote(int noteId) {
+    final countExpr = db.aiSuggestions.id.count();
+    final query = db.selectOnly(db.aiSuggestions)
+      ..addColumns([countExpr])
+      ..where(
+        db.aiSuggestions.sourceNoteId.equals(noteId) &
+            db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value),
+      );
+
+    return query.watchSingle().map((row) => row.read(countExpr) ?? 0);
+  }
+
   Stream<int> watchPendingSuggestionCount() {
     return watchPendingSuggestions().map((items) => items.length);
   }
@@ -93,7 +109,8 @@ class AiRepository {
     required String promptVersion,
   }) async {
     return db.transaction(() async {
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingleOrNull();
       if (note == null) return null;
 
@@ -137,7 +154,11 @@ class AiRepository {
             ),
           );
 
-      return QueuedAiNote(note: queuedNote, jobId: jobId);
+      return QueuedAiNote(
+        note: queuedNote,
+        jobId: jobId,
+        modelName: modelName,
+      );
     });
   }
 
@@ -195,7 +216,8 @@ class AiRepository {
     required AiProcessResult result,
   }) async {
     return db.transaction(() async {
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingleOrNull();
       if (note == null) {
         await _discardJob(jobId, 'missing_note');
@@ -232,7 +254,7 @@ class AiRepository {
                 repeatPattern: Value(suggestion.repeatPattern),
                 confidence: Value(suggestion.confidence),
                 extractedText: Value(suggestion.extractedText),
-                metadataJson: Value(suggestion.metadataJson),
+                metadataJson: Value(suggestion.encodeMetadataJson()),
                 strength: Value(suggestion.strength.value),
                 surfaceState: Value(suggestion.surfaceState.value),
               ),
@@ -254,6 +276,7 @@ class AiRepository {
                     ? null
                     : result.decisionReason,
               ),
+              colorIndex: Value(note.colorIndex ?? result.suggestedColorIndex),
               lastAiProcessedAt: Value(now),
               updatedAt: now,
             ),
@@ -272,6 +295,42 @@ class AiRepository {
     });
   }
 
+  Future<bool> persistIntermediateRefinement({
+    required int noteId,
+    required int expectedRevision,
+    required String resolvedTitle,
+    required AiProcessResult result,
+  }) async {
+    return db.transaction(() async {
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
+          .getSingleOrNull();
+      if (note == null || note.aiRevision != expectedRevision) {
+        return false;
+      }
+
+      final now = DateTime.now();
+      await db.update(db.notes).replace(
+            note.copyWith(
+              title: resolvedTitle,
+              refinedText: Value(result.refinedText),
+              aiPrimaryKind: Value(result.primaryKind?.value),
+              aiPrimaryCategory: Value(result.primaryCategory?.value),
+              aiConfidence: Value(result.confidence),
+              aiIntentClass: Value(result.noteIntentClass?.value),
+              aiDecisionReason: Value(
+                result.decisionReason?.trim().isEmpty == true
+                    ? null
+                    : result.decisionReason,
+              ),
+              colorIndex: Value(note.colorIndex ?? result.suggestedColorIndex),
+              updatedAt: now,
+            ),
+          );
+      return true;
+    });
+  }
+
   Future<bool> persistFailure({
     required int jobId,
     required int noteId,
@@ -281,7 +340,8 @@ class AiRepository {
     String? rawError,
   }) async {
     return db.transaction(() async {
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingleOrNull();
       if (note == null) {
         await _discardJob(jobId, 'missing_note');
@@ -295,10 +355,8 @@ class AiRepository {
       final now = DateTime.now();
       await db.update(db.notes).replace(
             note.copyWith(
-              refinedText: const Value(null),
               aiStatus: AiNoteStatus.failed,
               aiError: Value(error),
-              aiDecisionReason: const Value(null),
               lastAiProcessedAt: Value(now),
               updatedAt: now,
             ),
@@ -320,6 +378,118 @@ class AiRepository {
         .getSingleOrNull();
   }
 
+  Future<AiJob?> getJobById(int id) {
+    return (db.select(db.aiJobs)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<AiJob?> getJobForNoteRevision({
+    required int noteId,
+    required int noteRevision,
+  }) {
+    return (db.select(db.aiJobs)
+          ..where(
+            (t) =>
+                t.noteId.equals(noteId) & t.noteRevision.equals(noteRevision),
+          )
+          ..orderBy([(t) => OrderingTerm.desc(t.finishedAt)]))
+        .getSingleOrNull();
+  }
+
+  Future<int> pendingSuggestionCountForNoteRevision({
+    required int noteId,
+    required int noteRevision,
+  }) async {
+    final countExpr = db.aiSuggestions.id.count();
+    final row = await (db.selectOnly(db.aiSuggestions)
+          ..addColumns([countExpr])
+          ..where(
+            db.aiSuggestions.sourceNoteId.equals(noteId) &
+                db.aiSuggestions.noteRevision.equals(noteRevision) &
+                db.aiSuggestions.status.equals(
+                  AiSuggestionStatus.pending.value,
+                ),
+          ))
+        .getSingle();
+    return row.read(countExpr) ?? 0;
+  }
+
+  Future<List<String>> getAttachmentPathsForNote(int noteId) async {
+    final attachments = await (db.select(db.noteAttachments)
+          ..where((t) => t.noteId.equals(noteId))
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+        .get();
+    return attachments
+        .map((item) => item.filePath.trim())
+        .where((item) => item.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<List<int>> recoverInterruptedNoteJobs({
+    String reason = 'interrupted_by_app_resume',
+  }) {
+    return db.transaction(() async {
+      final now = DateTime.now();
+      final recoverableStatuses = <String>[
+        AiNoteStatus.queued,
+        AiNoteStatus.processing,
+        AiNoteStatus.retrying,
+      ];
+      final interruptedJobs = <String>[
+        AiJobStatus.queued.value,
+        AiJobStatus.processing.value,
+      ];
+
+      final notes = await (db.select(db.notes)
+            ..where(
+              (t) =>
+                  t.aiStatus.isIn(recoverableStatuses) &
+                  t.isArchived.equals(false) &
+                  t.trashedAt.isNull(),
+            ))
+          .get();
+      final noteIds = notes.map((note) => note.id).toList(growable: false);
+      if (noteIds.isEmpty) {
+        return noteIds;
+      }
+
+      await (db.update(db.aiJobs)
+            ..where(
+              (t) => t.noteId.isIn(noteIds) & t.status.isIn(interruptedJobs),
+            ))
+          .write(
+        AiJobsCompanion(
+          status: Value(AiJobStatus.discarded.value),
+          finishedAt: Value(now),
+          errorStage: Value(reason),
+          errorMessage: const Value(
+            'Previous AI note work was interrupted before completion.',
+          ),
+        ),
+      );
+
+      await (db.update(db.notes)..where((t) => t.id.isIn(noteIds))).write(
+        NotesCompanion(
+          aiStatus: const Value(AiNoteStatus.retrying),
+          aiError: const Value('AI was interrupted and will retry.'),
+          updatedAt: Value(now),
+        ),
+      );
+
+      return noteIds;
+    });
+  }
+
+  Future<bool> markJobNotified(int jobId) async {
+    final updatedCount =
+        await (db.update(db.aiJobs)..where((t) => t.id.equals(jobId))).write(
+      AiJobsCompanion(
+        notifiedAt: Value(DateTime.now()),
+      ),
+    );
+    return updatedCount > 0;
+  }
+
   Future<List<AiSuggestionEntry>> getSuggestionsByIds(Iterable<int> ids) {
     final values = ids.toList(growable: false);
     if (values.isEmpty) return Future.value(const []);
@@ -337,7 +507,8 @@ class AiRepository {
     DateTime? endAt,
     String? repeatPattern,
   }) {
-    return (db.update(db.aiSuggestions)..where((t) => t.id.equals(suggestionId)))
+    return (db.update(db.aiSuggestions)
+          ..where((t) => t.id.equals(suggestionId)))
         .write(
       AiSuggestionsCompanion(
         title: Value(title),
@@ -364,13 +535,32 @@ class AiRepository {
     );
   }
 
+  Future<bool> dismissNoteActivity({
+    required int noteId,
+    required int expectedRevision,
+  }) async {
+    final updated = await (db.update(db.notes)
+          ..where(
+            (t) => t.id.equals(noteId) & t.aiRevision.equals(expectedRevision),
+          ))
+        .write(
+      NotesCompanion(
+        aiStatus: const Value(AiNoteStatus.dismissed),
+        aiError: const Value(null),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return updated > 0;
+  }
+
   Future<void> markSuggestionApplied(
     int suggestionId, {
     required String appliedEntityType,
     int? appliedEntityId,
     String? externalRef,
   }) {
-    return (db.update(db.aiSuggestions)..where((t) => t.id.equals(suggestionId)))
+    return (db.update(db.aiSuggestions)
+          ..where((t) => t.id.equals(suggestionId)))
         .write(
       AiSuggestionsCompanion(
         status: Value(AiSuggestionStatus.applied.value),
@@ -383,13 +573,21 @@ class AiRepository {
   }
 
   Future<void> markSuggestionFailed(int suggestionId) {
-    return (db.update(db.aiSuggestions)..where((t) => t.id.equals(suggestionId)))
+    return (db.update(db.aiSuggestions)
+          ..where((t) => t.id.equals(suggestionId)))
         .write(
       AiSuggestionsCompanion(
         status: Value(AiSuggestionStatus.failed.value),
         updatedAt: Value(DateTime.now()),
       ),
     );
+  }
+
+  Future<void> discardQueuedJob(
+    int jobId, {
+    required String reason,
+  }) {
+    return _discardJob(jobId, reason);
   }
 
   Future<void> _discardJob(int jobId, String reason) {

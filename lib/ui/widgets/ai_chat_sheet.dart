@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
-import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -46,20 +49,33 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   bool _isListening = false;
   bool _speechAttempted = false;
   int _lastMessageCount = 0;
+  AiBackgroundPauseHandle? _backgroundPauseHandle;
 
   @override
   void initState() {
     super.initState();
     _conversationId = widget.initialConversationId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _focusNode.requestFocus();
-      }
+      if (!mounted) return;
+      ref.read(lastActiveChatConversationIdProvider.notifier).state =
+          _conversationId;
+      _backgroundPauseHandle ??= ref
+          .read(aiRuntimeManagerProvider)
+          .pauseBackgroundRefinement(
+              'Note refinement paused while chat is open.');
+      unawaited(
+        ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
+              reason: 'chat_open',
+            ),
+      );
+      _focusNode.requestFocus();
     });
   }
 
   @override
   void dispose() {
+    _backgroundPauseHandle?.release();
+    _backgroundPauseHandle = null;
     unawaited(_speechToText.stop());
     _composerController.dispose();
     _scrollController.dispose();
@@ -71,20 +87,35 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   Widget build(BuildContext context) {
     final messagesAsync = ref.watch(chatMessagesProvider(_conversationId));
     final conversationsAsync = ref.watch(chatConversationsProvider);
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     final activeConversation = conversationsAsync.asData?.value
         .where((item) => item.id == _conversationId)
         .fold<AiChatConversation?>(null, (previous, item) => previous ?? item);
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: SafeArea(
+        top: true,
+        bottom: false,
         child: Column(
           children: [
+            const SizedBox(height: 8),
             _ChatHeader(
               title: activeConversation?.title ?? 'AI Chat',
               onHistoryTap: _openHistory,
+              onNewChatTap: _startNewChat,
             ),
             const SizedBox(height: 16),
+            _ChatAiWorkStatus(
+              queueStatus: queueStatus,
+              workStatus: workStatus,
+              onOpenFlowTap: _openAiFlow,
+            ),
+            const SizedBox(height: 12),
             Expanded(
               child: messagesAsync.when(
                 data: (messages) {
@@ -133,13 +164,22 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     if (messageCount == _lastMessageCount) return;
     _lastMessageCount = messageCount;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
+      _scrollToBottom(animated: true);
+    });
+  }
+
+  void _scrollToBottom({required bool animated}) {
+    if (!mounted || !_scrollController.hasClients) return;
+    final target = _scrollController.position.maxScrollExtent;
+    if (animated) {
       _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
+        target,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
-    });
+      return;
+    }
+    _scrollController.jumpTo(target);
   }
 
   Future<void> _seedPrompt(String text) async {
@@ -159,11 +199,19 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
 
     _composerController.clear();
     _clearAttachment();
+    await ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
+          reason: 'chat_send',
+        );
     await ref.read(aiChatServiceProvider).sendMessage(
           conversationId: _conversationId,
           text: text,
           attachmentPath: attachmentPath,
         );
+  }
+
+  void _openAiFlow() {
+    unawaited(Navigator.of(context).maybePop());
+    context.go('/inbox');
   }
 
   Future<void> _pickPhotoFromGallery() {
@@ -283,7 +331,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   Future<void> _openHistory() async {
     final selectedConversationId = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      backgroundColor: AppTheme.panelSurfaceColor(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -292,10 +340,29 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
 
     if (selectedConversationId == null || !mounted) return;
 
+    if (selectedConversationId == 0) {
+      await _startNewChat();
+      return;
+    }
+
     setState(() {
       _conversationId = selectedConversationId;
       _lastMessageCount = 0;
     });
+    ref.read(lastActiveChatConversationIdProvider.notifier).state =
+        selectedConversationId;
+  }
+
+  Future<void> _startNewChat() async {
+    final conversationId =
+        await ref.read(aiChatServiceProvider).createConversation();
+    if (!mounted) return;
+    setState(() {
+      _conversationId = conversationId;
+      _lastMessageCount = 0;
+    });
+    ref.read(lastActiveChatConversationIdProvider.notifier).state =
+        conversationId;
   }
 }
 
@@ -303,10 +370,12 @@ class _ChatHeader extends StatelessWidget {
   const _ChatHeader({
     required this.title,
     required this.onHistoryTap,
+    required this.onNewChatTap,
   });
 
   final String title;
   final VoidCallback onHistoryTap;
+  final VoidCallback onNewChatTap;
 
   @override
   Widget build(BuildContext context) {
@@ -316,7 +385,8 @@ class _ChatHeader extends StatelessWidget {
           width: 44,
           height: 4,
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
+            color:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(999),
           ),
         ),
@@ -334,6 +404,11 @@ class _ChatHeader extends StatelessWidget {
           ),
         ),
         const Spacer(),
+        IconButton(
+          onPressed: onNewChatTap,
+          icon: const Icon(Icons.add_comment_outlined),
+          tooltip: 'New chat',
+        ),
         IconButton(
           onPressed: onHistoryTap,
           icon: const Icon(Icons.history_rounded),
@@ -368,7 +443,10 @@ class _EmptyChatState extends StatelessWidget {
             Icon(
               Icons.chat_bubble_outline_rounded,
               size: 58,
-              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.22),
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.22),
             ),
             const SizedBox(height: 14),
             Text(
@@ -382,7 +460,10 @@ class _EmptyChatState extends StatelessWidget {
               'Type or speak first, then send when you are ready.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.56),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.56),
               ),
             ),
             const SizedBox(height: 18),
@@ -414,21 +495,67 @@ class _MessageBubble extends ConsumerStatefulWidget {
   ConsumerState<_MessageBubble> createState() => _MessageBubbleState();
 }
 
-class _MessageBubbleState extends ConsumerState<_MessageBubble> {
-  bool _showThinking = false;
+class _MessageBubbleState extends ConsumerState<_MessageBubble>
+    with SingleTickerProviderStateMixin {
+  static final RegExp _wordChunkPattern = RegExp(r'\S+\s*');
+
+  late final AnimationController _revealController;
+  VoidCallback? _revealListener;
+  List<String> _revealChunks = const <String>[];
+  int _revealStep = 1;
+  String _visibleContent = '';
+  bool _isRevealRunning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealController = AnimationController(vsync: this);
+    _syncFromMessage(initial: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldStatus = AiChatMessageStatus.fromValue(oldWidget.message.status);
+    final newStatus = AiChatMessageStatus.fromValue(widget.message.status);
+    final hadVisiblePendingContent = _isAssistantMessage(oldWidget.message) &&
+        oldStatus == AiChatMessageStatus.pending &&
+        oldWidget.message.content.trim().isNotEmpty;
+    final replyJustFinished = _isAssistantMessage(widget.message) &&
+        oldStatus == AiChatMessageStatus.pending &&
+        newStatus == AiChatMessageStatus.sent;
+    if (replyJustFinished && !hadVisiblePendingContent) {
+      _startReveal(widget.message.content);
+      return;
+    }
+    if (oldWidget.message.content != widget.message.content ||
+        oldWidget.message.status != widget.message.status ||
+        oldWidget.message.id != widget.message.id) {
+      _syncFromMessage();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_revealListener != null) {
+      _revealController.removeListener(_revealListener!);
+    }
+    _revealController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final message = widget.message;
     final role = AiChatMessageRole.fromValue(message.role);
     final status = AiChatMessageStatus.fromValue(message.status);
+    final theme = Theme.of(context);
     final isUser = role == AiChatMessageRole.user;
-    final bubbleColor = isUser
-        ? AppTheme.primary
-        : Theme.of(context).colorScheme.surfaceContainerHighest;
-    final textColor = isUser ? Colors.black : Theme.of(context).colorScheme.onSurface;
+    final bubbleColor =
+        isUser ? AppTheme.primary : AppTheme.softSurfaceColor(context);
+    final textColor = isUser ? Colors.black : theme.colorScheme.onSurface;
     final hasSavableContent = _hasSavableMessageContent(message);
-    final hasThinking = message.thinking?.trim().isNotEmpty == true;
+    final displayText = _displayContentFor(message);
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -448,6 +575,13 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                   bottomLeft: Radius.circular(isUser ? 20 : 6),
                   bottomRight: Radius.circular(isUser ? 6 : 20),
                 ),
+                border: isUser
+                    ? null
+                    : Border.all(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outline
+                            .withValues(alpha: 0.5)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,37 +591,20 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                       imagePath: message.attachmentPath!.trim(),
                       isCompact: true,
                     ),
-                    if (status != AiChatMessageStatus.pending &&
-                        message.content.trim().isNotEmpty)
+                    if (displayText.trim().isNotEmpty)
                       const SizedBox(height: 10),
                   ],
                   if (status == AiChatMessageStatus.pending)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.7),
-                          ),
+                    if (displayText.trim().isNotEmpty)
+                      Text(
+                        displayText,
+                        style: TextStyle(
+                          color: textColor,
+                          height: 1.45,
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'AI is thinking...',
-                          style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.7),
-                          ),
-                        ),
-                      ],
-                    )
+                      )
+                    else
+                      const _FirstTokenTypingIndicator()
                   else if (status == AiChatMessageStatus.failed) ...[
                     Text(
                       'Reply failed',
@@ -503,9 +620,9 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                           : 'The AI reply could not be generated.',
                       style: TextStyle(color: textColor),
                     ),
-                  ] else if (message.content.trim().isNotEmpty)
+                  ] else if (displayText.trim().isNotEmpty)
                     Text(
-                      message.content,
+                      displayText,
                       style: TextStyle(
                         color: textColor,
                         height: 1.45,
@@ -519,22 +636,12 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                         fontStyle: FontStyle.italic,
                       ),
                     ),
-                  if (!isUser && hasThinking && status == AiChatMessageStatus.sent) ...[
-                    const SizedBox(height: 10),
-                    _ThinkingPanel(
-                      isExpanded: _showThinking,
-                      thinkingText: message.thinking!.trim(),
-                      onTap: () {
-                        setState(() {
-                          _showThinking = !_showThinking;
-                        });
-                      },
-                    ),
-                  ],
                 ],
               ),
             ),
-            if (status == AiChatMessageStatus.sent && hasSavableContent) ...[
+            if (status == AiChatMessageStatus.sent &&
+                hasSavableContent &&
+                !_isRevealRunning) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -564,6 +671,101 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
     );
   }
 
+  void _syncFromMessage({bool initial = false}) {
+    _stopRevealAnimation();
+    _visibleContent = widget.message.content;
+    _isRevealRunning = false;
+    if (!initial && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _startReveal(String content) {
+    _stopRevealAnimation();
+    final chunks = _wordChunkPattern
+        .allMatches(content)
+        .map((match) => match.group(0)!)
+        .toList(growable: false);
+    if (chunks.isEmpty) {
+      setState(() {
+        _visibleContent = content;
+        _isRevealRunning = false;
+      });
+      return;
+    }
+
+    final step = chunks.length > 80
+        ? 3
+        : chunks.length > 36
+            ? 2
+            : 1;
+    final intervalMs = chunks.length > 80
+        ? 16
+        : chunks.length > 36
+            ? 24
+            : 36;
+    final totalGroups = ((chunks.length + step) - 1) ~/ step;
+    const initialGroups = 1;
+    final initialChunkCount = step > chunks.length ? chunks.length : step;
+    _revealChunks = chunks;
+    _revealStep = step;
+    setState(() {
+      _visibleContent = chunks.take(initialChunkCount).join();
+      _isRevealRunning = initialChunkCount < chunks.length;
+    });
+
+    if (initialChunkCount >= chunks.length) {
+      return;
+    }
+
+    _revealController.duration =
+        Duration(milliseconds: totalGroups * intervalMs);
+    _revealListener = () {
+      final progress = _revealController.value;
+      final revealedGroups =
+          initialGroups + ((totalGroups - initialGroups) * progress).ceil();
+      final chunkCount = (revealedGroups * _revealStep) > _revealChunks.length
+          ? _revealChunks.length
+          : revealedGroups * _revealStep;
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _visibleContent = _revealChunks.take(chunkCount).join();
+        _isRevealRunning = chunkCount < _revealChunks.length;
+      });
+    };
+    _revealController.addListener(_revealListener!);
+    _revealController.forward(from: 0);
+  }
+
+  void _stopRevealAnimation() {
+    _revealController.stop();
+    _revealController.reset();
+    if (_revealListener != null) {
+      _revealController.removeListener(_revealListener!);
+      _revealListener = null;
+    }
+    _revealChunks = const <String>[];
+    _revealStep = 1;
+  }
+
+  bool _isAssistantMessage(AiChatMessage message) {
+    return AiChatMessageRole.fromValue(message.role) ==
+        AiChatMessageRole.assistant;
+  }
+
+  String _displayContentFor(AiChatMessage message) {
+    final status = AiChatMessageStatus.fromValue(message.status);
+    if (_isAssistantMessage(message) && _visibleContent.trim().isNotEmpty) {
+      if (status == AiChatMessageStatus.pending || _isRevealRunning) {
+        return '${_visibleContent.trimRight()} |';
+      }
+      return _visibleContent;
+    }
+    return message.content;
+  }
+
   Future<void> _copyMessageContent() async {
     final exportText = _buildClipboardExportText(widget.message);
     if (exportText.isEmpty) return;
@@ -583,20 +785,19 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
     final attachmentPath = _normalizedMessageAttachmentPath(widget.message);
     if (noteText.isEmpty && attachmentPath == null) return;
 
-    final noteId = await ref.read(notesRepositoryProvider).addNote(
+    await ref.read(notesRepositoryProvider).addNote(
           _chatShortcutNoteTitle,
           noteText,
-          aiStatus:
-              noteText.isEmpty ? AiNoteStatus.succeeded : AiNoteStatus.queued,
+          refinedText: noteText.isEmpty ? null : noteText,
+          aiStatus: AiNoteStatus.succeeded,
           aiDecisionReason: noteText.isEmpty
               ? 'AI refinement is skipped for image-only notes.'
-              : null,
-          attachmentSourcePaths:
-              attachmentPath == null ? const <String>[] : <String>[attachmentPath],
+              : 'Saved from AI chat.',
+          storeAsFinalContent: noteText.isNotEmpty,
+          attachmentSourcePaths: attachmentPath == null
+              ? const <String>[]
+              : <String>[attachmentPath],
         );
-    if (noteText.isNotEmpty) {
-      unawaited(ref.read(aiNoteProcessorProvider).queueAndProcess(noteId));
-    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -613,7 +814,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
 
     final noteId = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      backgroundColor: AppTheme.panelSurfaceColor(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -622,22 +823,51 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
 
     if (noteId == null) return;
 
-    final updatedNote = await ref.read(notesRepositoryProvider).appendTextToNote(
-          noteId: noteId,
-          text: noteText,
-          attachmentSourcePaths:
-              attachmentPath == null ? const <String>[] : <String>[attachmentPath],
-        );
+    final updatedNote =
+        await ref.read(notesRepositoryProvider).appendTextToNote(
+              noteId: noteId,
+              text: noteText,
+              storeAsFinalContent: noteText.isNotEmpty,
+              attachmentSourcePaths: attachmentPath == null
+                  ? const <String>[]
+                  : <String>[attachmentPath],
+            );
     if (updatedNote == null) return;
-
-    if (noteText.isNotEmpty) {
-      unawaited(ref.read(aiNoteProcessorProvider).queueAndProcess(noteId));
-    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Added to ${updatedNote.title}.'),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+}
+
+class _FirstTokenTypingIndicator extends StatelessWidget {
+  const _FirstTokenTypingIndicator();
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.64);
+    return Semantics(
+      label: 'Waiting for first words',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List<Widget>.generate(
+          3,
+          (index) => Padding(
+            padding: EdgeInsets.only(right: index == 2 ? 0 : 5),
+            child: Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -656,99 +886,37 @@ class _MessageActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ActionChip(
-      avatar: Icon(icon, size: 16),
-      label: Text(label),
-      onPressed: onPressed,
-      side: BorderSide(
-        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+    final actionKey =
+        'ai-chat-action-${label.toLowerCase().replaceAll(' ', '-')}';
+
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        child: Material(
+          color: AppTheme.softSurfaceColor(context),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: AppTheme.primary.withValues(alpha: 0.2),
+            ),
+          ),
+          child: InkWell(
+            key: ValueKey(actionKey),
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Icon(
+                icon,
+                size: 20,
+                color: AppTheme.primary,
+              ),
+            ),
+          ),
+        ),
       ),
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
-    );
-  }
-}
-
-class _ThinkingPanel extends StatelessWidget {
-  const _ThinkingPanel({
-    required this.isExpanded,
-    required this.thinkingText,
-    required this.onTap,
-  });
-
-  final bool isExpanded;
-  final String thinkingText;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.78);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.psychology_alt_outlined,
-                  size: 16,
-                  color: accent,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  isExpanded ? 'Hide thinking' : 'Show thinking',
-                  style: TextStyle(
-                    color: accent,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  isExpanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 18,
-                  color: accent,
-                ),
-              ],
-            ),
-          ),
-        ),
-        AnimatedCrossFade(
-          firstChild: const SizedBox.shrink(),
-          secondChild: Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
-                ),
-              ),
-              child: Text(
-                thinkingText,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.78),
-                  height: 1.45,
-                ),
-              ),
-            ),
-          ),
-          crossFadeState:
-              isExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 180),
-        ),
-      ],
     );
   }
 }
@@ -770,7 +938,10 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
               width: 44,
               height: 4,
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(999),
               ),
             ),
@@ -786,7 +957,10 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
               'Choose which note should receive this chat content.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.62),
               ),
             ),
             const SizedBox(height: 16),
@@ -818,9 +992,10 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final note = notes[index];
-                      final preview = (note.refinedText ?? note.originalText).trim();
+                      final preview =
+                          (note.refinedText ?? note.originalText).trim();
                       return Material(
-                        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                        color: AppTheme.softSurfaceColor(context),
                         borderRadius: BorderRadius.circular(18),
                         child: ListTile(
                           onTap: () => Navigator.of(context).pop(note.id),
@@ -869,7 +1044,8 @@ String _buildClipboardExportText(AiChatMessage message) {
   final parts = <String>[];
   final attachmentPath = _normalizedMessageAttachmentPath(message);
   if (attachmentPath != null) {
-    parts.add('[Image from AI chat: ${_chatAttachmentFileName(attachmentPath)}]');
+    parts.add(
+        '[Image from AI chat: ${_chatAttachmentFileName(attachmentPath)}]');
   }
 
   final noteText = _buildNoteBodyText(message);
@@ -923,13 +1099,14 @@ class _ChatComposer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        color: AppTheme.searchSurfaceColor(context),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.1),
         ),
       ),
       child: Column(
@@ -963,7 +1140,8 @@ class _ChatComposer extends StatelessWidget {
                   maxLines: 5,
                   textInputAction: TextInputAction.newline,
                   decoration: InputDecoration(
-                    hintText: isListening ? 'Listening...' : 'Ask the AI anything',
+                    hintText:
+                        isListening ? 'Listening...' : 'Ask the AI anything',
                     border: InputBorder.none,
                   ),
                 ),
@@ -1016,7 +1194,10 @@ class _AttachmentPreview extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.08),
               ),
             ),
             child: ClipRRect(
@@ -1030,7 +1211,7 @@ class _AttachmentPreview extends StatelessWidget {
                   return Container(
                     width: previewSize,
                     height: previewSize,
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                    color: AppTheme.softSurfaceColor(context),
                     alignment: Alignment.center,
                     child: const Icon(Icons.broken_image_outlined),
                   );
@@ -1061,6 +1242,70 @@ class _AttachmentPreview extends StatelessWidget {
   }
 }
 
+class _ChatAiWorkStatus extends StatelessWidget {
+  const _ChatAiWorkStatus({
+    required this.queueStatus,
+    required this.workStatus,
+    required this.onOpenFlowTap,
+  });
+
+  final AiNoteQueueStatus? queueStatus;
+  final AiWorkSchedulerStatus? workStatus;
+  final VoidCallback onOpenFlowTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final queued = queueStatus?.queuedCount ?? 0;
+    final active = queueStatus?.activeCount ?? 0;
+    final paused = workStatus?.backgroundManuallyPaused == true;
+    if (!paused && queued == 0 && active == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final statusText = paused
+        ? 'Note refinement paused while you chat. Processing $active, queued $queued.'
+        : 'AI notes: processing $active, queued $queued.';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppTheme.primary.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: AppTheme.primary.withValues(alpha: 0.20),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              paused ? Icons.pause_circle_outline : Icons.auto_awesome,
+              size: 18,
+              color: AppTheme.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                statusText,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: onOpenFlowTap,
+              child: const Text('View flow'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ConversationHistorySheet extends ConsumerWidget {
   const _ConversationHistorySheet();
 
@@ -1083,11 +1328,27 @@ class _ConversationHistorySheet extends ConsumerWidget {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  tileColor: AppTheme.softSurfaceColor(context),
+                  leading: const Icon(
+                    Icons.add_comment_outlined,
+                    color: AppTheme.primary,
+                  ),
+                  title: const Text('Start new chat'),
+                  onTap: () => Navigator.pop(context, 0),
+                ),
+                const SizedBox(height: 8),
                 Container(
                   width: 44,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
@@ -1110,10 +1371,7 @@ class _ConversationHistorySheet extends ConsumerWidget {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(18),
                         ),
-                        tileColor: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest
-                            .withValues(alpha: 0.46),
+                        tileColor: AppTheme.softSurfaceColor(context),
                         title: Text(
                           conversation.title,
                           maxLines: 1,

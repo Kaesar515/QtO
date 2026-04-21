@@ -1,0 +1,85 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/screens/routine_screen.dart';
+
+import '../helpers/widget_test_harness.dart';
+
+void main() {
+  group('RoutineScreen compact cards', () {
+    late List<RoutineItem> routines;
+    var cleanupRegistered = false;
+    var cleanedUp = false;
+
+    setUp(() {
+      routines = const <RoutineItem>[];
+      cleanupRegistered = false;
+      cleanedUp = false;
+    });
+
+    Future<void> cleanupRoutineScreen(WidgetTester tester) async {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      await cleanupWidgetTest(tester);
+    }
+
+    Future<void> pumpRoutineScreen(WidgetTester tester) async {
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupRoutineScreen(tester));
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeRoutinesProvider.overrideWith(
+              (ref) => Stream.value(routines),
+            ),
+            archivedRoutinesProvider.overrideWith(
+              (ref) => Stream.value(const <RoutineItem>[]),
+            ),
+            selectedRoutineLogsProvider.overrideWith(
+              (ref) => Stream.value(const <RoutineLog>[]),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const RoutineScreen(),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+    }
+
+    testWidgets('routine cards stay compact and show drag handles',
+        (tester) async {
+      const routineId = 1;
+      routines = <RoutineItem>[
+        RoutineItem(
+          id: routineId,
+          title: 'Morning stretch',
+          details: 'Keep this hidden from compact card',
+          repeatPattern: 'daily',
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 0,
+          archived: false,
+        ),
+      ];
+
+      await pumpRoutineScreen(tester);
+
+      expect(find.text('Morning stretch'), findsOneWidget);
+      expect(find.textContaining('streak'), findsNothing);
+      expect(find.textContaining('in 7d'), findsNothing);
+      expect(find.text('Due today'), findsNothing);
+      expect(find.text('Not completed yet'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('routine-drag-handle-1')),
+        findsOneWidget,
+      );
+
+      await cleanupRoutineScreen(tester);
+    });
+  });
+}

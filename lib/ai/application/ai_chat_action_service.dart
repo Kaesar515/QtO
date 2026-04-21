@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
+import 'package:mind_flow/ai/application/event_handoff_payload_builder.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
@@ -11,6 +12,8 @@ import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/domain/routine_schedule.dart';
+import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 
 final aiChatActionHandlerProvider = Provider<ChatActionHandler>((ref) {
@@ -211,7 +214,8 @@ class AiChatActionService implements ChatActionHandler {
     final normalized = content.trim();
     if (normalized.isEmpty) {
       return const AiChatActionResult(
-        message: 'Tell me what note text to save after asking to create a note.',
+        message:
+            'Tell me what note text to save after asking to create a note.',
       );
     }
 
@@ -223,7 +227,8 @@ class AiChatActionService implements ChatActionHandler {
     unawaited(aiNoteProcessor.queueAndProcess(noteId));
 
     return const AiChatActionResult(
-      message: 'Note created. It will appear in Notes and the AI will refine it there.',
+      message:
+          'Note created. It will appear in Notes and the AI will refine it there.',
     );
   }
 
@@ -269,6 +274,7 @@ class AiChatActionService implements ChatActionHandler {
             details: suggestion.details,
             dueAt: suggestion.dueAt ?? suggestion.startAt,
             category: suggestion.category?.value,
+            priority: suggestion.taskPriority ?? TaskPriority.important,
             placement: _resolveTaskPlacement(suggestion),
           );
         }
@@ -283,6 +289,7 @@ class AiChatActionService implements ChatActionHandler {
             title: suggestion.title,
             details: suggestion.details,
             repeatPattern: suggestion.repeatPattern ?? 'daily',
+            repeatDaysCsv: encodeRoutineRepeatDaysCsv(suggestion.repeatDays),
           );
         }
         return AiChatActionResult(
@@ -292,11 +299,19 @@ class AiChatActionService implements ChatActionHandler {
         );
       case AiSuggestionKind.event:
         final suggestion = suggestions.first;
-        final handoff = await calendarHandoffService.openCreateEvent(
+        final payload = EventHandoffPayloadBuilder.build(
           title: suggestion.title,
-          description: suggestion.details,
-          startAt: suggestion.startAt ?? suggestion.dueAt,
+          suggestionDetails: suggestion.details,
+          extractedText: suggestion.extractedText,
+          startAt: suggestion.startAt,
+          dueAt: suggestion.dueAt,
           endAt: suggestion.endAt,
+        );
+        final handoff = await calendarHandoffService.openCreateEvent(
+          title: payload.title,
+          description: payload.description,
+          startAt: payload.startAt,
+          endAt: payload.endAt,
         );
         return AiChatActionResult(
           message: handoff.completed
@@ -313,7 +328,10 @@ class AiChatActionService implements ChatActionHandler {
   String _cleanNoteContent(String? raw) {
     return (raw ?? '')
         .trim()
-        .replaceFirst(RegExp(r'^(?:about|that says|saying|with)\s+', caseSensitive: false), '')
+        .replaceFirst(
+            RegExp(r'^(?:about|that says|saying|with)\s+',
+                caseSensitive: false),
+            '')
         .trim();
   }
 
@@ -352,7 +370,8 @@ class AiChatActionService implements ChatActionHandler {
   }
 
   TaskPlacement _resolveTaskPlacement(AiSuggestionDraft suggestion) {
-    final destination = suggestion.suggestedDestination?.trim().toLowerCase();
+    final destination = suggestion.taskBucket?.value ??
+        suggestion.suggestedDestination?.trim().toLowerCase();
     if (destination == TaskPlacement.today.value) return TaskPlacement.today;
     if (destination == TaskPlacement.week.value) return TaskPlacement.week;
     if (destination == TaskPlacement.scheduled.value) {

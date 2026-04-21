@@ -1,14 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
 final noteSuggestionsProvider = StreamProvider.autoDispose
-    .family<List<AiSuggestionEntry>, ({int noteId, int noteRevision})>((ref, args) {
+    .family<List<AiSuggestionEntry>, ({int noteId, int noteRevision})>(
+        (ref, args) {
   return ref
       .watch(aiRepositoryProvider)
       .watchSuggestionsForNoteRevision(args.noteId, args.noteRevision);
@@ -16,10 +23,12 @@ final noteSuggestionsProvider = StreamProvider.autoDispose
 
 class AiNoteReviewSheet extends ConsumerStatefulWidget {
   final Note note;
+  final int? noteRevisionOverride;
 
   const AiNoteReviewSheet({
     super.key,
     required this.note,
+    this.noteRevisionOverride,
   });
 
   @override
@@ -27,15 +36,20 @@ class AiNoteReviewSheet extends ConsumerStatefulWidget {
 }
 
 class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
+  static const int _collapsedSuggestionCount = 3;
   final Set<int> _selectedIds = <int>{};
-  bool _showOriginal = true;
+  bool _showOriginal = false;
+  bool _showAllSuggestions = false;
   bool _isSubmitting = false;
 
   @override
   Widget build(BuildContext context) {
     final suggestionsAsync = ref.watch(
       noteSuggestionsProvider(
-        (noteId: widget.note.id, noteRevision: widget.note.aiRevision),
+        (
+          noteId: widget.note.id,
+          noteRevision: widget.noteRevisionOverride ?? widget.note.aiRevision,
+        ),
       ),
     );
     final theme = Theme.of(context);
@@ -45,9 +59,22 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         child: suggestionsAsync.when(
           data: (suggestions) {
+            final shouldShowStatusBanner =
+                widget.note.aiStatus == AiNoteStatus.failed ||
+                    widget.note.aiStatus == AiNoteStatus.queued ||
+                    widget.note.aiStatus == AiNoteStatus.processing ||
+                    widget.note.aiStatus == AiNoteStatus.retrying;
             _selectedIds.removeWhere(
               (id) => !suggestions.any((item) => item.id == id),
             );
+            final hasHiddenSuggestions =
+                suggestions.length > _collapsedSuggestionCount;
+            final visibleSuggestions =
+                _showAllSuggestions || !hasHiddenSuggestions
+                    ? suggestions
+                    : suggestions
+                        .take(_collapsedSuggestionCount)
+                        .toList(growable: false);
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -57,7 +84,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     width: 44,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.12),
+                      color:
+                          theme.colorScheme.onSurface.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
@@ -70,7 +98,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (widget.note.aiStatus != AiNoteStatus.succeeded) ...[
+                if (shouldShowStatusBanner) ...[
                   _buildAiStatusBanner(context),
                   const SizedBox(height: 12),
                 ],
@@ -84,33 +112,26 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     onPressed: widget.note.refinedText == null
                         ? null
                         : () => setState(() => _showOriginal = !_showOriginal),
-                    child: Text(_showOriginal ? 'Show refined' : 'Show original'),
+                    child:
+                        Text(_showOriginal ? 'Show refined' : 'Show original'),
                   ),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    if (widget.note.aiIntentClass != null)
-                      _TagPill(text: widget.note.aiIntentClass!),
                     if (widget.note.aiPrimaryCategory != null)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          left: widget.note.aiIntentClass != null ? 8 : 0,
-                        ),
-                        child: _TagPill(text: widget.note.aiPrimaryCategory!),
-                      ),
-                    if (widget.note.aiPrimaryKind != null) ...[
-                      const SizedBox(width: 8),
-                      _TagPill(text: widget.note.aiPrimaryKind!),
-                    ],
+                      _TagPill(text: widget.note.aiPrimaryCategory!),
                     const Spacer(),
                     Text(
-                      '${suggestions.length} suggestion${suggestions.length == 1 ? '' : 's'}',
+                      suggestions.isEmpty
+                          ? 'No suggestions'
+                          : '${suggestions.length} suggestion${suggestions.length == 1 ? '' : 's'} to review',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),
-                if (widget.note.aiDecisionReason?.trim().isNotEmpty == true) ...[
+                if (widget.note.aiDecisionReason?.trim().isNotEmpty ==
+                    true) ...[
                   const SizedBox(height: 10),
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -124,36 +145,58 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                       padding: const EdgeInsets.all(12),
                       child: Text(
                         widget.note.aiDecisionReason!.trim(),
-                        style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+                        style:
+                            theme.textTheme.bodySmall?.copyWith(height: 1.45),
                       ),
                     ),
                   ),
                 ],
                 const SizedBox(height: 14),
+                if (hasHiddenSuggestions) ...[
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _showAllSuggestions = !_showAllSuggestions;
+                        });
+                      },
+                      child: Text(
+                        _showAllSuggestions
+                            ? 'Show fewer'
+                            : 'Show more (${suggestions.length - _collapsedSuggestionCount})',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
                 Flexible(
                   child: suggestions.isEmpty
                       ? Center(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             child: Text(
-                              widget.note.aiDecisionReason?.trim().isNotEmpty == true
+                              widget.note.aiDecisionReason?.trim().isNotEmpty ==
+                                      true
                                   ? widget.note.aiDecisionReason!.trim()
                                   : 'No active suggestions for this note.',
                               textAlign: TextAlign.center,
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color:
-                                    theme.colorScheme.onSurface.withValues(alpha: 0.56),
+                                color: theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.56),
                               ),
                             ),
                           ),
                         )
                       : ListView.separated(
                           shrinkWrap: true,
-                          itemCount: suggestions.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
+                          itemCount: visibleSuggestions.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 10),
                           itemBuilder: (context, index) {
-                            final suggestion = suggestions[index];
-                            final isSelected = _selectedIds.contains(suggestion.id);
+                            final suggestion = visibleSuggestions[index];
+                            final isSelected =
+                                _selectedIds.contains(suggestion.id);
                             return DecoratedBox(
                               decoration: BoxDecoration(
                                 color: theme.colorScheme.surface,
@@ -171,7 +214,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Checkbox(
                                           value: isSelected,
@@ -179,7 +223,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                           onChanged: (_) {
                                             setState(() {
                                               if (isSelected) {
-                                                _selectedIds.remove(suggestion.id);
+                                                _selectedIds
+                                                    .remove(suggestion.id);
                                               } else {
                                                 _selectedIds.add(suggestion.id);
                                               }
@@ -188,11 +233,14 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                         ),
                                         Expanded(
                                           child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 suggestion.title,
-                                                style: theme.textTheme.titleMedium?.copyWith(
+                                                style: theme
+                                                    .textTheme.titleMedium
+                                                    ?.copyWith(
                                                   fontWeight: FontWeight.w700,
                                                 ),
                                               ),
@@ -201,21 +249,19 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                                 spacing: 8,
                                                 runSpacing: 8,
                                                 children: [
-                                                  _TagPill(text: suggestion.kind),
-                                                  if (suggestion.category != null)
-                                                    _TagPill(text: suggestion.category!),
-                                                  _TagPill(text: suggestion.strength),
-                                                  if (suggestion.surfaceState == 'note_only')
-                                                    const _TagPill(text: 'note first'),
-                                                  if (suggestion.commandIntent != null &&
-                                                      suggestion.commandIntent != 'none')
+                                                  _TagPill(
+                                                      text: suggestion.kind),
+                                                  if (suggestion.category !=
+                                                      null)
                                                     _TagPill(
-                                                      text: suggestion.commandIntent!,
-                                                    ),
+                                                        text: suggestion
+                                                            .category!),
                                                 ],
                                               ),
                                               if (suggestion.details != null &&
-                                                  suggestion.details!.trim().isNotEmpty) ...[
+                                                  suggestion.details!
+                                                      .trim()
+                                                      .isNotEmpty) ...[
                                                 const SizedBox(height: 8),
                                                 Text(suggestion.details!),
                                               ],
@@ -225,8 +271,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                                 const SizedBox(height: 8),
                                                 Text(
                                                   _formatSchedule(suggestion),
-                                                  style:
-                                                      theme.textTheme.bodySmall?.copyWith(
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
                                                     color: AppTheme.primary,
                                                     fontWeight: FontWeight.w600,
                                                   ),
@@ -242,14 +289,16 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                       mainAxisAlignment: MainAxisAlignment.end,
                                       children: [
                                         TextButton(
-                                          onPressed: () =>
-                                              _showEditSuggestionSheet(context, suggestion),
-                                          child: const Text('EDIT'),
+                                          onPressed: () => _rejectSuggestions(
+                                              [suggestion.id]),
+                                          child: const Text('Dismiss'),
                                         ),
                                         const SizedBox(width: 8),
                                         TextButton(
-                                          onPressed: () => _rejectSuggestions([suggestion.id]),
-                                          child: const Text('REJECT'),
+                                          onPressed: () =>
+                                              _showEditSuggestionSheet(
+                                                  context, suggestion),
+                                          child: const Text('Edit'),
                                         ),
                                       ],
                                     ),
@@ -268,7 +317,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                         onPressed: _selectedIds.isEmpty || _isSubmitting
                             ? null
                             : () => _rejectSuggestions(_selectedIds.toList()),
-                        child: const Text('Reject Selected'),
+                        child: const Text('Dismiss Selected'),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -285,7 +334,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Text('Confirm Selected'),
                       ),
@@ -298,7 +348,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppTheme.primary),
           ),
-          error: (error, _) => Center(child: Text('Error loading suggestions: $error')),
+          error: (error, _) =>
+              Center(child: Text('Error loading suggestions: $error')),
         ),
       ),
     );
@@ -306,6 +357,21 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
 
   Widget _buildAiStatusBanner(BuildContext context) {
     final theme = Theme.of(context);
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final activeModel = ref.watch(aiRuntimeActiveModelProvider).valueOrNull;
+    final selection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
+    final nativeRuntimeInfo =
+        ref.watch(aiRuntimeManagerProvider).nativeRuntimeInfo();
+    final flowLabel = aiNoteFlowLabelForNote(
+      note: widget.note,
+      queueStatus: queueStatus,
+      noteBackendLabel: aiNoteBackendLabel(
+        activeModelId: activeModel?.modelId,
+        selectedBackendValue: selection?.selectedBackend,
+        androidVulkanBf16ShadersEnabled:
+            nativeAndroidVulkanBf16ShadersEnabled(nativeRuntimeInfo),
+      ),
+    );
     final status = widget.note.aiStatus;
     final isFailure = status == AiNoteStatus.failed;
     final isWorking = status == AiNoteStatus.processing ||
@@ -343,13 +409,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             Row(
               children: [
                 if (isWorking)
-                  SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.1,
-                      valueColor: AlwaysStoppedAnimation<Color>(accent),
-                    ),
+                  SlowPulseIndicator(
+                    color: accent,
+                    size: 8,
+                    haloSize: 18,
                   )
                 else
                   Icon(Icons.error_outline_rounded, color: accent, size: 18),
@@ -370,28 +433,76 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
               message,
               style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
             ),
+            if (flowLabel != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'AI flow: $flowLabel',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.74),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
             if (isFailure) ...[
               const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: ElevatedButton(
-                  onPressed: () async {
-                    await ref.read(aiNoteProcessorProvider).queueAndProcess(widget.note.id);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Retrying AI for this note.'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    Navigator.of(this.context).pop();
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.black,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () async {
+                      unawaited(
+                        AppDiagnosticsService.instance.logEvent(
+                          scope: 'ui.ai_review',
+                          event: 'dismiss_note_ai_failure',
+                          data: <String, Object?>{
+                            'noteId': widget.note.id,
+                            'noteRevision': widget.note.aiRevision,
+                            'titleChars': widget.note.title.length,
+                          },
+                        ),
+                      );
+                      await ref.read(aiRepositoryProvider).dismissNoteActivity(
+                            noteId: widget.note.id,
+                            expectedRevision: widget.note.aiRevision,
+                          );
+                      if (!mounted) return;
+                      Navigator.of(this.context).pop();
+                    },
+                    child: const Text('Dismiss'),
                   ),
-                  child: const Text('Retry AI'),
-                ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () async {
+                      unawaited(
+                        AppDiagnosticsService.instance.logEvent(
+                          scope: 'ui.ai_review',
+                          event: 'retry_note_ai',
+                          data: <String, Object?>{
+                            'noteId': widget.note.id,
+                            'noteRevision': widget.note.aiRevision,
+                            'titleChars': widget.note.title.length,
+                          },
+                        ),
+                      );
+                      await ref
+                          .read(aiNoteProcessorProvider)
+                          .queueAndProcess(widget.note.id);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Retrying AI for this note.'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      Navigator.of(this.context).pop();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.black,
+                    ),
+                    child: const Text('Retry AI'),
+                  ),
+                ],
               ),
             ],
           ],
@@ -411,7 +522,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.2)),
+        border:
+            Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.2)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -442,7 +554,27 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     );
   }
 
-  Future<void> _confirmSelected(List<AiSuggestionEntry> visibleSuggestions) async {
+  Future<void> _confirmSelected(
+      List<AiSuggestionEntry> visibleSuggestions) async {
+    final selectedSuggestions = visibleSuggestions
+        .where((suggestion) => _selectedIds.contains(suggestion.id))
+        .toList(growable: false);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ui.ai_review',
+        event: 'confirm_selected_suggestions',
+        data: <String, Object?>{
+          'noteId': widget.note.id,
+          'noteRevision': widget.noteRevisionOverride ?? widget.note.aiRevision,
+          'selectedSuggestionIds': selectedSuggestions
+              .map((item) => item.id)
+              .toList(growable: false),
+          'selectedKinds': selectedSuggestions
+              .map((item) => item.kind)
+              .toList(growable: false),
+        },
+      ),
+    );
     setState(() => _isSubmitting = true);
     final executor = ref.read(aiSuggestionExecutorProvider);
     var appliedCount = 0;
@@ -464,13 +596,26 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(appliedCount > 0 ? '$appliedCount applied. $lastMessage' : lastMessage),
+        content: Text(appliedCount > 0
+            ? '$appliedCount applied. $lastMessage'
+            : lastMessage),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
   Future<void> _rejectSuggestions(List<int> ids) async {
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ui.ai_review',
+        event: 'dismiss_suggestions',
+        data: <String, Object?>{
+          'noteId': widget.note.id,
+          'noteRevision': widget.noteRevisionOverride ?? widget.note.aiRevision,
+          'suggestionIds': ids,
+        },
+      ),
+    );
     await ref.read(aiRepositoryProvider).rejectSuggestions(ids);
     if (!mounted) return;
     setState(() {
@@ -488,8 +633,23 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     BuildContext context,
     AiSuggestionEntry suggestion,
   ) async {
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ui.ai_review',
+        event: 'open_edit_suggestion',
+        data: <String, Object?>{
+          'noteId': widget.note.id,
+          'noteRevision': widget.noteRevisionOverride ?? widget.note.aiRevision,
+          'suggestionId': suggestion.id,
+          'kind': suggestion.kind,
+          'titleChars': suggestion.title.length,
+          'detailsChars': suggestion.details?.length,
+        },
+      ),
+    );
     final titleController = TextEditingController(text: suggestion.title);
-    final detailsController = TextEditingController(text: suggestion.details ?? '');
+    final detailsController =
+        TextEditingController(text: suggestion.details ?? '');
     final categoryController =
         TextEditingController(text: suggestion.category ?? '');
     var dueAt = suggestion.dueAt;
@@ -545,7 +705,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     runSpacing: 8,
                     children: [
                       _DateChip(
-                        label: dueAt == null ? 'Set due date' : _formatDateTime(dueAt),
+                        label: dueAt == null
+                            ? 'Set due date'
+                            : _formatDateTime(dueAt),
                         onTap: () async {
                           final picked = await _pickDateTime(context, dueAt);
                           if (picked != null) {
@@ -554,8 +716,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                         },
                       ),
                       _DateChip(
-                        label:
-                            startAt == null ? 'Set start' : _formatDateTime(startAt),
+                        label: startAt == null
+                            ? 'Set start'
+                            : _formatDateTime(startAt),
                         onTap: () async {
                           final picked = await _pickDateTime(context, startAt);
                           if (picked != null) {
@@ -564,7 +727,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                         },
                       ),
                       _DateChip(
-                        label: endAt == null ? 'Set end' : _formatDateTime(endAt),
+                        label:
+                            endAt == null ? 'Set end' : _formatDateTime(endAt),
                         onTap: () async {
                           final picked = await _pickDateTime(context, endAt);
                           if (picked != null) {
@@ -585,7 +749,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                       const SizedBox(width: 8),
                       ElevatedButton(
                         onPressed: () async {
-                          await ref.read(aiRepositoryProvider).updateSuggestionDraft(
+                          await ref
+                              .read(aiRepositoryProvider)
+                              .updateSuggestionDraft(
                                 suggestionId: suggestion.id,
                                 title: titleController.text.trim(),
                                 details: detailsController.text.trim().isEmpty
@@ -661,8 +827,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
 
   static String _formatDateTime(DateTime? dateTime) {
     if (dateTime == null) return '';
-    final date = '${dateTime.year}-${dateTime.month.toString().padLeft(2, '0')}-${dateTime.day.toString().padLeft(2, '0')}';
-    final time = '${dateTime.hour.toString().padLeft(2, '0')}:${dateTime.minute.toString().padLeft(2, '0')}';
+    final date =
+        '${dateTime.year}-${dateTime.month.toString().padLeft(2, '0')}-${dateTime.day.toString().padLeft(2, '0')}';
+    final time =
+        '${dateTime.hour.toString().padLeft(2, '0')}:${dateTime.minute.toString().padLeft(2, '0')}';
     return '$date $time';
   }
 }
@@ -711,7 +879,8 @@ class _DateChip extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.24),
+            color:
+                Theme.of(context).colorScheme.outline.withValues(alpha: 0.24),
           ),
         ),
         child: Text(label),

@@ -1,0 +1,1355 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
+import 'package:mind_flow/database/app_database.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('shouldEnableParallelAiLanes', () {
+    test('allows small CPU models without benchmark gating', () {
+      final enabled = shouldEnableParallelAiLanes(
+        expectedSizeBytes: 500 * 1024 * 1024,
+        backendType: AiBackendType.llamaCpu,
+      );
+
+      expect(enabled, isTrue);
+    });
+
+    test('allows small Vulkan models to keep an isolated background lane', () {
+      final enabled = shouldEnableParallelAiLanes(
+        expectedSizeBytes: 500 * 1024 * 1024,
+        backendType: AiBackendType.llamaVulkan,
+      );
+
+      expect(enabled, isTrue);
+    });
+
+    test(
+        'allows benchmark-proven Vulkan models to keep an isolated background lane',
+        () {
+      final enabled = shouldEnableParallelAiLanes(
+        expectedSizeBytes: 1300 * 1024 * 1024,
+        backendType: AiBackendType.llamaVulkan,
+        measuredFirstTokenMs: 820,
+        measuredDecodeMsPerToken: 41,
+        measuredMemoryMb: 2400,
+      );
+
+      expect(enabled, isTrue);
+    });
+
+    test('allows stronger devices to keep heavier global models in parallel',
+        () {
+      final enabled = shouldEnableParallelAiLanes(
+        expectedSizeBytes: 1300 * 1024 * 1024,
+        backendType: AiBackendType.llamaCpu,
+        measuredFirstTokenMs: 820,
+        measuredDecodeMsPerToken: 41,
+        measuredMemoryMb: 2400,
+      );
+
+      expect(enabled, isTrue);
+    });
+
+    test('keeps heavier models single-lane on weaker benchmark results', () {
+      final enabled = shouldEnableParallelAiLanes(
+        expectedSizeBytes: 1300 * 1024 * 1024,
+        backendType: AiBackendType.llamaCpu,
+        measuredFirstTokenMs: 1800,
+        measuredDecodeMsPerToken: 88,
+        measuredMemoryMb: 3900,
+      );
+
+      expect(enabled, isFalse);
+    });
+  });
+
+  group('detectAndroidGpuFamilyFromProbe', () {
+    test('detects Adreno from Qualcomm Vulkan metadata', () {
+      final family = detectAndroidGpuFamilyFromProbe(<String, dynamic>{
+        'deviceNames': <String>['Vulkan0'],
+        'deviceDescriptions': <String>[
+          'Adreno (TM) 750 | Qualcomm proprietary driver',
+        ],
+        'deviceRegistries': <String>['Vulkan0'],
+      });
+
+      expect(family, AiAndroidGpuFamily.adreno);
+    });
+
+    test('detects Samsung Xclipse from probe metadata', () {
+      final family = detectAndroidGpuFamilyFromProbe(<String, dynamic>{
+        'deviceDescriptions': <String>['Samsung Xclipse 940'],
+      });
+
+      expect(family, AiAndroidGpuFamily.xclipse);
+    });
+
+    test('detects Mali and Immortalis as ARM-family GPUs', () {
+      expect(
+        detectAndroidGpuFamilyFromProbe(<String, dynamic>{
+          'deviceDescriptions': <String>['ARM Mali-G720'],
+        }),
+        AiAndroidGpuFamily.mali,
+      );
+      expect(
+        detectAndroidGpuFamilyFromProbe(<String, dynamic>{
+          'deviceDescriptions': <String>['Immortalis-G720'],
+        }),
+        AiAndroidGpuFamily.mali,
+      );
+    });
+  });
+
+  group('backgroundNoteBackendForSelection', () {
+    test('keeps Gemma Android Vulkan notes on Vulkan when BF16 shaders exist',
+        () {
+      expect(
+        backgroundNoteBackendForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selectedBackend: AiBackendType.llamaVulkan,
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: true,
+        ),
+        AiBackendType.llamaVulkan,
+      );
+    });
+
+    test('keeps non-Android Gemma background notes on the selected backend',
+        () {
+      expect(
+        backgroundNoteBackendForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selectedBackend: AiBackendType.llamaVulkan,
+          isAndroidPlatform: false,
+        ),
+        AiBackendType.llamaVulkan,
+      );
+    });
+
+    test('keeps CPU background notes on CPU', () {
+      expect(
+        backgroundNoteBackendForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selectedBackend: AiBackendType.llamaCpu,
+          isAndroidPlatform: true,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('falls back to CPU when Gemma Vulkan BF16 shaders are missing', () {
+      expect(
+        backgroundNoteBackendForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selectedBackend: AiBackendType.llamaVulkan,
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: false,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+  });
+
+  group('rankedNoteBackendsForSelection', () {
+    test('keeps distinct note routes in ranked order', () {
+      expect(
+        rankedNoteBackendsForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          rankedBackends: const <AiBackendType>[
+            AiBackendType.llamaVulkan,
+            AiBackendType.llamaCpu,
+          ],
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: true,
+        ),
+        const <AiBackendType>[
+          AiBackendType.llamaVulkan,
+          AiBackendType.llamaCpu,
+        ],
+      );
+    });
+
+    test('deduplicates Gemma Android note routes when Vulkan is BF16-blocked',
+        () {
+      expect(
+        rankedNoteBackendsForSelection(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          rankedBackends: const <AiBackendType>[
+            AiBackendType.llamaVulkan,
+            AiBackendType.llamaCpu,
+          ],
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: false,
+        ),
+        const <AiBackendType>[AiBackendType.llamaCpu],
+      );
+    });
+  });
+
+  group('noteRouteFallbackBackendForFailure', () {
+    test('moves a failing Vulkan note route to CPU when CPU is available', () {
+      expect(
+        noteRouteFallbackBackendForFailure(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          failingBackend: AiBackendType.llamaVulkan,
+          rankedBackends: const <AiBackendType>[
+            AiBackendType.llamaVulkan,
+            AiBackendType.llamaCpu,
+          ],
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: true,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('does not try to revive BF16-blocked Vulkan as a note fallback', () {
+      expect(
+        noteRouteFallbackBackendForFailure(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          failingBackend: AiBackendType.llamaCpu,
+          rankedBackends: const <AiBackendType>[
+            AiBackendType.llamaVulkan,
+            AiBackendType.llamaCpu,
+          ],
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: false,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+  });
+
+  group('aiNoteFailureCountsAsRuntimeFailure', () {
+    test('treats timeout and cancelled note failures as runtime issues', () {
+      expect(
+        aiNoteFailureCountsAsRuntimeFailure(
+          AiProcessResult.failure(
+            stage: 'timeout',
+            error: 'AI note processing reached the note time budget.',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        aiNoteFailureCountsAsRuntimeFailure(
+          AiProcessResult.failure(
+            stage: 'cancelled',
+            error: 'Inference cancelled.',
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('treats process-note bridge failures as note runtime issues', () {
+      expect(
+        aiNoteFailureCountsAsRuntimeFailure(
+          AiProcessResult.failure(
+            stage: 'process_note',
+            error: 'Failed to decode prompt',
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('keeps plain parse failures out of note runtime accounting', () {
+      expect(
+        aiNoteFailureCountsAsRuntimeFailure(
+          AiProcessResult.failure(
+            stage: 'parse',
+            error: 'AI returned invalid JSON.',
+          ),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('aiNoteRuntimeFailureCountIsDegraded', () {
+    test('marks the route unhealthy after the second note runtime failure', () {
+      expect(aiNoteRuntimeFailureCountIsDegraded(1), isFalse);
+      expect(aiNoteRuntimeFailureCountIsDegraded(2), isTrue);
+      expect(aiNoteRuntimeFailureCountIsDegraded(3), isTrue);
+    });
+  });
+
+  group('nativeAndroidVulkanBf16ShadersEnabled', () {
+    test('reads bool and string runtime flags', () {
+      expect(
+        nativeAndroidVulkanBf16ShadersEnabled(
+          <String, Object?>{'androidVulkanBf16ShadersEnabled': true},
+        ),
+        isTrue,
+      );
+      expect(
+        nativeAndroidVulkanBf16ShadersEnabled(
+          <String, Object?>{'androidVulkanBf16ShadersEnabled': 'true'},
+        ),
+        isTrue,
+      );
+      expect(
+        nativeAndroidVulkanBf16ShadersEnabled(
+          <String, Object?>{'androidVulkanBf16ShadersEnabled': false},
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('shouldForceSingleLaneGemmaRuntime', () {
+    test('keeps Gemma Android runtime single-lane', () {
+      expect(
+        shouldForceSingleLaneGemmaRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          isAndroidPlatform: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('does not force single-lane for non-Android or other models', () {
+      expect(
+        shouldForceSingleLaneGemmaRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          isAndroidPlatform: false,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldForceSingleLaneGemmaRuntime(
+          modelId: 'tinyllama',
+          isAndroidPlatform: true,
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('effectiveSelectedBackendForCurrentRuntime', () {
+    test('ignores stale accelerator selections without current rows', () {
+      final selection = _runtimeSelection(
+        selectedBackend: AiBackendType.llamaVulkan,
+      ).copyWith(calibrationVersion: 'old-runtime');
+
+      expect(
+        effectiveSelectedBackendForCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selection: selection,
+          currentProfileCount: 0,
+          nativeRuntimeInfo: const <String, Object?>{
+            'androidVulkanBf16ShadersEnabled': true,
+          },
+          isAndroidPlatform: true,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('keeps current Vulkan selections when BF16 shaders are available', () {
+      expect(
+        effectiveSelectedBackendForCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selection: _runtimeSelection(
+            selectedBackend: AiBackendType.llamaVulkan,
+          ),
+          currentProfileCount: 1,
+          nativeRuntimeInfo: const <String, Object?>{
+            'androidVulkanBf16ShadersEnabled': true,
+          },
+          isAndroidPlatform: true,
+        ),
+        AiBackendType.llamaVulkan,
+      );
+    });
+
+    test('forces CPU when Gemma Vulkan lacks BF16 shader support', () {
+      expect(
+        effectiveSelectedBackendForCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          selection: _runtimeSelection(
+            selectedBackend: AiBackendType.llamaVulkan,
+          ),
+          currentProfileCount: 1,
+          nativeRuntimeInfo: const <String, Object?>{
+            'androidVulkanBf16ShadersEnabled': false,
+          },
+          isAndroidPlatform: true,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+  });
+
+  group('benchmark timing payload selection', () {
+    test('prefers note-like timing cases ahead of chat timing', () {
+      final tiny = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 0,
+        'totalMs': 600,
+      };
+      final passive = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 22,
+        'firstTokenMs': 210,
+        'decodeMsPerToken': 44.1,
+        'totalMs': 1800,
+      };
+      final actionable = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 28,
+        'firstTokenMs': 190,
+        'decodeMsPerToken': 41.2,
+        'totalMs': 2100,
+      };
+      final chat = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 12,
+        'firstTokenMs': 120,
+        'decodeMsPerToken': 18.5,
+        'totalMs': 620,
+      };
+      final action = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 40,
+        'firstTokenMs': 123,
+        'decodeMsPerToken': 121.95,
+        'totalMs': 7987,
+      };
+      final ocr = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 40,
+        'firstTokenMs': 126,
+        'decodeMsPerToken': 124.65,
+        'totalMs': 7703,
+      };
+
+      expect(
+        selectBenchmarkTimingPayloadForProfile(
+          tinyRefineResult: tiny,
+          passiveRefineResult: passive,
+          actionableRefineResult: actionable,
+          chatFirstTokenResult: chat,
+          actionExtractResult: action,
+          ocrActionExtractResult: ocr,
+        ),
+        same(action),
+      );
+      expect(
+        benchmarkTimingPayloadSourceForProfile(
+          tinyRefineResult: tiny,
+          passiveRefineResult: passive,
+          actionableRefineResult: actionable,
+          chatFirstTokenResult: chat,
+          actionExtractResult: action,
+          ocrActionExtractResult: ocr,
+        ),
+        'action_extract',
+      );
+    });
+
+    test('falls back to chat timing only when note-like cases are unusable',
+        () {
+      final tiny = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final passive = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final actionable = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 0,
+      };
+      final chat = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 8,
+        'firstTokenMs': 115,
+        'decodeMsPerToken': 16.4,
+      };
+      final action = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final ocr = <String, dynamic>{'success': true, 'generatedTokens': 0};
+
+      expect(
+        selectBenchmarkTimingPayloadForProfile(
+          tinyRefineResult: tiny,
+          passiveRefineResult: passive,
+          actionableRefineResult: actionable,
+          chatFirstTokenResult: chat,
+          actionExtractResult: action,
+          ocrActionExtractResult: ocr,
+        ),
+        same(chat),
+      );
+      expect(
+        benchmarkTimingPayloadSourceForProfile(
+          tinyRefineResult: tiny,
+          passiveRefineResult: passive,
+          actionableRefineResult: actionable,
+          chatFirstTokenResult: chat,
+          actionExtractResult: action,
+          ocrActionExtractResult: ocr,
+        ),
+        'chat_first_token',
+      );
+    });
+
+    test('treats all zero-token benchmark cases as invalid timing', () {
+      final tiny = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final passive = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final actionable = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 0
+      };
+      final chat = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final action = <String, dynamic>{'success': true, 'generatedTokens': 0};
+      final ocr = <String, dynamic>{'success': true, 'generatedTokens': 0};
+
+      expect(
+        selectBenchmarkTimingPayloadForProfile(
+          tinyRefineResult: tiny,
+          passiveRefineResult: passive,
+          actionableRefineResult: actionable,
+          chatFirstTokenResult: chat,
+          actionExtractResult: action,
+          ocrActionExtractResult: ocr,
+        ),
+        isNull,
+      );
+      expect(benchmarkHasGeneratedTokens(chat), isFalse);
+    });
+  });
+
+  group('AiRuntimeBenchmarkPlan', () {
+    test('uses the core benchmark plan for very large models', () {
+      final plan = buildAiRuntimeBenchmarkPlan(
+        expectedModelSizeBytes: 4 * 1024 * 1024 * 1024,
+      );
+
+      expect(plan.kind, AiRuntimeBenchmarkPlanKind.core);
+      expect(
+        plan.includedCaseIds,
+        const <String>[
+          'actionable_refine',
+          'chat_first_token',
+          'action_extract',
+        ],
+      );
+      expect(
+        plan.skippedCaseIds,
+        const <String>[
+          'tiny_refine',
+          'passive_refine',
+          'ocr_action_extract',
+        ],
+      );
+    });
+
+    test('keeps the full benchmark plan below the very large threshold', () {
+      final plan = buildAiRuntimeBenchmarkPlan(
+        expectedModelSizeBytes: 2 * 1024 * 1024 * 1024,
+      );
+
+      expect(plan.kind, AiRuntimeBenchmarkPlanKind.full);
+      expect(plan.caseCount, 6);
+      expect(plan.skippedCaseIds, isEmpty);
+    });
+
+    test('treats skipped benchmark payloads as skipped, not failed timing', () {
+      final payload = buildSkippedBenchmarkPayload(
+        benchmarkCase: const AiRuntimeBenchmarkCase(
+          id: 'tiny_refine',
+          operationMode: 'refine_only_note',
+          prompt: '{"operation_mode":"refine_only_note"}',
+          maxGenTokens: 16,
+        ),
+        reason:
+            'Skipped in the core speed benchmark plan for very large models.',
+      );
+
+      expect(payload['success'], isTrue);
+      expect(payload['skipped'], isTrue);
+      expect(benchmarkHasGeneratedTokens(payload), isFalse);
+    });
+  });
+
+  group('runtimeProfileSelectionTier', () {
+    test('lets benchmarked CPU and GPU compete in the same score tier', () {
+      expect(
+        runtimeProfileSelectionTier(
+          backendType: AiBackendType.llamaCpu,
+          successful: true,
+        ),
+        runtimeProfileSelectionTier(
+          backendType: AiBackendType.llamaVulkan,
+          successful: true,
+        ),
+      );
+    });
+
+    test('keeps compatibility-only accelerators below measured profiles', () {
+      expect(
+        runtimeProfileSelectionTier(
+          backendType: AiBackendType.llamaCpu,
+          successful: true,
+        ),
+        lessThan(
+          runtimeProfileSelectionTier(
+            backendType: AiBackendType.llamaVulkan,
+            successful: false,
+          ),
+        ),
+      );
+    });
+  });
+
+  group('buildAiBenchmarkSummary', () {
+    test('explains when no profile rows exist yet', () {
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(selectedBackend: AiBackendType.llamaCpu),
+        profiles: const <AiRuntimeProfileRecord>[],
+        allProfiles: const <AiRuntimeProfileRecord>[],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.selectedTimingStatus, 'No current row');
+      expect(summary.visibleProfileRows, 0);
+      expect(summary.missingRowReason, contains('CPU'));
+    });
+
+    test('separates compatibility-only rows from timed benchmarks', () {
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(
+          selectedBackend: AiBackendType.llamaVulkan,
+        ),
+        profiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaVulkan,
+            available: true,
+            compatible: true,
+          ),
+        ],
+        allProfiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaVulkan,
+            available: true,
+            compatible: true,
+          ),
+        ],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.benchmarkWinner, isNull);
+      expect(summary.selectedTimingStatus, 'Compatible, not timed');
+      expect(summary.selectedCompatibleWithoutBenchmark, isTrue);
+      expect(
+        summary.compatibleWithoutBenchmarkBackends,
+        contains(AiBackendType.llamaVulkan),
+      );
+    });
+
+    test('counts stale runtime rows separately from visible rows', () {
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(
+          selectedBackend: AiBackendType.llamaCpu,
+          lastBenchAt: DateTime(2026, 4, 18, 12),
+        ),
+        profiles: const <AiRuntimeProfileRecord>[],
+        allProfiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaCpu,
+            appRuntimeVersion: 'old-runtime',
+          ),
+        ],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.visibleProfileRows, 0);
+      expect(summary.totalProfileRows, 1);
+      expect(summary.staleProfileRows, 1);
+      expect(summary.missingRowReason, contains('Older rows are hidden'));
+    });
+
+    test('allows CPU to be winner while GPU is only compatible', () {
+      final cpu = _runtimeProfile(
+        backend: AiBackendType.llamaCpu,
+        successful: true,
+        loadMs: 50,
+        promptMs: 1000,
+        firstTokenMs: 400,
+        decodeMsPerToken: 20,
+        realisticCaseMs: 1800,
+        score: 10,
+      );
+      final gpu = _runtimeProfile(
+        backend: AiBackendType.llamaVulkan,
+        available: true,
+        compatible: true,
+      );
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(selectedBackend: AiBackendType.llamaCpu),
+        profiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        allProfiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.benchmarkWinnerBackend, AiBackendType.llamaCpu);
+      expect(summary.selectedTimingStatus, 'Measured');
+      expect(
+        summary.compatibleWithoutBenchmarkBackends,
+        contains(AiBackendType.llamaVulkan),
+      );
+    });
+
+    test('marks selected backend with failed timing as measured failed', () {
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(selectedBackend: AiBackendType.llamaCpu),
+        profiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaCpu,
+            available: true,
+            compatible: true,
+            successful: false,
+            loadMs: 60,
+            promptMs: 1200,
+            failureReason: 'Benchmark generated no usable output.',
+          ),
+        ],
+        allProfiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaCpu,
+            available: true,
+            compatible: true,
+            successful: false,
+            loadMs: 60,
+            promptMs: 1200,
+            failureReason: 'Benchmark generated no usable output.',
+          ),
+        ],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.selectedTimingStatus, 'Measured, failed');
+      expect(summary.selectedHasSuccessfulBenchmark, isFalse);
+      expect(summary.missingRowReason, contains('no successful speed result'));
+    });
+  });
+
+  group('gemma4AndroidVulkanFamilyBlockReason', () {
+    const modelId = 'gemma-4-e2b-it-q4_k_m';
+
+    test('allows validated Adreno Vulkan devices', () {
+      final reason = gemma4AndroidVulkanFamilyBlockReason(
+        modelId: modelId,
+        isAndroidPlatform: true,
+        backendType: AiBackendType.llamaVulkan,
+        probe: <String, dynamic>{
+          'deviceDescriptions': <String>['Adreno (TM) 750'],
+        },
+      );
+
+      expect(reason, isNull);
+    });
+
+    test('allows Samsung Xclipse Vulkan devices into guarded routing', () {
+      final reason = gemma4AndroidVulkanFamilyBlockReason(
+        modelId: modelId,
+        isAndroidPlatform: true,
+        backendType: AiBackendType.llamaVulkan,
+        probe: <String, dynamic>{
+          'deviceDescriptions': <String>['Samsung Xclipse 940'],
+        },
+      );
+
+      expect(reason, isNull);
+    });
+
+    test('keeps unknown Vulkan families on CPU until experimental mode', () {
+      final reason = gemma4AndroidVulkanFamilyBlockReason(
+        modelId: modelId,
+        isAndroidPlatform: true,
+        backendType: AiBackendType.llamaVulkan,
+        probe: <String, dynamic>{
+          'deviceDescriptions': <String>['Vulkan GPU Family 99'],
+        },
+      );
+
+      expect(reason, isNotNull);
+      expect(reason, contains('unified device benchmark path'));
+    });
+  });
+
+  group('isGemmaExperimentalVulkanBlockedReason', () {
+    test('matches the known family-gating messages', () {
+      expect(
+        isGemmaExperimentalVulkanBlockedReason(
+          'Gemma 4 GPU mode stays on CPU for unrecognized Android GPU families until that GPU family is validated for the unified device benchmark path.',
+        ),
+        isTrue,
+      );
+      expect(
+        isGemmaExperimentalVulkanBlockedReason(
+          'Gemma 4 Vulkan was turned off on this device after the previous risky GPU session did not finish cleanly.',
+        ),
+        isTrue,
+      );
+      expect(
+        isGemmaExperimentalVulkanBlockedReason(
+          'Experimental Gemma GPU was turned off after the previous risky Vulkan session did not finish cleanly on this device.',
+        ),
+        isTrue,
+      );
+    });
+
+    test('ignores unrelated runtime failure messages', () {
+      expect(
+        isGemmaExperimentalVulkanBlockedReason(
+          'Gemma 4 is temporarily limited to CPU because Android NPU inference is not validated in the current runtime.',
+        ),
+        isFalse,
+      );
+      expect(isGemmaExperimentalVulkanBlockedReason(null), isFalse);
+      expect(isGemmaExperimentalVulkanBlockedReason(''), isFalse);
+    });
+  });
+
+  group('resetRiskyBackendRecoveryState', () {
+    test('clears saved risky backend markers but preserves other flags', () {
+      final cleared = resetRiskyBackendRecoveryState(<String, dynamic>{
+        'allowExperimentalGemmaVulkan': true,
+        'autoDisabledRiskyBackends': <String>['llama_vulkan'],
+        'pendingBackend': 'llama_vulkan',
+        'pendingStartedAt': '2026-04-13T10:00:00.000Z',
+      }, updatedAt: '2026-04-13T12:00:00.000Z');
+
+      expect(cleared['allowExperimentalGemmaVulkan'], isTrue);
+      expect(cleared.containsKey('autoDisabledRiskyBackends'), isFalse);
+      expect(cleared.containsKey('pendingBackend'), isFalse);
+      expect(cleared.containsKey('pendingStartedAt'), isFalse);
+      expect(cleared['updatedAt'], '2026-04-13T12:00:00.000Z');
+    });
+  });
+
+  group('isBackendUsableFromCompatibilityCheck', () {
+    test(
+        'allows Gemma Android Vulkan after a successful compatibility probe even before benchmark timing exists',
+        () {
+      final usable = isBackendUsableFromCompatibilityCheck(
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        isAndroidPlatform: true,
+        backendType: AiBackendType.llamaVulkan,
+        available: true,
+        compatible: true,
+        successful: false,
+      );
+
+      expect(usable, isTrue);
+    });
+
+    test('keeps unrelated accelerators benchmark-gated', () {
+      final usable = isBackendUsableFromCompatibilityCheck(
+        modelId: 'some-other-model',
+        isAndroidPlatform: true,
+        backendType: AiBackendType.llamaVulkan,
+        available: true,
+        compatible: true,
+        successful: false,
+      );
+
+      expect(usable, isFalse);
+    });
+  });
+
+  group('buildGemma4AndroidBackendPlan', () {
+    test('prefers Vulkan on validated Adreno devices', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Vulkan acceleration is available.',
+          'deviceDescriptions': <String>['Adreno (TM) 750'],
+        },
+        qnnProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'reason': 'No Qualcomm Hexagon / HTP device is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaVulkan);
+      expect(plan.driverApiLabel, 'Vulkan');
+      expect(plan.headline, contains('Adreno'));
+      expect(plan.vulkanReady, isTrue);
+      expect(plan.qnnReady, isFalse);
+      expect(plan.experimentalVulkanAvailable, isFalse);
+    });
+
+    test('uses guarded Vulkan on Samsung Xclipse by default', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Vulkan acceleration is available.',
+          'deviceDescriptions': <String>['Samsung Xclipse 940'],
+        },
+        qnnProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'reason': 'No Qualcomm Hexagon / HTP device is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaVulkan);
+      expect(plan.driverApiLabel, 'Vulkan');
+      expect(plan.headline, contains('Xclipse'));
+      expect(plan.vulkanReady, isTrue);
+      expect(plan.qnnReady, isFalse);
+      expect(plan.details, contains('automatically disable Vulkan'));
+    });
+
+    test('prefers QNN when Snapdragon NPU is available', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Vulkan acceleration is available.',
+          'deviceDescriptions': <String>['Adreno (TM) 750'],
+        },
+        qnnProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Qualcomm Hexagon / QNN acceleration is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.androidQnnNpu);
+      expect(plan.driverApiLabel, 'QNN / Hexagon');
+      expect(plan.vulkanReady, isTrue);
+      expect(plan.qnnReady, isTrue);
+      expect(plan.qnnStatus, contains('available'));
+      expect(plan.details, contains('benchmark both QNN and Vulkan'));
+    });
+
+    test(
+        'keeps unknown GPUs on CPU until the unified benchmark path supports them',
+        () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Vulkan acceleration is available.',
+          'deviceDescriptions': <String>['Vulkan GPU Family 99'],
+        },
+        qnnProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'reason': 'No Qualcomm Hexagon / HTP device is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaCpu);
+      expect(plan.driverApiLabel, 'CPU');
+      expect(plan.vulkanReady, isTrue);
+      expect(plan.qnnReady, isFalse);
+      expect(plan.experimentalVulkanAvailable, isTrue);
+      expect(plan.details, contains('supported benchmark path'));
+    });
+
+    test('respects auto-disabled risky backends in the device plan', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Vulkan acceleration is available.',
+          'deviceDescriptions': <String>['Adreno (TM) 750'],
+        },
+        qnnProbe: <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'reason': 'Qualcomm Hexagon / QNN acceleration is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{
+          AiBackendType.llamaVulkan,
+          AiBackendType.androidQnnNpu,
+        },
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaCpu);
+      expect(plan.vulkanStatus, contains('turned off'));
+      expect(plan.qnnStatus, contains('turned off'));
+      expect(plan.vulkanReady, isFalse);
+      expect(plan.qnnReady, isFalse);
+    });
+
+    test('explains CPU fallback when the native build lacks BF16 shaders', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'reason': 'Vulkan acceleration is not available in this build.',
+        },
+        qnnProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'reason': 'No Qualcomm Hexagon / HTP device is available.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: false,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaCpu);
+      expect(plan.details, contains('BF16-capable native build'));
+      expect(plan.vulkanStatus, contains('BF16 shader variants'));
+    });
+  });
+
+  group('AiRuntimeManager initialization recovery', () {
+    test('retries after a transient missing local model failure', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_manager_test_',
+      );
+      const pathProviderChannel =
+          MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathProviderChannel, (call) async {
+        if (call.method == 'getApplicationDocumentsDirectory' ||
+            call.method == 'getApplicationSupportDirectory') {
+          return tempDir.path;
+        }
+        return null;
+      });
+      addTearDown(() async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathProviderChannel, null);
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine();
+      var localModelAvailable = false;
+      var detectorCalls = 0;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        manualLocalModelDetector: (_) async {
+          detectorCalls++;
+          return localModelAvailable
+              ? '${tempDir.path}/gemma-4-E2B-it-Q4_K_M.gguf'
+              : null;
+        },
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await expectLater(manager.initialize(), throwsStateError);
+      expect(detectorCalls, greaterThanOrEqualTo(1));
+
+      localModelAvailable = true;
+      await manager.initialize();
+      final reply = await manager.processChat('hello');
+
+      expect(detectorCalls, greaterThanOrEqualTo(2));
+      expect(engine.warmModelCalls, 1);
+      expect(reply, 'chat-ok');
+    });
+  });
+
+  group('AiRuntimeRepository note route policy', () {
+    test('keeps chat selection while a note route override is persisted',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.upsertSelection(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaVulkan,
+        rankedBackends: const <AiBackendType>[
+          AiBackendType.llamaVulkan,
+          AiBackendType.llamaCpu,
+        ],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+      await repository.setNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        sourceBackend: AiBackendType.llamaVulkan,
+        overrideBackend: AiBackendType.llamaCpu,
+        reason: 'Repeated note runtime failures moved note work to CPU.',
+      );
+
+      final selection = await repository.getSelection(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+      );
+      final policy = await repository.getLatestNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+      );
+
+      expect(selection, isNotNull);
+      expect(selection!.selectedBackend, AiBackendType.llamaVulkan.value);
+      expect(policy, isNotNull);
+      expect(policy!.sourceBackend, AiBackendType.llamaVulkan);
+      expect(policy.overrideBackend, AiBackendType.llamaCpu);
+    });
+
+    test('clears a persisted note route override with an explicit clear event',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.setNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        sourceBackend: AiBackendType.llamaVulkan,
+        overrideBackend: AiBackendType.llamaCpu,
+        reason: 'Repeated note runtime failures moved note work to CPU.',
+      );
+
+      final cleared = await repository.clearNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        reason:
+            'Successful benchmark calibration cleared the saved note route override.',
+      );
+      final policy = await repository.getLatestNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+      );
+
+      expect(cleared, isTrue);
+      expect(policy, isNull);
+    });
+
+    test('watches note route override changes as a live stream', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      final events = <AiNoteRoutePolicyRecord?>[];
+      final subscription = repository
+          .watchLatestNoteRoutePolicy(
+            deviceKey: 'device',
+            modelId: 'gemma-4-e2b-it-q4_k_m',
+          )
+          .listen(events.add);
+      addTearDown(subscription.cancel);
+
+      await pumpEventQueue();
+      await repository.setNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        sourceBackend: AiBackendType.llamaVulkan,
+        overrideBackend: AiBackendType.llamaCpu,
+        reason: 'Repeated note runtime failures moved note work to CPU.',
+      );
+      await pumpEventQueue();
+      await repository.clearNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        reason:
+            'Successful benchmark calibration cleared the saved note route override.',
+      );
+      await pumpEventQueue();
+
+      expect(events.first, isNull);
+      expect(events[1], isNotNull);
+      expect(events[1]!.sourceBackend, AiBackendType.llamaVulkan);
+      expect(events[1]!.overrideBackend, AiBackendType.llamaCpu);
+      expect(events.last, isNull);
+    });
+  });
+}
+
+AiRuntimeSelectionRecord _runtimeSelection({
+  required AiBackendType selectedBackend,
+  DateTime? lastBenchAt,
+}) {
+  return AiRuntimeSelectionRecord(
+    id: 1,
+    deviceKey: 'device',
+    modelId: 'gemma-4-e2b-it-q4_k_m',
+    selectedBackend: selectedBackend.value,
+    rankedBackendsJson: '[]',
+    selectionReason: 'Test selection.',
+    calibrationState: AiCalibrationState.ready.value,
+    calibrationVersion: aiRuntimeCalibrationVersion,
+    performanceMode: AiPerformanceMode.balanced.value,
+    lastBenchAt: lastBenchAt,
+    updatedAt: DateTime(2026, 4, 18, 12),
+  );
+}
+
+AiRuntimeProfileRecord _runtimeProfile({
+  required AiBackendType backend,
+  String appRuntimeVersion = aiRuntimeCalibrationVersion,
+  String osVersion = 'android-test',
+  bool available = true,
+  bool compatible = true,
+  bool successful = false,
+  int loadMs = 0,
+  int promptMs = 0,
+  int firstTokenMs = 0,
+  double decodeMsPerToken = 0,
+  int realisticCaseMs = 0,
+  double score = 0,
+  String? failureReason,
+}) {
+  return AiRuntimeProfileRecord(
+    id: backend.index + 1,
+    deviceKey: 'device',
+    modelId: 'gemma-4-e2b-it-q4_k_m',
+    appRuntimeVersion: appRuntimeVersion,
+    osVersion: osVersion,
+    backendType: backend.value,
+    available: available,
+    compatible: compatible,
+    successful: successful,
+    loadMs: loadMs,
+    promptMs: promptMs,
+    firstTokenMs: firstTokenMs,
+    decodeMsPerToken: decodeMsPerToken,
+    realisticCaseMs: realisticCaseMs,
+    memoryMb: 0,
+    stabilityPenalty: 0,
+    thermalPenalty: 0,
+    score: score,
+    failureReason: failureReason,
+    lastBenchAt: DateTime(2026, 4, 18, 12),
+  );
+}
+
+class _RetryingLocalModelEngine implements AiRuntimeEngine {
+  bool localModelAvailable = false;
+  int ensureModelIsLocalCalls = 0;
+  int warmModelCalls = 0;
+
+  @override
+  Future<String> ensureModelIsLocal(String modelFileName) async {
+    ensureModelIsLocalCalls++;
+    if (!localModelAvailable) {
+      throw StateError('Local model file not found for test.');
+    }
+    return '/tmp/$modelFileName';
+  }
+
+  @override
+  Future<bool> warmModel({
+    String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
+    AiBackendType backendType = AiBackendType.llamaCpu,
+  }) async {
+    warmModelCalls++;
+    return true;
+  }
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async {
+    return 'chat-ok';
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async* {
+    yield 'chat-ok';
+  }
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    return AiProcessResult.failure(stage: 'test', error: 'not used');
+  }
+
+  @override
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
+    required AiBackendType backendType,
+  }) async {
+    return <String, dynamic>{
+      'available': true,
+      'compatible': true,
+      'successful': false,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+  }) async {
+    return <String, dynamic>{
+      'success': true,
+      'elapsedMs': 1,
+      'generatedTokens': 1,
+    };
+  }
+
+  @override
+  Future<bool> removeLocalModelCopy(String modelFileName) async {
+    return true;
+  }
+
+  @override
+  Future<bool> setRuntimeProfile(String runtimeProfile) async {
+    return true;
+  }
+
+  @override
+  Future<void> unloadCurrentModel() async {}
+}

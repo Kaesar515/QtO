@@ -1,0 +1,326 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+final appDiagnosticsServiceProvider = Provider<AppDiagnosticsService>((ref) {
+  return AppDiagnosticsService.instance;
+});
+
+class AppDiagnosticsService {
+  AppDiagnosticsService._();
+
+  static final AppDiagnosticsService instance = AppDiagnosticsService._();
+
+  static const String _diagnosticsDirectoryName = 'diagnostics';
+  static const String _appLogFileName = 'mindflow_diagnostics.md';
+  static const String _nativeAiLogFileName = 'ai_diagnostics.log';
+  static const int _maxStringLength = 24000;
+  static const int _forceFlushEveryEntries = 20;
+
+  Future<File>? _logFileFuture;
+  Future<void> _writeQueue = Future<void>.value();
+  bool _headerWritten = false;
+  int _pendingUnflushedWrites = 0;
+
+  Future<void> initialize() async {
+    await _ensureLogFile();
+    await logEvent(
+      scope: 'diagnostics',
+      event: 'initialized',
+      data: <String, Object?>{'temporary_feature': true, 'remove_later': true},
+    );
+  }
+
+  Future<String> getCurrentLogPath() async {
+    return (await _ensureLogFile()).path;
+  }
+
+  Future<void> logEvent({
+    required String scope,
+    required String event,
+    String? message,
+    Map<String, Object?>? data,
+  }) async {
+    final entry = StringBuffer()
+      ..writeln('## ${DateTime.now().toIso8601String()} [$scope/$event]');
+
+    final resolvedMessage = message?.trim();
+    if (resolvedMessage != null && resolvedMessage.isNotEmpty) {
+      entry
+        ..writeln()
+        ..writeln(resolvedMessage);
+    }
+
+    final sanitized = _sanitizeMap(data);
+    if (sanitized.isNotEmpty) {
+      entry
+        ..writeln()
+        ..writeln('```json')
+        ..writeln(const JsonEncoder.withIndent('  ').convert(sanitized))
+        ..writeln('```');
+    }
+
+    entry.writeln();
+    await _append(entry.toString());
+  }
+
+  Future<void> logError({
+    required String scope,
+    required String event,
+    required Object error,
+    StackTrace? stackTrace,
+    Map<String, Object?>? data,
+  }) async {
+    final payload = <String, Object?>{
+      ...?data,
+      'error': '$error',
+      if (stackTrace != null) 'stackTrace': _truncate('$stackTrace'),
+    };
+    await logEvent(
+      scope: scope,
+      event: event,
+      message: 'Temporary diagnostics captured an error.',
+      data: payload,
+    );
+  }
+
+  Future<String> exportCombinedLog() async {
+    try {
+      await _writeQueue;
+    } catch (_) {
+      // Export should still continue if a best-effort diagnostics append failed.
+    }
+
+    final supportDir = await _resolveSupportDirectory();
+    final diagnosticsDir = Directory(
+      p.join(supportDir.path, _diagnosticsDirectoryName),
+    );
+    await diagnosticsDir.create(recursive: true);
+
+    final appLogFile = await _ensureLogFile();
+    final nativeAiLogFile = File(
+      p.join(supportDir.path, 'models', _nativeAiLogFileName),
+    );
+    final appLogExists = await appLogFile.exists();
+    final nativeAiLogExists = await nativeAiLogFile.exists();
+    final appLogBytes = appLogExists ? await appLogFile.length() : 0;
+    final nativeAiLogBytes = nativeAiLogExists
+        ? await nativeAiLogFile.length()
+        : 0;
+
+    final timestamp = DateTime.now()
+        .toIso8601String()
+        .replaceAll(':', '-')
+        .replaceAll('.', '-');
+    final exportFile = File(
+      p.join(diagnosticsDir.path, 'mindflow_diagnostics_export_$timestamp.md'),
+    );
+
+    final exportBuffer = StringBuffer()
+      ..writeln('# MindFlow Temporary Diagnostics Export')
+      ..writeln()
+      ..writeln(
+        '> Temporary debugging feature. Remove after the current AI/UI regression investigation is finished.',
+      )
+      ..writeln()
+      ..writeln('- Generated: ${DateTime.now().toIso8601String()}')
+      ..writeln('- App log path: ${appLogFile.path}')
+      ..writeln('- Native AI log path: ${nativeAiLogFile.path}')
+      ..writeln()
+      ..writeln('## Export Snapshot')
+      ..writeln()
+      ..writeln('- App log exists: ${appLogExists ? 'yes' : 'no'}')
+      ..writeln('- App log bytes: $appLogBytes')
+      ..writeln('- Native AI log exists: ${nativeAiLogExists ? 'yes' : 'no'}')
+      ..writeln('- Native AI log bytes: $nativeAiLogBytes')
+      ..writeln()
+      ..writeln('## App Diagnostics Log')
+      ..writeln();
+
+    if (appLogExists) {
+      exportBuffer.writeln(await appLogFile.readAsString());
+    } else {
+      exportBuffer.writeln('_App diagnostics log file was not found._');
+    }
+
+    exportBuffer
+      ..writeln()
+      ..writeln('## Native AI Diagnostics Log')
+      ..writeln();
+
+    if (nativeAiLogExists) {
+      exportBuffer.writeln('```text');
+      exportBuffer.writeln(await nativeAiLogFile.readAsString());
+      exportBuffer.writeln('```');
+    } else {
+      exportBuffer.writeln('_Native AI diagnostics log file was not found._');
+    }
+
+    await exportFile.writeAsString(exportBuffer.toString(), flush: true);
+    await logEvent(
+      scope: 'diagnostics',
+      event: 'export_created',
+      data: <String, Object?>{
+        'exportPath': exportFile.path,
+        'appLogPath': appLogFile.path,
+        'appLogExists': appLogExists,
+        'appLogBytes': appLogBytes,
+        'nativeAiLogPath': nativeAiLogFile.path,
+        'nativeAiLogExists': nativeAiLogExists,
+        'nativeAiLogBytes': nativeAiLogBytes,
+      },
+    );
+    return exportFile.path;
+  }
+
+  Future<void> clearTemporaryDiagnostics() async {
+    try {
+      await _writeQueue;
+    } catch (_) {
+      // A previous best-effort diagnostics write failed; clearing should still
+      // continue so user data removal is not blocked by logging.
+    }
+
+    final supportDir = await _resolveSupportDirectory();
+    final diagnosticsDir = Directory(
+      p.join(supportDir.path, _diagnosticsDirectoryName),
+    );
+    final nativeAiLogFile = File(
+      p.join(supportDir.path, 'models', _nativeAiLogFileName),
+    );
+
+    if (await diagnosticsDir.exists()) {
+      await diagnosticsDir.delete(recursive: true);
+    }
+    if (await nativeAiLogFile.exists()) {
+      await nativeAiLogFile.delete();
+    }
+
+    _logFileFuture = null;
+    _writeQueue = Future<void>.value();
+    _headerWritten = false;
+    _pendingUnflushedWrites = 0;
+    await _ensureLogFile();
+    await logEvent(
+      scope: 'diagnostics',
+      event: 'cleared',
+      data: const <String, Object?>{
+        'appLogCleared': true,
+        'nativeAiLogCleared': true,
+      },
+    );
+  }
+
+  Future<File> _ensureLogFile() {
+    return _logFileFuture ??= _createLogFile();
+  }
+
+  Future<File> _createLogFile() async {
+    final supportDir = await _resolveSupportDirectory();
+    final diagnosticsDir = Directory(
+      p.join(supportDir.path, _diagnosticsDirectoryName),
+    );
+    await diagnosticsDir.create(recursive: true);
+    final logFile = File(p.join(diagnosticsDir.path, _appLogFileName));
+    if (!await logFile.exists()) {
+      await logFile.create(recursive: true);
+    }
+    if (!_headerWritten) {
+      final currentContent = await logFile.readAsString();
+      if (currentContent.trim().isEmpty) {
+        await logFile.writeAsString(
+          [
+            '# MindFlow Temporary Diagnostics Log',
+            '',
+            '> Temporary debugging feature. Remove after the current AI/UI regression investigation is finished.',
+            '',
+          ].join('\n'),
+          flush: true,
+        );
+      }
+      _headerWritten = true;
+    }
+    return logFile;
+  }
+
+  Future<Directory> _resolveSupportDirectory() async {
+    try {
+      return await getApplicationSupportDirectory();
+    } catch (_) {
+      final fallback = Directory(
+        p.join(Directory.systemTemp.path, 'mindflow_diagnostics_fallback'),
+      );
+      await fallback.create(recursive: true);
+      return fallback;
+    }
+  }
+
+  Future<void> _append(String content) async {
+    _writeQueue = _writeQueue
+        .then((_) async {
+          final file = await _ensureLogFile();
+          _pendingUnflushedWrites += 1;
+          final shouldFlush =
+              _pendingUnflushedWrites >= _forceFlushEveryEntries;
+          await file.writeAsString(
+            content,
+            mode: FileMode.append,
+            flush: shouldFlush,
+          );
+          if (shouldFlush) {
+            _pendingUnflushedWrites = 0;
+          }
+        })
+        .catchError((Object error, StackTrace stackTrace) {
+          debugPrint('Diagnostics log append failed: $error');
+          debugPrint('$stackTrace');
+        });
+    return _writeQueue;
+  }
+
+  Map<String, Object?> _sanitizeMap(Map<String, Object?>? data) {
+    if (data == null || data.isEmpty) {
+      return const <String, Object?>{};
+    }
+    return <String, Object?>{
+      for (final entry in data.entries) entry.key: _sanitizeValue(entry.value),
+    };
+  }
+
+  Object? _sanitizeValue(Object? value) {
+    if (value == null || value is num || value is bool) {
+      return value;
+    }
+    if (value is String) {
+      return _truncate(value);
+    }
+    if (value is DateTime) {
+      return value.toIso8601String();
+    }
+    if (value is Enum) {
+      return value.name;
+    }
+    if (value is Map) {
+      return <String, Object?>{
+        for (final entry in value.entries)
+          '${entry.key}': _sanitizeValue(entry.value),
+      };
+    }
+    if (value is Iterable) {
+      return value.map(_sanitizeValue).toList(growable: false);
+    }
+    return _truncate('$value');
+  }
+
+  String _truncate(String value) {
+    if (value.length <= _maxStringLength) {
+      return value;
+    }
+    return '${value.substring(0, _maxStringLength)}\n...[truncated ${value.length - _maxStringLength} chars]';
+  }
+}

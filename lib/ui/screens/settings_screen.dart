@@ -1,9 +1,20 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
+import 'package:mind_flow/ui/state/stats_preferences.dart';
+import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
+import 'package:mind_flow/ui/widgets/note_import_dialog.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -12,6 +23,12 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final themeMode = ref.watch(themeModeProvider);
+    final showPersonalScore = ref.watch(showPersonalScoreProvider);
+    final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
+    final runtimeSelection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
+    final selectedBackendLabel = runtimeSelection == null
+        ? 'CPU (llama.cpp)'
+        : AiBackendType.fromValue(runtimeSelection.selectedBackend).label;
 
     return Scaffold(
       appBar: AppBar(
@@ -50,36 +67,107 @@ class SettingsScreen extends ConsumerWidget {
               activeThumbColor: AppTheme.primary,
             ),
           ),
+          _SettingsTile(
+            icon: Icons.insights_outlined,
+            title: 'Show Personal Score',
+            subtitle: 'Off by default on Statistics',
+            theme: theme,
+            trailing: Switch(
+              value: showPersonalScore,
+              onChanged: (value) {
+                ref.read(showPersonalScoreProvider.notifier).state = value;
+              },
+              activeThumbColor: AppTheme.primary,
+            ),
+          ),
+          const SizedBox(height: 24),
+          _SectionHeader(title: 'AI', theme: theme),
+          _SettingsTile(
+            icon: Icons.memory_outlined,
+            title: 'AI Settings',
+            subtitle: '$currentAiModelLabel • $selectedBackendLabel',
+            theme: theme,
+            onTap: () => context.push('/settings/ai'),
+          ),
           const SizedBox(height: 24),
           _SectionHeader(title: 'DATA MANAGEMENT', theme: theme),
           _SettingsTile(
-            icon: Icons.file_download_outlined,
-            title: 'Export Notes',
-            subtitle: 'JSON or plain text',
+            icon: Icons.backup_outlined,
+            title: 'Manage Backups',
+            subtitle: 'Create, restore, delete, or share zip backups',
             theme: theme,
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Export coming soon!'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
+            onTap: () => _openBackupManager(context),
           ),
           _SettingsTile(
             icon: Icons.file_upload_outlined,
-            title: 'Import Notes',
-            subtitle: 'From JSON backup',
+            title: 'Import Note Text / JSON',
+            subtitle: 'Paste outside notes into MindFlow without full restore',
             theme: theme,
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Import coming soon!'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
+            onTap: () => _openNoteImport(context),
           ),
+          _SettingsTile(
+            icon: Icons.bug_report_outlined,
+            title: 'Export Diagnostics Log',
+            subtitle:
+                'Temporary debugging export with AI timings, note flow, and native logs',
+            theme: theme,
+            onTap: () => unawaited(_exportDiagnosticsLog(context, ref)),
+          ),
+          _SettingsTile(
+            icon: Icons.cleaning_services_outlined,
+            title: 'Clear Diagnostics Log',
+            subtitle: 'Delete temporary app and native AI diagnostics only',
+            theme: theme,
+            onTap: () => unawaited(_clearDiagnostics(context, ref)),
+          ),
+          if (!kReleaseMode) ...[
+            _SettingsTile(
+              icon: Icons.science_outlined,
+              title: AiScenarioRunMode.smokeSequential.settingsTitle,
+              subtitle: AiScenarioRunMode.smokeSequential.settingsSubtitle,
+              theme: theme,
+              onTap: () => unawaited(
+                _runAiScenarioTest(
+                  context,
+                  ref,
+                  mode: AiScenarioRunMode.smokeSequential,
+                ),
+              ),
+            ),
+            _SettingsTile(
+              icon: Icons.speed_outlined,
+              title: AiScenarioRunMode.coverageSequential.settingsTitle,
+              subtitle: AiScenarioRunMode.coverageSequential.settingsSubtitle,
+              theme: theme,
+              onTap: () => unawaited(
+                _runAiScenarioTest(
+                  context,
+                  ref,
+                  mode: AiScenarioRunMode.coverageSequential,
+                ),
+              ),
+            ),
+            _SettingsTile(
+              icon: Icons.bolt_outlined,
+              title: AiScenarioRunMode.loadWaves.settingsTitle,
+              subtitle: AiScenarioRunMode.loadWaves.settingsSubtitle,
+              theme: theme,
+              onTap: () => unawaited(
+                _runAiScenarioTest(
+                  context,
+                  ref,
+                  mode: AiScenarioRunMode.loadWaves,
+                ),
+              ),
+            ),
+            _SettingsTile(
+              icon: Icons.cleaning_services_outlined,
+              title: 'Clean AI Scenario Notes',
+              subtitle: 'Remove synthetic diagnostic notes from this device',
+              theme: theme,
+              onTap: () => unawaited(_cleanupAiScenarioNotes(context, ref)),
+            ),
+          ],
           _SettingsTile(
             icon: Icons.delete_forever_outlined,
             title: 'Clear All Data',
@@ -93,7 +181,7 @@ class SettingsScreen extends ConsumerWidget {
           _SettingsTile(
             icon: Icons.info_outline,
             title: 'MindFlow',
-            subtitle: 'v1.0.0 | Local AI: $aiActiveModelLabel',
+            subtitle: 'v1.0.0',
             theme: theme,
             onTap: () {},
           ),
@@ -162,8 +250,7 @@ class SettingsScreen extends ConsumerWidget {
                 label: 'System Default',
                 isSelected: current == ThemeMode.system,
                 onTap: () {
-                  ref.read(themeModeProvider.notifier).state =
-                      ThemeMode.system;
+                  ref.read(themeModeProvider.notifier).state = ThemeMode.system;
                   Navigator.pop(context);
                 },
               ),
@@ -183,7 +270,7 @@ class SettingsScreen extends ConsumerWidget {
           backgroundColor: Theme.of(context).colorScheme.surface,
           title: const Text('Clear All Data?'),
           content: const Text(
-            'This will permanently delete all notes, tasks, routines, and AI suggestions. This action cannot be undone.',
+            'This will permanently delete all notes, tasks, routines, AI suggestions, and temporary diagnostics logs. Local model files are kept. This action cannot be undone.',
           ),
           actions: [
             TextButton(
@@ -200,6 +287,13 @@ class SettingsScreen extends ConsumerWidget {
                 await db.delete(db.aiJobs).go();
                 await db.delete(db.aiSuggestions).go();
                 await db.delete(db.eventSuggestions).go();
+                await db.delete(db.aiRuntimeEvents).go();
+                await db.delete(db.aiRuntimeSelections).go();
+                await db.delete(db.aiRuntimeProfiles).go();
+                await db.delete(db.aiModelLibrary).go();
+                await ref
+                    .read(appDiagnosticsServiceProvider)
+                    .clearTemporaryDiagnostics();
 
                 if (context.mounted) {
                   Navigator.pop(context);
@@ -220,6 +314,198 @@ class SettingsScreen extends ConsumerWidget {
         );
       },
     );
+  }
+
+  void _openBackupManager(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => const BackupManagerDialog(),
+    );
+  }
+
+  void _openNoteImport(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => const NoteImportDialog(),
+    );
+  }
+
+  Future<void> _exportDiagnosticsLog(
+      BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Preparing temporary diagnostics export...'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    try {
+      final diagnostics = ref.read(appDiagnosticsServiceProvider);
+      final activeModel = ref.read(aiRuntimeActiveModelProvider).valueOrNull;
+      final runtimeSelection = ref.read(aiRuntimeSelectionProvider).valueOrNull;
+      final currentAiModelLabel = ref.read(currentAiModelLabelProvider);
+      final selectedBackend = runtimeSelection == null
+          ? null
+          : AiBackendType.fromValue(runtimeSelection.selectedBackend);
+      await diagnostics.logEvent(
+        scope: 'diagnostics',
+        event: 'export_requested',
+        data: <String, Object?>{
+          'currentAiModelLabel': currentAiModelLabel,
+          'deviceKey': ref.read(aiRuntimeManagerProvider).deviceKey,
+          'selectedBackend': runtimeSelection?.selectedBackend,
+          'selectedBackendLabel': selectedBackend == null
+              ? 'CPU (llama.cpp)'
+              : selectedBackend.label,
+          'activeModelId': activeModel?.modelId,
+          'activeModelDisplayName': activeModel?.displayName,
+          'activeModelFileName': activeModel?.modelFileName,
+          'activeModelQuantization': activeModel?.quantization,
+          'activeModelInstallSource': activeModel?.installSource,
+          'activeModelInstallState': activeModel?.installState,
+          'activeModelExpectedSizeBytes': activeModel?.expectedSizeBytes,
+          'activeModelInstalledPath': activeModel?.installedPath,
+        },
+      );
+      final exportPath = await diagnostics.exportCombinedLog();
+      final shared = await ref.read(platformShareServiceProvider).shareFile(
+            filePath: exportPath,
+            mimeType: 'text/markdown',
+            subject: 'MindFlow diagnostics export',
+            text:
+                'Temporary diagnostics export for debugging AI/UI regressions.',
+            chooserTitle: 'Export diagnostics log',
+          );
+
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            shared
+                ? 'Diagnostics export is ready and the share sheet is open.'
+                : 'Diagnostics export saved to:\n$exportPath',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Failed to export diagnostics log: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _runAiScenarioTest(
+    BuildContext context,
+    WidgetRef ref, {
+    required AiScenarioRunMode mode,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(mode.pendingMessage),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    try {
+      final export = await ref.read(aiNoteScenarioRunnerProvider).run(
+            mode: mode,
+          );
+      final diagnosticsPath =
+          await ref.read(appDiagnosticsServiceProvider).exportCombinedLog();
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Scenario report ready: ${export.passed}/${export.scenarioCount} passed in ${export.mode}.\nReport: ${export.markdownPath}\nDiagnostics: $diagnosticsPath',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('AI scenario test failed: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _clearDiagnostics(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(appDiagnosticsServiceProvider).clearTemporaryDiagnostics();
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Temporary diagnostics were cleared.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Failed to clear diagnostics: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _cleanupAiScenarioNotes(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final deleted =
+          await ref.read(aiNoteScenarioRunnerProvider).cleanupScenarioNotes();
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Removed $deleted synthetic scenario notes.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Failed to clean scenario notes: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   String _themeModeLabel(ThemeMode mode) {

@@ -1,0 +1,536 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/screens/notes_screen.dart';
+import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
+import 'package:mind_flow/ui/widgets/note_card.dart';
+import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
+
+import '../helpers/widget_test_harness.dart';
+
+class _InMemoryNotesRepository extends NotesRepository {
+  _InMemoryNotesRepository()
+      : super(AppDatabase.forTesting(NativeDatabase.memory()));
+
+  final Map<int, Note> _notes = <int, Note>{};
+  final Map<String, int> labelColorDefaults = <String, int>{};
+  int _nextId = 1;
+
+  List<Note> get notes {
+    final sorted = _notes.values.toList(growable: false)
+      ..sort((a, b) => a.manualOrder.compareTo(b.manualOrder));
+    return sorted;
+  }
+
+  @override
+  Future<int> addNote(
+    String title,
+    String originalText, {
+    String? refinedText,
+    String? tags,
+    String aiStatus = AiNoteStatus.queued,
+    String? aiError,
+    int aiRevision = 0,
+    String? aiPrimaryKind,
+    String? aiPrimaryCategory,
+    double? aiConfidence,
+    String? aiIntentClass,
+    String? aiDecisionReason,
+    DateTime? lastAiProcessedAt,
+    int? manualOrder,
+    bool isPinned = false,
+    bool isArchived = false,
+    DateTime? trashedAt,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    int? colorIndex,
+    bool isChecklist = false,
+    bool storeAsFinalContent = false,
+    Iterable<String> attachmentSourcePaths = const <String>[],
+  }) async {
+    final id = _nextId++;
+    final now = DateTime(2026, 4, 15, 12).add(Duration(minutes: id));
+    final created = createdAt ?? now;
+    _notes[id] = Note(
+      id: id,
+      title: title,
+      originalText: originalText,
+      refinedText: refinedText,
+      aiStatus: aiStatus,
+      aiError: aiError,
+      aiRevision: aiRevision,
+      aiPrimaryKind: aiPrimaryKind,
+      aiPrimaryCategory: aiPrimaryCategory,
+      aiConfidence: aiConfidence,
+      aiIntentClass: aiIntentClass,
+      aiDecisionReason: aiDecisionReason,
+      lastAiProcessedAt: lastAiProcessedAt,
+      createdAt: created,
+      updatedAt: updatedAt ?? created,
+      tags: tags,
+      manualOrder: manualOrder ?? id,
+      isPinned: isPinned,
+      isArchived: isArchived,
+      trashedAt: trashedAt,
+      colorIndex: colorIndex,
+      isChecklist: isChecklist,
+    );
+    return id;
+  }
+
+  @override
+  Future<Note?> getNoteById(int id) async => _notes[id];
+
+  @override
+  Future<void> setLabelsOnNote(int noteId, Iterable<String> labels) async {
+    final note = _notes[noteId];
+    if (note == null) return;
+    _notes[noteId] = note.copyWith(tags: Value(encodeStoredLabels(labels)));
+  }
+
+  @override
+  Future<void> setLabelDefaultColor(String label, int? colorIndex) async {
+    if (colorIndex == null) {
+      labelColorDefaults.remove(label.toLowerCase());
+      return;
+    }
+    labelColorDefaults[label.toLowerCase()] = colorIndex;
+  }
+
+  @override
+  int? resolveDefaultColorForLabels(
+    Iterable<String> labels, {
+    Map<String, int>? colorDefaults,
+  }) {
+    return resolveDefaultNoteColorForLabels(
+      labels,
+      colorDefaults: colorDefaults ?? labelColorDefaults,
+    );
+  }
+
+  @override
+  Future<void> replaceManualOrder(List<int> orderedIds) async {
+    for (var index = 0; index < orderedIds.length; index++) {
+      final id = orderedIds[index];
+      final note = _notes[id];
+      if (note != null) {
+        _notes[id] = note.copyWith(manualOrder: index);
+      }
+    }
+  }
+
+  Future<void> close() => db.close();
+}
+
+void main() {
+  group('NotesScreen gestures', () {
+    late _InMemoryNotesRepository repository;
+    var cleanupRegistered = false;
+    var cleanedUp = false;
+
+    setUp(() {
+      repository = _InMemoryNotesRepository();
+      cleanupRegistered = false;
+      cleanedUp = false;
+    });
+
+    Future<void> cleanupNotesScreen(WidgetTester tester) async {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      await cleanupWidgetTest(tester, dispose: repository.close);
+    }
+
+    Future<void> pumpNotesScreen(WidgetTester tester) async {
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountProvider.overrideWith(
+              (ref, noteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 0,
+                  activeCount: 0,
+                  maxQueuedCount: 6,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+
+      await pumpTestFrames(tester);
+    }
+
+    testWidgets('long press on a note opens the actions menu', (tester) async {
+      await repository.addNote('First note', 'Alpha');
+
+      await pumpNotesScreen(tester);
+
+      await tester.longPress(find.text('First note'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('Open note'), findsOneWidget);
+      expect(find.text('Convert to task'), findsOneWidget);
+      expect(find.text('Convert to calendar event'), findsOneWidget);
+      expect(find.text('Apply labels'), findsOneWidget);
+      expect(find.text('Export note'), findsOneWidget);
+      expect(find.text('Move to trash'), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('drag handle still reorders notes', (tester) async {
+      final firstId = await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      final handle = find.byKey(ValueKey('note-drag-handle-$firstId'));
+      final target = find.text('Second note');
+
+      expect(handle, findsOneWidget);
+      expect(target, findsOneWidget);
+
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 40));
+      await gesture.moveTo(tester.getCenter(target));
+      await pumpTestFrames(tester);
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      final ordered = repository.notes;
+      expect(
+        ordered.map((note) => note.title).take(2).toList(),
+        <String>['Second note', 'First note'],
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('label default color applies when note has no manual color',
+        (tester) async {
+      final noteId = await repository.addNote('Work note', 'Alpha');
+      await repository.setLabelsOnNote(noteId, const <String>{'Work'});
+      await repository.setLabelDefaultColor('Work', 3);
+
+      await pumpNotesScreen(tester);
+
+      final card = tester.widget<NoteCard>(find.byType(NoteCard).first);
+      expect(card.colorIndex, 3);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('manual note color overrides the label default color',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Urgent note',
+        'Alpha',
+        colorIndex: 6,
+      );
+      await repository.setLabelsOnNote(noteId, const <String>{'Work'});
+      await repository.setLabelDefaultColor('Work', 2);
+
+      await pumpNotesScreen(tester);
+
+      final card = tester.widget<NoteCard>(find.byType(NoteCard).first);
+      expect(card.colorIndex, 6);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('notes screen builds lazily with many notes', (tester) async {
+      for (var index = 0; index < 40; index++) {
+        await repository.addNote('Note $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(tester);
+
+      final visibleCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(visibleCards.length, lessThan(40));
+      expect(find.text('Note 39'), findsNothing);
+
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(0, -4000),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.text('Note 39'), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('queue activity only rebuilds affected visible notes',
+        (tester) async {
+      for (var index = 0; index < 8; index++) {
+        await repository.addNote('Queue note $index', 'Body $index');
+      }
+
+      final buildCounts = <String, int>{};
+      final queueUpdates = StreamController<AiNoteQueueStatus>.broadcast();
+
+      addTearDown(queueUpdates.close);
+
+      Stream<AiNoteQueueStatus> queueStream() async* {
+        yield const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 0,
+          maxQueuedCount: 6,
+        );
+        yield* queueUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountProvider.overrideWith(
+              (ref, noteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            notesScreenBuildObserverProvider.overrideWith(
+              (ref) => (target) {
+                buildCounts[target] = (buildCounts[target] ?? 0) + 1;
+              },
+            ),
+            aiNoteQueueStatusProvider.overrideWith((ref) => queueStream()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      buildCounts.clear();
+      queueUpdates.add(
+        const AiNoteQueueStatus(
+          queuedCount: 1,
+          activeCount: 1,
+          maxQueuedCount: 6,
+          activeNoteId: 1,
+          activeStage: 'inference',
+          queuedNoteIds: <int>[2],
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(buildCounts['screen'] ?? 0, lessThanOrEqualTo(1));
+      expect(buildCounts['note:1'], greaterThan(0));
+      expect(buildCounts['note:2'], greaterThan(0));
+      expect(
+        buildCounts.keys.where((key) => key.startsWith('note:')).length,
+        2,
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('only the active note keeps a pulsing AI indicator',
+        (tester) async {
+      await repository.addNote(
+        'Active note',
+        'Alpha',
+        aiStatus: AiNoteStatus.processing,
+      );
+      await repository.addNote(
+        'Queued note',
+        'Beta',
+        aiStatus: AiNoteStatus.queued,
+      );
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountProvider.overrideWith(
+              (ref, noteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 1,
+                  activeCount: 1,
+                  maxQueuedCount: 6,
+                  activeNoteId: 1,
+                  activeStage: 'refine_only_note',
+                  queuedNoteIds: <int>[2],
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.byType(SlowPulseIndicator), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'hot queue pressure switches visible cards into reduced paint mode',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Hot note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountProvider.overrideWith(
+              (ref, noteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 3,
+                  activeCount: 1,
+                  maxQueuedCount: 6,
+                  activeNoteId: 1,
+                  activeStage: 'extract_actions',
+                  activeElapsedMs: 18000,
+                  queuedNoteIds: <int>[2, 3, 4],
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      final cards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(cards, isNotEmpty);
+      expect(
+        cards.every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.queueHot,
+        ),
+        isTrue,
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+  });
+}

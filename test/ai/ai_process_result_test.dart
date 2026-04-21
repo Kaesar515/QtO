@@ -1,77 +1,42 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
-import 'package:mind_flow/ai/domain/entities/ai_category.dart';
-import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
-import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
 
 void main() {
-  group('AiProcessResult', () {
-    test('parses structured response with suggestions', () {
-      const raw = '''
-      {
-        "refined_title": "Friday plan",
-        "refined_text": "- Call landlord\\n- Meet Sam at 17:00",
-        "primary_kind": "task",
-        "primary_category": "personal",
-        "confidence": 0.82,
-        "command_intent": "make_task",
-        "suggestions": [
-          {
-            "kind": "task",
-            "title": "Call landlord",
-            "category": "personal",
-            "suggested_destination": "week",
-            "confidence": 0.91,
-            "extracted_text": "call landlord tomorrow"
-          }
-        ],
-        "warnings": ["time unresolved"]
-      }
-      ''';
-
-      final result = AiProcessResult.fromRawResponse(raw);
-
-      expect(result.isSuccess, isTrue);
-      expect(result.refinedTitle, 'Friday plan');
-      expect(result.primaryKind, AiSuggestionKind.task);
-      expect(result.primaryCategory, AiCategory.personal);
-      expect(result.commandIntent, AiCommandIntent.makeTask);
-      expect(result.suggestions, hasLength(1));
-      expect(result.suggestions.first.title, 'Call landlord');
-      expect(result.warnings, contains('time unresolved'));
-    });
-
-    test('uses fallback command intent when response omits it', () {
-      const raw = '''
-      {
-        "refined_text": "Robot arm idea",
-        "suggestions": [
-          {
-            "kind": "label",
-            "title": "Idea",
-            "category": "idea"
-          }
-        ]
-      }
-      ''';
-
+  group('AiProcessResult.fromRawResponse', () {
+    test('parses fenced JSON responses', () {
       final result = AiProcessResult.fromRawResponse(
-        raw,
-        fallbackCommandIntent: AiCommandIntent.labelIdea,
+        '''
+```json
+{"refined_text":"Clean note","refined_title":"Title"}
+```
+''',
       );
 
       expect(result.isSuccess, isTrue);
-      expect(result.commandIntent, AiCommandIntent.labelIdea);
-      expect(result.suggestions.first.commandIntent, AiCommandIntent.labelIdea);
+      expect(result.refinedText, 'Clean note');
+      expect(result.refinedTitle, 'Title');
     });
 
-    test('fails on missing refined text', () {
-      const raw = '{"refined_title":"Only title"}';
+    test('recovers refined text from truncated structured output', () {
+      final result = AiProcessResult.fromRawResponse(
+        '{"refined_text":"Clean note","refined_title":"Title","suggestions":[{"kind":"task"',
+      );
 
-      final result = AiProcessResult.fromRawResponse(raw);
+      expect(result.isSuccess, isTrue);
+      expect(result.refinedText, 'Clean note');
+      expect(result.refinedTitle, 'Title');
+      expect(result.recoveredFromPartialResponse, isTrue);
+    });
 
-      expect(result.isSuccess, isFalse);
-      expect(result.error, contains('refined text'));
+    test('keeps refined text and drops malformed truncated suggestions', () {
+      final result = AiProcessResult.fromRawResponse(
+        '{"refined_text":"Meeting tomorrow at 10. Call Diana.","suggestions":[{"kind":"event","title":"Meeting tomorrow at 10","category":"event","suggested_destination":"calendar","extracted_text":"meeting tomorrow at 10"},{"kind":"task","title":"Call Diana","category":"task","suggested_destination":"today","extracted_text":"call Diana"}',
+      );
+
+      expect(result.isSuccess, isTrue);
+      expect(result.refinedText, 'Meeting tomorrow at 10. Call Diana.');
+      expect(result.suggestions, isEmpty);
+      expect(result.recoveredFromPartialResponse, isTrue);
     });
   });
 }

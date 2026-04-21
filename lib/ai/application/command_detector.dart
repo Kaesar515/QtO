@@ -14,12 +14,24 @@ class CommandDetector {
   /// Detects if a note contains a specific command trailing at the end.
   /// Returns normalized content and the detected command intent.
   Map<String, dynamic> detect(String input) {
-    final trimmed = input.trimRight();
+    final trimmed = input.trim();
     final lowerInput = trimmed.toLowerCase();
 
     for (final prefix in _prefixes) {
       for (final entry in _commands.entries) {
         for (final command in entry.value) {
+          final prefixPattern = RegExp(
+            '^$prefix\\s+${RegExp.escape(command)}\\b[:\\s-]*(.*)\$',
+            caseSensitive: false,
+          );
+          final prefixMatch = prefixPattern.firstMatch(trimmed);
+          if (prefixMatch != null) {
+            return {
+              'content': (prefixMatch.group(1) ?? '').trim(),
+              'intent': entry.key,
+            };
+          }
+
           final suffix = '$prefix $command';
           if (lowerInput.endsWith(suffix)) {
             return {

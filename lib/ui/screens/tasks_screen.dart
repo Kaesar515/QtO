@@ -1,13 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
+import 'package:mind_flow/ui/widgets/task_calendar_dialog.dart';
+import 'package:mind_flow/ui/widgets/task_detail_sheet.dart';
+import 'package:mind_flow/ui/widgets/task_editor_dialog.dart';
 
 enum _TaskScope { today, week, day }
+enum _TaskSortMode { manual, priority, dueDate, title }
+enum _TaskMenuAction {
+  moveYesterday,
+  moveToday,
+  moveTomorrow,
+  moveWeek,
+  moveTop,
+  moveBottom,
+  openDetails,
+  edit,
+  archive,
+  delete,
+}
 
 final selectedDateProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();
@@ -16,6 +37,20 @@ final selectedDateProvider = StateProvider<DateTime>((ref) {
 
 final selectedTaskScopeProvider = StateProvider<_TaskScope>((ref) {
   return _TaskScope.today;
+});
+
+final selectedTaskPriorityFilterProvider =
+    StateProvider<TaskPriority?>((ref) => null);
+final selectedTaskSortProvider =
+    StateProvider<_TaskSortMode>((ref) => _TaskSortMode.manual);
+final archivedTasksProvider = StreamProvider.autoDispose<List<Task>>((ref) {
+  return ref.watch(tasksRepositoryProvider).watchArchivedTasks();
+});
+final allActiveTasksProvider = StreamProvider.autoDispose<List<Task>>((ref) {
+  return ref.watch(tasksRepositoryProvider).watchAllTasks();
+});
+final taskDayKeysProvider = StreamProvider.autoDispose<Set<String>>((ref) {
+  return ref.watch(tasksRepositoryProvider).watchTaskDayKeys();
 });
 
 final tasksForSelectionProvider = StreamProvider.autoDispose<List<Task>>((ref) {
@@ -35,41 +70,77 @@ final tasksForSelectionProvider = StreamProvider.autoDispose<List<Task>>((ref) {
   }
 });
 
-class TasksScreen extends ConsumerWidget {
+class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TasksScreen> createState() => _TasksScreenState();
+}
+
+class _TasksScreenState extends ConsumerState<TasksScreen> {
+  int? _draggingTaskId;
+  int? _expandedTaskId;
+
+  @override
+  Widget build(BuildContext context) {
     final tasksAsync = ref.watch(tasksForSelectionProvider);
+    final allActiveTasks = ref.watch(allActiveTasksProvider).asData?.value;
+    final archivedTasksAsync = ref.watch(archivedTasksProvider);
+    final taskDayKeys =
+        ref.watch(taskDayKeysProvider).asData?.value ?? const <String>{};
     final selectedDate = ref.watch(selectedDateProvider);
     final scope = ref.watch(selectedTaskScopeProvider);
+    final priorityFilter = ref.watch(selectedTaskPriorityFilterProvider);
+    final sortMode = ref.watch(selectedTaskSortProvider);
 
-    final today = DateTime.now();
-    final todayNorm = DateTime(today.year, today.month, today.day);
-    final selectedNorm = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+    final now = DateTime.now();
+    final todayNorm = DateTime(now.year, now.month, now.day);
+    final selectedNorm =
+        DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
     final headerDate = scope == _TaskScope.today ? todayNorm : selectedNorm;
+    final summarySourceTasks = tasksAsync.valueOrNull ?? const <Task>[];
+    final summaryTasks = _sortAndFilterTasks(
+      summarySourceTasks,
+      priorityFilter: priorityFilter,
+      sortMode: sortMode,
+    );
+    final remainingCount =
+        summaryTasks.where((task) => task.status != 'completed').length;
+    final totalCount = summaryTasks.length;
 
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
-            // --- Header ---
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.all(24.0),
+                padding: const EdgeInsets.all(24),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Tasks',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: -0.5,
-                          ),
+                        Row(
+                          children: [
+                            const Text(
+                              'Tasks',
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            _RemainingIndicator(
+                              remainingCount: remainingCount,
+                              totalCount: totalCount,
+                              onTap: () => _showRemainingSummary(
+                                remainingCount,
+                                totalCount,
+                              ),
+                            ),
+                          ],
                         ),
                         Text(
                           scope == _TaskScope.week
@@ -77,7 +148,10 @@ class TasksScreen extends ConsumerWidget {
                               : _formatHeaderDate(headerDate),
                           style: TextStyle(
                             fontSize: 14,
-                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.45),
                           ),
                         ),
                       ],
@@ -86,32 +160,57 @@ class TasksScreen extends ConsumerWidget {
                       children: [
                         _CircleIconButton(
                           icon: Icons.calendar_today_outlined,
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: selectedDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2030),
-                              builder: (context, child) => Theme(
-                                data: Theme.of(context).copyWith(
-                                  colorScheme: Theme.of(context).colorScheme.copyWith(
-                                    primary: AppTheme.primary,
-                                    onPrimary: Colors.black,
-                                  ),
-                                ),
-                                child: child!,
+                          onTap: () => _showTaskCalendar(
+                            context,
+                            selectedNorm,
+                            taskDayKeys,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        PopupMenuButton<_TaskSortMode>(
+                          initialValue: sortMode,
+                          tooltip: 'Sort tasks',
+                          onSelected: (mode) => ref
+                              .read(selectedTaskSortProvider.notifier)
+                              .state = mode,
+                          color: AppTheme.panelSurfaceColor(context),
+                          offset: const Offset(0, 54),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            side: BorderSide(
+                              color: AppTheme.borderColorFor(
+                                context,
+                                opacity: 0.92,
                               ),
-                            );
-                            if (picked != null) {
-                              ref.read(selectedDateProvider.notifier).state =
-                                  DateTime(picked.year, picked.month, picked.day);
-                            }
-                          },
+                            ),
+                          ),
+                          itemBuilder: (context) => [
+                            for (final mode in const <_TaskSortMode>[
+                              _TaskSortMode.manual,
+                              _TaskSortMode.priority,
+                              _TaskSortMode.dueDate,
+                            ])
+                              PopupMenuItem<_TaskSortMode>(
+                                value: mode,
+                                child: _TaskSortMenuRow(
+                                  icon: _sortIcon(mode),
+                                  label: _sortLabel(mode),
+                                  active: mode == sortMode,
+                                ),
+                              ),
+                          ],
+                          child: const _CircleIconButton(
+                            icon: Icons.sort_rounded,
+                            onTap: null,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         _CircleIconButton(
-                          icon: Icons.menu,
-                          onTap: () => Scaffold.of(context).openDrawer(),
+                          icon: Icons.archive_outlined,
+                          onTap: () => _showArchivedTasksSheet(
+                            context,
+                            archivedTasksAsync.asData?.value ?? const <Task>[],
+                          ),
                         ),
                       ],
                     ),
@@ -119,129 +218,182 @@ class TasksScreen extends ConsumerWidget {
                 ),
               ),
             ),
-
-            // --- Scope Navigator ---
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
                 child: Column(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
+                        _ScopeChip(
+                          label: 'Yesterday',
+                          isActive: scope == _TaskScope.day &&
+                              selectedNorm ==
+                                  todayNorm.subtract(const Duration(days: 1)),
+                          onTap: () => _selectDateScope(
+                            todayNorm.subtract(const Duration(days: 1)),
+                          ),
+                        ),
                         _ScopeChip(
                           label: 'Today',
                           isActive: scope == _TaskScope.today,
-                          onTap: () {
-                            ref.read(selectedTaskScopeProvider.notifier).state =
-                                _TaskScope.today;
-                            ref.read(selectedDateProvider.notifier).state = todayNorm;
-                          },
+                          onTap: () => _selectDateScope(todayNorm),
+                        ),
+                        _ScopeChip(
+                          label: 'Tomorrow',
+                          isActive: scope == _TaskScope.day &&
+                              selectedNorm ==
+                                  todayNorm.add(const Duration(days: 1)),
+                          onTap: () => _selectDateScope(
+                            todayNorm.add(const Duration(days: 1)),
+                          ),
                         ),
                         _ScopeChip(
                           label: 'Week',
                           isActive: scope == _TaskScope.week,
-                          onTap: () => ref.read(selectedTaskScopeProvider.notifier).state =
-                              _TaskScope.week,
-                        ),
-                        _ScopeChip(
-                          label: 'Specific day',
-                          isActive: scope == _TaskScope.day,
-                          onTap: () => ref.read(selectedTaskScopeProvider.notifier).state =
-                              _TaskScope.day,
+                          onTap: () {
+                            ref.read(selectedTaskScopeProvider.notifier).state =
+                                _TaskScope.week;
+                            ref.read(selectedDateProvider.notifier).state =
+                                selectedNorm;
+                          },
                         ),
                       ],
                     ),
-                    if (scope == _TaskScope.day) ...[
+                    if (scope != _TaskScope.today) ...[
                       const SizedBox(height: 16),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           _CircleIconButton(
                             icon: Icons.chevron_left,
                             onTap: () {
-                              final cur = ref.read(selectedDateProvider);
-                              ref.read(selectedDateProvider.notifier).state =
-                                  cur.subtract(const Duration(days: 1));
+                              final current = ref.read(selectedDateProvider);
+                              final next = current.subtract(
+                                Duration(days: scope == _TaskScope.week ? 7 : 1),
+                              );
+                              if (scope == _TaskScope.week) {
+                                ref.read(selectedDateProvider.notifier).state =
+                                    next;
+                              } else {
+                                _selectDateScope(next);
+                              }
                             },
                           ),
-                          _DateNavigator(
-                            label: 'Yesterday',
-                            isActive:
-                                selectedNorm == todayNorm.subtract(const Duration(days: 1)),
-                            onTap: () => ref.read(selectedDateProvider.notifier).state =
-                                todayNorm.subtract(const Duration(days: 1)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _DateNavigator(
+                              label: scope == _TaskScope.week
+                                  ? 'Week of ${_formatHeaderDate(selectedNorm)}'
+                                  : _formatHeaderDate(selectedNorm),
+                              isActive: selectedNorm == todayNorm,
+                              onTap: () => _selectDateScope(todayNorm),
+                            ),
                           ),
-                          _DateNavigator(
-                            label: 'Today',
-                            isActive: selectedNorm == todayNorm,
-                            onTap: () =>
-                                ref.read(selectedDateProvider.notifier).state = todayNorm,
-                          ),
-                          _DateNavigator(
-                            label: 'Tomorrow',
-                            isActive:
-                                selectedNorm == todayNorm.add(const Duration(days: 1)),
-                            onTap: () => ref.read(selectedDateProvider.notifier).state =
-                                todayNorm.add(const Duration(days: 1)),
-                          ),
+                          const SizedBox(width: 8),
                           _CircleIconButton(
                             icon: Icons.chevron_right,
                             onTap: () {
-                              final cur = ref.read(selectedDateProvider);
-                              ref.read(selectedDateProvider.notifier).state =
-                                  cur.add(const Duration(days: 1));
+                              final current = ref.read(selectedDateProvider);
+                              final next = current.add(
+                                Duration(days: scope == _TaskScope.week ? 7 : 1),
+                              );
+                              if (scope == _TaskScope.week) {
+                                ref.read(selectedDateProvider.notifier).state =
+                                    next;
+                              } else {
+                                _selectDateScope(next);
+                              }
                             },
                           ),
                         ],
                       ),
                     ],
+                    const SizedBox(height: 16),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _TaskFilterChip(
+                            label: 'All',
+                            isActive: priorityFilter == null,
+                            onTap: () => ref
+                                .read(selectedTaskPriorityFilterProvider.notifier)
+                                .state = null,
+                          ),
+                          for (final priority in TaskPriority.values) ...[
+                            const SizedBox(width: 8),
+                            _TaskFilterChip(
+                              label: priority.label,
+                              isActive: priorityFilter == priority,
+                              color: _priorityColor(priority),
+                              onTap: () => ref
+                                  .read(selectedTaskPriorityFilterProvider.notifier)
+                                  .state = priority,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
-
-            // --- Section label ---
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-                child: Builder(builder: (context) {
-                  final theme = Theme.of(context);
-                  return Text(
-                    'FOCUS',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 2,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                    ),
-                  );
-                }),
+                child: Text(
+                  'FOCUS',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 2,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.4),
+                  ),
+                ),
               ),
             ),
-
-            // --- Task List ---
             tasksAsync.when(
               data: (tasks) {
-                if (tasks.isEmpty) {
+                final baseTasks = allActiveTasks ?? tasks;
+                final visibleTasks = _sortAndFilterTasks(
+                  tasks,
+                  priorityFilter: priorityFilter,
+                  sortMode: sortMode,
+                );
+
+                if (visibleTasks.isEmpty) {
                   return SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(48.0),
+                        padding: const EdgeInsets.all(48),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.check_circle_outline,
-                                size: 64,
-                                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.2)),
+                            Icon(
+                              Icons.check_circle_outline,
+                              size: 64,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.2),
+                            ),
                             const SizedBox(height: 16),
                             Text(
                               'All clear!',
                               style: TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
-                                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.3),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -250,9 +402,12 @@ class TasksScreen extends ConsumerWidget {
                                   ? 'No tasks for today.'
                                   : scope == _TaskScope.week
                                       ? 'No tasks for this week.'
-                                      : 'No tasks for this day. Tap + to add one.',
+                                      : 'No tasks for ${_formatChipDate(selectedNorm).toLowerCase()}.',
                               style: TextStyle(
-                                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.3),
                                 fontSize: 14,
                               ),
                               textAlign: TextAlign.center,
@@ -264,164 +419,24 @@ class TasksScreen extends ConsumerWidget {
                   );
                 }
 
+                final dragEnabled = sortMode == _TaskSortMode.manual;
+                if (scope == _TaskScope.week) {
+                  return _buildWeekTaskSliver(
+                    context,
+                    visibleTasks,
+                    baseTasks,
+                    selectedNorm,
+                    dragEnabled: dragEnabled,
+                  );
+                }
+
                 return SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final task = tasks[index];
-                        final isCompleted = task.status == 'completed';
-
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12.0),
-                          child: Dismissible(
-                            key: ValueKey(task.id),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 20),
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: const Icon(Icons.delete, color: Colors.redAccent),
-                            ),
-                            onDismissed: (_) {
-                              ref.read(tasksRepositoryProvider).deleteTask(task.id);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Task "${task.title}" deleted'),
-                                  behavior: SnackBarBehavior.floating,
-                                  action: SnackBarAction(
-                                    label: 'UNDO',
-                                    textColor: AppTheme.primary,
-                                    onPressed: () {
-                                      ref.read(tasksRepositoryProvider).addTask(
-                                            title: task.title,
-                                            details: task.details,
-                                            category: task.category,
-                                            dueAt: task.dueAt,
-                                            status: task.status,
-                                            placement: TaskPlacement.fromValue(task.placement),
-                                          );
-                                    },
-                                  ),
-                                ),
-                              );
-                            },
-                            child: GlassCard(
-                              padding: const EdgeInsets.all(16),
-                              child: Row(
-                                children: [
-                                  CustomCheckbox(
-                                    value: isCompleted,
-                                    onChanged: (v) {
-                                      ref.read(tasksRepositoryProvider).updateTask(
-                                            task.copyWith(
-                                                status: v == true ? 'completed' : 'pending'),
-                                          );
-                                    },
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Builder(builder: (context) {
-                                      final theme = Theme.of(context);
-                                      final onSurface = theme.colorScheme.onSurface;
-                                      return Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            task.title,
-                                            style: TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w600,
-                                              decoration: isCompleted
-                                                  ? TextDecoration.lineThrough
-                                                  : null,
-                                              color: isCompleted
-                                                  ? onSurface.withValues(alpha: 0.3)
-                                                  : onSurface,
-                                            ),
-                                          ),
-                                          if (task.category != null ||
-                                              task.dueAt != null) ...[
-                                            const SizedBox(height: 4),
-                                            Row(
-                                              children: [
-                                                if (task.category != null) ...[
-                                                  Icon(Icons.label_outline,
-                                                      size: 12,
-                                                      color: onSurface.withValues(alpha: 0.4)),
-                                                  const SizedBox(width: 4),
-                                                  Text(
-                                                    task.category!,
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: onSurface.withValues(alpha: 0.5),
-                                                    ),
-                                                  ),
-                                                ],
-                                                if (task.category != null &&
-                                                    task.dueAt != null)
-                                                  Text(
-                                                    ' • ',
-                                                    style: TextStyle(
-                                                        color: onSurface.withValues(alpha: 0.4)),
-                                                  ),
-                                                if (task.dueAt != null) ...[
-                                                  Icon(Icons.access_time,
-                                                      size: 12,
-                                                      color: AppTheme.primary.withValues(alpha: 0.8)),
-                                                  const SizedBox(width: 4),
-                                                  Text(
-                                                    TimeOfDay.fromDateTime(task.dueAt!)
-                                                        .format(context),
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: AppTheme.primary.withValues(alpha: 0.9),
-                                                      fontWeight: FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                ],
-                                                if (task.placement == TaskPlacement.today.value ||
-                                                    task.placement == TaskPlacement.week.value) ...[
-                                                  const SizedBox(width: 8),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 2,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: AppTheme.primary
-                                                          .withValues(alpha: 0.12),
-                                                      borderRadius:
-                                                          BorderRadius.circular(999),
-                                                    ),
-                                                    child: Text(
-                                                      task.placement.toUpperCase(),
-                                                      style: const TextStyle(
-                                                        fontSize: 10,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: AppTheme.primary,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                          ],
-                                        ],
-                                      );
-                                    }),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                      childCount: tasks.length,
-                    ),
+                  sliver: _buildDayTaskSliver(
+                    context,
+                    visibleTasks,
+                    baseTasks,
+                    dragEnabled: dragEnabled,
                   ),
                 );
               },
@@ -439,337 +454,1618 @@ class TasksScreen extends ConsumerWidget {
         ),
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _showAddTaskModal(context, ref),
+        heroTag: 'tasks-add-fab',
+        onPressed: () => _showAddTaskModal(context),
         shape: const CircleBorder(),
         child: const Icon(Icons.add, size: 32),
       ),
     );
   }
 
-  // --- Add Task Modal with Date + Time pickers ---
-  void _showAddTaskModal(BuildContext context, WidgetRef ref) {
-    final titleController = TextEditingController();
-    final categoryController = TextEditingController();
+  void _showAddTaskModal(BuildContext context) {
+    final scope = ref.read(selectedTaskScopeProvider);
     final selectedDate = ref.read(selectedDateProvider);
 
-    // Local state for the picked date/time inside the modal
-    DateTime pickedDate = selectedDate;
-    TimeOfDay? pickedTime;
-
-    showModalBottomSheet(
+    showDialog<void>(
       context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final theme = Theme.of(context);
-            final dimColor = theme.colorScheme.onSurface.withValues(alpha: 0.3);
-
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-                left: 24,
-                right: 24,
-                top: 24,
+      builder: (context) => TaskEditorDialog(
+        initialDueAt: scope == _TaskScope.week
+            ? null
+            : DateTime(
+                selectedDate.year,
+                selectedDate.month,
+                selectedDate.day,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'New Task',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
+        initialPlacement: scope == _TaskScope.week
+            ? TaskPlacement.week
+            : DateTime(
+                      selectedDate.year,
+                      selectedDate.month,
+                      selectedDate.day,
+                    ) ==
+                    DateTime(
+                      DateTime.now().year,
+                      DateTime.now().month,
+                      DateTime.now().day,
+                    )
+                ? TaskPlacement.today
+                : TaskPlacement.scheduled,
+      ),
+    );
+  }
 
-                  // Title
-                  TextField(
-                    controller: titleController,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      hintText: 'What needs to be done?',
-                      hintStyle: TextStyle(color: dimColor),
-                      border: InputBorder.none,
-                    ),
-                    style: const TextStyle(fontSize: 18),
-                  ),
-                  const SizedBox(height: 8),
+  Future<void> _showTaskCalendar(
+    BuildContext context,
+    DateTime selectedDate,
+    Set<String> taskDayKeys,
+  ) async {
+    final pickedDate = await showDialog<DateTime>(
+      context: context,
+      builder: (context) => TaskCalendarDialog(
+        initialDate: selectedDate,
+        taskDayKeys: taskDayKeys,
+      ),
+    );
+    if (pickedDate == null || !mounted) return;
 
-                  // Category
-                  TextField(
-                    controller: categoryController,
-                    decoration: InputDecoration(
-                      hintText: 'Category (e.g. Work, Personal)',
-                      hintStyle: TextStyle(color: dimColor),
-                      border: InputBorder.none,
-                      icon: Icon(Icons.label_outline,
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Divider(),
-                  const SizedBox(height: 8),
+    final normalized =
+        DateTime(pickedDate.year, pickedDate.month, pickedDate.day);
+    _selectDateScope(normalized);
+  }
 
-                  // Date + Time row
-                  Row(
-                    children: [
-                      // Date chip
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: pickedDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2030),
-                              builder: (context, child) => Theme(
-                                data: Theme.of(context).copyWith(
-                                  colorScheme: theme.colorScheme.copyWith(
-                                    primary: AppTheme.primary,
-                                    onPrimary: Colors.black,
-                                  ),
-                                ),
-                                child: child!,
-                              ),
-                            );
-                            if (picked != null) {
-                              setModalState(() {
-                                pickedDate = DateTime(picked.year, picked.month, picked.day);
-                              });
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.calendar_today, size: 16, color: AppTheme.primary),
-                                const SizedBox(width: 8),
-                                Text(
-                                  _formatChipDate(pickedDate),
-                                  style: const TextStyle(
-                                    color: AppTheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
+  List<Task> _sortAndFilterTasks(
+    List<Task> tasks, {
+    required TaskPriority? priorityFilter,
+    required _TaskSortMode sortMode,
+  }) {
+    final filtered = priorityFilter == null
+        ? List<Task>.from(tasks)
+        : tasks
+            .where(
+              (task) => TaskPriority.fromValue(task.priority) == priorityFilter,
+            )
+            .toList(growable: true);
 
-                      // Time chip
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () async {
-                            final picked = await showTimePicker(
-                              context: context,
-                              initialTime: pickedTime ?? TimeOfDay.now(),
-                              builder: (context, child) => Theme(
-                                data: Theme.of(context).copyWith(
-                                  colorScheme: theme.colorScheme.copyWith(
-                                    primary: AppTheme.primary,
-                                    onPrimary: Colors.black,
-                                  ),
-                                ),
-                                child: child!,
-                              ),
-                            );
-                            if (picked != null) {
-                              setModalState(() => pickedTime = picked);
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: pickedTime != null
-                                  ? AppTheme.primary.withValues(alpha: 0.1)
-                                  : theme.colorScheme.onSurface.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: pickedTime != null
-                                    ? AppTheme.primary.withValues(alpha: 0.2)
-                                    : theme.colorScheme.onSurface.withValues(alpha: 0.1),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.access_time,
-                                    size: 16,
-                                    color: pickedTime != null
-                                        ? AppTheme.primary
-                                        : dimColor),
-                                const SizedBox(width: 8),
-                                Text(
-                                  pickedTime != null
-                                      ? pickedTime!.format(context)
-                                      : 'Set time',
-                                  style: TextStyle(
-                                    color: pickedTime != null ? AppTheme.primary : dimColor,
-                                    fontWeight: pickedTime != null
-                                        ? FontWeight.w600
-                                        : FontWeight.normal,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
+    filtered.sort((a, b) {
+      final completionCompare =
+          (a.status == 'completed' ? 1 : 0).compareTo(
+        b.status == 'completed' ? 1 : 0,
+      );
+      if (completionCompare != 0) {
+        return completionCompare;
+      }
 
-                  // Actions
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text('CANCEL',
-                            style: TextStyle(
-                                color: theme.colorScheme.onSurface.withValues(alpha: 0.4))),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: () {
-                          final title = titleController.text.trim();
-                          if (title.isEmpty) return;
+      switch (sortMode) {
+        case _TaskSortMode.manual:
+          return a.manualOrder.compareTo(b.manualOrder);
+        case _TaskSortMode.priority:
+          return _priorityRank(TaskPriority.fromValue(a.priority))
+              .compareTo(_priorityRank(TaskPriority.fromValue(b.priority)));
+        case _TaskSortMode.dueDate:
+          final aDue = a.dueAt ?? DateTime(9999);
+          final bDue = b.dueAt ?? DateTime(9999);
+          return aDue.compareTo(bDue);
+        case _TaskSortMode.title:
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      }
+    });
+    return filtered;
+  }
 
-                          // Combine date + time into a single DateTime
-                          DateTime? dueAt = pickedDate;
-                          if (pickedTime != null) {
-                            dueAt = DateTime(
-                              pickedDate.year,
-                              pickedDate.month,
-                              pickedDate.day,
-                              pickedTime!.hour,
-                              pickedTime!.minute,
-                            );
-                          }
+  SliverList _buildWeekTaskSliver(
+    BuildContext context,
+    List<Task> tasks,
+    List<Task> allTasks,
+    DateTime anchorDate, {
+    required bool dragEnabled,
+  }) {
+    final weekStart =
+        anchorDate.subtract(Duration(days: anchorDate.weekday - 1));
+    final groups = <String, List<Task>>{};
 
-                          ref.read(tasksRepositoryProvider).addTask(
-                                title: title,
-                                category: categoryController.text.trim().isEmpty
-                                    ? null
-                                    : categoryController.text.trim(),
-                                dueAt: dueAt,
-                              );
-                          Navigator.pop(context);
-                        },
-                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-                        child: const Text('SAVE',
-                            style: TextStyle(
-                                color: Colors.black, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                ],
+    for (final task in tasks) {
+      final dueAt = task.dueAt;
+      final key = dueAt == null
+          ? 'Flexible this week'
+          : _formatHeaderDate(DateTime(dueAt.year, dueAt.month, dueAt.day));
+      groups.putIfAbsent(key, () => <Task>[]).add(task);
+    }
+
+    final orderedKeys = <String>[
+      for (var day = 0; day < 7; day++)
+        _formatHeaderDate(weekStart.add(Duration(days: day))),
+      if (groups.containsKey('Flexible this week')) 'Flexible this week',
+    ].where(groups.containsKey).toList(growable: false);
+
+    final children = <Widget>[];
+    for (final key in orderedKeys) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
+          child: Text(
+            key,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.3,
+                ),
+          ),
+        ),
+      );
+      for (final task in groups[key] ?? const <Task>[]) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: _buildReorderableTaskCard(
+              context: context,
+              task: task,
+              visibleTasks: tasks,
+              allTasks: allTasks,
+              width: double.infinity,
+              dragEnabled: dragEnabled,
+            ),
+          ),
+        );
+      }
+    }
+
+    return SliverList(delegate: SliverChildListDelegate(children));
+  }
+
+  Widget _buildDayTaskSliver(
+    BuildContext context,
+    List<Task> visibleTasks,
+    List<Task> allTasks, {
+    required bool dragEnabled,
+  }) {
+    if (!dragEnabled) {
+      return SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, index) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _buildReorderableTaskCard(
+              context: context,
+              task: visibleTasks[index],
+              visibleTasks: visibleTasks,
+              allTasks: allTasks,
+              width: double.infinity,
+              dragEnabled: false,
+            ),
+          ),
+          childCount: visibleTasks.length,
+        ),
+      );
+    }
+
+    final activeTasks = visibleTasks
+        .where((task) => task.status != 'completed')
+        .toList(growable: false);
+    final completedTasks = visibleTasks
+        .where((task) => task.status == 'completed')
+        .toList(growable: false);
+
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverReorderableList(
+          itemCount: activeTasks.length,
+          onReorder: (oldIndex, newIndex) => _reorderDayTasks(
+            oldIndex: oldIndex,
+            newIndex: newIndex,
+            activeVisibleTasks: activeTasks,
+            allTasks: allTasks,
+          ),
+          proxyDecorator: (child, _, __) => Material(
+            color: Colors.transparent,
+            child: child,
+          ),
+          itemBuilder: (context, index) {
+            final task = activeTasks[index];
+            return Padding(
+              key: ValueKey('task-reorder-item-${task.id}'),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildTaskCard(
+                context: context,
+                task: task,
+                visibleTasks: visibleTasks,
+                allTasks: allTasks,
+                width: double.infinity,
+                dragHandle: ReorderableDelayedDragStartListener(
+                  index: index,
+                  child: _buildTaskDragHandleVisual(context, task.id),
+                ),
               ),
             );
           },
+        ),
+        if (completedTasks.isNotEmpty)
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _buildTaskCard(
+                  context: context,
+                  task: completedTasks[index],
+                  visibleTasks: visibleTasks,
+                  allTasks: allTasks,
+                  width: double.infinity,
+                ),
+              ),
+              childCount: completedTasks.length,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildReorderableTaskCard({
+    required BuildContext context,
+    required Task task,
+    required List<Task> visibleTasks,
+    required List<Task> allTasks,
+    required double width,
+    required bool dragEnabled,
+  }) {
+    final canDrag = dragEnabled && task.status != 'completed';
+    final reorderableVisibleTasks = visibleTasks
+        .where((item) => item.status != 'completed')
+        .toList(growable: false);
+
+    if (!canDrag) {
+      return _buildTaskCard(
+        context: context,
+        task: task,
+        visibleTasks: visibleTasks,
+        allTasks: allTasks,
+        width: width,
+      );
+    }
+
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) => details.data != task.id,
+      onAcceptWithDetails: (details) {
+        _reorderTasks(
+          draggedId: details.data,
+          targetId: task.id,
+          visibleTasks: reorderableVisibleTasks,
+          allTasks: allTasks,
+        );
+      },
+      builder: (context, candidates, rejected) {
+        final isTargeted = candidates.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: isTargeted ? const EdgeInsets.all(2) : EdgeInsets.zero,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            border: isTargeted
+                ? Border.all(color: AppTheme.primary.withValues(alpha: 0.82))
+                : null,
+          ),
+          child: _buildTaskCard(
+            context: context,
+            task: task,
+            visibleTasks: visibleTasks,
+            allTasks: allTasks,
+            width: width,
+            dragging: _draggingTaskId == task.id,
+            dragHandle: _buildTaskDragHandle(
+              context: context,
+              task: task,
+              visibleTasks: visibleTasks,
+              allTasks: allTasks,
+              width: width,
+            ),
+          ),
         );
       },
     );
   }
 
-  String _formatHeaderDate(DateTime d) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return '${days[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}';
+  Widget _buildTaskCard({
+    required BuildContext context,
+    required Task task,
+    required List<Task> visibleTasks,
+    required List<Task> allTasks,
+    required double width,
+    bool dragging = false,
+    Widget? dragHandle,
+  }) {
+    final isExpanded = _expandedTaskId == task.id;
+    final isCompleted = task.status == 'completed';
+    final labels = decodeStoredLabels(task.category);
+    final collapsedLabels = labels.take(2).toList(growable: false);
+    final extraLabelCount = labels.length - collapsedLabels.length;
+    final priority = TaskPriority.fromValue(task.priority);
+    final priorityColor = _priorityColor(priority);
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final borderColor = isCompleted
+        ? onSurface.withValues(alpha: 0.18)
+        : priorityColor.withValues(alpha: 0.62);
+    final fillColor = isCompleted
+        ? onSurface.withValues(alpha: 0.03)
+        : priorityColor.withValues(alpha: dragging ? 0.18 : 0.12);
+    final dueAt = task.dueAt;
+    final collapsedDueText = task.placement == TaskPlacement.week.value
+        ? 'This week'
+        : dueAt == null
+            ? null
+            : _formatTaskDueText(context, dueAt);
+    final expandedDueText = dueAt == null
+        ? null
+        : _formatExpandedTaskDueText(context, dueAt);
+    final resolvedCollapsedDueText =
+        collapsedDueText == null || collapsedDueText.isEmpty
+            ? null
+            : collapsedDueText;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPressStart: (details) => _showTaskActionsSheet(
+        context: context,
+        globalPosition: details.globalPosition,
+        task: task,
+        allTasks: allTasks,
+        visibleTasks: visibleTasks,
+      ),
+      child: AnimatedContainer(
+        key: ValueKey('task-card-border-${task.id}'),
+        duration: const Duration(milliseconds: 140),
+        width: width,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          color: fillColor,
+          border: Border.all(color: borderColor, width: 1.6),
+        ),
+        child: Stack(
+          children: [
+            GlassCard(
+              onTap: () => _toggleTaskExpansion(task.id),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                14,
+                14,
+                dragHandle != null ? (isExpanded ? 30 : 24) : (isExpanded ? 14 : 12),
+              ),
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: CustomCheckbox(
+                            value: isCompleted,
+                            onChanged: (value) {
+                              ref.read(tasksRepositoryProvider).updateTask(
+                                    task.copyWith(
+                                      status:
+                                          value == true ? 'completed' : 'pending',
+                                    ),
+                                  );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                task.title,
+                                maxLines: isExpanded ? 3 : 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: isExpanded ? 17 : 15,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: isCompleted
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                  color: isCompleted
+                                      ? onSurface.withValues(alpha: 0.3)
+                                      : onSurface,
+                                ),
+                              ),
+                              if (!isExpanded &&
+                                  (collapsedLabels.isNotEmpty ||
+                                      extraLabelCount > 0)) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final label in collapsedLabels)
+                                      _CompactTaskPill(
+                                        icon: Icons.label_outline_rounded,
+                                        text: label,
+                                      ),
+                                    if (extraLabelCount > 0)
+                                      _CompactTaskPill(
+                                        icon: Icons.add_rounded,
+                                        text: '+$extraLabelCount',
+                                      ),
+                                  ],
+                                ),
+                              ],
+                              if (isExpanded &&
+                                  (task.details?.trim().isNotEmpty == true ||
+                                      task.sourceNoteId != null)) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  task.details?.trim().isNotEmpty == true
+                                      ? task.details!
+                                      : 'Source note attached',
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.35,
+                                    color: onSurface.withValues(alpha: 0.6),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: priorityColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: priorityColor.withValues(alpha: 0.24),
+                                ),
+                              ),
+                              child: Text(
+                                priority.label,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: priorityColor,
+                                ),
+                              ),
+                            ),
+                            if (!isExpanded &&
+                                resolvedCollapsedDueText != null) ...[
+                              const SizedBox(height: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 112),
+                                child: Text(
+                                  resolvedCollapsedDueText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.end,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.primary.withValues(alpha: 0.9),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Icon(
+                              isExpanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              color: onSurface.withValues(alpha: 0.52),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (isExpanded) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final label in labels)
+                            _MetaPill(
+                              icon: Icons.label_outline_rounded,
+                              text: label,
+                            ),
+                          if (expandedDueText != null &&
+                              expandedDueText.isNotEmpty)
+                            _MetaPill(
+                              icon: Icons.schedule_rounded,
+                              text: expandedDueText,
+                              accent: AppTheme.primary,
+                            ),
+                          if (task.reminderAt != null)
+                            _MetaPill(
+                              icon: Icons.notifications_active_outlined,
+                              text: 'Reminder ${_formatExpandedTaskDueText(
+                                context,
+                                task.reminderAt!,
+                              )}',
+                              accent: AppTheme.primary,
+                            ),
+                          if (task.placement == TaskPlacement.week.value)
+                            const _MetaPill(
+                              icon: Icons.view_week_outlined,
+                              text: 'This week',
+                              accent: AppTheme.primary,
+                            ),
+                          if (isCompleted)
+                            _MetaPill(
+                              icon: Icons.check_rounded,
+                              text: 'Done',
+                              accent: onSurface.withValues(alpha: 0.58),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      _buildExpandedTaskSource(context, task),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _showReschedulePopup(task),
+                              icon: const Icon(Icons.schedule_rounded, size: 16),
+                              label: const Text('Reschedule'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => _showEditTaskDialog(context, task),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.primary,
+                                foregroundColor: Colors.black,
+                              ),
+                              icon: const Icon(Icons.edit_outlined, size: 16),
+                              label: const Text('Edit details'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (dragHandle != null)
+              Positioned(
+                bottom: 3,
+                left: 0,
+                right: 0,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: dragHandle,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
-  String _formatChipDate(DateTime d) {
+  Widget _buildExpandedTaskSource(BuildContext context, Task task) {
+    final details = task.details?.trim();
+    if (task.sourceNoteId == null) {
+      return _TaskNotePanel(
+        key: ValueKey('task-note-panel-${task.id}'),
+        heading: 'TASK NOTE',
+        title: details?.isNotEmpty == true ? 'Tap to edit task note' : null,
+        body: details?.isNotEmpty == true
+            ? details!
+            : 'No extra note is attached to this task yet.',
+        helperText: 'Tap to add or edit the task note',
+        onTap: () => _showEditTaskDialog(context, task),
+      );
+    }
+
+    final notesRepo = ref.read(notesRepositoryProvider);
+    return FutureBuilder<Note?>(
+      future: notesRepo.getNoteById(task.sourceNoteId!),
+      builder: (context, snapshot) {
+        final note = snapshot.data;
+        return _TaskNotePanel(
+          key: ValueKey('source-note-panel-${task.id}'),
+          heading: 'SOURCE NOTE',
+          title: note?.title,
+          body: note == null
+              ? 'Source note could not be loaded.'
+              : note.originalText.trim().isEmpty
+                  ? 'No note text available.'
+                  : note.originalText.trim(),
+          helperText: note == null ? null : 'Tap to open and edit the source note',
+          onTap: note == null
+              ? null
+              : () => _openSourceNoteFromTask(context, note.id),
+        );
+      },
+    );
+  }
+
+  Future<void> _showEditTaskDialog(BuildContext context, Task task) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => TaskEditorDialog(task: task),
+    );
+  }
+
+  Future<void> _openSourceNoteFromTask(
+    BuildContext context,
+    int noteId,
+  ) async {
+    final notesRepo = ref.read(notesRepositoryProvider);
+    final sourceNote = await notesRepo.getNoteById(noteId);
+    if (sourceNote == null || !mounted || !context.mounted) return;
+
+    final attachments = await notesRepo.getAttachmentsForNote(noteId);
+    if (!mounted || !context.mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => NoteEditorDialog(
+        note: sourceNote,
+        initialAttachments: attachments,
+      ),
+    );
+  }
+
+  void _toggleTaskExpansion(int taskId) {
+    setState(() {
+      _expandedTaskId = _expandedTaskId == taskId ? null : taskId;
+    });
+  }
+
+  Widget _buildTaskDragHandle({
+    required BuildContext context,
+    required Task task,
+    required List<Task> visibleTasks,
+    required List<Task> allTasks,
+    required double width,
+  }) {
+    return LongPressDraggable<int>(
+      data: task.id,
+      delay: const Duration(milliseconds: 120),
+      hapticFeedbackOnStart: true,
+      maxSimultaneousDrags: 1,
+      onDragStarted: () => setState(() {
+        _draggingTaskId = task.id;
+        _expandedTaskId = null;
+      }),
+      onDragCompleted: () => setState(() => _draggingTaskId = null),
+      onDraggableCanceled: (_, __) => setState(() => _draggingTaskId = null),
+      onDragEnd: (_) => setState(() => _draggingTaskId = null),
+      feedback: Material(
+        color: Colors.transparent,
+        child: SizedBox(
+          width: width,
+          child: Opacity(
+            opacity: 0.96,
+            child: _buildTaskCard(
+              context: context,
+              task: task,
+              visibleTasks: visibleTasks,
+              allTasks: allTasks,
+              width: width,
+              dragging: true,
+            ),
+          ),
+        ),
+      ),
+      child: Container(
+        child: _buildTaskDragHandleVisual(context, task.id),
+      ),
+    );
+  }
+
+  Widget _buildTaskDragHandleVisual(BuildContext context, int taskId) {
+    return Container(
+      key: ValueKey('task-drag-handle-$taskId'),
+      width: 64,
+      height: 24,
+      alignment: Alignment.center,
+      color: Colors.transparent,
+      child: Container(
+        width: 22,
+        height: 4,
+        decoration: BoxDecoration(
+          color: AppTheme.mutedTextColor(context, opacity: 0.42),
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _reorderTasks({
+    required int draggedId,
+    required int targetId,
+    required List<Task> visibleTasks,
+    required List<Task> allTasks,
+  }) async {
+    final visibleIds =
+        visibleTasks.map((task) => task.id).toList(growable: true);
+    final fromIndex = visibleIds.indexOf(draggedId);
+    final toIndex = visibleIds.indexOf(targetId);
+    if (fromIndex == -1 || toIndex == -1 || fromIndex == toIndex) {
+      return;
+    }
+
+    final movedId = visibleIds.removeAt(fromIndex);
+    visibleIds.insert(toIndex, movedId);
+
+    final reorderedIds = <int>[];
+    var visibleIndex = 0;
+    for (final task in allTasks) {
+      if (visibleTasks.any((item) => item.id == task.id)) {
+        reorderedIds.add(visibleIds[visibleIndex]);
+        visibleIndex += 1;
+      } else {
+        reorderedIds.add(task.id);
+      }
+    }
+
+    await ref.read(tasksRepositoryProvider).replaceManualOrder(reorderedIds);
+    ref.read(selectedTaskSortProvider.notifier).state = _TaskSortMode.manual;
+  }
+
+  Future<void> _reorderDayTasks({
+    required int oldIndex,
+    required int newIndex,
+    required List<Task> activeVisibleTasks,
+    required List<Task> allTasks,
+  }) async {
+    if (activeVisibleTasks.length < 2) return;
+
+    var resolvedNewIndex = newIndex;
+    if (resolvedNewIndex > oldIndex) {
+      resolvedNewIndex -= 1;
+    }
+    resolvedNewIndex = resolvedNewIndex.clamp(0, activeVisibleTasks.length - 1);
+    if (oldIndex == resolvedNewIndex) return;
+
+    final reorderedActiveIds =
+        activeVisibleTasks.map((task) => task.id).toList(growable: true);
+    final movedId = reorderedActiveIds.removeAt(oldIndex);
+    reorderedActiveIds.insert(resolvedNewIndex, movedId);
+
+    final activeIdSet = activeVisibleTasks.map((task) => task.id).toSet();
+    final rebuiltOrder = <int>[];
+    var activeIndex = 0;
+    for (final task in allTasks) {
+      if (activeIdSet.contains(task.id)) {
+        rebuiltOrder.add(reorderedActiveIds[activeIndex]);
+        activeIndex += 1;
+      } else {
+        rebuiltOrder.add(task.id);
+      }
+    }
+
+    await ref.read(tasksRepositoryProvider).replaceManualOrder(rebuiltOrder);
+    ref.read(selectedTaskSortProvider.notifier).state = _TaskSortMode.manual;
+  }
+
+  void _selectDateScope(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final tomorrow = today.add(const Duration(days: 1));
-    final norm = DateTime(d.year, d.month, d.day);
-    if (norm == today) return 'Today';
-    if (norm == tomorrow) return 'Tomorrow';
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+
+    ref.read(selectedDateProvider.notifier).state = normalized;
+    ref.read(selectedTaskScopeProvider.notifier).state =
+        normalized == today ? _TaskScope.today : _TaskScope.day;
+  }
+
+  Future<void> _showRemainingSummary(int remainingCount, int totalCount) async {
+    final message = totalCount == 0
+        ? 'Nothing to finish right now'
+        : remainingCount == 1
+            ? '1 still to finish'
+            : '$remainingCount still to finish';
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 110),
+        backgroundColor: AppTheme.panelSurfaceColor(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          child: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showReschedulePopup(Task task) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        Future<void> runAction(Future<void> Function() action) async {
+          Navigator.of(dialogContext).pop();
+          await action();
+        }
+
+        return Dialog(
+          backgroundColor: AppTheme.panelSurfaceColor(context),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Reschedule task',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  task.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.mutedTextColor(context, opacity: 0.76),
+                      ),
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _RescheduleOptionChip(
+                      label: 'Today',
+                      icon: Icons.wb_sunny_outlined,
+                      onTap: () => runAction(
+                        () => _moveTaskToRelativeDay(task, 0),
+                      ),
+                    ),
+                    _RescheduleOptionChip(
+                      label: 'Tomorrow',
+                      icon: Icons.north_east_rounded,
+                      onTap: () => runAction(
+                        () => _moveTaskToRelativeDay(task, 1),
+                      ),
+                    ),
+                    _RescheduleOptionChip(
+                      label: 'This week',
+                      icon: Icons.view_week_outlined,
+                      onTap: () => runAction(
+                        () => _moveTaskToWeek(task),
+                      ),
+                    ),
+                    _RescheduleOptionChip(
+                      label: 'Specific day',
+                      icon: Icons.calendar_today_outlined,
+                      onTap: () => runAction(
+                        () => _pickSpecificTaskDay(task),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickSpecificTaskDay(Task task) async {
+    final initialDate = task.dueAt ?? DateTime.now();
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (pickedDate == null || !mounted) return;
+
+    final normalized = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+    );
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    await ref.read(tasksRepositoryProvider).rescheduleTask(
+          task.id,
+          dueAt: normalized,
+          placement:
+              normalized == today ? TaskPlacement.today : TaskPlacement.scheduled,
+        );
+
+    if (!mounted) return;
+    _selectDateScope(normalized);
+  }
+
+  Future<void> _showTaskActionsSheet({
+    required BuildContext context,
+    required Offset globalPosition,
+    required Task task,
+    required List<Task> allTasks,
+    required List<Task> visibleTasks,
+  }) async {
+    HapticFeedback.mediumImpact();
+
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlayBox == null) return;
+
+    final localPosition = overlayBox.globalToLocal(globalPosition);
+    const menuWidth = 304.0;
+    final showManualMoveOptions =
+        ref.read(selectedTaskSortProvider) == _TaskSortMode.manual &&
+            visibleTasks.length > 1;
+    final actionCount = 8 + (showManualMoveOptions ? 2 : 0);
+    final estimatedHeight =
+        (98.0 + (actionCount * 52.0)).clamp(220.0, 420.0).toDouble();
+    final maxLeft = overlayBox.size.width - menuWidth - 12;
+    final left =
+        (localPosition.dx - (menuWidth / 2)).clamp(12.0, maxLeft).toDouble();
+    final spaceBelow = overlayBox.size.height - localPosition.dy - 12;
+    final top = spaceBelow >= estimatedHeight
+        ? (localPosition.dy + 12)
+        : (localPosition.dy - estimatedHeight - 12)
+            .clamp(12.0, overlayBox.size.height - estimatedHeight - 12)
+            .toDouble();
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierLabel: 'Task actions',
+      barrierDismissible: true,
+      barrierColor: Colors.transparent,
+      pageBuilder: (dialogContext, _, __) {
+        Future<void> runAction(Future<void> Function() action) async {
+          Navigator.of(dialogContext).pop();
+          await action();
+        }
+
+        return Material(
+          type: MaterialType.transparency,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => Navigator.of(dialogContext).pop(),
+                ),
+              ),
+              Positioned(
+                left: left,
+                top: top,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: menuWidth,
+                    maxHeight: overlayBox.size.height - 24,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppTheme.panelSurfaceColor(context),
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(
+                        color: AppTheme.borderColorFor(context, opacity: 0.9),
+                      ),
+                      boxShadow: AppTheme.panelShadow(context),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                            child: Text(
+                              task.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          Divider(
+                            height: 1,
+                            color: AppTheme.borderColorFor(
+                              context,
+                              opacity: 0.78,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Flexible(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _TaskActionTile(
+                                    icon: Icons.open_in_full_rounded,
+                                    label: 'Open details',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.openDetails,
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.edit_outlined,
+                                    label: 'Edit task',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.edit,
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      10,
+                                      10,
+                                      4,
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        'Move to',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: AppTheme.mutedTextColor(
+                                                context,
+                                                opacity: 0.72,
+                                              ),
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.history_toggle_off_rounded,
+                                    label: 'Yesterday',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.moveYesterday,
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.wb_sunny_outlined,
+                                    label: 'Today',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.moveToday,
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.north_east_rounded,
+                                    label: 'Tomorrow',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.moveTomorrow,
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.view_week_outlined,
+                                    label: 'This week',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.moveWeek,
+                                      ),
+                                    ),
+                                  ),
+                                  if (showManualMoveOptions) ...[
+                                    _TaskActionTile(
+                                      icon: Icons.vertical_align_top_rounded,
+                                      label: 'Move to top',
+                                      onTap: () => runAction(
+                                        () => _handleTaskMenuAction(
+                                          context,
+                                          task,
+                                          _TaskMenuAction.moveTop,
+                                          allTasks: allTasks,
+                                          visibleTasks: visibleTasks,
+                                        ),
+                                      ),
+                                    ),
+                                    _TaskActionTile(
+                                      icon:
+                                          Icons.vertical_align_bottom_rounded,
+                                      label: 'Move to bottom',
+                                      onTap: () => runAction(
+                                        () => _handleTaskMenuAction(
+                                          context,
+                                          task,
+                                          _TaskMenuAction.moveBottom,
+                                          allTasks: allTasks,
+                                          visibleTasks: visibleTasks,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  _TaskActionTile(
+                                    icon: Icons.archive_outlined,
+                                    label: 'Archive',
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.archive,
+                                      ),
+                                    ),
+                                  ),
+                                  _TaskActionTile(
+                                    icon: Icons.delete_outline_rounded,
+                                    label: 'Delete',
+                                    destructive: true,
+                                    onTap: () => runAction(
+                                      () => _handleTaskMenuAction(
+                                        context,
+                                        task,
+                                        _TaskMenuAction.delete,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _handleTaskMenuAction(
+    BuildContext context,
+    Task task,
+    _TaskMenuAction action, {
+    List<Task>? allTasks,
+    List<Task>? visibleTasks,
+  }) async {
+    switch (action) {
+      case _TaskMenuAction.moveYesterday:
+        await _moveTaskToRelativeDay(task, -1);
+        return;
+      case _TaskMenuAction.moveToday:
+        await _moveTaskToRelativeDay(task, 0);
+        return;
+      case _TaskMenuAction.moveTomorrow:
+        await _moveTaskToRelativeDay(task, 1);
+        return;
+      case _TaskMenuAction.moveWeek:
+        await _moveTaskToWeek(task);
+        return;
+      case _TaskMenuAction.moveTop:
+        if (allTasks == null || visibleTasks == null) return;
+        await _moveTaskInManualOrder(
+          task: task,
+          allTasks: allTasks,
+          visibleTasks: visibleTasks,
+          moveToTop: true,
+        );
+        return;
+      case _TaskMenuAction.moveBottom:
+        if (allTasks == null || visibleTasks == null) return;
+        await _moveTaskInManualOrder(
+          task: task,
+          allTasks: allTasks,
+          visibleTasks: visibleTasks,
+          moveToTop: false,
+        );
+        return;
+      case _TaskMenuAction.openDetails:
+        await _showTaskDetails(context, task);
+        return;
+      case _TaskMenuAction.edit:
+        await showDialog<void>(
+          context: context,
+          builder: (context) => TaskEditorDialog(task: task),
+        );
+        return;
+      case _TaskMenuAction.archive:
+        await ref.read(tasksRepositoryProvider).archiveTask(task.id);
+        return;
+      case _TaskMenuAction.delete:
+        final messenger = ScaffoldMessenger.of(context);
+        await ref.read(tasksRepositoryProvider).deleteTask(task.id);
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Task "${task.title}" deleted'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+    }
+  }
+
+  Future<void> _moveTaskToRelativeDay(Task task, int offsetDays) async {
+    final now = DateTime.now();
+    final target = DateTime(now.year, now.month, now.day)
+        .add(Duration(days: offsetDays));
+    await ref.read(tasksRepositoryProvider).rescheduleTask(
+          task.id,
+          dueAt: target,
+          placement:
+              offsetDays == 0 ? TaskPlacement.today : TaskPlacement.scheduled,
+        );
+  }
+
+  Future<void> _moveTaskToWeek(Task task) async {
+    await ref.read(tasksRepositoryProvider).rescheduleTask(
+          task.id,
+          dueAt: null,
+          placement: TaskPlacement.week,
+        );
+  }
+
+  Future<void> _moveTaskInManualOrder({
+    required Task task,
+    required List<Task> allTasks,
+    required List<Task> visibleTasks,
+    required bool moveToTop,
+  }) async {
+    final visibleIds = visibleTasks.map((item) => item.id).toSet();
+    final updatedSection = visibleTasks.map((item) => item.id).toList();
+
+    updatedSection.remove(task.id);
+    if (moveToTop) {
+      updatedSection.insert(0, task.id);
+    } else {
+      updatedSection.add(task.id);
+    }
+
+    final currentOrder = allTasks.map((item) => item.id).toList();
+    final rebuiltOrder = <int>[];
+    var inserted = false;
+
+    for (final id in currentOrder) {
+      if (visibleIds.contains(id)) {
+        if (!inserted) {
+          rebuiltOrder.addAll(updatedSection);
+          inserted = true;
+        }
+      } else {
+        rebuiltOrder.add(id);
+      }
+    }
+
+    if (!inserted) {
+      rebuiltOrder.addAll(updatedSection);
+    }
+
+    await ref.read(tasksRepositoryProvider).replaceManualOrder(rebuiltOrder);
+    _showSnack(
+      moveToTop ? 'Task moved to the top.' : 'Task moved to the bottom.',
+    );
+  }
+
+  Future<void> _showTaskDetails(BuildContext context, Task task) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.9,
+        child: TaskDetailSheet(task: task),
+      ),
+    );
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _showArchivedTasksSheet(
+    BuildContext context,
+    List<Task> archivedTasks,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Archived tasks',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 14),
+              if (archivedTasks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 18),
+                  child: Text('No archived tasks yet.'),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: archivedTasks.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final task = archivedTasks[index];
+                      final priorityColor =
+                          _priorityColor(TaskPriority.fromValue(task.priority));
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: AppTheme.softSurfaceColor(context),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: priorityColor.withValues(alpha: 0.22),
+                          ),
+                        ),
+                        child: ListTile(
+                          title: Text(task.title),
+                          subtitle: task.archivedAt == null
+                              ? null
+                              : Text(
+                                  'Archived ${_formatChipDate(task.archivedAt!)}',
+                                ),
+                          trailing: TextButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(tasksRepositoryProvider)
+                                  .restoreTask(task.id);
+                              if (!context.mounted) return;
+                              Navigator.of(context).pop();
+                            },
+                            child: const Text('Restore'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  int _priorityRank(TaskPriority priority) {
+    switch (priority) {
+      case TaskPriority.mustDo:
+        return 0;
+      case TaskPriority.important:
+        return 1;
+      case TaskPriority.wantToDo:
+        return 2;
+      case TaskPriority.lowPriority:
+        return 3;
+    }
+  }
+
+  String _sortLabel(_TaskSortMode mode) {
+    switch (mode) {
+      case _TaskSortMode.manual:
+        return 'Custom';
+      case _TaskSortMode.priority:
+        return 'Priority';
+      case _TaskSortMode.dueDate:
+        return 'Time';
+      case _TaskSortMode.title:
+        return 'Title';
+    }
+  }
+
+  IconData _sortIcon(_TaskSortMode mode) {
+    switch (mode) {
+      case _TaskSortMode.manual:
+        return Icons.drag_indicator_rounded;
+      case _TaskSortMode.priority:
+        return Icons.flag_rounded;
+      case _TaskSortMode.dueDate:
+        return Icons.schedule_rounded;
+      case _TaskSortMode.title:
+        return Icons.sort_by_alpha_rounded;
+    }
+  }
+
+  static Color _priorityColor(TaskPriority priority) {
+    switch (priority) {
+      case TaskPriority.mustDo:
+        return Colors.redAccent;
+      case TaskPriority.important:
+        return Colors.orangeAccent;
+      case TaskPriority.wantToDo:
+        return Colors.blueAccent;
+      case TaskPriority.lowPriority:
+        return Colors.grey;
+    }
+  }
+
+  String _formatHeaderDate(DateTime date) {
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
-    return '${months[d.month - 1]} ${d.day}';
+    const days = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${days[date.weekday - 1]}, ${months[date.month - 1]} ${date.day}';
+  }
+
+  String _formatChipDate(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final tomorrow = today.add(const Duration(days: 1));
+    final normalized = DateTime(date.year, date.month, date.day);
+    if (normalized == yesterday) return 'Yesterday';
+    if (normalized == today) return 'Today';
+    if (normalized == tomorrow) return 'Tomorrow';
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[date.month - 1]} ${date.day}';
+  }
+
+  String _formatTaskDueText(BuildContext context, DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final normalized = DateTime(date.year, date.month, date.day);
+    final hasTime = date.hour != 0 || date.minute != 0;
+    if (normalized == today) {
+      if (!hasTime) return '';
+      return TimeOfDay.fromDateTime(date).format(context);
+    }
+
+    final base = _formatChipDate(date);
+    if (!hasTime) {
+      return base;
+    }
+    return '$base ${TimeOfDay.fromDateTime(date).format(context)}';
+  }
+
+  String _formatExpandedTaskDueText(BuildContext context, DateTime date) {
+    final compact = _formatTaskDueText(context, date);
+    if (compact.isNotEmpty) return compact;
+    return _formatChipDate(date);
   }
 }
 
-// --- Reusable Widgets ---
-
 class _DateNavigator extends StatelessWidget {
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-
   const _DateNavigator({
     required this.label,
     required this.isActive,
     required this.onTap,
   });
 
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     return GestureDetector(
       onTap: onTap,
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
-              color: isActive ? onSurface : onSurface.withValues(alpha: 0.4),
-            ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: isActive
+              ? AppTheme.primary.withValues(alpha: 0.12)
+              : Theme.of(context).colorScheme.surface,
+          border: Border.all(
+            color: isActive
+                ? AppTheme.primary.withValues(alpha: 0.24)
+                : Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
           ),
-          const SizedBox(height: 4),
-          if (isActive)
-            Container(
-              width: 4,
-              height: 4,
-              decoration: const BoxDecoration(
-                color: AppTheme.primary,
-                shape: BoxShape.circle,
-              ),
-            ),
-        ],
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+            color: isActive ? AppTheme.primary : onSurface.withValues(alpha: 0.72),
+          ),
+        ),
       ),
     );
   }
 }
 
 class _ScopeChip extends StatelessWidget {
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-
   const _ScopeChip({
     required this.label,
     required this.isActive,
     required this.onTap,
   });
+
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -793,7 +2089,10 @@ class _ScopeChip extends StatelessWidget {
           style: TextStyle(
             color: isActive
                 ? AppTheme.primary
-                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.62),
             fontWeight: FontWeight.w700,
             fontSize: 12,
           ),
@@ -804,29 +2103,426 @@ class _ScopeChip extends StatelessWidget {
 }
 
 class _CircleIconButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-
   const _CircleIconButton({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Container(
+    return SizedBox(
       width: 40,
       height: 40,
-      decoration: BoxDecoration(
-        color: isDark ? AppTheme.surface : Colors.white,
-        shape: BoxShape.circle,
-        border:
-            Border.all(color: isDark ? AppTheme.border : Colors.black.withValues(alpha: 0.1)),
+        child: IconButton(
+          icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
+          onPressed: onTap,
+          padding: EdgeInsets.zero,
+          splashRadius: 20,
       ),
-      child: IconButton(
-        icon: Icon(icon,
-            size: 20, color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
-        onPressed: onTap,
-        padding: EdgeInsets.zero,
+    );
+  }
+}
+
+class _TaskFilterChip extends StatelessWidget {
+  const _TaskFilterChip({
+    required this.label,
+    required this.isActive,
+    required this.onTap,
+    this.color,
+  });
+
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = color ?? AppTheme.primary;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: isActive
+              ? accent.withValues(alpha: 0.14)
+              : Theme.of(context).colorScheme.surface,
+          border: Border.all(
+            color: isActive
+                ? accent.withValues(alpha: 0.34)
+                : Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isActive
+                ? accent
+                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.66),
+            fontWeight: FontWeight.w700,
+            fontSize: 12,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RemainingIndicator extends StatelessWidget {
+  const _RemainingIndicator({
+    required this.remainingCount,
+    required this.totalCount,
+    required this.onTap,
+  });
+
+  final int remainingCount;
+  final int totalCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: AppTheme.primary.withValues(alpha: 0.12),
+            border: Border.all(
+              color: AppTheme.primary.withValues(alpha: 0.28),
+            ),
+          ),
+          child: Text(
+            '$remainingCount/$totalCount',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskActionTile extends StatelessWidget {
+  const _TaskActionTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = destructive ? Colors.redAccent : null;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 12),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskNotePanel extends StatelessWidget {
+  const _TaskNotePanel({
+    super.key,
+    required this.heading,
+    required this.body,
+    this.title,
+    this.helperText,
+    this.onTap,
+  });
+
+  final String heading;
+  final String body;
+  final String? title;
+  final String? helperText;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Ink(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.82),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      heading,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color:
+                                AppTheme.mutedTextColor(context, opacity: 0.76),
+                          ),
+                    ),
+                  ),
+                  if (onTap != null)
+                    Icon(
+                      Icons.open_in_new_rounded,
+                      size: 16,
+                      color: AppTheme.mutedTextColor(context, opacity: 0.62),
+                    ),
+                ],
+              ),
+              if (title?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                Text(
+                  title!.trim(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                body,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                      height: 1.45,
+                    ),
+              ),
+              if (helperText?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 10),
+                Text(
+                  helperText!.trim(),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                        color:
+                            AppTheme.mutedTextColor(context, opacity: 0.72),
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RescheduleOptionChip extends StatelessWidget {
+  const _RescheduleOptionChip({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            color: Theme.of(context).colorScheme.surface,
+            border: Border.all(
+              color:
+                  Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: AppTheme.primary),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactTaskPill extends StatelessWidget {
+  const _CompactTaskPill({
+    required this.icon,
+    required this.text,
+  });
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedAccent =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.68);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: resolvedAccent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: resolvedAccent.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: resolvedAccent),
+          const SizedBox(width: 5),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 112),
+            child: Text(
+              text,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: resolvedAccent,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskSortMenuRow extends StatelessWidget {
+  const _TaskSortMenuRow({
+    required this.icon,
+    required this.label,
+    required this.active,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: active ? AppTheme.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            color: active
+                ? Colors.black
+                : Theme.of(context).colorScheme.onSurface,
+          ),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: active
+                      ? Colors.black
+                      : Theme.of(context).colorScheme.onSurface,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({
+    required this.icon,
+    required this.text,
+    this.accent,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedAccent =
+        accent ?? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: resolvedAccent.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: resolvedAccent.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: resolvedAccent),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(
+              text,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: resolvedAccent,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

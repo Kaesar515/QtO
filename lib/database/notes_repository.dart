@@ -4,10 +4,12 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/label_codec.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-final databaseProvider = Provider<AppDatabase>((ref) => throw UnimplementedError());
+final databaseProvider =
+    Provider<AppDatabase>((ref) => throw UnimplementedError());
 
 final notesRepositoryProvider = Provider<NotesRepository>((ref) {
   final db = ref.watch(databaseProvider);
@@ -24,60 +26,113 @@ final noteAttachmentsProvider =
   return ref.watch(notesRepositoryProvider).watchAttachmentsForNote(noteId);
 });
 
-/// Current search query for the notes screen.
 final searchQueryProvider = StateProvider<String>((ref) => '');
-
-/// Currently selected label filter (null = "All Notes").
 final selectedLabelProvider = StateProvider<String?>((ref) => null);
+final labelColorDefaultsProvider =
+    StreamProvider.autoDispose<Map<String, int>>((ref) {
+  return ref.watch(notesRepositoryProvider).watchLabelColorDefaults();
+});
+
+int? resolveDefaultNoteColorForLabels(
+  Iterable<String> labels, {
+  Map<String, int>? colorDefaults,
+}) {
+  final defaults = colorDefaults;
+  if (defaults == null || defaults.isEmpty) {
+    return null;
+  }
+  for (final label in labels) {
+    final color = defaults[label.toLowerCase()];
+    if (color != null) {
+      return color;
+    }
+  }
+  return null;
+}
 
 typedef NoteAttachmentsDirectoryResolver = Future<Directory> Function();
 
 class NotesRepository {
-  final AppDatabase db;
-  final NoteAttachmentsDirectoryResolver _attachmentsDirectoryResolver;
-
   NotesRepository(
     this.db, {
     NoteAttachmentsDirectoryResolver? attachmentsDirectoryResolver,
   }) : _attachmentsDirectoryResolver =
-           attachmentsDirectoryResolver ?? _defaultNoteAttachmentsDirectory;
+            attachmentsDirectoryResolver ?? _defaultNoteAttachmentsDirectory;
 
-  // --- Watchers ---
+  final AppDatabase db;
+  final NoteAttachmentsDirectoryResolver _attachmentsDirectoryResolver;
 
-  /// Watch all non-archived notes, pinned first, then by updatedAt desc.
   Stream<List<Note>> watchActiveNotes() {
+    return _orderedNotesQuery(
+      filter: (t) => t.isArchived.equals(false) & t.trashedAt.isNull(),
+    ).watch();
+  }
+
+  Stream<List<Note>> watchArchivedNotes() {
+    return _orderedNotesQuery(
+      filter: (t) => t.isArchived.equals(true) & t.trashedAt.isNull(),
+    ).watch();
+  }
+
+  Stream<List<Note>> watchTrashedNotes() {
     return (db.select(db.notes)
-          ..where((t) => t.isArchived.equals(false))
+          ..where((t) => t.trashedAt.isNotNull())
           ..orderBy([
-            (t) => OrderingTerm.desc(t.isPinned),
-            (t) => OrderingTerm.asc(t.manualOrder),
+            (t) => OrderingTerm.desc(t.trashedAt),
             (t) => OrderingTerm.desc(t.updatedAt),
           ]))
         .watch();
   }
 
-  /// Legacy: watch all notes (including archived).
-  Stream<List<Note>> watchAllNotes() {
-    return (db.select(db.notes)..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).watch();
+  Stream<List<Note>> watchNotesWithLabel(String label) {
+    final normalized = normalizeLabelName(label);
+    if (normalized == null) {
+      return Stream.value(const <Note>[]);
+    }
+    return watchActiveNotes().map(
+      (notes) => notes
+          .where((note) => storedLabelsContain(note.tags, normalized))
+          .toList(growable: false),
+    );
   }
 
-  /// Watch distinct tags across all notes. Returns a flat list of unique tag strings.
-  Stream<List<String>> watchLabels() {
-    final query = db.selectOnly(db.notes, distinct: true)
-      ..addColumns([db.notes.tags])
-      ..where(db.notes.tags.isNotNull());
+  Stream<List<Note>> watchAllNotes() {
+    return (db.select(db.notes)
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .watch();
+  }
 
-    return query.watch().map((rows) {
-      final tagSet = <String>{};
+  Stream<List<String>> watchAllLabels() {
+    return (db.select(db.labels)..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .watch()
+        .map((rows) => rows.map((row) => row.name).toList(growable: false));
+  }
+
+  Stream<List<AppLabel>> watchAllLabelRecords() {
+    return (db.select(db.labels)..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .watch();
+  }
+
+  Stream<List<String>> watchLabels() => watchAllLabels();
+
+  Stream<Map<String, int>> watchLabelColorDefaults() {
+    return watchAllLabelRecords().map((rows) {
+      final map = <String, int>{};
       for (final row in rows) {
-        final raw = row.read(db.notes.tags);
-        if (raw != null && raw.isNotEmpty) {
-          tagSet.addAll(raw.split(',').map((t) => t.trim()).where((t) => t.isNotEmpty));
+        final color = row.defaultColorIndex;
+        if (color != null) {
+          map[row.name.toLowerCase()] = color;
         }
       }
-      final sorted = tagSet.toList()..sort();
-      return sorted;
+      return map;
     });
+  }
+
+  Stream<List<String>> watchPinnedLabels() {
+    return (db.select(db.pinnedLabels)
+          ..orderBy([(t) => OrderingTerm.asc(t.label)]))
+        .watch()
+        .map((rows) => rows.map((row) => row.label).toList(growable: false));
   }
 
   Stream<List<NoteAttachment>> watchAttachmentsForNote(int noteId) {
@@ -95,16 +150,227 @@ class NotesRepository {
           ]))
         .watch()
         .map((rows) {
-          final map = <int, List<NoteAttachment>>{};
-          for (final attachment in rows) {
-            map.putIfAbsent(attachment.noteId, () => <NoteAttachment>[])
-                .add(attachment);
-          }
-          return map;
-        });
+      final map = <int, List<NoteAttachment>>{};
+      for (final attachment in rows) {
+        map
+            .putIfAbsent(attachment.noteId, () => <NoteAttachment>[])
+            .add(attachment);
+      }
+      return map;
+    });
   }
 
-  // --- CRUD ---
+  Future<List<String>> getAllLabels() async {
+    final rows = await (db.select(db.labels)
+          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+    return rows.map((row) => row.name).toList(growable: false);
+  }
+
+  Future<List<AppLabel>> getAllLabelRecords() {
+    return (db.select(db.labels)..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+  }
+
+  List<String> labelsForNote(Note note) => decodeStoredLabels(note.tags);
+
+  Future<String> createLabel(String name) async {
+    final normalized = normalizeLabelName(name);
+    if (normalized == null) {
+      throw ArgumentError.value(name, 'name', 'Label cannot be empty.');
+    }
+
+    final existing = await _findLabelIgnoreCase(normalized);
+    final resolved = existing ?? normalized;
+    if (existing == null) {
+      await db.into(db.labels).insert(
+            LabelsCompanion.insert(name: resolved),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+    return resolved;
+  }
+
+  Future<void> ensureLabelsExist(Iterable<String> labels) async {
+    for (final label in labels) {
+      await createLabel(label);
+    }
+  }
+
+  Future<void> setLabelDefaultColor(String label, int? colorIndex) async {
+    final normalized = await createLabel(label);
+    await (db.update(db.labels)..where((t) => t.name.equals(normalized))).write(
+      LabelsCompanion(
+        defaultColorIndex: Value(colorIndex),
+      ),
+    );
+  }
+
+  int? resolveDefaultColorForLabels(
+    Iterable<String> labels, {
+    Map<String, int>? colorDefaults,
+  }) {
+    return resolveDefaultNoteColorForLabels(
+      labels,
+      colorDefaults: colorDefaults,
+    );
+  }
+
+  Future<void> togglePinnedLabel(String label) async {
+    final normalized = await createLabel(label);
+    final existing = await (db.select(db.pinnedLabels)
+          ..where((t) => t.label.equals(normalized)))
+        .getSingleOrNull();
+    if (existing != null) {
+      await (db.delete(db.pinnedLabels)
+            ..where((t) => t.label.equals(normalized)))
+          .go();
+      return;
+    }
+
+    await db.into(db.pinnedLabels).insert(
+          PinnedLabelsCompanion.insert(label: normalized),
+          mode: InsertMode.insertOrIgnore,
+        );
+  }
+
+  Future<bool> isLabelPinned(String label) async {
+    final normalized = normalizeLabelName(label);
+    if (normalized == null) return false;
+    final existing = await (db.select(db.pinnedLabels)
+          ..where((t) => t.label.equals(normalized)))
+        .getSingleOrNull();
+    return existing != null;
+  }
+
+  Future<void> renameLabel(String oldLabel, String newLabel) async {
+    final normalizedOld = normalizeLabelName(oldLabel);
+    final normalizedNew = normalizeLabelName(newLabel);
+    if (normalizedOld == null || normalizedNew == null) return;
+    if (normalizedOld.toLowerCase() == normalizedNew.toLowerCase()) return;
+
+    final oldRecord = await (db.select(db.labels)
+          ..where((t) => t.name.equals(normalizedOld)))
+        .getSingleOrNull();
+    final resolvedNew = await createLabel(normalizedNew);
+    final notes =
+        await (db.select(db.notes)..where((t) => t.tags.isNotNull())).get();
+    for (final note in notes) {
+      final currentLabels = labelsForNote(note);
+      if (!currentLabels
+          .any((label) => label.toLowerCase() == normalizedOld.toLowerCase())) {
+        continue;
+      }
+      final updatedLabels = currentLabels
+          .map((label) => label.toLowerCase() == normalizedOld.toLowerCase()
+              ? resolvedNew
+              : label)
+          .toList(growable: false);
+      await _writeLabelsToNote(note, updatedLabels);
+    }
+
+    final wasPinned = await isLabelPinned(normalizedOld);
+    await (db.delete(db.pinnedLabels)
+          ..where((t) => t.label.equals(normalizedOld)))
+        .go();
+    if (wasPinned) {
+      await db.into(db.pinnedLabels).insert(
+            PinnedLabelsCompanion.insert(label: resolvedNew),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+
+    if (oldRecord?.defaultColorIndex != null) {
+      await setLabelDefaultColor(resolvedNew, oldRecord!.defaultColorIndex);
+    }
+
+    await (db.delete(db.labels)..where((t) => t.name.equals(normalizedOld)))
+        .go();
+  }
+
+  Future<void> renameLabelGlobal(String oldLabel, String newLabel) {
+    return renameLabel(oldLabel, newLabel);
+  }
+
+  Future<void> deleteLabel(String label) async {
+    final normalized = normalizeLabelName(label);
+    if (normalized == null) return;
+
+    final notes =
+        await (db.select(db.notes)..where((t) => t.tags.isNotNull())).get();
+    for (final note in notes) {
+      final currentLabels = labelsForNote(note);
+      if (!currentLabels
+          .any((item) => item.toLowerCase() == normalized.toLowerCase())) {
+        continue;
+      }
+      final updatedLabels = currentLabels
+          .where((item) => item.toLowerCase() != normalized.toLowerCase())
+          .toList(growable: false);
+      await _writeLabelsToNote(note, updatedLabels);
+    }
+
+    await (db.delete(db.pinnedLabels)..where((t) => t.label.equals(normalized)))
+        .go();
+    await (db.delete(db.labels)..where((t) => t.name.equals(normalized))).go();
+  }
+
+  Future<void> deleteLabelGlobal(String label) => deleteLabel(label);
+
+  Future<void> setLabelsOnNote(int noteId, Iterable<String> labels) async {
+    final note = await getNoteById(noteId);
+    if (note == null) return;
+
+    final cleaned = decodeStoredLabels(encodeStoredLabels(labels));
+    await ensureLabelsExist(cleaned);
+    await _writeLabelsToNote(note, cleaned);
+  }
+
+  Future<void> assignLabelsToNote(int noteId, Iterable<String> labels) async {
+    final note = await getNoteById(noteId);
+    if (note == null) return;
+
+    final merged = <String>[
+      ...labelsForNote(note),
+      ...labels,
+    ];
+    await setLabelsOnNote(noteId, merged);
+  }
+
+  Future<void> toggleLabelOnNote(int noteId, String label) async {
+    final note = await getNoteById(noteId);
+    if (note == null) return;
+
+    final normalized = normalizeLabelName(label);
+    if (normalized == null) return;
+
+    final currentLabels = labelsForNote(note);
+    final exists = currentLabels
+        .any((item) => item.toLowerCase() == normalized.toLowerCase());
+    if (exists) {
+      await setLabelsOnNote(
+        noteId,
+        currentLabels
+            .where((item) => item.toLowerCase() != normalized.toLowerCase()),
+      );
+      return;
+    }
+
+    await setLabelsOnNote(noteId, [...currentLabels, normalized]);
+  }
+
+  Future<void> removeLabelFromNote(int noteId, String label) async {
+    final note = await getNoteById(noteId);
+    if (note == null) return;
+
+    final normalized = normalizeLabelName(label);
+    if (normalized == null) return;
+    await setLabelsOnNote(
+      noteId,
+      labelsForNote(note)
+          .where((item) => item.toLowerCase() != normalized.toLowerCase()),
+    );
+  }
 
   Future<int> addNote(
     String title,
@@ -123,34 +389,52 @@ class NotesRepository {
     int? manualOrder,
     bool isPinned = false,
     bool isArchived = false,
+    DateTime? trashedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
+    int? colorIndex,
+    bool isChecklist = false,
+    bool storeAsFinalContent = false,
     Iterable<String> attachmentSourcePaths = const <String>[],
   }) async {
     final now = DateTime.now();
     final created = createdAt ?? now;
     final updated = updatedAt ?? created;
     final resolvedOrder = manualOrder ?? await _nextManualOrder();
+    final encodedTags = encodeStoredLabels(decodeStoredLabels(tags));
+    if (encodedTags != null) {
+      await ensureLabelsExist(decodeStoredLabels(encodedTags));
+    }
+
+    final resolvedRefinedText = storeAsFinalContent
+        ? (refinedText?.trim().isNotEmpty == true ? refinedText : originalText)
+        : refinedText;
+    final resolvedAiStatus =
+        storeAsFinalContent ? AiNoteStatus.succeeded : aiStatus;
+
     final noteId = await db.into(db.notes).insert(NotesCompanion.insert(
-      title: title,
-      originalText: originalText,
-      refinedText: Value(refinedText),
-      aiStatus: Value(aiStatus),
-      aiError: Value(aiError),
-      aiRevision: Value(aiRevision),
-      aiPrimaryKind: Value(aiPrimaryKind),
-      aiPrimaryCategory: Value(aiPrimaryCategory),
-      aiConfidence: Value(aiConfidence),
-      aiIntentClass: Value(aiIntentClass),
-      aiDecisionReason: Value(aiDecisionReason),
-      lastAiProcessedAt: Value(lastAiProcessedAt),
-      createdAt: Value(created),
-      updatedAt: Value(updated),
-      tags: Value(tags),
-      manualOrder: Value(resolvedOrder),
-      isPinned: Value(isPinned),
-      isArchived: Value(isArchived),
-    ));
+          title: title,
+          originalText: originalText,
+          refinedText: Value(resolvedRefinedText),
+          aiStatus: Value(resolvedAiStatus),
+          aiError: Value(aiError),
+          aiRevision: Value(aiRevision),
+          aiPrimaryKind: Value(aiPrimaryKind),
+          aiPrimaryCategory: Value(aiPrimaryCategory),
+          aiConfidence: Value(aiConfidence),
+          aiIntentClass: Value(aiIntentClass),
+          aiDecisionReason: Value(aiDecisionReason),
+          lastAiProcessedAt: Value(lastAiProcessedAt),
+          createdAt: Value(created),
+          updatedAt: Value(updated),
+          tags: Value(encodedTags),
+          manualOrder: Value(resolvedOrder),
+          isPinned: Value(isPinned),
+          isArchived: Value(isArchived),
+          trashedAt: Value(trashedAt),
+          colorIndex: Value(colorIndex),
+          isChecklist: Value(isChecklist),
+        ));
     await addAttachmentsToNote(
       noteId: noteId,
       attachmentSourcePaths: attachmentSourcePaths,
@@ -160,7 +444,8 @@ class NotesRepository {
   }
 
   Future<Note?> getNoteById(int id) {
-    return (db.select(db.notes)..where((t) => t.id.equals(id))).getSingleOrNull();
+    return (db.select(db.notes)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
   }
 
   Future<List<NoteAttachment>> getAttachmentsForNote(int noteId) {
@@ -170,9 +455,16 @@ class NotesRepository {
         .get();
   }
 
-  Future<bool> updateNote(Note note) {
-    // Always bump updatedAt on update.
-    final updated = note.copyWith(updatedAt: DateTime.now());
+  Future<bool> updateNote(Note note) async {
+    final encodedTags = encodeStoredLabels(labelsForNote(note));
+    if (encodedTags != null) {
+      await ensureLabelsExist(decodeStoredLabels(encodedTags));
+    }
+
+    final updated = note.copyWith(
+      tags: Value(encodedTags),
+      updatedAt: DateTime.now(),
+    );
     return db.update(db.notes).replace(updated);
   }
 
@@ -180,6 +472,7 @@ class NotesRepository {
     required int noteId,
     required String text,
     Iterable<String> attachmentSourcePaths = const <String>[],
+    bool storeAsFinalContent = false,
   }) async {
     final note = await getNoteById(noteId);
     if (note == null) return null;
@@ -201,8 +494,9 @@ class NotesRepository {
 
       updated = note.copyWith(
         originalText: mergedText,
-        refinedText: const Value(null),
-        aiStatus: AiNoteStatus.queued,
+        refinedText: Value(storeAsFinalContent ? mergedText : null),
+        aiStatus:
+            storeAsFinalContent ? AiNoteStatus.succeeded : AiNoteStatus.queued,
         aiError: const Value(null),
         updatedAt: DateTime.now(),
       );
@@ -221,11 +515,34 @@ class NotesRepository {
     return updated;
   }
 
-  Future<int> deleteNote(int id, {bool deleteFiles = true}) async {
+  Future<void> moveToTrash(int id) async {
+    final note = await getNoteById(id);
+    if (note == null) return;
+    await db.update(db.notes).replace(
+          note.copyWith(
+            isArchived: false,
+            trashedAt: Value(DateTime.now()),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<void> restoreFromTrash(int id) async {
+    final note = await getNoteById(id);
+    if (note == null) return;
+    await db.update(db.notes).replace(
+          note.copyWith(
+            trashedAt: const Value(null),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<int> permanentlyDeleteNote(int id, {bool deleteFiles = true}) async {
     final attachmentPaths = deleteFiles
         ? (await getAttachmentsForNote(id))
-              .map((attachment) => attachment.filePath)
-              .toList(growable: false)
+            .map((attachment) => attachment.filePath)
+            .toList(growable: false)
         : const <String>[];
 
     final deletedCount =
@@ -234,6 +551,15 @@ class NotesRepository {
       await deleteAttachmentFiles(attachmentPaths);
     }
     return deletedCount;
+  }
+
+  Future<int> deleteNote(int id, {bool deleteFiles = true}) async {
+    final note = await getNoteById(id);
+    if (note == null) {
+      return 0;
+    }
+    await moveToTrash(id);
+    return 1;
   }
 
   Future<List<NoteAttachment>> addAttachmentsToNote({
@@ -278,7 +604,8 @@ class NotesRepository {
     final toRemove = existingAttachments
         .where((attachment) => !keepIds.contains(attachment.id))
         .toList(growable: false);
-    final normalizedNewPaths = _normalizeAttachmentPaths(newAttachmentSourcePaths);
+    final normalizedNewPaths =
+        _normalizeAttachmentPaths(newAttachmentSourcePaths);
 
     if (toRemove.isEmpty && normalizedNewPaths.isEmpty) {
       return;
@@ -323,22 +650,45 @@ class NotesRepository {
     });
   }
 
-  // --- Pin / Archive / Duplicate ---
-
   Future<void> togglePin(int id) async {
     final note = await getNoteById(id);
     if (note == null) return;
     await db.update(db.notes).replace(
-      note.copyWith(isPinned: !note.isPinned, updatedAt: DateTime.now()),
-    );
+          note.copyWith(isPinned: !note.isPinned, updatedAt: DateTime.now()),
+        );
+  }
+
+  Future<void> archiveNote(int id) async {
+    final note = await getNoteById(id);
+    if (note == null) return;
+    await db.update(db.notes).replace(
+          note.copyWith(
+            isArchived: true,
+            trashedAt: const Value(null),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<void> restoreArchivedNote(int id) async {
+    final note = await getNoteById(id);
+    if (note == null) return;
+    await db.update(db.notes).replace(
+          note.copyWith(
+            isArchived: false,
+            updatedAt: DateTime.now(),
+          ),
+        );
   }
 
   Future<void> toggleArchive(int id) async {
     final note = await getNoteById(id);
     if (note == null) return;
-    await db.update(db.notes).replace(
-      note.copyWith(isArchived: !note.isArchived, updatedAt: DateTime.now()),
-    );
+    if (note.isArchived) {
+      await restoreArchivedNote(id);
+      return;
+    }
+    await archiveNote(id);
   }
 
   Future<int> duplicateNote(int id) async {
@@ -348,25 +698,28 @@ class NotesRepository {
     final now = DateTime.now();
     final order = await _nextManualOrder();
     final duplicateId = await db.into(db.notes).insert(NotesCompanion.insert(
-      title: '${note.title} (copy)',
-      originalText: note.originalText,
-      refinedText: Value(note.refinedText),
-      aiStatus: Value(note.aiStatus),
-      aiError: Value(note.aiError),
-      aiRevision: Value(note.aiRevision),
-      aiPrimaryKind: Value(note.aiPrimaryKind),
-      aiPrimaryCategory: Value(note.aiPrimaryCategory),
-      aiConfidence: Value(note.aiConfidence),
-      aiIntentClass: Value(note.aiIntentClass),
-      aiDecisionReason: Value(note.aiDecisionReason),
-      lastAiProcessedAt: Value(note.lastAiProcessedAt),
-      createdAt: Value(now),
-      updatedAt: Value(now),
-      tags: Value(note.tags),
-      manualOrder: Value(order),
-      isPinned: Value(note.isPinned),
-      isArchived: Value(note.isArchived),
-    ));
+          title: '${note.title} (copy)',
+          originalText: note.originalText,
+          refinedText: Value(note.refinedText),
+          aiStatus: Value(note.aiStatus),
+          aiError: Value(note.aiError),
+          aiRevision: Value(note.aiRevision),
+          aiPrimaryKind: Value(note.aiPrimaryKind),
+          aiPrimaryCategory: Value(note.aiPrimaryCategory),
+          aiConfidence: Value(note.aiConfidence),
+          aiIntentClass: Value(note.aiIntentClass),
+          aiDecisionReason: Value(note.aiDecisionReason),
+          lastAiProcessedAt: Value(note.lastAiProcessedAt),
+          createdAt: Value(now),
+          updatedAt: Value(now),
+          tags: Value(encodeStoredLabels(labelsForNote(note))),
+          manualOrder: Value(order),
+          isPinned: Value(note.isPinned),
+          isArchived: const Value(false),
+          trashedAt: const Value(null),
+          colorIndex: Value(note.colorIndex),
+          isChecklist: Value(note.isChecklist),
+        ));
     if (attachments.isNotEmpty) {
       await addAttachmentsToNote(
         noteId: duplicateId,
@@ -377,25 +730,8 @@ class NotesRepository {
     return duplicateId;
   }
 
-  Future<void> mergeTags(int noteId, Iterable<String> tags) async {
-    final note = await getNoteById(noteId);
-    if (note == null) return;
-
-    final merged = <String>{
-      ...?note.tags
-          ?.split(',')
-          .map((item) => item.trim())
-          .where((item) => item.isNotEmpty),
-      ...tags.map((item) => item.trim()).where((item) => item.isNotEmpty),
-    }.toList()
-      ..sort();
-
-    await db.update(db.notes).replace(
-          note.copyWith(
-            tags: Value(merged.isEmpty ? null : merged.join(', ')),
-            updatedAt: DateTime.now(),
-          ),
-        );
+  Future<void> mergeTags(int noteId, Iterable<String> tags) {
+    return assignLabelsToNote(noteId, tags);
   }
 
   Future<int> _nextManualOrder() async {
@@ -412,6 +748,38 @@ class NotesRepository {
     await db.update(db.notes).replace(note.copyWith(updatedAt: DateTime.now()));
   }
 
+  Future<void> _writeLabelsToNote(Note note, Iterable<String> labels) async {
+    final encoded = encodeStoredLabels(labels);
+    await db.update(db.notes).replace(
+          note.copyWith(
+            tags: Value(encoded),
+            updatedAt: DateTime.now(),
+          ),
+        );
+  }
+
+  Future<String?> _findLabelIgnoreCase(String label) async {
+    final rows = await db.select(db.labels).get();
+    for (final row in rows) {
+      if (row.name.toLowerCase() == label.toLowerCase()) {
+        return row.name;
+      }
+    }
+    return null;
+  }
+
+  SimpleSelectStatement<$NotesTable, Note> _orderedNotesQuery({
+    required Expression<bool> Function($NotesTable table) filter,
+  }) {
+    return db.select(db.notes)
+      ..where(filter)
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.isPinned),
+        (t) => OrderingTerm.asc(t.manualOrder),
+        (t) => OrderingTerm.desc(t.updatedAt),
+      ]);
+  }
+
   Future<String?> _copyAttachmentToManagedStorage({
     required int noteId,
     required String sourcePath,
@@ -426,7 +794,8 @@ class NotesRepository {
       await attachmentsRoot.create(recursive: true);
     }
 
-    final noteDirectory = Directory(p.join(attachmentsRoot.path, 'note_$noteId'));
+    final noteDirectory =
+        Directory(p.join(attachmentsRoot.path, 'note_$noteId'));
     if (!await noteDirectory.exists()) {
       await noteDirectory.create(recursive: true);
     }
@@ -440,7 +809,8 @@ class NotesRepository {
     return copiedFile.path;
   }
 
-  List<String> _normalizeAttachmentPaths(Iterable<String> attachmentSourcePaths) {
+  List<String> _normalizeAttachmentPaths(
+      Iterable<String> attachmentSourcePaths) {
     return attachmentSourcePaths
         .map((path) => path.trim())
         .where((path) => path.isNotEmpty)

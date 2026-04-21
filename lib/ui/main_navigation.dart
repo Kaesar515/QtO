@@ -1,20 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/trash_screen.dart';
+import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
+
+const _panelLogoAsset = 'assets/logo/mindflow_logo_transparent_square.png';
 
 class MainNavigation extends ConsumerWidget {
-  final StatefulNavigationShell navigationShell;
-
   const MainNavigation({
     super.key,
     required this.navigationShell,
   });
 
-  void _onTap(int index) {
+  final StatefulNavigationShell navigationShell;
+
+  Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
+    if (index != navigationShell.currentIndex &&
+        ref.read(aiChatSheetOpenProvider)) {
+      await Navigator.of(context, rootNavigator: true).maybePop();
+      ref.read(aiChatSheetOpenProvider.notifier).state = false;
+    }
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
@@ -30,17 +42,20 @@ class MainNavigation extends ConsumerWidget {
         );
 
     return Scaffold(
-      drawer: const _SettingsDrawer(),
+      endDrawer: const _SettingsPanel(),
       body: navigationShell,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
+          color: theme.bottomNavigationBarTheme.backgroundColor,
           border: Border(
-            top: BorderSide(color: theme.colorScheme.outline),
+            top: BorderSide(
+              color: AppTheme.borderColorFor(context, opacity: 0.92),
+            ),
           ),
         ),
         child: BottomNavigationBar(
           currentIndex: navigationShell.currentIndex,
-          onTap: _onTap,
+          onTap: (index) => _onTap(context, ref, index),
           items: [
             BottomNavigationBarItem(
               icon: _InboxNavIcon(
@@ -75,9 +90,15 @@ class MainNavigation extends ConsumerWidget {
             ),
           ],
           selectedLabelStyle: const TextStyle(
-              fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.2,
+          ),
           unselectedLabelStyle: const TextStyle(
-              fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.2,
+          ),
         ),
       ),
     );
@@ -85,13 +106,13 @@ class MainNavigation extends ConsumerWidget {
 }
 
 class _InboxNavIcon extends StatelessWidget {
-  final bool active;
-  final int pendingCount;
-
   const _InboxNavIcon({
     required this.active,
     required this.pendingCount,
   });
+
+  final bool active;
+  final int pendingCount;
 
   @override
   Widget build(BuildContext context) {
@@ -124,106 +145,246 @@ class _InboxNavIcon extends StatelessWidget {
   }
 }
 
-class _SettingsDrawer extends ConsumerWidget {
-  const _SettingsDrawer();
+class _SettingsPanel extends ConsumerWidget {
+  const _SettingsPanel();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
 
     return Drawer(
-      backgroundColor: theme.scaffoldBackgroundColor,
+      width: 320,
+      backgroundColor: AppTheme.panelSurfaceColor(context),
       child: SafeArea(
-        child: Column(
+        child: ListView(
+          padding: EdgeInsets.zero,
           children: [
             Padding(
-              padding: const EdgeInsets.all(24.0),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
               child: Row(
                 children: [
-                  const Icon(Icons.settings, color: AppTheme.primary),
-                  const SizedBox(width: 12),
-                  Text(
-                    'SETTINGS',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontSize: 18,
-                      letterSpacing: 2,
+                  SizedBox(
+                    width: 63,
+                    height: 63,
+                    child: Image.asset(
+                      _panelLogoAsset,
+                      fit: BoxFit.contain,
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'MindFlow',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'App panel',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppTheme.mutedTextColor(
+                              context,
+                              opacity: 0.82,
+                            ),
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
                   ),
                 ],
               ),
             ),
-            Divider(color: theme.colorScheme.outline),
-
-            // Quick theme toggle
-            ListTile(
-              leading: Icon(
-                isDark ? Icons.dark_mode : Icons.light_mode,
-                color: AppTheme.primary,
-              ),
-              title: Text(
-                'Appearance',
-                style: TextStyle(color: theme.colorScheme.onSurface),
-              ),
-              subtitle: Text(
-                isDark ? 'Dark Mode' : 'Light Mode',
-                style: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5)),
-              ),
-              trailing: Switch(
-                value: isDark,
-                onChanged: (val) {
-                  ref.read(themeModeProvider.notifier).state =
-                      val ? ThemeMode.dark : ThemeMode.light;
-                },
-                activeThumbColor: AppTheme.primary,
-              ),
-            ),
-
-            ListTile(
-              leading: Icon(Icons.security,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
-              title: Text('Security & Privacy',
-                  style: TextStyle(color: theme.colorScheme.onSurface)),
-              onTap: () {},
-            ),
-
-            ListTile(
-              leading: Icon(Icons.storage,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
-              title: Text('Data & Export',
-                  style: TextStyle(color: theme.colorScheme.onSurface)),
-              onTap: () {},
-            ),
-
-            const Divider(),
-
-            ListTile(
-              leading: Icon(Icons.settings_outlined,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.7)),
-              title: Text('All Settings',
-                  style: TextStyle(color: theme.colorScheme.onSurface)),
-              trailing: Icon(Icons.chevron_right,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.3)),
-              onTap: () {
-                Navigator.pop(context); // Close drawer
-                context.push('/settings');
-              },
-            ),
-
-            const Spacer(),
-
+            Divider(color: AppTheme.borderColorFor(context, opacity: 0.86)),
+            const SizedBox(height: 8),
             Padding(
-              padding: const EdgeInsets.all(24.0),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                children: [
+                  _PanelTile(
+                    icon: isDark ? Icons.dark_mode : Icons.light_mode,
+                    title: 'Appearance',
+                    subtitle: isDark ? 'Dark mode' : 'Light mode',
+                    trailing: Switch(
+                      value: isDark,
+                      onChanged: (value) {
+                        ref.read(themeModeProvider.notifier).state =
+                            value ? ThemeMode.dark : ThemeMode.light;
+                      },
+                      activeThumbColor: AppTheme.primary,
+                    ),
+                  ),
+                  _PanelTile(
+                    icon: Icons.label_outline_rounded,
+                    title: 'Labels',
+                    subtitle: 'Manage & filter',
+                    onTap: () => _showDialogFromPanel(
+                      context,
+                      const LabelManagementDialog.manage(),
+                    ),
+                  ),
+                  _PanelTile(
+                    icon: Icons.delete_outline_rounded,
+                    title: 'Trash',
+                    subtitle: 'Deleted notes',
+                    onTap: () => _showDialogFromPanel(
+                      context,
+                      const TrashNotesDialog(),
+                    ),
+                  ),
+                  _PanelTile(
+                    icon: Icons.archive_outlined,
+                    title: 'Archive',
+                    subtitle: 'Archived notes',
+                    onTap: () => _showDialogFromPanel(
+                      context,
+                      const ArchiveNotesDialog(),
+                    ),
+                  ),
+                  const _PanelTile(
+                    icon: Icons.security_outlined,
+                    title: 'Security & Privacy',
+                    subtitle: 'Protected on-device',
+                  ),
+                  const _PanelTile(
+                    icon: Icons.storage_outlined,
+                    title: 'Data & Export',
+                    subtitle: 'Backups and cleanup',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Divider(color: AppTheme.borderColorFor(context, opacity: 0.86)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: _PanelTile(
+                icon: Icons.settings_outlined,
+                title: 'All Settings',
+                onTap: () {
+                  Navigator.pop(context);
+                  context.push('/settings');
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(24),
               child: Text(
-                'MINDFLOW v1.0.0\nLocal AI: $aiActiveModelLabel',
+                'MINDFLOW v1.0.0\nLocal AI: $currentAiModelLabel',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                  color: AppTheme.mutedTextColor(context, opacity: 0.8),
                 ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showDialogFromPanel(BuildContext context, Widget child) {
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    Navigator.pop(context);
+    unawaited(
+      showDialog<void>(
+        context: rootNavigator.context,
+        builder: (_) => child,
+      ),
+    );
+  }
+}
+
+class _PanelTile extends StatelessWidget {
+  const _PanelTile({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.onTap,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.softSurfaceColor(context),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.9),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppTheme.cardSurfaceColor(context),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  icon,
+                  color: AppTheme.mutedTextColor(context, opacity: 0.94),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color:
+                              AppTheme.mutedTextColor(context, opacity: 0.86),
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              trailing ??
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.mutedTextColor(context, opacity: 0.8),
+                  ),
+            ],
+          ),
         ),
       ),
     );

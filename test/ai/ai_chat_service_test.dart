@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -10,20 +13,59 @@ import 'package:mind_flow/database/app_database.dart';
 class _FakeChatInference implements ChatInference {
   _FakeChatInference({
     this.response = 'Test reply',
+    this.responses,
+    this.streamResponses,
     this.throwError = false,
   });
 
   final String response;
+  final List<String>? responses;
+  final List<List<String>>? streamResponses;
   final bool throwError;
   String? lastPrompt;
+  int callCount = 0;
+  int _responseIndex = 0;
+  int _streamResponseIndex = 0;
 
   @override
-  Future<String> processChat(String prompt, {String modelFileName = ''}) async {
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async {
+    callCount++;
     lastPrompt = prompt;
     if (throwError) {
       throw Exception('chat failed');
     }
+    if (responses != null && _responseIndex < responses!.length) {
+      return responses![_responseIndex++];
+    }
     return response;
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async* {
+    callCount++;
+    lastPrompt = prompt;
+    if (throwError) {
+      throw Exception('chat failed');
+    }
+    if (streamResponses != null &&
+        _streamResponseIndex < streamResponses!.length) {
+      yield* Stream<String>.fromIterable(
+          streamResponses![_streamResponseIndex++]);
+      return;
+    }
+    if (responses != null && _responseIndex < responses!.length) {
+      yield responses![_responseIndex++];
+      return;
+    }
+    yield response;
   }
 }
 
@@ -82,13 +124,18 @@ void main() {
       expect(messages.first.content, 'Hello chat');
       expect(messages.last.content, 'Local answer');
       expect(messages.last.status, AiChatMessageStatus.sent.value);
-      expect(inference.lastPrompt, contains('Hello chat'));
-      expect(inference.lastPrompt, contains('<|im_start|>system'));
-      expect(inference.lastPrompt, contains('<|im_start|>user'));
-      expect(inference.lastPrompt, contains('<|im_start|>assistant'));
+      final payload = jsonDecode(inference.lastPrompt!) as Map<String, dynamic>;
+      final conversation = (payload['conversation'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(payload['system_prompt'], 'You are a chat assistant.');
+      expect(payload['operation_mode'], 'chat_reply');
+      expect(payload['prompt_version'], aiChatPromptVersion);
+      expect(conversation.single['role'], 'user');
+      expect(conversation.single['content'], contains('Hello chat'));
     });
 
-    test('marks assistant placeholder as failed when inference throws', () async {
+    test('marks assistant placeholder as failed when inference throws',
+        () async {
       final inference = _FakeChatInference(throwError: true);
       final service = AiChatService(
         repository: repository,
@@ -110,8 +157,10 @@ void main() {
       expect(messages.last.error, contains('chat failed'));
     });
 
-    test('includes attachment marker in the prompt and persists attachment', () async {
-      final inference = _FakeChatInference(response: 'Please describe the photo.');
+    test('includes attachment marker in the prompt and persists attachment',
+        () async {
+      final inference =
+          _FakeChatInference(response: 'Please describe the photo.');
       final service = AiChatService(
         repository: repository,
         orchestrator: inference,
@@ -129,7 +178,40 @@ void main() {
       final messages = await repository.getMessages(conversationId);
 
       expect(messages.first.attachmentPath, r'C:\photos\test_image.png');
-      expect(inference.lastPrompt, contains('[Image attached: test_image.png]'));
+      expect(
+          inference.lastPrompt, contains('[Image attached: test_image.png]'));
+    });
+
+    test('includes OCR text for attached chat images in the prompt', () async {
+      final inference = _FakeChatInference(response: 'Meeting noted.');
+      var attachmentLoaderCalls = 0;
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        attachmentTextLoader: (attachmentPath) async {
+          attachmentLoaderCalls++;
+          expect(attachmentPath, r'C:\photos\meeting.png');
+          return 'Board says client sync tomorrow 14:00';
+        },
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'What is in this image?',
+        attachmentPath: r'C:\photos\meeting.png',
+      );
+
+      final payload = jsonDecode(inference.lastPrompt!) as Map<String, dynamic>;
+      final conversation = (payload['conversation'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(
+        conversation.single['content'],
+        contains('[Image text OCR]\nBoard says client sync tomorrow 14:00'),
+      );
+      expect(attachmentLoaderCalls, 1);
     });
 
     test('strips think tags from chat replies', () async {
@@ -152,7 +234,112 @@ void main() {
       final messages = await repository.getMessages(conversationId);
 
       expect(messages.last.content, '3');
-      expect(messages.last.thinking, 'internal reasoning');
+      expect(messages.last.thinking, isNull);
+    });
+
+    test('strips Gemma thought channel text from chat replies', () async {
+      final inference = _FakeChatInference(
+        response:
+            '<|channel>thought\nThe user said hey. I should greet them.\n<channel|>Hello! How can I help?',
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hey',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages.last.content, 'Hello! How can I help?');
+    });
+
+    test('keeps streamed Gemma reasoning hidden until final text appears',
+        () async {
+      final inference = _FakeChatInference(
+        streamResponses: const <List<String>>[
+          <String>[
+            'The user asked for a story. I should write one.',
+            '<channel|>Once there was a tiny lantern.',
+          ],
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'tell me a story',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages.last.content, 'Once there was a tiny lantern.');
+      expect(messages.last.content, isNot(contains('The user asked')));
+      expect(messages.last.content, isNot(contains('<channel')));
+    });
+
+    test('retries when the model returns an incomplete think block', () async {
+      final inference = _FakeChatInference(
+        responses: const <String>[
+          '<think>I should greet the user and be concise',
+          'Hello! How can I help?',
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hey',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(inference.callCount, 2);
+      expect(messages.last.content, 'Hello! How can I help?');
+    });
+
+    test('retries when the model returns only leaked reasoning text', () async {
+      final inference = _FakeChatInference(
+        responses: const <String>[
+          'The user said "hey". I should answer briefly.',
+          'Hello! How can I help?',
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hey',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(inference.callCount, 2);
+      expect(messages.last.content, 'Hello! How can I help?');
     });
 
     test('uses direct chat actions without calling the model', () async {
@@ -175,9 +362,35 @@ void main() {
 
       final messages = await repository.getMessages(conversationId);
 
-      expect(actionHandler.lastUserMessage, 'Create a task to buy milk tomorrow');
+      expect(
+          actionHandler.lastUserMessage, 'Create a task to buy milk tomorrow');
       expect(messages.last.content, 'Task created: Buy milk.');
       expect(inference.lastPrompt, isNull);
+    });
+
+    test('streams assistant reply chunks into the pending message', () async {
+      final inference = _FakeChatInference(
+        streamResponses: const <List<String>>[
+          <String>['Hel', 'lo', ' there'],
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hey',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages.last.content, 'Hello there');
+      expect(messages.last.status, AiChatMessageStatus.sent.value);
     });
   });
 }

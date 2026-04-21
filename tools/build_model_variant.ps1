@@ -19,8 +19,8 @@ $flutterPath = Join-Path $repoRoot 'tools\flutter\bin\flutter.bat'
 
 $models = @{
   '0.8B' = @{
-    FileName       = 'Qwen3.5-0.8B-Claude-4.6-Opus-Reasoning-Distilled-Q4_K_M.gguf'
-    Label          = 'Qwen 3.5 0.8B Distilled'
+    FileName       = 'Qwen3.5-0.8B-Q4_K_M.gguf'
+    Label          = 'Qwen 3.5 0.8B'
     ComparisonKey  = '2B'
   }
   '2B' = @{
