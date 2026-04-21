@@ -54,6 +54,8 @@ app.*.map.json
 # Native Build Artifacts
 /native/ai_core/build-android*/
 /native/ai_core/build/
+/native/ai_core/build-vulkan-host-test/
+/native/ai_core/vendor_patch_backup/
 /native/ai_core/.ninja_deps
 /native/ai_core/.ninja_log
 /native/ai_core/compile_commands.json
@@ -73,6 +75,7 @@ app.*.map.json
 /emulator_screen.png
 /flutter_*.png
 /tmp/
+/memory-bank/prototube 2/
 *.zip
 *.exe
 
