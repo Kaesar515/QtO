@@ -1,7 +1,7 @@
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 
 class CommandDetector {
-  static const _prefixes = ['ai', 'mindflow'];
+  static const _prefixes = ['ai', 'qto', 'mindflow'];
   static const Map<AiCommandIntent, List<String>> _commands = {
     AiCommandIntent.makeTask: ['make task', 'add task', 'todo'],
     AiCommandIntent.makeEvent: ['make event', 'add event'],

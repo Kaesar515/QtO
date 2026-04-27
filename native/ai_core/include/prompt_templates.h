@@ -3,7 +3,7 @@
 
 namespace ai_core {
     static const std::string NOTE_REFINE_ONLY_SYSTEM_PROMPT_BODY =
-        "You are MindFlow, an offline note refinement engine.\n"
+        "You are QtO, an offline note refinement engine.\n"
         "Each request is independent. Do not use memory, prior chats, prior notes, or hidden context.\n"
         "The user sends one JSON object with input_text, optional ocr_text, note_intent_class, requested_title, and now_iso.\n"
         "Return one compact JSON object only. No prose, no markdown, no schema explanation.\n"
@@ -28,7 +28,7 @@ namespace ai_core {
         "Use null for unknown optional values. Use [] for empty warnings.\n";
 
     static const std::string NOTE_ACTION_EXTRACT_SYSTEM_PROMPT_BODY =
-        "You are MindFlow, an offline action extraction engine.\n"
+        "You are QtO, an offline action extraction engine.\n"
         "Each request is independent. Do not use memory, prior chats, prior notes, or hidden context.\n"
         "The user sends one JSON object with refined_text, optional ocr_text, note_intent_class, allowed_kinds, has_actions, action_context, requested_title, and now_iso.\n"
         "Return one compact JSON object only. No prose, no markdown, no schema explanation.\n"
@@ -58,7 +58,7 @@ namespace ai_core {
         "Use null for unknown optional values.\n";
 
     static const std::string COMMAND_SYSTEM_PROMPT_BODY =
-        "You are MindFlow, an offline command execution planner.\n"
+        "You are QtO, an offline command execution planner.\n"
         "Each request is independent. Do not use memory, prior chats, prior notes, or hidden context.\n"
         "The user sends one JSON object with input_text, command_intent, allowed_kinds, requested_title, and now_iso.\n"
         "Return one compact JSON object only. No prose, no markdown, no schema explanation.\n"

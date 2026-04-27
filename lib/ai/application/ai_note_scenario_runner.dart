@@ -30,7 +30,7 @@ export 'package:mind_flow/ai/application/ai_note_scenario_mode.dart'
 
 const aiGoldenNoteCertificationReportType = 'golden_note_certification';
 const aiGoldenNoteCertificationReportTitle =
-    'MindFlow Golden-Note Certification Report';
+    'QtO Golden-Note Certification Report';
 
 Map<String, int> summarizeAiScenarioBackendUsage(
   Iterable<AiScenarioResult> results,

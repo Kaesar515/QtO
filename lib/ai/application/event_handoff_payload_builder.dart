@@ -136,7 +136,7 @@ class EventHandoffPayloadBuilder {
     String? extractedText,
     String? noteBody,
   }) {
-    final parts = <String>['Created from MindFlow note'];
+    final parts = <String>['Created from QtO note'];
     _addDistinctPart(
       parts: parts,
       title: title,

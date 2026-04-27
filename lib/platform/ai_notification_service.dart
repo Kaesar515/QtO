@@ -107,7 +107,8 @@ class AiNotificationService with WidgetsBindingObserver {
       return;
     }
 
-    final pendingCount = await _aiRepository.pendingSuggestionCountForNoteRevision(
+    final pendingCount =
+        await _aiRepository.pendingSuggestionCountForNoteRevision(
       noteId: noteId,
       noteRevision: noteRevision,
     );
@@ -122,7 +123,7 @@ class AiNotificationService with WidgetsBindingObserver {
               'jobId': jobId,
               'noteId': noteId,
               'noteRevision': noteRevision,
-              'title': noteTitle.trim().isEmpty ? 'MindFlow note ready' : noteTitle,
+              'title': noteTitle.trim().isEmpty ? 'QtO note ready' : noteTitle,
               'body': pendingCount == 1
                   ? '1 AI suggestion is ready for review.'
                   : '$pendingCount AI suggestions are ready for review.',
@@ -146,7 +147,8 @@ class AiNotificationService with WidgetsBindingObserver {
       return;
     }
 
-    final pendingCount = await _aiRepository.pendingSuggestionCountForNoteRevision(
+    final pendingCount =
+        await _aiRepository.pendingSuggestionCountForNoteRevision(
       noteId: noteId,
       noteRevision: noteRevision,
     );

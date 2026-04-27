@@ -206,7 +206,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     final themeMode = ref.watch(themeModeProvider);
 
     return MaterialApp.router(
-      title: 'MindFlow',
+      title: 'QtO',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

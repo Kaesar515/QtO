@@ -10,7 +10,8 @@ class BackupManagerDialog extends ConsumerStatefulWidget {
   const BackupManagerDialog({super.key});
 
   @override
-  ConsumerState<BackupManagerDialog> createState() => _BackupManagerDialogState();
+  ConsumerState<BackupManagerDialog> createState() =>
+      _BackupManagerDialogState();
 }
 
 class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
@@ -97,7 +98,8 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
                             .withValues(alpha: 0.18),
                         borderRadius: BorderRadius.circular(22),
                         border: Border.all(
-                          color: AppTheme.borderColorFor(context, opacity: 0.88),
+                          color:
+                              AppTheme.borderColorFor(context, opacity: 0.88),
                         ),
                       ),
                       child: Padding(
@@ -135,9 +137,8 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
                                   label: const Text('Restore'),
                                 ),
                                 OutlinedButton.icon(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _shareBackup(backup),
+                                  onPressed:
+                                      _busy ? null : () => _shareBackup(backup),
                                   icon: const Icon(Icons.telegram_rounded),
                                   label: const Text('Share to Telegram'),
                                 ),
@@ -145,7 +146,8 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
                                   onPressed: _busy
                                       ? null
                                       : () => _deleteBackup(backup),
-                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  icon:
+                                      const Icon(Icons.delete_outline_rounded),
                                   label: const Text('Delete'),
                                 ),
                               ],
@@ -261,7 +263,7 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
             filePath: backup.filePath,
             mimeType: 'application/zip',
             subject: backup.fileName,
-            text: 'MindFlow backup export',
+            text: 'QtO backup export',
             chooserTitle: 'Share backup to Telegram',
           );
       if (!mounted) {

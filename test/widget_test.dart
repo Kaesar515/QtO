@@ -63,7 +63,7 @@ void main() {
     );
     await pumpTestFrames(tester);
 
-    expect(find.text('Search MindFlow'), findsOneWidget);
+    expect(find.text('Search QtO'), findsOneWidget);
     expect(find.text('No notes yet'), findsOneWidget);
 
     await cleanupWidgetTest(

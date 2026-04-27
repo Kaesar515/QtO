@@ -21,6 +21,13 @@ void main() {
       expect(result['intent'], AiCommandIntent.addToCalendar);
     });
 
+    test('detects qto add to calendar suffix', () {
+      final result = detector.detect('Meet Sam Friday 5pm qto add to calendar');
+
+      expect(result['content'], 'Meet Sam Friday 5pm');
+      expect(result['intent'], AiCommandIntent.addToCalendar);
+    });
+
     test('detects ai make task prefix', () {
       final result = detector.detect('AI make task call landlord tomorrow');
 

@@ -25,8 +25,7 @@ import 'package:mind_flow/ui/widgets/task_editor_dialog.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-const _notesHeaderLogoAsset =
-    'assets/logo/mindflow_logo_transparent_square.png';
+const _notesHeaderLogoAsset = 'assets/logo/qto_logo_icon_square.png';
 const _notesGridCardExtent = 244.0;
 
 final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
@@ -521,7 +520,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         Expanded(
           child: AppSearchBar(
             controller: _searchController,
-            hintText: 'Search MindFlow',
+            hintText: 'Search QtO',
             onChanged: (value) =>
                 ref.read(searchQueryProvider.notifier).state = value,
             trailing: [

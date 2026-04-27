@@ -150,9 +150,8 @@ class AppDiagnosticsService {
     final appLogExists = await appLogFile.exists();
     final nativeAiLogExists = await nativeAiLogFile.exists();
     final appLogBytes = appLogExists ? await appLogFile.length() : 0;
-    final nativeAiLogBytes = nativeAiLogExists
-        ? await nativeAiLogFile.length()
-        : 0;
+    final nativeAiLogBytes =
+        nativeAiLogExists ? await nativeAiLogFile.length() : 0;
 
     final timestamp = DateTime.now()
         .toIso8601String()
@@ -163,7 +162,7 @@ class AppDiagnosticsService {
     );
 
     final exportBuffer = StringBuffer()
-      ..writeln('# MindFlow Temporary Diagnostics Export')
+      ..writeln('# QtO Temporary Diagnostics Export')
       ..writeln()
       ..writeln(
         '> Temporary debugging feature. Remove after the current AI/UI regression investigation is finished.',
@@ -276,7 +275,7 @@ class AppDiagnosticsService {
       if (currentContent.trim().isEmpty) {
         await logFile.writeAsString(
           [
-            '# MindFlow Temporary Diagnostics Log',
+            '# QtO Temporary Diagnostics Log',
             '',
             '> Temporary debugging feature. Remove after the current AI/UI regression investigation is finished.',
             '',
@@ -302,25 +301,22 @@ class AppDiagnosticsService {
   }
 
   Future<void> _append(String content) async {
-    _writeQueue = _writeQueue
-        .then((_) async {
-          final file = await _ensureLogFile();
-          _pendingUnflushedWrites += 1;
-          final shouldFlush =
-              _pendingUnflushedWrites >= _forceFlushEveryEntries;
-          await file.writeAsString(
-            content,
-            mode: FileMode.append,
-            flush: shouldFlush,
-          );
-          if (shouldFlush) {
-            _pendingUnflushedWrites = 0;
-          }
-        })
-        .catchError((Object error, StackTrace stackTrace) {
-          debugPrint('Diagnostics log append failed: $error');
-          debugPrint('$stackTrace');
-        });
+    _writeQueue = _writeQueue.then((_) async {
+      final file = await _ensureLogFile();
+      _pendingUnflushedWrites += 1;
+      final shouldFlush = _pendingUnflushedWrites >= _forceFlushEveryEntries;
+      await file.writeAsString(
+        content,
+        mode: FileMode.append,
+        flush: shouldFlush,
+      );
+      if (shouldFlush) {
+        _pendingUnflushedWrites = 0;
+      }
+    }).catchError((Object error, StackTrace stackTrace) {
+      debugPrint('Diagnostics log append failed: $error');
+      debugPrint('$stackTrace');
+    });
     return _writeQueue;
   }
 

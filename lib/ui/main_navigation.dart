@@ -11,7 +11,7 @@ import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 
-const _panelLogoAsset = 'assets/logo/mindflow_logo_transparent_square.png';
+const _panelLogoAsset = 'assets/logo/qto_logo_icon_square.png';
 
 class MainNavigation extends ConsumerWidget {
   const MainNavigation({
@@ -179,7 +179,7 @@ class _SettingsPanel extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'MindFlow',
+                          'QtO',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -279,7 +279,7 @@ class _SettingsPanel extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'MINDFLOW v1.0.0\nLocal AI: $currentAiModelLabel',
+                'QTO v1.0.0\nLocal AI: $currentAiModelLabel',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: AppTheme.mutedTextColor(context, opacity: 0.8),

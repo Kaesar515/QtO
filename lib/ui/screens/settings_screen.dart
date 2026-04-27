@@ -88,7 +88,7 @@ class SettingsScreen extends ConsumerWidget {
           _SettingsTile(
             icon: Icons.memory_outlined,
             title: 'AI Settings',
-            subtitle: '$currentAiModelLabel â€¢ $selectedBackendLabel',
+            subtitle: '$currentAiModelLabel - $selectedBackendLabel',
             theme: theme,
             onTap: () => context.push('/settings/ai'),
           ),
@@ -104,7 +104,7 @@ class SettingsScreen extends ConsumerWidget {
           _SettingsTile(
             icon: Icons.file_upload_outlined,
             title: 'Import Note Text / JSON',
-            subtitle: 'Paste outside notes into MindFlow without full restore',
+            subtitle: 'Paste outside notes into QtO without full restore',
             theme: theme,
             onTap: () => _openNoteImport(context),
           ),
@@ -217,7 +217,7 @@ class SettingsScreen extends ConsumerWidget {
           _SectionHeader(title: 'ABOUT', theme: theme),
           _SettingsTile(
             icon: Icons.info_outline,
-            title: 'MindFlow',
+            title: 'QtO',
             subtitle: 'v1.0.0',
             theme: theme,
             onTap: () {},
@@ -409,7 +409,7 @@ class SettingsScreen extends ConsumerWidget {
       final shared = await ref.read(platformShareServiceProvider).shareFile(
             filePath: exportPath,
             mimeType: 'text/markdown',
-            subject: 'MindFlow diagnostics export',
+            subject: 'QtO diagnostics export',
             text:
                 'Temporary diagnostics export for debugging AI/UI regressions.',
             chooserTitle: 'Export diagnostics log',
@@ -505,7 +505,7 @@ class SettingsScreen extends ConsumerWidget {
       final shared = await ref.read(platformShareServiceProvider).shareFile(
             filePath: export.markdownPath,
             mimeType: 'text/markdown',
-            subject: 'MindFlow AI quality review',
+            subject: 'QtO AI quality review',
             text:
                 'Local-only AI quality review export with raw note input/output for manual evaluation.',
             chooserTitle: 'Export AI quality review',

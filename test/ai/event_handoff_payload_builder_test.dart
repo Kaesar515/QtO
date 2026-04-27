@@ -15,7 +15,8 @@ void main() {
       expect(payload.isAllDay, isFalse);
     });
 
-    test('parses comma numeric dates and rolls forward when year is missing', () {
+    test('parses comma numeric dates and rolls forward when year is missing',
+        () {
       final payload = EventHandoffPayloadBuilder.build(
         title: 'Tax appointment',
         extractedText: 'tax appointment 19,05 at 08:00',
@@ -80,7 +81,7 @@ void main() {
         now: DateTime(2026, 4, 25, 9),
       );
 
-      expect(payload.description, contains('Created from MindFlow note'));
+      expect(payload.description, contains('Created from QtO note'));
       expect(payload.description, contains('Reviewed note:'));
       expect(payload.description, contains('insurance card'));
       expect(payload.description, isNot(contains('messy raw note text')));

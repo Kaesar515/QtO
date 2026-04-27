@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 const aiQualityReviewReportType = 'ai_quality_review';
-const aiQualityReviewReportTitle = 'MindFlow AI Quality Review Report';
+const aiQualityReviewReportTitle = 'QtO AI Quality Review Report';
 
 final aiQualityReviewReportServiceProvider =
     Provider<AiQualityReviewReportService>((ref) {
@@ -279,7 +279,8 @@ String buildAiQualityReviewMarkdownReport({
               '  - Destination: ${suggestion.suggestedDestination ?? 'none'}')
           ..writeln(
               '  - Schedule: ${suggestion.startAt?.toIso8601String() ?? suggestion.dueAt?.toIso8601String() ?? 'none'}')
-          ..writeln('  - Extracted text: ${suggestion.extractedText ?? 'none'}');
+          ..writeln(
+              '  - Extracted text: ${suggestion.extractedText ?? 'none'}');
       }
     }
     buffer.writeln();
@@ -307,7 +308,8 @@ class AiQualityReviewReportService {
   }
 
   Future<AiQualityReviewExport> exportReport({int limit = 100}) async {
-    final notes = await notesRepository.getNotesForAiQualityReview(limit: limit);
+    final notes =
+        await notesRepository.getNotesForAiQualityReview(limit: limit);
     if (notes.isEmpty) {
       throw StateError('No AI-reviewed notes are available yet.');
     }
@@ -354,9 +356,8 @@ class AiQualityReviewReportService {
     final supportDir = await getApplicationSupportDirectory();
     final exportDir = Directory(p.join(supportDir.path, 'quality-review'));
     await exportDir.create(recursive: true);
-    final fileSafeStamp = exportedAt.toIso8601String()
-        .replaceAll(':', '-')
-        .replaceAll('.', '-');
+    final fileSafeStamp =
+        exportedAt.toIso8601String().replaceAll(':', '-').replaceAll('.', '-');
     final markdownPath = p.join(
       exportDir.path,
       'mindflow_ai_quality_review_$fileSafeStamp.md',
