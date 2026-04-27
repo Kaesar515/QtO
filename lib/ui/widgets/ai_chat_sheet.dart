@@ -331,10 +331,8 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   Future<void> _openHistory() async {
     final selectedConversationId = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => const _ConversationHistorySheet(),
     );
 
@@ -814,10 +812,8 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
 
     final noteId = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => const _NoteTargetPickerSheet(),
     );
 

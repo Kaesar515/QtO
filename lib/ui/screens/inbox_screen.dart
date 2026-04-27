@@ -459,10 +459,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.92,
         child: AiNoteReviewSheet(
@@ -490,10 +488,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.92,
         child: ref.read(aiChatSheetBuilderProvider)(conversationId),

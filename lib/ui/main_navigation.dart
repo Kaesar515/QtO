@@ -7,6 +7,7 @@ import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -197,9 +198,9 @@ class _SettingsPanel extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
+                  AppIconActionButton(
+                    onTap: () => Navigator.pop(context),
+                    icon: Icons.close_rounded,
                   ),
                 ],
               ),
@@ -327,13 +328,13 @@ class _PanelTile extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(AppTheme.spaceSm),
           decoration: BoxDecoration(
             color: AppTheme.softSurfaceColor(context),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
             border: Border.all(
               color: AppTheme.borderColorFor(context, opacity: 0.9),
             ),
@@ -345,7 +346,7 @@ class _PanelTile extends StatelessWidget {
                 height: 44,
                 decoration: BoxDecoration(
                   color: AppTheme.cardSurfaceColor(context),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                 ),
                 child: Icon(
                   icon,

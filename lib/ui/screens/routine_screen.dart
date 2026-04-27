@@ -4,6 +4,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/widgets/routine_editor_dialog.dart';
@@ -13,7 +14,8 @@ final selectedRoutineDateProvider = StateProvider<DateTime>((ref) {
   return DateTime(now.year, now.month, now.day);
 });
 
-final activeRoutinesProvider = StreamProvider.autoDispose<List<RoutineItem>>((ref) {
+final activeRoutinesProvider =
+    StreamProvider.autoDispose<List<RoutineItem>>((ref) {
   return ref.watch(routinesRepositoryProvider).watchAllActiveRoutines();
 });
 
@@ -36,7 +38,8 @@ class RoutineScreen extends ConsumerWidget {
     final routinesAsync = ref.watch(activeRoutinesProvider);
     final archivedAsync = ref.watch(archivedRoutinesProvider);
     final logsAsync = ref.watch(selectedRoutineLogsProvider);
-    final selectedDate = normalizeRoutineDate(ref.watch(selectedRoutineDateProvider));
+    final selectedDate =
+        normalizeRoutineDate(ref.watch(selectedRoutineDateProvider));
     final today = normalizeRoutineDate(DateTime.now());
 
     final selectedDateLabel =
@@ -83,16 +86,17 @@ class RoutineScreen extends ConsumerWidget {
                           selectedDate: selectedDate,
                         ),
                         const SizedBox(width: 12),
-                        _CircleIconButton(
+                        AppIconActionButton(
                           icon: Icons.archive_outlined,
                           onTap: () => _showArchivedRoutinesSheet(
                             context,
                             ref,
-                            archivedAsync.asData?.value ?? const <RoutineItem>[],
+                            archivedAsync.asData?.value ??
+                                const <RoutineItem>[],
                           ),
                         ),
                         const SizedBox(width: 12),
-                        _CircleIconButton(
+                        AppIconActionButton(
                           icon: Icons.menu,
                           onTap: () => Scaffold.of(context).openEndDrawer(),
                         ),
@@ -107,7 +111,7 @@ class RoutineScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                 child: Row(
                   children: [
-                    _CircleIconButton(
+                    AppIconActionButton(
                       icon: Icons.chevron_left,
                       onTap: () {
                         ref.read(selectedRoutineDateProvider.notifier).state =
@@ -117,15 +121,17 @@ class RoutineScreen extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _DateNavigator(
-                        label: selectedDate == today ? 'Today' : selectedDateLabel,
+                        label:
+                            selectedDate == today ? 'Today' : selectedDateLabel,
                         isActive: selectedDate == today,
                         onTap: () {
-                          ref.read(selectedRoutineDateProvider.notifier).state = today;
+                          ref.read(selectedRoutineDateProvider.notifier).state =
+                              today;
                         },
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _CircleIconButton(
+                    AppIconActionButton(
                       icon: Icons.chevron_right,
                       onTap: () {
                         ref.read(selectedRoutineDateProvider.notifier).state =
@@ -145,92 +151,93 @@ class RoutineScreen extends ConsumerWidget {
             routinesAsync.when(
               data: (routines) => logsAsync.when(
                 data: (selectedLogs) {
-                    if (routines.isEmpty) {
-                      return SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.all(48),
-                          child: Center(
-                            child: Text(
-                              'No active routines yet. Create one below.',
-                              style: TextStyle(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurface
-                                    .withValues(alpha: 0.4),
-                              ),
+                  if (routines.isEmpty) {
+                    return SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(48),
+                        child: Center(
+                          child: Text(
+                            'No active routines yet. Create one below.',
+                            style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.4),
                             ),
                           ),
                         ),
-                      );
-                    }
-
-                    final selectedCompletedIds = selectedLogs
-                        .where((log) => log.completed)
-                        .map((log) => log.routineItemId)
-                        .toSet();
-
-                    final entries = routines
-                        .map(
-                          (routine) => _RoutineListEntry.fromData(
-                            routine: routine,
-                            selectedDate: selectedDate,
-                            completedOnSelectedDate:
-                                selectedCompletedIds.contains(routine.id),
-                          ),
-                        )
-                        .toList(growable: false);
-
-                    return SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      sliver: SliverReorderableList(
-                        itemCount: entries.length,
-                        onReorder: (oldIndex, newIndex) => _reorderRoutines(
-                          ref,
-                          entries,
-                          oldIndex,
-                          newIndex,
-                        ),
-                        proxyDecorator: (child, _, __) => Material(
-                          color: Colors.transparent,
-                          child: child,
-                        ),
-                        itemBuilder: (context, index) {
-                          final entry = entries[index];
-                          return Padding(
-                            key: ValueKey('routine-reorder-item-${entry.routine.id}'),
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _RoutineCard(
-                              entry: entry,
-                              onToggle: entry.isScheduledOnSelectedDate
-                                  ? (value) => ref
-                                      .read(routinesRepositoryProvider)
-                                      .toggleRoutineCompletion(
-                                        entry.routine.id,
-                                        selectedDate,
-                                        value,
-                                      )
-                                  : null,
-                              onEdit: () =>
-                                  _showRoutineEditor(context, routine: entry.routine),
-                              onLongPress: (position) => _showRoutineActionsSheet(
-                                context,
-                                ref,
-                                routine: entry.routine,
-                                globalPosition: position,
-                              ),
-                              dragHandle: ReorderableDelayedDragStartListener(
-                                index: index,
-                                child: _buildRoutineDragHandleVisual(
-                                  context,
-                                  entry.routine.id,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
                       ),
                     );
-                  },
+                  }
+
+                  final selectedCompletedIds = selectedLogs
+                      .where((log) => log.completed)
+                      .map((log) => log.routineItemId)
+                      .toSet();
+
+                  final entries = routines
+                      .map(
+                        (routine) => _RoutineListEntry.fromData(
+                          routine: routine,
+                          selectedDate: selectedDate,
+                          completedOnSelectedDate:
+                              selectedCompletedIds.contains(routine.id),
+                        ),
+                      )
+                      .toList(growable: false);
+
+                  return SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    sliver: SliverReorderableList(
+                      itemCount: entries.length,
+                      onReorder: (oldIndex, newIndex) => _reorderRoutines(
+                        ref,
+                        entries,
+                        oldIndex,
+                        newIndex,
+                      ),
+                      proxyDecorator: (child, _, __) => Material(
+                        color: Colors.transparent,
+                        child: child,
+                      ),
+                      itemBuilder: (context, index) {
+                        final entry = entries[index];
+                        return Padding(
+                          key: ValueKey(
+                              'routine-reorder-item-${entry.routine.id}'),
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _RoutineCard(
+                            entry: entry,
+                            onToggle: entry.isScheduledOnSelectedDate
+                                ? (value) => ref
+                                    .read(routinesRepositoryProvider)
+                                    .toggleRoutineCompletion(
+                                      entry.routine.id,
+                                      selectedDate,
+                                      value,
+                                    )
+                                : null,
+                            onEdit: () => _showRoutineEditor(context,
+                                routine: entry.routine),
+                            onLongPress: (position) => _showRoutineActionsSheet(
+                              context,
+                              ref,
+                              routine: entry.routine,
+                              globalPosition: position,
+                            ),
+                            dragHandle: ReorderableDelayedDragStartListener(
+                              index: index,
+                              child: _buildRoutineDragHandleVisual(
+                                context,
+                                entry.routine.id,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
                 loading: () => const SliverFillRemaining(
                   child: Center(
                     child: CircularProgressIndicator(color: AppTheme.primary),
@@ -275,7 +282,8 @@ class RoutineScreen extends ConsumerWidget {
     required RoutineItem routine,
     required Offset globalPosition,
   }) async {
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) {
       return;
     }
@@ -337,7 +345,9 @@ class RoutineScreen extends ConsumerWidget {
                         icon: Icons.archive_outlined,
                         label: 'Archive routine',
                         onTap: () => runAction(() async {
-                          await ref.read(routinesRepositoryProvider).archiveRoutine(routine.id);
+                          await ref
+                              .read(routinesRepositoryProvider)
+                              .archiveRoutine(routine.id);
                         }),
                       ),
                       _RoutineActionTile(
@@ -345,7 +355,9 @@ class RoutineScreen extends ConsumerWidget {
                         label: 'Delete routine',
                         destructive: true,
                         onTap: () => runAction(() async {
-                          await ref.read(routinesRepositoryProvider).deleteRoutine(routine.id);
+                          await ref
+                              .read(routinesRepositoryProvider)
+                              .deleteRoutine(routine.id);
                         }),
                       ),
                     ],
@@ -380,10 +392,8 @@ class RoutineScreen extends ConsumerWidget {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -416,7 +426,8 @@ class RoutineScreen extends ConsumerWidget {
                           color: AppTheme.softSurfaceColor(context),
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(
-                            color: AppTheme.borderColorFor(context, opacity: 0.6),
+                            color:
+                                AppTheme.borderColorFor(context, opacity: 0.6),
                           ),
                         ),
                         child: ListTile(
@@ -483,7 +494,8 @@ class RoutineScreen extends ConsumerWidget {
       return;
     }
 
-    final orderedIds = entries.map((entry) => entry.routine.id).toList(growable: true);
+    final orderedIds =
+        entries.map((entry) => entry.routine.id).toList(growable: true);
     final movedId = orderedIds.removeAt(oldIndex);
     orderedIds.insert(newIndex, movedId);
     await ref.read(routinesRepositoryProvider).replaceManualOrder(orderedIds);
@@ -525,7 +537,8 @@ class _RoutineCompletionBubble extends StatelessWidget {
       data: (routines) => logsAsync.when(
         data: (logs) {
           final dueToday = routines
-              .where((routine) => isRoutineScheduledOnDate(routine, selectedDate))
+              .where(
+                  (routine) => isRoutineScheduledOnDate(routine, selectedDate))
               .toList(growable: false);
           final completedCount = logs.where((log) => log.completed).length;
           final totalCount = dueToday.length;
@@ -728,31 +741,10 @@ class _DateNavigator extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-            color: isActive ? AppTheme.primary : onSurface.withValues(alpha: 0.7),
+            color:
+                isActive ? AppTheme.primary : onSurface.withValues(alpha: 0.7),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SizedBox(
-      width: 40,
-      height: 40,
-      child: IconButton(
-        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
-        onPressed: onTap,
-        padding: EdgeInsets.zero,
-        splashRadius: 20,
       ),
     );
   }

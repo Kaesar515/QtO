@@ -8,6 +8,8 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
+import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
@@ -16,7 +18,9 @@ import 'package:mind_flow/ui/widgets/task_detail_sheet.dart';
 import 'package:mind_flow/ui/widgets/task_editor_dialog.dart';
 
 enum _TaskScope { today, week, day }
+
 enum _TaskSortMode { manual, priority, dueDate, title }
+
 enum _TaskMenuAction {
   moveYesterday,
   moveToday,
@@ -158,7 +162,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     ),
                     Row(
                       children: [
-                        _CircleIconButton(
+                        AppIconActionButton(
                           icon: Icons.calendar_today_outlined,
                           onTap: () => _showTaskCalendar(
                             context,
@@ -173,17 +177,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           onSelected: (mode) => ref
                               .read(selectedTaskSortProvider.notifier)
                               .state = mode,
-                          color: AppTheme.panelSurfaceColor(context),
+                          color: AppTheme.menuSurfaceColor(context),
                           offset: const Offset(0, 54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            side: BorderSide(
-                              color: AppTheme.borderColorFor(
-                                context,
-                                opacity: 0.92,
-                              ),
-                            ),
-                          ),
+                          shape: AppTheme.popupMenuShape(context),
                           itemBuilder: (context) => [
                             for (final mode in const <_TaskSortMode>[
                               _TaskSortMode.manual,
@@ -192,20 +188,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             ])
                               PopupMenuItem<_TaskSortMode>(
                                 value: mode,
-                                child: _TaskSortMenuRow(
+                                child: AppMenuOptionRow(
                                   icon: _sortIcon(mode),
                                   label: _sortLabel(mode),
                                   active: mode == sortMode,
                                 ),
                               ),
                           ],
-                          child: const _CircleIconButton(
+                          child: const AppIconActionButton(
                             icon: Icons.sort_rounded,
                             onTap: null,
                           ),
                         ),
                         const SizedBox(width: 12),
-                        _CircleIconButton(
+                        AppIconActionButton(
                           icon: Icons.archive_outlined,
                           onTap: () => _showArchivedTasksSheet(
                             context,
@@ -267,12 +263,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       const SizedBox(height: 16),
                       Row(
                         children: [
-                          _CircleIconButton(
+                          AppIconActionButton(
                             icon: Icons.chevron_left,
                             onTap: () {
                               final current = ref.read(selectedDateProvider);
                               final next = current.subtract(
-                                Duration(days: scope == _TaskScope.week ? 7 : 1),
+                                Duration(
+                                    days: scope == _TaskScope.week ? 7 : 1),
                               );
                               if (scope == _TaskScope.week) {
                                 ref.read(selectedDateProvider.notifier).state =
@@ -293,12 +290,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          _CircleIconButton(
+                          AppIconActionButton(
                             icon: Icons.chevron_right,
                             onTap: () {
                               final current = ref.read(selectedDateProvider);
                               final next = current.add(
-                                Duration(days: scope == _TaskScope.week ? 7 : 1),
+                                Duration(
+                                    days: scope == _TaskScope.week ? 7 : 1),
                               );
                               if (scope == _TaskScope.week) {
                                 ref.read(selectedDateProvider.notifier).state =
@@ -320,7 +318,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             label: 'All',
                             isActive: priorityFilter == null,
                             onTap: () => ref
-                                .read(selectedTaskPriorityFilterProvider.notifier)
+                                .read(
+                                    selectedTaskPriorityFilterProvider.notifier)
                                 .state = null,
                           ),
                           for (final priority in TaskPriority.values) ...[
@@ -330,7 +329,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               isActive: priorityFilter == priority,
                               color: _priorityColor(priority),
                               onTap: () => ref
-                                  .read(selectedTaskPriorityFilterProvider.notifier)
+                                  .read(selectedTaskPriorityFilterProvider
+                                      .notifier)
                                   .state = priority,
                             ),
                           ],
@@ -527,8 +527,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             .toList(growable: true);
 
     filtered.sort((a, b) {
-      final completionCompare =
-          (a.status == 'completed' ? 1 : 0).compareTo(
+      final completionCompare = (a.status == 'completed' ? 1 : 0).compareTo(
         b.status == 'completed' ? 1 : 0,
       );
       if (completionCompare != 0) {
@@ -790,9 +789,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         : dueAt == null
             ? null
             : _formatTaskDueText(context, dueAt);
-    final expandedDueText = dueAt == null
-        ? null
-        : _formatExpandedTaskDueText(context, dueAt);
+    final expandedDueText =
+        dueAt == null ? null : _formatExpandedTaskDueText(context, dueAt);
     final resolvedCollapsedDueText =
         collapsedDueText == null || collapsedDueText.isEmpty
             ? null
@@ -825,7 +823,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 14,
                 14,
                 14,
-                dragHandle != null ? (isExpanded ? 30 : 24) : (isExpanded ? 14 : 12),
+                dragHandle != null
+                    ? (isExpanded ? 30 : 24)
+                    : (isExpanded ? 14 : 12),
               ),
               child: AnimatedSize(
                 duration: const Duration(milliseconds: 180),
@@ -843,8 +843,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             onChanged: (value) {
                               ref.read(tasksRepositoryProvider).updateTask(
                                     task.copyWith(
-                                      status:
-                                          value == true ? 'completed' : 'pending',
+                                      status: value == true
+                                          ? 'completed'
+                                          : 'pending',
                                     ),
                                   );
                             },
@@ -940,7 +941,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 resolvedCollapsedDueText != null) ...[
                               const SizedBox(height: 6),
                               ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 112),
+                                constraints:
+                                    const BoxConstraints(maxWidth: 112),
                                 child: Text(
                                   resolvedCollapsedDueText,
                                   maxLines: 2,
@@ -950,7 +952,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                     fontSize: 10,
                                     height: 1.2,
                                     fontWeight: FontWeight.w600,
-                                    color: AppTheme.primary.withValues(alpha: 0.9),
+                                    color:
+                                        AppTheme.primary.withValues(alpha: 0.9),
                                   ),
                                 ),
                               ),
@@ -1015,14 +1018,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: () => _showReschedulePopup(task),
-                              icon: const Icon(Icons.schedule_rounded, size: 16),
+                              icon:
+                                  const Icon(Icons.schedule_rounded, size: 16),
                               label: const Text('Reschedule'),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton.icon(
-                              onPressed: () => _showEditTaskDialog(context, task),
+                              onPressed: () =>
+                                  _showEditTaskDialog(context, task),
                               style: FilledButton.styleFrom(
                                 backgroundColor: AppTheme.primary,
                                 foregroundColor: Colors.black,
@@ -1083,7 +1088,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               : note.originalText.trim().isEmpty
                   ? 'No note text available.'
                   : note.originalText.trim(),
-          helperText: note == null ? null : 'Tap to open and edit the source note',
+          helperText:
+              note == null ? null : 'Tap to open and edit the source note',
           onTap: note == null
               ? null
               : () => _openSourceNoteFromTask(context, note.id),
@@ -1399,8 +1405,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     await ref.read(tasksRepositoryProvider).rescheduleTask(
           task.id,
           dueAt: normalized,
-          placement:
-              normalized == today ? TaskPlacement.today : TaskPlacement.scheduled,
+          placement: normalized == today
+              ? TaskPlacement.today
+              : TaskPlacement.scheduled,
         );
 
     if (!mounted) return;
@@ -1612,8 +1619,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                       ),
                                     ),
                                     _TaskActionTile(
-                                      icon:
-                                          Icons.vertical_align_bottom_rounded,
+                                      icon: Icons.vertical_align_bottom_rounded,
                                       label: 'Move to bottom',
                                       onTap: () => runAction(
                                         () => _handleTaskMenuAction(
@@ -1732,8 +1738,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   Future<void> _moveTaskToRelativeDay(Task task, int offsetDays) async {
     final now = DateTime.now();
-    final target = DateTime(now.year, now.month, now.day)
-        .add(Duration(days: offsetDays));
+    final target =
+        DateTime(now.year, now.month, now.day).add(Duration(days: offsetDays));
     await ref.read(tasksRepositoryProvider).rescheduleTask(
           task.id,
           dueAt: target,
@@ -1795,10 +1801,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.9,
         child: TaskDetailSheet(task: task),
@@ -1822,10 +1826,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -2048,7 +2050,8 @@ class _DateNavigator extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-            color: isActive ? AppTheme.primary : onSurface.withValues(alpha: 0.72),
+            color:
+                isActive ? AppTheme.primary : onSurface.withValues(alpha: 0.72),
           ),
         ),
       ),
@@ -2102,28 +2105,6 @@ class _ScopeChip extends StatelessWidget {
   }
 }
 
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SizedBox(
-      width: 40,
-      height: 40,
-        child: IconButton(
-          icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
-          onPressed: onTap,
-          padding: EdgeInsets.zero,
-          splashRadius: 20,
-      ),
-    );
-  }
-}
-
 class _TaskFilterChip extends StatelessWidget {
   const _TaskFilterChip({
     required this.label,
@@ -2160,7 +2141,10 @@ class _TaskFilterChip extends StatelessWidget {
           style: TextStyle(
             color: isActive
                 ? accent
-                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.66),
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.66),
             fontWeight: FontWeight.w700,
             fontSize: 12,
           ),
@@ -2297,11 +2281,10 @@ class _TaskNotePanel extends StatelessWidget {
                     child: Text(
                       heading,
                       style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color:
-                                AppTheme.mutedTextColor(context, opacity: 0.76),
-                          ),
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: AppTheme.mutedTextColor(context, opacity: 0.76),
+                      ),
                     ),
                   ),
                   if (onTap != null)
@@ -2317,26 +2300,25 @@ class _TaskNotePanel extends StatelessWidget {
                 Text(
                   title!.trim(),
                   style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ],
               const SizedBox(height: 8),
               Text(
                 body,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                      height: 1.45,
-                    ),
+                  height: 1.45,
+                ),
               ),
               if (helperText?.trim().isNotEmpty == true) ...[
                 const SizedBox(height: 10),
                 Text(
                   helperText!.trim(),
                   style: theme.textTheme.bodySmall?.copyWith(
-                        color:
-                            AppTheme.mutedTextColor(context, opacity: 0.72),
-                        fontWeight: FontWeight.w600,
-                      ),
+                    color: AppTheme.mutedTextColor(context, opacity: 0.72),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ],
@@ -2439,49 +2421,6 @@ class _CompactTaskPill extends StatelessWidget {
   }
 }
 
-class _TaskSortMenuRow extends StatelessWidget {
-  const _TaskSortMenuRow({
-    required this.icon,
-    required this.label,
-    required this.active,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: active ? AppTheme.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            color: active
-                ? Colors.black
-                : Theme.of(context).colorScheme.onSurface,
-          ),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: active
-                      ? Colors.black
-                      : Theme.of(context).colorScheme.onSurface,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _MetaPill extends StatelessWidget {
   const _MetaPill({
     required this.icon,
@@ -2495,8 +2434,8 @@ class _MetaPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final resolvedAccent =
-        accent ?? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72);
+    final resolvedAccent = accent ??
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),

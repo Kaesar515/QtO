@@ -1255,10 +1255,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   Future<void> _showAttachmentSourceSelector(BuildContext context) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -1346,8 +1344,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
       int noteId;
       var shouldQueueAi = false;
-      final hasAnyAttachments =
-          _keptExistingAttachments.isNotEmpty || _pendingAttachmentPaths.isNotEmpty;
+      final hasAnyAttachments = _keptExistingAttachments.isNotEmpty ||
+          _pendingAttachmentPaths.isNotEmpty;
       final attachmentsChanged = !_sameAttachmentIds(
             _keptExistingAttachments,
             widget.initialAttachments,
@@ -1384,9 +1382,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
               refinedText: aiInputChanged
                   ? const Value(null)
                   : Value(widget.note!.refinedText),
-              aiStatus: aiInputChanged
-                  ? AiNoteStatus.queued
-                  : widget.note!.aiStatus,
+              aiStatus:
+                  aiInputChanged ? AiNoteStatus.queued : widget.note!.aiStatus,
               aiError: aiInputChanged
                   ? const Value(null)
                   : Value(widget.note!.aiError),
@@ -2375,8 +2372,7 @@ class _NoteDraftAttachmentPreviewState
                               vertical: 4,
                             ),
                             minimumSize: const Size(0, 28),
-                            tapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                         ),
                       ),

@@ -10,8 +10,8 @@ class AppDialogShell extends StatelessWidget {
     this.actions = const <Widget>[],
     this.maxWidth = 960,
     this.maxHeight = 720,
-    this.bodyPadding = const EdgeInsets.fromLTRB(20, 18, 20, 20),
-    this.headerPadding = const EdgeInsets.fromLTRB(20, 18, 20, 18),
+    this.bodyPadding = AppTheme.dialogBodyPadding,
+    this.headerPadding = AppTheme.dialogHeaderPadding,
   });
 
   final String title;
@@ -29,7 +29,7 @@ class AppDialogShell extends StatelessWidget {
 
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
+      insetPadding: AppTheme.dialogInsetPadding,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: maxWidth,
@@ -38,7 +38,7 @@ class AppDialogShell extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: AppTheme.panelSurfaceColor(context),
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(AppTheme.radiusDialog),
             border: Border.all(
               color: AppTheme.borderColorFor(context, opacity: 0.92),
             ),

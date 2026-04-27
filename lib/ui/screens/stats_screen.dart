@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mind_flow/database/stats_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 
-final statsDashboardProvider = FutureProvider.autoDispose<StatsDashboardData>((ref) {
+final statsDashboardProvider =
+    FutureProvider.autoDispose<StatsDashboardData>((ref) {
   final includePersonalScore = ref.watch(showPersonalScoreProvider);
   return ref
       .watch(statsRepositoryProvider)
@@ -54,7 +56,7 @@ class StatsScreen extends ConsumerWidget {
                         ),
                       ],
                     ),
-                    _CircleIconButton(
+                    AppIconActionButton(
                       icon: Icons.menu,
                       onTap: () => Scaffold.of(context).openEndDrawer(),
                     ),
@@ -70,11 +72,13 @@ class StatsScreen extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: _OverviewGrid(dashboard: dashboard),
                     ),
-                    if (showPersonalScore && dashboard.personalScore != null) ...[
+                    if (showPersonalScore &&
+                        dashboard.personalScore != null) ...[
                       const SizedBox(height: 24),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: _PersonalScoreCard(score: dashboard.personalScore!),
+                        child:
+                            _PersonalScoreCard(score: dashboard.personalScore!),
                       ),
                     ],
                     const SizedBox(height: 24),
@@ -121,7 +125,8 @@ class StatsScreen extends ConsumerWidget {
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: _TaskProductivityCard(summary: dashboard.weeklyTaskProductivity),
+                      child: _TaskProductivityCard(
+                          summary: dashboard.weeklyTaskProductivity),
                     ),
                     const SizedBox(height: 24),
                     const Padding(
@@ -161,7 +166,8 @@ class StatsScreen extends ConsumerWidget {
                               ),
                             )
                           else
-                            for (final streak in dashboard.topRoutineStreaks.take(5)) ...[
+                            for (final streak
+                                in dashboard.topRoutineStreaks.take(5)) ...[
                               _StreakCard(streak: streak),
                               const SizedBox(height: 12),
                             ],
@@ -376,7 +382,8 @@ class _PersonalScoreCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.primary.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
+              border:
+                  Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
             ),
             child: const Text(
               'Opt-in',
@@ -500,9 +507,8 @@ class _RoutineHeatmapCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visibleHeatmap = heatmap.length > 28
-        ? heatmap.sublist(heatmap.length - 28)
-        : heatmap;
+    final visibleHeatmap =
+        heatmap.length > 28 ? heatmap.sublist(heatmap.length - 28) : heatmap;
 
     return GlassCard(
       padding: const EdgeInsets.all(20),
@@ -595,7 +601,9 @@ class _TaskProductivityCard extends StatelessWidget {
                 child: _TaskMetric(
                   label: 'Overdue',
                   value: '${summary.overdue}',
-                  accent: summary.overdue == 0 ? const Color(0xFF4BC48C) : Colors.orangeAccent,
+                  accent: summary.overdue == 0
+                      ? const Color(0xFF4BC48C)
+                      : Colors.orangeAccent,
                 ),
               ),
             ],
@@ -718,7 +726,8 @@ class _StreakCard extends StatelessWidget {
               children: [
                 Text(
                   streak.title,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -739,7 +748,8 @@ class _StreakCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
+              border:
+                  Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
             ),
             child: Text(
               '${streak.streakDays} day',
@@ -770,28 +780,6 @@ class _SectionLabel extends StatelessWidget {
         fontWeight: FontWeight.bold,
         letterSpacing: 2,
         color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SizedBox(
-      width: 40,
-      height: 40,
-      child: IconButton(
-        icon: Icon(icon, size: 20, color: theme.colorScheme.onSurface),
-        onPressed: onTap,
-        padding: EdgeInsets.zero,
-        splashRadius: 20,
       ),
     );
   }

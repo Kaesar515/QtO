@@ -24,7 +24,7 @@ class CustomCheckbox extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: value ? AppTheme.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(AppTheme.radiusXs),
           border: Border.all(
             color: value
                 ? AppTheme.primary

@@ -25,7 +25,7 @@ class AppSearchBar extends StatelessWidget {
       height: 54,
       decoration: BoxDecoration(
         color: AppTheme.searchSurfaceColor(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSearch),
         border:
             Border.all(color: AppTheme.borderColorFor(context, opacity: 0.92)),
       ),

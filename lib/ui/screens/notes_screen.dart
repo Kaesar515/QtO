@@ -16,6 +16,8 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
+import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -524,7 +526,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             onChanged: (value) =>
                 ref.read(searchQueryProvider.notifier).state = value,
             trailing: [
-              _HeaderActionIcon(
+              AppIconActionButton(
                 icon: _viewMode == _NotesViewMode.grid
                     ? Icons.view_agenda_outlined
                     : Icons.grid_view_rounded,
@@ -536,34 +538,35 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         : _NotesViewMode.grid;
                   });
                 },
+                size: 36,
+                iconSize: 19,
+                borderRadius: 14,
               ),
               PopupMenuButton<_NotesSortMode>(
                 initialValue: _sortMode,
                 tooltip: 'Sort notes',
                 onSelected: (mode) => setState(() => _sortMode = mode),
-                color: AppTheme.panelSurfaceColor(context),
+                color: AppTheme.menuSurfaceColor(context),
                 offset: const Offset(0, 54),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  side: BorderSide(
-                    color: AppTheme.borderColorFor(context, opacity: 0.92),
-                  ),
-                ),
+                shape: AppTheme.popupMenuShape(context),
                 itemBuilder: (context) => [
                   for (final mode in _NotesSortMode.values)
                     PopupMenuItem<_NotesSortMode>(
                       value: mode,
-                      child: _SortMenuRow(
+                      child: AppMenuOptionRow(
                         icon: _sortIcon(mode),
                         label: mode.label,
                         active: mode == _sortMode,
                       ),
                     ),
                 ],
-                child: const _HeaderActionIcon(
+                child: const AppIconActionButton(
                   icon: Icons.sort_rounded,
                   active: false,
                   onTap: null,
+                  size: 36,
+                  iconSize: 19,
+                  borderRadius: 14,
                 ),
               ),
             ],
@@ -980,10 +983,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (sheetContext) {
         return SafeArea(
           child: Padding(
@@ -1365,10 +1366,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: AppTheme.sheetSurfaceColor(context),
+      shape: AppTheme.bottomSheetShape(),
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.92,
         child: AiNoteReviewSheet(note: note),
@@ -1529,86 +1528,6 @@ class _ScopedNoteCard extends ConsumerWidget {
       onReviewAi: onReviewAi,
       onAiStatusTap: onAiStatusTap,
       dragHandle: dragHandle,
-    );
-  }
-}
-
-class _HeaderActionIcon extends StatelessWidget {
-  const _HeaderActionIcon({
-    required this.icon,
-    required this.onTap,
-    required this.active,
-  });
-
-  final IconData icon;
-  final VoidCallback? onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: active
-              ? AppTheme.primary.withValues(alpha: 0.14)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Icon(
-          icon,
-          size: 19,
-          color: active
-              ? AppTheme.primary
-              : AppTheme.mutedTextColor(context, opacity: 0.92),
-        ),
-      ),
-    );
-  }
-}
-
-class _SortMenuRow extends StatelessWidget {
-  const _SortMenuRow({
-    required this.icon,
-    required this.label,
-    required this.active,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: active ? AppTheme.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            color: active
-                ? Colors.black
-                : AppTheme.mutedTextColor(context, opacity: 0.86),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: TextStyle(
-              color: active
-                  ? Colors.black
-                  : Theme.of(context).colorScheme.onSurface,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

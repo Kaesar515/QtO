@@ -9,7 +9,7 @@ class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(20),
+    this.padding = const EdgeInsets.all(AppTheme.spaceLg),
     this.onTap,
   });
 
@@ -19,11 +19,11 @@ class GlassCard extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
         child: Ink(
           decoration: BoxDecoration(
             color: AppTheme.panelSurfaceColor(context),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
             border: Border.all(
               color: AppTheme.borderColorFor(context, opacity: 0.9),
             ),
