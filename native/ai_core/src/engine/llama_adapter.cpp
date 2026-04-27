@@ -3,8 +3,12 @@
 #include "../../third_party/llama.cpp/ggml/include/ggml-backend.h"
 #include "../../third_party/llama.cpp/vendor/nlohmann/json.hpp"
 #include "../../include/prompt_templates.h"
+#if defined(GGML_USE_VULKAN)
+#include <vulkan/vulkan.h>
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <dlfcn.h>
 #endif
 #include <algorithm>
 #include <atomic>
@@ -894,10 +898,242 @@ private:
         }
     }
 
+    #if defined(GGML_USE_VULKAN)
+    static std::string format_vulkan_version(uint32_t version) {
+        if (version == 0) {
+            return "unknown";
+        }
+        std::ostringstream buffer;
+        buffer << VK_API_VERSION_MAJOR(version) << '.'
+               << VK_API_VERSION_MINOR(version) << '.'
+               << VK_API_VERSION_PATCH(version);
+        return buffer.str();
+    }
+
+    static const char* vulkan_result_label(VkResult result) {
+        switch (result) {
+            case VK_SUCCESS:
+                return "VK_SUCCESS";
+            case VK_NOT_READY:
+                return "VK_NOT_READY";
+            case VK_TIMEOUT:
+                return "VK_TIMEOUT";
+            case VK_EVENT_SET:
+                return "VK_EVENT_SET";
+            case VK_EVENT_RESET:
+                return "VK_EVENT_RESET";
+            case VK_INCOMPLETE:
+                return "VK_INCOMPLETE";
+            case VK_ERROR_OUT_OF_HOST_MEMORY:
+                return "VK_ERROR_OUT_OF_HOST_MEMORY";
+            case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+                return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+            case VK_ERROR_INITIALIZATION_FAILED:
+                return "VK_ERROR_INITIALIZATION_FAILED";
+            case VK_ERROR_DEVICE_LOST:
+                return "VK_ERROR_DEVICE_LOST";
+            case VK_ERROR_MEMORY_MAP_FAILED:
+                return "VK_ERROR_MEMORY_MAP_FAILED";
+            case VK_ERROR_LAYER_NOT_PRESENT:
+                return "VK_ERROR_LAYER_NOT_PRESENT";
+            case VK_ERROR_EXTENSION_NOT_PRESENT:
+                return "VK_ERROR_EXTENSION_NOT_PRESENT";
+            case VK_ERROR_FEATURE_NOT_PRESENT:
+                return "VK_ERROR_FEATURE_NOT_PRESENT";
+            case VK_ERROR_INCOMPATIBLE_DRIVER:
+                return "VK_ERROR_INCOMPATIBLE_DRIVER";
+            case VK_ERROR_TOO_MANY_OBJECTS:
+                return "VK_ERROR_TOO_MANY_OBJECTS";
+            case VK_ERROR_FORMAT_NOT_SUPPORTED:
+                return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+            case VK_ERROR_SURFACE_LOST_KHR:
+                return "VK_ERROR_SURFACE_LOST_KHR";
+            case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
+                return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+            default:
+                return "VK_ERROR_UNKNOWN";
+        }
+    }
+    #endif
+
+    static std::string diagnose_android_vulkan_unavailable_reason() {
+#if defined(__ANDROID__) && defined(GGML_USE_VULKAN)
+        void* vulkan_loader = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+        if (vulkan_loader == nullptr) {
+            return "Android Vulkan loader libvulkan.so is unavailable.";
+        }
+
+        const auto get_instance_proc_addr =
+            reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                dlsym(vulkan_loader, "vkGetInstanceProcAddr")
+            );
+        if (get_instance_proc_addr == nullptr) {
+            dlclose(vulkan_loader);
+            return "Android Vulkan loader is missing vkGetInstanceProcAddr.";
+        }
+
+        auto close_loader = [&]() {
+            if (vulkan_loader != nullptr) {
+                dlclose(vulkan_loader);
+                vulkan_loader = nullptr;
+            }
+        };
+
+        uint32_t instance_version = VK_API_VERSION_1_0;
+        const auto enumerate_instance_version =
+            reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+                get_instance_proc_addr(nullptr, "vkEnumerateInstanceVersion")
+            );
+        if (enumerate_instance_version != nullptr) {
+            if (enumerate_instance_version(&instance_version) != VK_SUCCESS) {
+                instance_version = VK_API_VERSION_1_0;
+            }
+        }
+
+        if (instance_version < VK_API_VERSION_1_2) {
+            close_loader();
+            return "This phone exposes Vulkan " +
+                format_vulkan_version(instance_version) +
+                ", but the current llama.cpp Android Vulkan runtime requires Vulkan 1.2 or newer.";
+        }
+
+        VkApplicationInfo app_info{};
+        app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app_info.pApplicationName = "mindflow-vulkan-probe";
+        app_info.applicationVersion = 1;
+        app_info.pEngineName = "mindflow-ai";
+        app_info.engineVersion = 1;
+        app_info.apiVersion = instance_version;
+
+        VkInstanceCreateInfo create_info{};
+        create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        create_info.pApplicationInfo = &app_info;
+
+        const auto create_instance =
+            reinterpret_cast<PFN_vkCreateInstance>(
+                get_instance_proc_addr(nullptr, "vkCreateInstance")
+            );
+        if (create_instance == nullptr) {
+            close_loader();
+            return "Android Vulkan loader is missing vkCreateInstance.";
+        }
+
+        VkInstance instance = VK_NULL_HANDLE;
+        const VkResult create_result =
+            create_instance(&create_info, nullptr, &instance);
+        if (create_result != VK_SUCCESS || instance == VK_NULL_HANDLE) {
+            close_loader();
+            return "Android Vulkan instance creation failed with " +
+                std::string(vulkan_result_label(create_result)) + ".";
+        }
+
+        const auto destroy_instance =
+            reinterpret_cast<PFN_vkDestroyInstance>(
+                get_instance_proc_addr(instance, "vkDestroyInstance")
+            );
+        const auto enumerate_physical_devices =
+            reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+                get_instance_proc_addr(instance, "vkEnumeratePhysicalDevices")
+            );
+        const auto get_physical_device_properties =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+                get_instance_proc_addr(instance, "vkGetPhysicalDeviceProperties")
+            );
+
+        auto cleanup_instance = [&]() {
+            if (destroy_instance != nullptr && instance != VK_NULL_HANDLE) {
+                destroy_instance(instance, nullptr);
+                instance = VK_NULL_HANDLE;
+            }
+            close_loader();
+        };
+
+        if (enumerate_physical_devices == nullptr ||
+            get_physical_device_properties == nullptr ||
+            destroy_instance == nullptr) {
+            cleanup_instance();
+            return "Android Vulkan loader did not expose the required instance entry points.";
+        }
+
+        std::string fallback_reason =
+            "Android reports Vulkan, but the current llama.cpp Vulkan backend did not register a usable GPU on this phone.";
+
+        uint32_t device_count = 0;
+        const VkResult enumerate_result =
+            enumerate_physical_devices(instance, &device_count, nullptr);
+        if (enumerate_result != VK_SUCCESS) {
+            fallback_reason =
+                "Android Vulkan device enumeration failed with " +
+                std::string(vulkan_result_label(enumerate_result)) + ".";
+            cleanup_instance();
+            return fallback_reason;
+        }
+
+        if (device_count == 0) {
+            cleanup_instance();
+            return "Android reports no Vulkan physical devices to the app.";
+        }
+
+        std::vector<VkPhysicalDevice> devices(device_count);
+        const VkResult list_result = enumerate_physical_devices(
+            instance,
+            &device_count,
+            devices.data()
+        );
+        if (list_result != VK_SUCCESS) {
+            fallback_reason =
+                "Android Vulkan device enumeration failed with " +
+                std::string(vulkan_result_label(list_result)) + ".";
+            cleanup_instance();
+            return fallback_reason;
+        }
+
+        uint32_t best_device_version = 0;
+        std::vector<std::string> non_cpu_names;
+        for (const VkPhysicalDevice device : devices) {
+            VkPhysicalDeviceProperties props{};
+            get_physical_device_properties(device, &props);
+            if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+                continue;
+            }
+            non_cpu_names.emplace_back(props.deviceName);
+            if (props.apiVersion > best_device_version) {
+                best_device_version = props.apiVersion;
+            }
+        }
+
+        cleanup_instance();
+
+        if (non_cpu_names.empty()) {
+            return "Android reports Vulkan devices, but only CPU-class Vulkan devices are exposed to the app.";
+        }
+
+        std::ostringstream names;
+        for (size_t i = 0; i < non_cpu_names.size(); ++i) {
+            if (i > 0) {
+                names << ", ";
+            }
+            names << non_cpu_names[i];
+        }
+
+        if (best_device_version < VK_API_VERSION_1_2) {
+            return "Android reports Vulkan " +
+                format_vulkan_version(best_device_version) +
+                " on " + names.str() +
+                ", but the current llama.cpp Android Vulkan runtime requires Vulkan 1.2 or newer.";
+        }
+
+        return "Android reports Vulkan on " + names.str() +
+            ", but the current llama.cpp Vulkan backend still could not register a usable GPU. The driver/runtime is likely incompatible with the current backend on this phone.";
+#else
+        return "No Vulkan-capable device is available for llama.cpp on this phone.";
+#endif
+    }
+
     static std::string backend_unavailable_reason(BackendFlavor backend) {
         switch (backend) {
             case BackendFlavor::vulkan:
-                return "No Vulkan-capable device is available for llama.cpp on this phone.";
+                return diagnose_android_vulkan_unavailable_reason();
             case BackendFlavor::hexagon:
                 return "No Qualcomm Hexagon / HTP device is available for this build on this phone.";
             case BackendFlavor::cpu:

@@ -8,8 +8,10 @@ import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/ai_failure_policy.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
+import 'package:mind_flow/ai/application/event_handoff_payload_builder.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/ai/domain/entities/ai_category.dart';
@@ -48,6 +50,32 @@ const Duration _cancelDrainGrace = Duration(seconds: 8);
 const Duration _watchdogResultSettleGrace = Duration(seconds: 2);
 const Duration _queueDiagnosticsMinInterval = Duration(milliseconds: 750);
 
+class AiNoteRuntimePressureConfig {
+  const AiNoteRuntimePressureConfig({
+    this.longJobThreshold = const Duration(seconds: 25),
+    this.fastRecoveryThreshold = const Duration(seconds: 8),
+    this.baseRetryDelay = const Duration(seconds: 3),
+    this.elevatedRetryDelay = const Duration(seconds: 7),
+    this.runtimeFailureRetryDelay = const Duration(seconds: 10),
+    this.longJobCooldown = const Duration(seconds: 6),
+    this.queuePressureCooldown = const Duration(seconds: 8),
+    this.runtimeFailureCooldown = const Duration(seconds: 12),
+    this.queuePressureThreshold = 3,
+    this.maxPressureLevel = 3,
+  });
+
+  final Duration longJobThreshold;
+  final Duration fastRecoveryThreshold;
+  final Duration baseRetryDelay;
+  final Duration elevatedRetryDelay;
+  final Duration runtimeFailureRetryDelay;
+  final Duration longJobCooldown;
+  final Duration queuePressureCooldown;
+  final Duration runtimeFailureCooldown;
+  final int queuePressureThreshold;
+  final int maxPressureLevel;
+}
+
 Future<String> _defaultActiveModelFileNameResolver() async {
   return aiActiveModelName;
 }
@@ -64,6 +92,9 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     activeModelFileNameResolver: runtimeManager.getActiveModelFileName,
     requestActiveInferenceCancel:
         runtimeManager.requestBackgroundRefinementYield,
+    pauseBackgroundRefinement: runtimeManager.pauseBackgroundRefinement,
+    releaseBackgroundRuntimeResources:
+        runtimeManager.releaseBackgroundResources,
   );
 });
 
@@ -95,6 +126,8 @@ class AiNoteQueueStatus {
     this.lastTransitionAt,
     this.isPaused = false,
     this.pauseReason,
+    this.runtimePressureLevel = 0,
+    this.runtimeCooldownRemainingMs,
   });
 
   final int queuedCount;
@@ -112,6 +145,8 @@ class AiNoteQueueStatus {
   final DateTime? lastTransitionAt;
   final bool isPaused;
   final String? pauseReason;
+  final int runtimePressureLevel;
+  final int? runtimeCooldownRemainingMs;
 }
 
 class AiNoteProcessor {
@@ -122,10 +157,6 @@ class AiNoteProcessor {
   );
   static final RegExp _sentenceSplitPattern = RegExp(
     r'(?:\r?\n)+|(?<=[.!?])\s+|,\s+(?=also\b)',
-    caseSensitive: false,
-  );
-  static final RegExp _eventCuePattern = RegExp(
-    r'\b(meeting|appointment|birthday|event|class|lecture|presentation|visit|dinner|lunch|breakfast|flight|trip|session|call)\b|\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b|\b\d{1,2}(:\d{2})?\s?(am|pm)\b',
     caseSensitive: false,
   );
   static final RegExp _routineCuePattern = RegExp(
@@ -184,11 +215,15 @@ class AiNoteProcessor {
   final NotePhotoTextExtractor photoTextExtractor;
   final Future<String> Function() activeModelFileNameResolver;
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
+  final AiBackgroundPauseHandle Function(String reason)?
+      pauseBackgroundRefinement;
+  final Future<void> Function(String reason)? releaseBackgroundRuntimeResources;
   final Duration Function({
     required String operationMode,
     required int inputChars,
     required int requestPayloadChars,
   })? watchdogTimeoutResolver;
+  final AiNoteRuntimePressureConfig runtimePressureConfig;
   final ListQueue<int> _queuedNoteOrder = ListQueue<int>();
   final Map<int, _QueuedNoteWork> _queuedWorkByNoteId =
       <int, _QueuedNoteWork>{};
@@ -199,6 +234,20 @@ class AiNoteProcessor {
   bool _isDrainingQueue = false;
   DateTime? _lastQueueDiagnosticsAt;
   String? _lastQueueDiagnosticsSignature;
+  int _runtimePressureLevel = 0;
+  String? _runtimePressureReason;
+  DateTime? _runtimeCooldownUntil;
+  AiBackgroundPauseHandle? _runtimePressurePauseHandle;
+  bool _backgroundDrainMode = false;
+  int _backgroundDrainRemainingQueuedNotes = 0;
+  String? _backgroundDrainReason;
+  bool _backgroundRuntimeReleased = false;
+
+  bool get _isBackgroundDrainPaused =>
+      _backgroundDrainMode &&
+      _backgroundDrainRemainingQueuedNotes <= 0 &&
+      _activeNoteId == null &&
+      _queuedNoteOrder.isNotEmpty;
 
   AiNoteProcessor({
     required this.aiRepository,
@@ -208,7 +257,10 @@ class AiNoteProcessor {
     NotePhotoTextExtractor? photoTextExtractor,
     Future<String> Function()? activeModelFileNameResolver,
     this.requestActiveInferenceCancel,
+    this.pauseBackgroundRefinement,
+    this.releaseBackgroundRuntimeResources,
     this.watchdogTimeoutResolver,
+    this.runtimePressureConfig = const AiNoteRuntimePressureConfig(),
   })  : photoTextExtractor =
             photoTextExtractor ?? const NotePhotoTextExtractor(),
         activeModelFileNameResolver =
@@ -219,6 +271,19 @@ class AiNoteProcessor {
     final now = DateTime.now();
     final activeModelFileName =
         activeWork == null ? null : _queuedModelFileName(activeWork.queued);
+    final cooldownRemainingMs = _runtimeCooldownRemainingMs(now);
+    final requeuePauseActive =
+        activeWork?.shouldRequeueAfterCompletion ?? false;
+    final cooldownPauseActive =
+        cooldownRemainingMs != null && cooldownRemainingMs > 0;
+    final backgroundPauseActive = _isBackgroundDrainPaused;
+    final pauseReason = requeuePauseActive
+        ? activeWork?.requeueReason
+        : cooldownPauseActive
+            ? _runtimePressureReason
+            : backgroundPauseActive
+                ? _backgroundDrainReason
+                : null;
     return AiNoteQueueStatus(
       queuedCount: _queuedNoteOrder.length,
       activeCount: _activeNoteId == null ? 0 : 1,
@@ -235,8 +300,11 @@ class AiNoteProcessor {
       queuedNoteIds: _queuedNoteOrder.toList(growable: false),
       lastTransitionAt: activeWork?.updatedAt,
       maxQueuedCount: _maxQueuedNoteJobs,
-      isPaused: activeWork?.shouldRequeueAfterCompletion ?? false,
-      pauseReason: activeWork?.requeueReason,
+      isPaused:
+          requeuePauseActive || cooldownPauseActive || backgroundPauseActive,
+      pauseReason: pauseReason,
+      runtimePressureLevel: _runtimePressureLevel,
+      runtimeCooldownRemainingMs: cooldownRemainingMs,
     );
   }
 
@@ -311,6 +379,55 @@ class AiNoteProcessor {
       ),
     );
     return cancelRequested;
+  }
+
+  Future<void> enterBackgroundDrainMode({
+    String reason = 'app_background',
+    int maxAdditionalQueuedNotes = 3,
+  }) async {
+    _backgroundDrainMode = true;
+    _backgroundDrainReason = reason;
+    _backgroundDrainRemainingQueuedNotes = maxAdditionalQueuedNotes.clamp(0, 3);
+    _backgroundRuntimeReleased = false;
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'background_drain_enabled',
+        data: <String, Object?>{
+          'reason': reason,
+          'remainingQueuedNotes': _backgroundDrainRemainingQueuedNotes,
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+        },
+      ),
+    );
+    _scheduleQueueDrain();
+  }
+
+  Future<void> resumeForegroundProcessing({
+    String reason = 'app_resumed',
+  }) async {
+    final wasBackground = _backgroundDrainMode;
+    _backgroundDrainMode = false;
+    _backgroundDrainRemainingQueuedNotes = 0;
+    _backgroundDrainReason = null;
+    _backgroundRuntimeReleased = false;
+    _emitQueueStatus();
+    if (wasBackground) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'background_drain_disabled',
+          data: <String, Object?>{
+            'reason': reason,
+            'queueDepth': _queuedNoteOrder.length,
+            'activeNoteId': _activeNoteId,
+          },
+        ),
+      );
+    }
+    _scheduleQueueDrain();
   }
 
   Future<int> cancelQueuedNoteIds(
@@ -608,6 +725,11 @@ class AiNoteProcessor {
     _isDrainingQueue = true;
     try {
       while (_queuedNoteOrder.isNotEmpty) {
+        await _waitForRuntimeCooldownIfNeeded();
+        if (_isBackgroundDrainPaused) {
+          _emitQueueStatus();
+          break;
+        }
         final noteId = _queuedNoteOrder.removeFirst();
         final work = _queuedWorkByNoteId.remove(noteId);
         if (work == null) {
@@ -615,6 +737,10 @@ class AiNoteProcessor {
         }
 
         try {
+          if (_backgroundDrainMode &&
+              _backgroundDrainRemainingQueuedNotes > 0) {
+            _backgroundDrainRemainingQueuedNotes -= 1;
+          }
           _activeWork = work;
           _activeNoteId = work.queued.note.id;
           work.markStage('starting', attempt: 0);
@@ -657,10 +783,25 @@ class AiNoteProcessor {
       }
     } finally {
       _isDrainingQueue = false;
-      if (_queuedNoteOrder.isNotEmpty) {
+      _releaseRuntimeCooldownPauseHandleIfIdle();
+      await _maybeReleaseBackgroundRuntimeIfIdle();
+      if (_queuedNoteOrder.isNotEmpty && !_isBackgroundDrainPaused) {
         _scheduleQueueDrain();
       }
     }
+  }
+
+  Future<void> _maybeReleaseBackgroundRuntimeIfIdle() async {
+    if (!_backgroundDrainMode ||
+        _backgroundRuntimeReleased ||
+        _activeNoteId != null ||
+        (_queuedNoteOrder.isNotEmpty && !_isBackgroundDrainPaused)) {
+      return;
+    }
+    _backgroundRuntimeReleased = true;
+    await releaseBackgroundRuntimeResources?.call(
+      _backgroundDrainReason ?? 'app_background_idle',
+    );
   }
 
   Future<void> _enforceQueueLimit({required int retainNewestNoteId}) async {
@@ -701,6 +842,209 @@ class AiNoteProcessor {
         ),
       );
     }
+  }
+
+  int? _runtimeCooldownRemainingMs([DateTime? now]) {
+    final cooldownUntil = _runtimeCooldownUntil;
+    if (cooldownUntil == null) {
+      return null;
+    }
+    final remainingMs =
+        cooldownUntil.difference(now ?? DateTime.now()).inMilliseconds;
+    if (remainingMs <= 0) {
+      return null;
+    }
+    return remainingMs;
+  }
+
+  Future<void> _waitForRuntimeCooldownIfNeeded() async {
+    final remainingMs = _runtimeCooldownRemainingMs();
+    if (remainingMs == null) {
+      _clearRuntimeCooldownState(clearPressure: false);
+      return;
+    }
+    final reason = _runtimePressureReason ??
+        'AI is cooling down briefly after heavy work.';
+    _runtimePressurePauseHandle ??= pauseBackgroundRefinement?.call(reason);
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'runtime_backoff_wait_started',
+        data: <String, Object?>{
+          'waitMs': remainingMs,
+          'reason': reason,
+          'queueDepth': _queuedNoteOrder.length,
+          'pressureLevel': _runtimePressureLevel,
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration(milliseconds: remainingMs));
+    _clearRuntimeCooldownState(clearPressure: false);
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'runtime_backoff_wait_finished',
+        data: <String, Object?>{
+          'reason': reason,
+          'queueDepth': _queuedNoteOrder.length,
+          'pressureLevel': _runtimePressureLevel,
+        },
+      ),
+    );
+  }
+
+  void _applyRuntimePressureFromOutcome({
+    required AiProcessResult result,
+    required int elapsedMs,
+    required bool willRetry,
+  }) {
+    final hasQueuedFollowup = _queuedNoteOrder.isNotEmpty || willRetry;
+    final runtimeFailure = _countsAsRuntimePressureFailure(result);
+    final longJob =
+        elapsedMs >= runtimePressureConfig.longJobThreshold.inMilliseconds;
+    final queuePressure =
+        _queuedNoteOrder.length >= runtimePressureConfig.queuePressureThreshold;
+
+    if (!runtimeFailure && !longJob && !queuePressure) {
+      _relieveRuntimePressure(elapsedMs: elapsedMs);
+      return;
+    }
+
+    final nextLevel = (_runtimePressureLevel + 1).clamp(
+      1,
+      runtimePressureConfig.maxPressureLevel,
+    );
+    String reason;
+    Duration cooldown = Duration.zero;
+    String trigger;
+    if (runtimeFailure) {
+      reason = 'AI slowed note work down after runtime trouble on this device.';
+      cooldown = runtimePressureConfig.runtimeFailureCooldown;
+      trigger = 'runtime_failure';
+    } else if (queuePressure) {
+      reason = 'AI is cooling down briefly because several notes are waiting.';
+      cooldown = runtimePressureConfig.queuePressureCooldown;
+      trigger = 'queue_pressure';
+    } else {
+      reason = 'AI is cooling down briefly after a heavy note run.';
+      cooldown = runtimePressureConfig.longJobCooldown;
+      trigger = 'long_job';
+    }
+
+    _runtimePressureLevel = nextLevel;
+    _runtimePressureReason = reason;
+    if (hasQueuedFollowup && cooldown > Duration.zero) {
+      _armRuntimeCooldown(
+        duration: cooldown,
+        reason: reason,
+        trigger: trigger,
+        elapsedMs: elapsedMs,
+      );
+    } else {
+      _emitQueueStatus();
+    }
+  }
+
+  void _relieveRuntimePressure({required int elapsedMs}) {
+    if (_runtimePressureLevel <= 0) {
+      _clearRuntimeCooldownState(clearPressure: true);
+      return;
+    }
+    final recoveredQuickly = elapsedMs <=
+            runtimePressureConfig.fastRecoveryThreshold.inMilliseconds &&
+        _queuedNoteOrder.length < runtimePressureConfig.queuePressureThreshold;
+    if (!recoveredQuickly) {
+      _clearRuntimeCooldownState(clearPressure: false);
+      return;
+    }
+    _runtimePressureLevel--;
+    if (_runtimePressureLevel <= 0) {
+      _clearRuntimeCooldownState(clearPressure: true);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'runtime_pressure_recovered',
+          data: <String, Object?>{
+            'elapsedMs': elapsedMs,
+            'queueDepth': _queuedNoteOrder.length,
+          },
+        ),
+      );
+      return;
+    }
+    _clearRuntimeCooldownState(clearPressure: false);
+    _emitQueueStatus();
+  }
+
+  void _armRuntimeCooldown({
+    required Duration duration,
+    required String reason,
+    required String trigger,
+    required int elapsedMs,
+  }) {
+    final nextUntil = DateTime.now().add(duration);
+    if (_runtimeCooldownUntil == null ||
+        nextUntil.isAfter(_runtimeCooldownUntil!)) {
+      _runtimeCooldownUntil = nextUntil;
+    }
+    _runtimePressureReason = reason;
+    _runtimePressurePauseHandle ??= pauseBackgroundRefinement?.call(reason);
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'runtime_backoff_armed',
+        data: <String, Object?>{
+          'trigger': trigger,
+          'reason': reason,
+          'cooldownMs': duration.inMilliseconds,
+          'elapsedMs': elapsedMs,
+          'queueDepth': _queuedNoteOrder.length,
+          'pressureLevel': _runtimePressureLevel,
+        },
+      ),
+    );
+  }
+
+  void _clearRuntimeCooldownState({required bool clearPressure}) {
+    _runtimeCooldownUntil = null;
+    _runtimePressurePauseHandle?.release();
+    _runtimePressurePauseHandle = null;
+    if (clearPressure) {
+      _runtimePressureLevel = 0;
+      _runtimePressureReason = null;
+    }
+  }
+
+  void _releaseRuntimeCooldownPauseHandleIfIdle() {
+    if (_queuedNoteOrder.isEmpty && _activeNoteId == null) {
+      _clearRuntimeCooldownState(clearPressure: false);
+      _emitQueueStatus();
+    }
+  }
+
+  Duration _retryDelayFor(AiProcessResult result) {
+    if (_countsAsRuntimePressureFailure(result)) {
+      return runtimePressureConfig.runtimeFailureRetryDelay;
+    }
+    if (_runtimePressureLevel > 0) {
+      return runtimePressureConfig.elevatedRetryDelay;
+    }
+    return runtimePressureConfig.baseRetryDelay;
+  }
+
+  bool _countsAsRuntimePressureFailure(AiProcessResult result) {
+    final error = result.error?.toLowerCase() ?? '';
+    return result.stage == 'timeout' ||
+        result.stage == 'cancelled' ||
+        (result.stage == 'process_note' &&
+            (error.contains('failed to decode prompt') ||
+                error.contains('cancelled') ||
+                error.contains('canceled') ||
+                error.contains('abort'))) ||
+        error.contains('[route=');
   }
 
   Future<List<ExtractedNotePhotoText>> _extractImageTextContext(
@@ -769,7 +1113,11 @@ class AiNoteProcessor {
     final commandIntent = detection['intent'] is AiCommandIntent
         ? detection['intent'] as AiCommandIntent
         : AiCommandIntent.none;
-    final imageTextContext = await _extractImageTextContext(queued.note.id);
+    final rawImageTextContext = await _extractImageTextContext(queued.note.id);
+    final imageTextContext = _distinctImageTextContext(
+      primaryContent: primaryContent,
+      extractedImages: rawImageTextContext,
+    );
     final supportingImageContent = _composeSupportingImageText(
       imageTextContext,
     );
@@ -795,7 +1143,9 @@ class AiNoteProcessor {
           'originalTextChars': queued.note.originalText.length,
           'normalizedPrimaryContentChars': primaryContent.length,
           'supportingImageContentChars': supportingImageContent.length,
+          'rawImageTextAttachmentCount': rawImageTextContext.length,
           'imageTextAttachmentCount': imageTextContext.length,
+          'dedupedImageTextAttachmentCount': imageTextContext.length,
           'commandIntent': commandIntent.value,
           'allowedKinds': analysis.allowedKinds
               .map((item) => item.value)
@@ -860,6 +1210,18 @@ class AiNoteProcessor {
       );
 
       if (!normalizedResult.isSuccess) {
+        final trackRuntimePressure = !(work.shouldRequeueAfterCompletion &&
+            _looksLikeCancellation(normalizedResult));
+        if (trackRuntimePressure) {
+          _applyRuntimePressureFromOutcome(
+            result: normalizedResult,
+            elapsedMs: totalWatch.elapsedMilliseconds,
+            willRetry: AiFailurePolicy.shouldRetryOnce(
+              normalizedResult,
+              attempt: attempt,
+            ),
+          );
+        }
         await _handleQueuedFailure(
           work: work,
           queued: queued,
@@ -871,6 +1233,11 @@ class AiNoteProcessor {
         return;
       }
 
+      _applyRuntimePressureFromOutcome(
+        result: normalizedResult,
+        elapsedMs: totalWatch.elapsedMilliseconds,
+        willRetry: false,
+      );
       work.markStage('persisting_success', attempt: attempt);
       _emitQueueStatus();
       await _persistQueuedSuccess(
@@ -934,11 +1301,28 @@ class AiNoteProcessor {
           'watchdogTimeoutMs': refineWatchdogTimeout.inMilliseconds,
           'rawResult': _resultToLog(refineResult),
           'normalizedResult': _resultToLog(normalizedRefineResult),
+          ..._actionRoutingLog(
+            preAnalysis: analysis,
+            effectiveAnalysis: analysis,
+            refineResult: refineResult,
+          ),
         },
       ),
     );
 
     if (!normalizedRefineResult.isSuccess) {
+      final trackRuntimePressure = !(work.shouldRequeueAfterCompletion &&
+          _looksLikeCancellation(normalizedRefineResult));
+      if (trackRuntimePressure) {
+        _applyRuntimePressureFromOutcome(
+          result: normalizedRefineResult,
+          elapsedMs: totalWatch.elapsedMilliseconds,
+          willRetry: AiFailurePolicy.shouldRetryOnce(
+            normalizedRefineResult,
+            attempt: attempt,
+          ),
+        );
+      }
       await _handleQueuedFailure(
         work: work,
         queued: queued,
@@ -952,27 +1336,43 @@ class AiNoteProcessor {
 
     work.markStage('persisting_partial', attempt: attempt);
     _emitQueueStatus();
+    final resolvedRefinedTitle = _resolveRefinedTitle(
+      aiRefinedTitle: normalizedRefineResult.refinedTitle,
+      refinedText: normalizedRefineResult.refinedText!,
+      currentTitle: queued.note.title,
+      originalContent: primaryContent,
+    );
     await aiRepository.persistIntermediateRefinement(
       noteId: queued.note.id,
       expectedRevision: queued.note.aiRevision,
-      resolvedTitle: _resolveRefinedTitle(
-        aiRefinedTitle: normalizedRefineResult.refinedTitle,
-        refinedText: normalizedRefineResult.refinedText!,
-        currentTitle: queued.note.title,
-        originalContent: primaryContent,
-      ),
+      resolvedTitle: resolvedRefinedTitle,
       result: normalizedRefineResult,
+    );
+    final postRefineAnalysis = _analysisForNote(
+      primaryContent: normalizedRefineResult.refinedText!,
+      supportingImageContent: supportingImageContent,
+      currentTitle: resolvedRefinedTitle,
+      commandIntent: commandIntent,
+    );
+    final routingAnalysis = _mergeAnalyses(
+      preAnalysis: analysis,
+      postAnalysis: postRefineAnalysis,
     );
 
     final simpleActionResult = _completeSimpleActionableNote(
       refineResult: normalizedRefineResult,
-      analysis: analysis,
+      analysis: routingAnalysis,
       originalContent: primaryContent,
       currentTitle: queued.note.title,
       supportingContent: supportingImageContent,
       commandIntent: commandIntent,
     );
     if (simpleActionResult != null) {
+      _applyRuntimePressureFromOutcome(
+        result: simpleActionResult,
+        elapsedMs: totalWatch.elapsedMilliseconds,
+        willRetry: false,
+      );
       work.markStage('persisting_success', attempt: attempt);
       _emitQueueStatus();
       await _persistQueuedSuccess(
@@ -986,17 +1386,30 @@ class AiNoteProcessor {
           'staged': true,
           'actionExtractRan': false,
           'simpleActionPath': true,
+          ..._actionRoutingLog(
+            preAnalysis: analysis,
+            postAnalysis: postRefineAnalysis,
+            effectiveAnalysis: routingAnalysis,
+            refineResult: normalizedRefineResult,
+            actionExtractDecision: 'simple_action_path',
+            actionExtractSkippedReason: 'simple_action_recovery',
+          ),
         },
       );
       return;
     }
 
     if (!_shouldRunActionExtraction(
-      analysis: analysis,
+      analysis: routingAnalysis,
       refineResult: normalizedRefineResult,
     )) {
       final completedRefineResult =
           _restoreCategoryLabelSuggestion(normalizedRefineResult);
+      _applyRuntimePressureFromOutcome(
+        result: completedRefineResult,
+        elapsedMs: totalWatch.elapsedMilliseconds,
+        willRetry: false,
+      );
       work.markStage('persisting_success', attempt: attempt);
       _emitQueueStatus();
       await _persistQueuedSuccess(
@@ -1009,18 +1422,29 @@ class AiNoteProcessor {
           'refineOnlyMs': refineWatch.elapsedMilliseconds,
           'staged': true,
           'actionExtractRan': false,
+          ..._actionRoutingLog(
+            preAnalysis: analysis,
+            postAnalysis: postRefineAnalysis,
+            effectiveAnalysis: routingAnalysis,
+            refineResult: normalizedRefineResult,
+            actionExtractDecision: 'skipped',
+            actionExtractSkippedReason: _actionExtractionSkippedReason(
+              analysis: routingAnalysis,
+              refineResult: normalizedRefineResult,
+            ),
+          ),
         },
       );
       return;
     }
 
     final extractionSourceText = normalizedRefineResult.refinedText!;
-    final extractRequestPayload = _buildAiRequestPayload(
-      operationMode: _operationModeActionExtract,
-      text: extractionSourceText,
+    final extractRequestPayload = _buildActionExtractPayload(
+      refinedText: extractionSourceText,
       imageTextContext: imageTextContext,
       commandIntent: commandIntent,
-      analysis: analysis,
+      analysis: routingAnalysis,
+      refineResult: normalizedRefineResult,
       requestedTitle: queued.note.title,
     );
     final actionExtractWatch = Stopwatch()..start();
@@ -1050,7 +1474,7 @@ class AiNoteProcessor {
       commandIntent: commandIntent,
       originalContent: primaryContent,
       currentTitle: queued.note.title,
-      analysis: analysis,
+      analysis: routingAnalysis,
       supportingContent: supportingImageContent,
     );
     unawaited(
@@ -1066,29 +1490,93 @@ class AiNoteProcessor {
           'watchdogTimeoutMs': actionExtractWatchdogTimeout.inMilliseconds,
           'rawResult': _resultToLog(extractResult),
           'normalizedResult': _resultToLog(normalizedExtractResult),
+          ..._actionRoutingLog(
+            preAnalysis: analysis,
+            postAnalysis: postRefineAnalysis,
+            effectiveAnalysis: routingAnalysis,
+            refineResult: normalizedRefineResult,
+            actionExtractDecision: 'ran',
+          ),
         },
       ),
     );
 
     if (!normalizedExtractResult.isSuccess) {
+      final failedExtractResult = normalizedExtractResult.copyWith(
+        refinedText: normalizedRefineResult.refinedText,
+        refinedTitle: normalizedRefineResult.refinedTitle,
+        primaryKind: normalizedExtractResult.primaryKind ??
+            normalizedRefineResult.primaryKind,
+        primaryCategory: normalizedExtractResult.primaryCategory ??
+            normalizedRefineResult.primaryCategory,
+        confidence: normalizedExtractResult.confidence ??
+            normalizedRefineResult.confidence,
+        noteIntentClass: normalizedExtractResult.noteIntentClass ??
+            normalizedRefineResult.noteIntentClass,
+        decisionReason: normalizedExtractResult.decisionReason ??
+            normalizedRefineResult.decisionReason,
+      );
+      final willRetry = AiFailurePolicy.shouldRetryOnce(
+        failedExtractResult,
+        attempt: attempt,
+      );
+      if (!willRetry) {
+        final recoveredResult = _recoverActionSuggestionsAfterExtractFailure(
+          failedResult: failedExtractResult,
+          refineResult: normalizedRefineResult,
+          analysis: routingAnalysis,
+          originalContent: primaryContent,
+          supportingContent: supportingImageContent,
+          currentTitle: queued.note.title,
+          commandIntent: commandIntent,
+        );
+        if (recoveredResult != null) {
+          _applyRuntimePressureFromOutcome(
+            result: recoveredResult,
+            elapsedMs: totalWatch.elapsedMilliseconds,
+            willRetry: false,
+          );
+          work.markStage('persisting_success', attempt: attempt);
+          _emitQueueStatus();
+          await _persistQueuedSuccess(
+            queued: queued,
+            result: recoveredResult,
+            elapsedMs: totalWatch.elapsedMilliseconds,
+            eventName: 'ai_refinement_succeeded',
+            phaseTimings: <String, Object?>{
+              'queueWaitMs': queueWaitMs,
+              'refineOnlyMs': refineWatch.elapsedMilliseconds,
+              'actionExtractMs': actionExtractWatch.elapsedMilliseconds,
+              'staged': true,
+              'actionExtractRan': true,
+              'actionRecoveryUsed': true,
+              'actionExtractFailureStage': failedExtractResult.stage,
+              ..._actionRoutingLog(
+                preAnalysis: analysis,
+                postAnalysis: postRefineAnalysis,
+                effectiveAnalysis: routingAnalysis,
+                refineResult: normalizedRefineResult,
+                actionExtractDecision: 'recovered_after_failure',
+              ),
+            },
+          );
+          return;
+        }
+      }
+      final trackRuntimePressure = !(work.shouldRequeueAfterCompletion &&
+          _looksLikeCancellation(failedExtractResult));
+      if (trackRuntimePressure) {
+        _applyRuntimePressureFromOutcome(
+          result: failedExtractResult,
+          elapsedMs: totalWatch.elapsedMilliseconds,
+          willRetry: willRetry,
+        );
+      }
       await _handleQueuedFailure(
         work: work,
         queued: queued,
         attempt: attempt,
-        result: normalizedExtractResult.copyWith(
-          refinedText: normalizedRefineResult.refinedText,
-          refinedTitle: normalizedRefineResult.refinedTitle,
-          primaryKind: normalizedExtractResult.primaryKind ??
-              normalizedRefineResult.primaryKind,
-          primaryCategory: normalizedExtractResult.primaryCategory ??
-              normalizedRefineResult.primaryCategory,
-          confidence: normalizedExtractResult.confidence ??
-              normalizedRefineResult.confidence,
-          noteIntentClass: normalizedExtractResult.noteIntentClass ??
-              normalizedRefineResult.noteIntentClass,
-          decisionReason: normalizedExtractResult.decisionReason ??
-              normalizedRefineResult.decisionReason,
-        ),
+        result: failedExtractResult,
         elapsedMs: totalWatch.elapsedMilliseconds,
         commandIntent: commandIntent,
       );
@@ -1111,6 +1599,11 @@ class AiNoteProcessor {
           normalizedRefineResult.decisionReason,
     );
 
+    _applyRuntimePressureFromOutcome(
+      result: finalizedResult,
+      elapsedMs: totalWatch.elapsedMilliseconds,
+      willRetry: false,
+    );
     work.markStage('persisting_success', attempt: attempt);
     _emitQueueStatus();
     await _persistQueuedSuccess(
@@ -1124,7 +1617,94 @@ class AiNoteProcessor {
         'actionExtractMs': actionExtractWatch.elapsedMilliseconds,
         'staged': true,
         'actionExtractRan': true,
+        ..._actionRoutingLog(
+          preAnalysis: analysis,
+          postAnalysis: postRefineAnalysis,
+          effectiveAnalysis: routingAnalysis,
+          refineResult: normalizedRefineResult,
+          actionExtractDecision: 'ran',
+        ),
       },
+    );
+  }
+
+  AiProcessResult? _recoverActionSuggestionsAfterExtractFailure({
+    required AiProcessResult failedResult,
+    required AiProcessResult refineResult,
+    required HybridSafeAnalysis analysis,
+    required String originalContent,
+    required String supportingContent,
+    required String currentTitle,
+    required AiCommandIntent commandIntent,
+  }) {
+    if (!commandIntent.isNone ||
+        analysis.noteIntentClass != NoteIntentClass.actionableMixed ||
+        !analysis.actionEvidence.hasClearAction ||
+        analysis.actionEvidence.blockedByPassiveReflection) {
+      return null;
+    }
+
+    final fallbackSuggestions = analysis.fallbackSuggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .toList(growable: false);
+    if (fallbackSuggestions.isEmpty) {
+      return null;
+    }
+
+    final recoveredSuggestions = _decorateRecoveredActionSuggestions(
+      suggestions: fallbackSuggestions,
+      failureStage: failedResult.stage,
+      recoverySource: 'fallback_suggestions',
+    );
+    final recoveryWarningSuffix = recoveredSuggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .length;
+    final recoveryWarnings = <String>{
+      ...refineResult.warnings,
+      ...failedResult.warnings,
+      'recovered_action_suggestions',
+      'action_recovery_source:fallback_suggestions',
+      'action_recovery_count:$recoveryWarningSuffix',
+      'action_extract_failure_stage:${failedResult.stage}',
+    }.toList(growable: false);
+    final normalizedRecoveredResult = _normalizeResult(
+      AiProcessResult.success(
+        refinedText: refineResult.refinedText!,
+        refinedTitle: refineResult.refinedTitle,
+        suggestedColorIndex: refineResult.suggestedColorIndex,
+        primaryKind: refineResult.primaryKind,
+        primaryCategory: refineResult.primaryCategory,
+        confidence: failedResult.confidence ?? refineResult.confidence,
+        commandIntent: commandIntent,
+        suggestions: recoveredSuggestions,
+        warnings: recoveryWarnings,
+        noteIntentClass: analysis.noteIntentClass,
+        decisionReason: refineResult.decisionReason,
+        hasActions: true,
+        actionClauses: refineResult.actionClauses,
+      ),
+      commandIntent: commandIntent,
+      originalContent: originalContent,
+      currentTitle: currentTitle,
+      analysis: analysis,
+      supportingContent: supportingContent,
+    );
+
+    final recoveredActionSuggestions = normalizedRecoveredResult.suggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .toList(growable: false);
+    if (recoveredActionSuggestions.isEmpty) {
+      return null;
+    }
+
+    return normalizedRecoveredResult.copyWith(
+      warnings: <String>{
+        ...normalizedRecoveredResult.warnings,
+        'recovered_action_suggestions',
+        'action_recovery_source:fallback_suggestions',
+        'action_recovery_count:${recoveredActionSuggestions.length}',
+        'action_extract_failure_stage:${failedResult.stage}',
+      }.toList(growable: false),
     );
   }
 
@@ -1147,18 +1727,107 @@ class AiNoteProcessor {
       primaryContent,
       supportingImageContent,
     );
-    final analyzed = hybridSafePolicy.analyze(
+    return hybridSafePolicy.analyze(
       text: combinedSource,
       currentTitle: currentTitle,
       commandIntent: commandIntent,
     );
-    return HybridSafeAnalysis(
-      noteIntentClass: analyzed.noteIntentClass,
-      decisionReason: analyzed.decisionReason,
-      allowedKinds: analyzed.allowedKinds,
-      fallbackSuggestions: analyzed.fallbackSuggestions,
-      ruleFastPathEligible: analyzed.ruleFastPathEligible,
+  }
+
+  HybridSafeAnalysis _mergeAnalyses({
+    required HybridSafeAnalysis preAnalysis,
+    required HybridSafeAnalysis postAnalysis,
+  }) {
+    if (preAnalysis.noteIntentClass == NoteIntentClass.explicitCommand) {
+      return preAnalysis;
+    }
+    final mergedAllowedKinds = <AiSuggestionKind>{
+      ...preAnalysis.allowedKinds,
+      ...postAnalysis.allowedKinds,
+      ...preAnalysis.actionEvidence.kinds,
+      ...postAnalysis.actionEvidence.kinds,
+    };
+    final mergedFallbackSuggestions = _mergeFallbackSuggestions(
+      preAnalysis.fallbackSuggestions,
+      postAnalysis.fallbackSuggestions,
     );
+    final mergedEvidence = HybridActionEvidence(
+      kinds: <AiSuggestionKind>{
+        ...preAnalysis.actionEvidence.kinds,
+        ...postAnalysis.actionEvidence.kinds,
+      },
+      candidateClauseCount: preAnalysis.actionEvidence.candidateClauseCount +
+          postAnalysis.actionEvidence.candidateClauseCount,
+      fallbackDraftCount: mergedFallbackSuggestions
+          .where((item) => item.kind != AiSuggestionKind.label)
+          .length,
+      blockedByPassiveReflection:
+          preAnalysis.actionEvidence.blockedByPassiveReflection &&
+              postAnalysis.actionEvidence.blockedByPassiveReflection,
+      strength: _maxEvidenceStrength(
+        preAnalysis.actionEvidence.strength,
+        postAnalysis.actionEvidence.strength,
+      ),
+    );
+    final mergedIntentClass = mergedEvidence.hasAnyAction
+        ? NoteIntentClass.actionableMixed
+        : postAnalysis.noteIntentClass == NoteIntentClass.ideaNote
+            ? postAnalysis.noteIntentClass
+            : preAnalysis.noteIntentClass;
+    return HybridSafeAnalysis(
+      noteIntentClass: mergedIntentClass,
+      decisionReason: mergedIntentClass == NoteIntentClass.actionableMixed
+          ? ''
+          : (postAnalysis.decisionReason.isNotEmpty
+              ? postAnalysis.decisionReason
+              : preAnalysis.decisionReason),
+      allowedKinds: mergedAllowedKinds,
+      fallbackSuggestions: mergedFallbackSuggestions,
+      ruleFastPathEligible:
+          preAnalysis.ruleFastPathEligible || postAnalysis.ruleFastPathEligible,
+      actionEvidence: mergedEvidence,
+    );
+  }
+
+  List<AiSuggestionDraft> _mergeFallbackSuggestions(
+    List<AiSuggestionDraft> primary,
+    List<AiSuggestionDraft> secondary,
+  ) {
+    final merged = <AiSuggestionDraft>[];
+    final seen = <String>{};
+    for (final suggestion in <AiSuggestionDraft>[...primary, ...secondary]) {
+      final key = _suggestionRecoveryKey(suggestion);
+      if (!seen.add(key)) {
+        continue;
+      }
+      merged.add(suggestion);
+      if (merged.length >= _maxSoftSuggestionsInternal) {
+        break;
+      }
+    }
+    merged.sort((a, b) {
+      final byKind = _suggestionRank(a).compareTo(_suggestionRank(b));
+      if (byKind != 0) {
+        return byKind;
+      }
+      return (b.confidence ?? 0).compareTo(a.confidence ?? 0);
+    });
+    return merged;
+  }
+
+  HybridActionEvidenceStrength _maxEvidenceStrength(
+    HybridActionEvidenceStrength left,
+    HybridActionEvidenceStrength right,
+  ) {
+    if (left == HybridActionEvidenceStrength.clear ||
+        right == HybridActionEvidenceStrength.clear) {
+      return HybridActionEvidenceStrength.clear;
+    }
+    if (left == HybridActionEvidenceStrength.weak ||
+        right == HybridActionEvidenceStrength.weak) {
+      return HybridActionEvidenceStrength.weak;
+    }
+    return HybridActionEvidenceStrength.none;
   }
 
   String _buildAiRequestPayload({
@@ -1211,14 +1880,76 @@ class AiNoteProcessor {
     return jsonEncode(payload);
   }
 
+  String _buildActionExtractPayload({
+    required String refinedText,
+    required List<ExtractedNotePhotoText> imageTextContext,
+    required AiCommandIntent commandIntent,
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult refineResult,
+    required String requestedTitle,
+  }) {
+    final payload = <String, Object?>{
+      'operation_mode': _operationModeActionExtract,
+      'command_intent': commandIntent.value,
+      'note_intent_class': _effectiveIntentClass(
+        analysis: analysis,
+        result: refineResult,
+      ).value,
+      'requested_title': requestedTitle,
+      'prompt_version': aiPromptVersion,
+      'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+      'now_iso': DateTime.now().toIso8601String(),
+      'refined_text': refinedText,
+      'allowed_kinds': _effectiveAllowedKinds(
+        analysis: analysis,
+        result: refineResult,
+      ).map((item) => item.value).toList(growable: false),
+      'has_actions': refineResult.hasActions,
+      'action_context': _buildActionContext(
+        analysis: analysis,
+        refineResult: refineResult,
+      ),
+    };
+    final ocrText = imageTextContext
+        .map((item) => item.text.trim())
+        .where((item) => item.isNotEmpty)
+        .join('\n');
+    if (ocrText.isNotEmpty) {
+      payload['ocr_text'] = ocrText;
+    }
+    return jsonEncode(payload);
+  }
+
   bool _shouldRunActionExtraction({
     required HybridSafeAnalysis analysis,
     required AiProcessResult refineResult,
   }) {
+    if (_isPassiveFalsePositiveBlock(
+      analysis: analysis,
+      refineResult: refineResult,
+    )) {
+      return false;
+    }
+    final effectiveAllowedKinds = _effectiveAllowedKinds(
+      analysis: analysis,
+      result: refineResult,
+    );
+    if (_analysisRequiresActionExtraction(analysis) &&
+        effectiveAllowedKinds.isNotEmpty) {
+      return true;
+    }
     final effectiveIntentClass =
-        refineResult.noteIntentClass ?? analysis.noteIntentClass;
-    return effectiveIntentClass == NoteIntentClass.actionableMixed &&
-        analysis.allowedKinds.isNotEmpty;
+        _effectiveIntentClass(analysis: analysis, result: refineResult);
+    if (effectiveIntentClass != NoteIntentClass.actionableMixed) {
+      return false;
+    }
+    if (refineResult.noteIntentClass == NoteIntentClass.actionableMixed) {
+      return true;
+    }
+    if (effectiveAllowedKinds.isNotEmpty) {
+      return true;
+    }
+    return refineResult.hasActions == true;
   }
 
   AiProcessResult? _completeSimpleActionableNote({
@@ -1247,8 +1978,13 @@ class AiNoteProcessor {
       commandIntent: commandIntent,
       suggestions: analysis.fallbackSuggestions,
       warnings: refineResult.warnings,
-      noteIntentClass: refineResult.noteIntentClass ?? analysis.noteIntentClass,
+      noteIntentClass: _effectiveIntentClass(
+        analysis: analysis,
+        result: refineResult,
+      ),
       decisionReason: refineResult.decisionReason,
+      hasActions: refineResult.hasActions,
+      actionClauses: refineResult.actionClauses,
     );
     final normalized = _normalizeResult(
       fallbackResult,
@@ -1270,8 +2006,11 @@ class AiNoteProcessor {
     required String supportingContent,
   }) {
     final effectiveIntentClass =
-        refineResult.noteIntentClass ?? analysis.noteIntentClass;
+        _effectiveIntentClass(analysis: analysis, result: refineResult);
     if (effectiveIntentClass != NoteIntentClass.actionableMixed) {
+      return false;
+    }
+    if (!analysis.actionEvidence.hasClearAction) {
       return false;
     }
     if (supportingContent.trim().isNotEmpty ||
@@ -1310,6 +2049,59 @@ class AiNoteProcessor {
     required AiCommandIntent commandIntent,
     required AiProcessResult? preservedRefinement,
   }) {
+    if (preservedRefinement != null &&
+        result.error == null &&
+        (result.refinedText == null || result.refinedText!.isEmpty)) {
+      if (result.recoveredFromPartialResponse && result.suggestions.isEmpty) {
+        final message = commandIntent.isNone
+            ? 'AI returned incomplete action suggestions.'
+            : 'AI returned an incomplete command result.';
+        return result.copyWith(
+          stage: 'parse',
+          error: message,
+          refinedText: preservedRefinement.refinedText,
+          refinedTitle: preservedRefinement.refinedTitle,
+          primaryKind: preservedRefinement.primaryKind,
+          primaryCategory: preservedRefinement.primaryCategory,
+          confidence: preservedRefinement.confidence,
+          noteIntentClass: preservedRefinement.noteIntentClass,
+          decisionReason: preservedRefinement.decisionReason,
+          suggestions: const <AiSuggestionDraft>[],
+          warnings: <String>{
+            ...preservedRefinement.warnings,
+            ...result.warnings,
+            'preserved_refinement_used',
+          }.toList(growable: false),
+        );
+      }
+      return AiProcessResult.success(
+        refinedText: preservedRefinement.refinedText!,
+        refinedTitle: result.refinedTitle ?? preservedRefinement.refinedTitle,
+        suggestedColorIndex: result.suggestedColorIndex ??
+            preservedRefinement.suggestedColorIndex,
+        primaryKind: result.primaryKind ?? preservedRefinement.primaryKind,
+        primaryCategory:
+            result.primaryCategory ?? preservedRefinement.primaryCategory,
+        confidence: result.confidence ?? preservedRefinement.confidence,
+        commandIntent: result.commandIntent,
+        suggestions: result.suggestions,
+        warnings: <String>{
+          ...preservedRefinement.warnings,
+          ...result.warnings,
+          'preserved_refinement_used',
+        }.toList(growable: false),
+        noteIntentClass:
+            result.noteIntentClass ?? preservedRefinement.noteIntentClass,
+        decisionReason:
+            result.decisionReason ?? preservedRefinement.decisionReason,
+        rawResponse: result.rawResponse,
+        recoveredFromPartialResponse: result.recoveredFromPartialResponse,
+        hasActions: result.hasActions ?? preservedRefinement.hasActions,
+        actionClauses: result.actionClauses.isNotEmpty
+            ? result.actionClauses
+            : preservedRefinement.actionClauses,
+      );
+    }
     if (!result.recoveredFromPartialResponse) {
       return result;
     }
@@ -1614,6 +2406,10 @@ class AiNoteProcessor {
       hasExplicitCommand: !commandIntent.isNone,
     );
     if (AiFailurePolicy.shouldRetryOnce(result, attempt: attempt)) {
+      final retryDelay = _retryDelayFor(result);
+      final retryMessage = retryDelay > runtimePressureConfig.baseRetryDelay
+          ? '$friendlyError Cooling the AI briefly before retrying...'
+          : '$friendlyError Retrying once...';
       work.markStage('retry_wait', attempt: attempt + 1);
       _emitQueueStatus();
       unawaited(
@@ -1631,15 +2427,17 @@ class AiNoteProcessor {
             'stage': result.stage,
             'error': result.error,
             'friendlyError': friendlyError,
+            'retryDelayMs': retryDelay.inMilliseconds,
+            'runtimePressureLevel': _runtimePressureLevel,
           },
         ),
       );
       await aiRepository.markNoteRetrying(
         noteId: queued.note.id,
         expectedRevision: queued.note.aiRevision,
-        message: '$friendlyError Retrying once...',
+        message: retryMessage,
       );
-      await Future<void>.delayed(const Duration(seconds: 3));
+      await Future<void>.delayed(retryDelay);
       return _processQueuedNote(work, attempt: attempt + 1);
     }
 
@@ -1725,6 +2523,46 @@ class AiNoteProcessor {
         .join('\n');
   }
 
+  List<ExtractedNotePhotoText> _distinctImageTextContext({
+    required String primaryContent,
+    required List<ExtractedNotePhotoText> extractedImages,
+  }) {
+    if (extractedImages.isEmpty) {
+      return extractedImages;
+    }
+    final normalizedPrimaryContent = _normalize(primaryContent);
+    final seenNormalizedLines = <String>{};
+    final distinct = <ExtractedNotePhotoText>[];
+    for (final item in extractedImages) {
+      final filteredLines = const LineSplitter()
+          .convert(item.text)
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .where((line) {
+            final normalizedLine = _normalize(line);
+            if (normalizedLine.isEmpty) {
+              return false;
+            }
+            if (normalizedPrimaryContent.contains(normalizedLine)) {
+              return false;
+            }
+            return seenNormalizedLines.add(normalizedLine);
+          })
+          .toList(growable: false);
+      if (filteredLines.isEmpty) {
+        continue;
+      }
+      distinct.add(
+        ExtractedNotePhotoText(
+          filePath: item.filePath,
+          fileName: item.fileName,
+          text: filteredLines.join('\n'),
+        ),
+      );
+    }
+    return distinct;
+  }
+
   String _mergeSourceContext(String primaryContent, String supportingContent) {
     return [
       primaryContent.trim(),
@@ -1785,7 +2623,7 @@ class AiNoteProcessor {
       supportingContent,
     );
     final resolvedIntentClass =
-        result.noteIntentClass ?? analysis.noteIntentClass;
+        _effectiveIntentClass(analysis: analysis, result: result);
     final refinementSource =
         originalContent.trim().isNotEmpty ? originalContent : combinedSource;
     final normalizedRefinedText = _normalizeRefinedText(
@@ -1805,10 +2643,19 @@ class AiNoteProcessor {
                 )
                 .toList(growable: false)
             : const <AiSuggestionDraft>[];
+    final actionRecoveredSuggestions = !allowSuggestions
+        ? const <AiSuggestionDraft>[]
+        : _mergeRecoveredActionSuggestions(
+            aiSuggestions: normalizedSuggestions,
+            analysis: analysis,
+            commandIntent: commandIntent,
+          );
+    final recoveredActionSuggestions =
+        actionRecoveredSuggestions.length > normalizedSuggestions.length;
     final sanitizedSuggestions = !allowSuggestions
         ? const <AiSuggestionDraft>[]
         : _sanitizeSuggestions(
-            suggestions: normalizedSuggestions,
+            suggestions: actionRecoveredSuggestions,
             refinedText: normalizedRefinedText,
             originalContent: originalContent,
             supportingContent: supportingContent,
@@ -1820,19 +2667,27 @@ class AiNoteProcessor {
         : _validateSuggestionsStrictly(
             suggestions: sanitizedSuggestions,
             analysis: analysis,
+            allowedKindsOverride: _effectiveAllowedKinds(
+              analysis: analysis,
+              result: result,
+            ),
             originalContent: originalContent,
             supportingContent: supportingContent,
             refinedText: normalizedRefinedText,
             commandIntent: commandIntent,
           );
+    final dedupedValidatedSuggestions = !allowSuggestions
+        ? const <AiSuggestionDraft>[]
+        : _dedupeSuggestions(validatedSuggestions);
     final completedSuggestions = !allowSuggestions
         ? const <AiSuggestionDraft>[]
         : commandIntent.isNone
             ? _resolveSoftSuggestions(
-                aiSuggestions: validatedSuggestions,
+                aiSuggestions: dedupedValidatedSuggestions,
                 analysis: analysis,
+                result: result,
               )
-            : validatedSuggestions;
+            : dedupedValidatedSuggestions;
     final inferredPrimaryCategory = _resolvePrimaryCategory(
       analysis: analysis,
       originalContent: combinedSource,
@@ -1848,12 +2703,22 @@ class AiNoteProcessor {
                 inferredPrimaryCategory: inferredPrimaryCategory,
               )
             : completedSuggestions;
+    final finalSuggestions = !allowSuggestions
+        ? const <AiSuggestionDraft>[]
+        : _normalizeRecoveredSuggestionMetadata(
+            _dedupeSuggestions(completedSuggestionsWithLabel),
+          );
+    final dedupeInputCount =
+        !allowSuggestions ? 0 : completedSuggestionsWithLabel.length;
+    final dedupeOutputCount = !allowSuggestions ? 0 : finalSuggestions.length;
+    final dedupedSuggestionCount =
+        allowSuggestions ? dedupeInputCount - dedupeOutputCount : 0;
     final decisionReason = _resolveDecisionReason(
       analysis: analysis,
-      suggestions: completedSuggestionsWithLabel,
+      suggestions: finalSuggestions,
       commandIntent: commandIntent,
     );
-    final hasActionableSuggestions = completedSuggestionsWithLabel.any(
+    final hasActionableSuggestions = finalSuggestions.any(
       (suggestion) => suggestion.kind != AiSuggestionKind.label,
     );
     final inferredColorIndex = !commandIntent.isNone || hasActionableSuggestions
@@ -1862,11 +2727,11 @@ class AiNoteProcessor {
     final normalizedColorIndex = _sanitizeNoteColorIndex(
       result.suggestedColorIndex ?? inferredColorIndex,
     );
-    final primaryKind = completedSuggestionsWithLabel.isNotEmpty
-        ? completedSuggestionsWithLabel.first.kind
+    final primaryKind = finalSuggestions.isNotEmpty
+        ? finalSuggestions.first.kind
         : result.primaryKind;
-    final primaryCategory = completedSuggestionsWithLabel.isNotEmpty
-        ? (completedSuggestionsWithLabel.first.category ??
+    final primaryCategory = finalSuggestions.isNotEmpty
+        ? (finalSuggestions.first.category ??
             inferredPrimaryCategory ??
             result.primaryCategory)
         : (inferredPrimaryCategory ?? result.primaryCategory);
@@ -1876,6 +2741,16 @@ class AiNoteProcessor {
       currentTitle: currentTitle,
       originalContent: originalContent,
     );
+    final normalizedWarnings = <String>{
+      ...result.warnings,
+      if (_modelDowngradedActionability(analysis: analysis, result: result))
+        'actionability_downgraded_to_passive',
+      if (recoveredActionSuggestions) 'recovered_action_suggestions',
+      if (allowSuggestions) 'dedupe_input_count:$dedupeInputCount',
+      if (allowSuggestions) 'dedupe_output_count:$dedupeOutputCount',
+      if (dedupedSuggestionCount > 0)
+        'deduped_suggestion_count:$dedupedSuggestionCount',
+    }.toList(growable: false);
 
     return AiProcessResult.success(
       refinedText: normalizedRefinedText,
@@ -1886,23 +2761,344 @@ class AiNoteProcessor {
       confidence: result.confidence,
       commandIntent:
           result.commandIntent.isNone ? commandIntent : result.commandIntent,
-      suggestions: completedSuggestionsWithLabel,
-      warnings: result.warnings,
+      suggestions: finalSuggestions,
+      warnings: normalizedWarnings,
       noteIntentClass: resolvedIntentClass,
       decisionReason: result.decisionReason ?? decisionReason,
+      hasActions: result.hasActions,
+      actionClauses: result.actionClauses,
     );
+  }
+
+  bool _analysisRequiresActionExtraction(HybridSafeAnalysis analysis) {
+    return analysis.noteIntentClass == NoteIntentClass.actionableMixed &&
+        analysis.actionEvidence.hasAnyAction;
+  }
+
+  Set<AiSuggestionKind> _effectiveAllowedKinds({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult result,
+  }) {
+    final effectiveIntentClass =
+        _effectiveIntentClass(analysis: analysis, result: result);
+    final kinds = _specificAllowedKinds(
+      analysis: analysis,
+      result: result,
+    );
+    if (kinds.isEmpty &&
+        effectiveIntentClass == NoteIntentClass.actionableMixed) {
+      kinds.addAll(const <AiSuggestionKind>{
+        AiSuggestionKind.task,
+        AiSuggestionKind.event,
+        AiSuggestionKind.routine,
+      });
+    }
+    return kinds;
+  }
+
+  List<Map<String, Object?>> _buildActionContext({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult refineResult,
+  }) {
+    final clauses = <Map<String, Object?>>[];
+    for (final clause in refineResult.actionClauses) {
+      clauses.add(clause.toJson());
+      if (clauses.length >= 5) {
+        return clauses;
+      }
+    }
+    if (clauses.isNotEmpty) {
+      return clauses;
+    }
+    for (final suggestion in analysis.fallbackSuggestions) {
+      if (suggestion.kind == AiSuggestionKind.label) {
+        continue;
+      }
+      final source = suggestion.extractedText?.trim().isNotEmpty == true
+          ? suggestion.extractedText!.trim()
+          : suggestion.title.trim();
+      if (source.isEmpty) {
+        continue;
+      }
+      clauses.add(<String, Object?>{
+        'source_text': source.length <= 160
+            ? source
+            : source.substring(0, 160).trimRight(),
+        'kind_hint': suggestion.kind.value,
+        'date_time_text': null,
+        'location_text': null,
+        'repeat_text': suggestion.repeatPattern,
+        'confidence': suggestion.confidence,
+      });
+      if (clauses.length >= 5) {
+        break;
+      }
+    }
+    return clauses;
+  }
+
+  Set<AiSuggestionKind> _specificAllowedKinds({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult result,
+  }) {
+    final kinds = <AiSuggestionKind>{
+      ...analysis.allowedKinds,
+      ...analysis.actionEvidence.kinds,
+    };
+    for (final clause in result.actionClauses) {
+      if (clause.kindHint != null &&
+          clause.kindHint != AiSuggestionKind.label) {
+        kinds.add(clause.kindHint!);
+      }
+    }
+    if (result.primaryKind != null &&
+        result.primaryKind != AiSuggestionKind.label) {
+      kinds.add(result.primaryKind!);
+    }
+    return kinds;
+  }
+
+  NoteIntentClass _effectiveIntentClass({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult result,
+  }) {
+    if (_modelDowngradedActionability(analysis: analysis, result: result)) {
+      return analysis.noteIntentClass;
+    }
+    return result.noteIntentClass ?? analysis.noteIntentClass;
+  }
+
+  bool _modelDowngradedActionability({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult result,
+  }) {
+    return _analysisRequiresActionExtraction(analysis) &&
+        result.noteIntentClass == NoteIntentClass.passiveNote;
+  }
+
+  bool _isPassiveFalsePositiveBlock({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult refineResult,
+  }) {
+    if (!analysis.actionEvidence.blockedByPassiveReflection) {
+      return false;
+    }
+    if (analysis.actionEvidence.hasClearAction) {
+      return false;
+    }
+    final specificKinds = _specificAllowedKinds(
+      analysis: analysis,
+      result: refineResult,
+    );
+    if (specificKinds.isNotEmpty) {
+      return false;
+    }
+    return refineResult.noteIntentClass != NoteIntentClass.actionableMixed &&
+        refineResult.hasActions != true;
+  }
+
+  String _actionExtractionSkippedReason({
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult refineResult,
+  }) {
+    if (_isPassiveFalsePositiveBlock(
+      analysis: analysis,
+      refineResult: refineResult,
+    )) {
+      return 'passive_false_positive_block';
+    }
+    final specificKinds = _specificAllowedKinds(
+      analysis: analysis,
+      result: refineResult,
+    );
+    if (_effectiveIntentClass(analysis: analysis, result: refineResult) !=
+        NoteIntentClass.actionableMixed) {
+      if (refineResult.noteIntentClass == NoteIntentClass.actionableMixed ||
+          refineResult.hasActions == true) {
+        return 'model_actionable_but_no_specific_kind';
+      }
+      return 'no_action_evidence';
+    }
+    if (specificKinds.isEmpty) {
+      return 'model_actionable_but_no_specific_kind';
+    }
+    if (_shouldUseSimpleActionPath(
+      analysis: analysis,
+      refineResult: refineResult,
+      supportingContent: '',
+    )) {
+      return 'simple_action_recovery';
+    }
+    return 'not_required';
+  }
+
+  Map<String, Object?> _actionRoutingLog({
+    required HybridSafeAnalysis preAnalysis,
+    required HybridSafeAnalysis effectiveAnalysis,
+    HybridSafeAnalysis? postAnalysis,
+    required AiProcessResult refineResult,
+    String? actionExtractDecision,
+    String? actionExtractSkippedReason,
+  }) {
+    final fallbackActionCount = effectiveAnalysis.fallbackSuggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .length;
+    final effectiveAllowedKinds = _effectiveAllowedKinds(
+      analysis: effectiveAnalysis,
+      result: refineResult,
+    );
+    return <String, Object?>{
+      'analysisIntentClass': preAnalysis.noteIntentClass.value,
+      'analysisAllowedKinds': preAnalysis.allowedKinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'analysisEvidenceStrength': preAnalysis.actionEvidence.strength.value,
+      'analysisEvidenceKinds': preAnalysis.actionEvidence.kinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'analysisCandidateClauseCount':
+          preAnalysis.actionEvidence.candidateClauseCount,
+      'analysisBlockedByPassiveReflection':
+          preAnalysis.actionEvidence.blockedByPassiveReflection,
+      'postAnalysisIntentClass': postAnalysis?.noteIntentClass.value,
+      'postAnalysisAllowedKinds': postAnalysis?.allowedKinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'postAnalysisEvidenceStrength':
+          postAnalysis?.actionEvidence.strength.value,
+      'postAnalysisEvidenceKinds': postAnalysis?.actionEvidence.kinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'postAnalysisCandidateClauseCount':
+          postAnalysis?.actionEvidence.candidateClauseCount,
+      'postAnalysisBlockedByPassiveReflection':
+          postAnalysis?.actionEvidence.blockedByPassiveReflection,
+      'modelIntentClass': refineResult.noteIntentClass?.value,
+      'effectiveIntentClass': _effectiveIntentClass(
+        analysis: effectiveAnalysis,
+        result: refineResult,
+      ).value,
+      'effectiveAllowedKinds': effectiveAllowedKinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'effectiveEvidenceStrength':
+          effectiveAnalysis.actionEvidence.strength.value,
+      'effectiveEvidenceKinds': effectiveAnalysis.actionEvidence.kinds
+          .map((item) => item.value)
+          .toList(growable: false),
+      'effectiveCandidateClauseCount':
+          effectiveAnalysis.actionEvidence.candidateClauseCount,
+      'effectiveBlockedByPassiveReflection':
+          effectiveAnalysis.actionEvidence.blockedByPassiveReflection,
+      'refineHasActions': refineResult.hasActions,
+      'refineActionClauseCount': refineResult.actionClauses.length,
+      'actionExtractDecision': actionExtractDecision,
+      'actionExtractSkippedReason': actionExtractSkippedReason,
+      'fallbackActionCount': fallbackActionCount,
+      'actionabilityDowngraded': _modelDowngradedActionability(
+        analysis: effectiveAnalysis,
+        result: refineResult,
+      ),
+    };
+  }
+
+  List<AiSuggestionDraft> _mergeRecoveredActionSuggestions({
+    required List<AiSuggestionDraft> aiSuggestions,
+    required HybridSafeAnalysis analysis,
+    required AiCommandIntent commandIntent,
+  }) {
+    if (!commandIntent.isNone ||
+        analysis.noteIntentClass != NoteIntentClass.actionableMixed ||
+        analysis.fallbackSuggestions.isEmpty) {
+      return aiSuggestions;
+    }
+
+    final merged = aiSuggestions.toList(growable: true);
+    final existingActionKinds = merged
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .map((suggestion) => suggestion.kind)
+        .toSet();
+    final existingKeys = merged.map(_suggestionRecoveryKey).toSet();
+
+    for (final fallback in analysis.fallbackSuggestions) {
+      if (fallback.kind == AiSuggestionKind.label) {
+        continue;
+      }
+      if (existingActionKinds.contains(fallback.kind)) {
+        continue;
+      }
+      final key = _suggestionRecoveryKey(fallback);
+      if (!existingKeys.add(key)) {
+        continue;
+      }
+      merged.add(fallback);
+      existingActionKinds.add(fallback.kind);
+    }
+    return merged;
+  }
+
+  List<AiSuggestionDraft> _decorateRecoveredActionSuggestions({
+    required List<AiSuggestionDraft> suggestions,
+    required String failureStage,
+    required String recoverySource,
+  }) {
+    final recoveryCount = suggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .length;
+    return suggestions
+        .map(
+          (suggestion) => suggestion.kind == AiSuggestionKind.label
+              ? suggestion
+              : suggestion.copyWith(
+                  metadataJson: _appendRecoveryMetadata(
+                    existingMetadataJson: suggestion.metadataJson,
+                    recoverySource: recoverySource,
+                    recoveryCount: recoveryCount,
+                    failureStage: failureStage,
+                  ),
+                ),
+        )
+        .toList(growable: false);
+  }
+
+  String _appendRecoveryMetadata({
+    required String? existingMetadataJson,
+    required String recoverySource,
+    required int recoveryCount,
+    required String failureStage,
+  }) {
+    final metadata = <String, Object?>{
+      ...AiSuggestionDraft.decodeMetadataJson(existingMetadataJson),
+      'recovered_action_suggestions': true,
+      'action_recovery_source': recoverySource,
+      'action_recovery_count': recoveryCount,
+      'action_extract_failure_stage': failureStage,
+    };
+    return jsonEncode(metadata);
+  }
+
+  String _suggestionRecoveryKey(AiSuggestionDraft suggestion) {
+    final source = suggestion.extractedText?.trim().isNotEmpty == true
+        ? suggestion.extractedText!.trim()
+        : suggestion.title.trim();
+    return '${suggestion.kind.value}:${source.toLowerCase()}';
   }
 
   List<AiSuggestionDraft> _resolveSoftSuggestions({
     required List<AiSuggestionDraft> aiSuggestions,
     required HybridSafeAnalysis analysis,
+    required AiProcessResult result,
   }) {
-    if (analysis.allowedKinds.isEmpty) {
+    final allowedKinds = _effectiveAllowedKinds(
+      analysis: analysis,
+      result: result,
+    );
+    if (allowedKinds.isEmpty) {
       return const [];
     }
 
     final filteredAiSuggestions = aiSuggestions
-        .where((item) => analysis.allowedKinds.contains(item.kind))
+        .where((item) => allowedKinds.contains(item.kind))
         .take(_maxSoftSuggestionsInternal)
         .map(
           (item) => item.copyWith(
@@ -1921,6 +3117,311 @@ class AiNoteProcessor {
     });
 
     return filteredAiSuggestions;
+  }
+
+  List<AiSuggestionDraft> _dedupeSuggestions(
+    List<AiSuggestionDraft> suggestions,
+  ) {
+    if (suggestions.length < 2) {
+      return suggestions;
+    }
+
+    final deduped = <String, AiSuggestionDraft>{};
+    for (final suggestion in suggestions) {
+      final key = _dedupeKeyForSuggestion(suggestion);
+      final existingKey = deduped.containsKey(key)
+          ? key
+          : _findExistingDuplicateKey(deduped, suggestion);
+      if (existingKey == null) {
+        deduped[key] = suggestion;
+        continue;
+      }
+      deduped[existingKey] = _mergeDuplicateSuggestions(
+        deduped[existingKey]!,
+        suggestion,
+      );
+    }
+    return deduped.values.toList(growable: false);
+  }
+
+  List<AiSuggestionDraft> _normalizeRecoveredSuggestionMetadata(
+    List<AiSuggestionDraft> suggestions,
+  ) {
+    final actionableCount = suggestions
+        .where((suggestion) => suggestion.kind != AiSuggestionKind.label)
+        .length;
+    if (actionableCount == 0) {
+      return suggestions;
+    }
+
+    return suggestions.map((suggestion) {
+      final metadata =
+          AiSuggestionDraft.decodeMetadataJson(suggestion.metadataJson);
+      if (metadata['recovered_action_suggestions'] != true) {
+        return suggestion;
+      }
+      return suggestion.copyWith(
+        metadataJson: _appendRecoveryMetadata(
+          existingMetadataJson: suggestion.metadataJson,
+          recoverySource: metadata['action_recovery_source']?.toString() ??
+              'fallback_suggestions',
+          recoveryCount: actionableCount,
+          failureStage:
+              metadata['action_extract_failure_stage']?.toString() ?? 'unknown',
+        ),
+      );
+    }).toList(growable: false);
+  }
+
+  String _dedupeKeyForSuggestion(AiSuggestionDraft suggestion) {
+    final semanticText = _normalizeSuggestionSemanticText(suggestion);
+    final scheduleKey = _strictScheduleKey(suggestion);
+    final categoryKey = suggestion.category?.value ?? '';
+    return [
+      suggestion.kind.value,
+      semanticText,
+      categoryKey,
+      scheduleKey,
+    ].join('::');
+  }
+
+  String _normalizeSuggestionSemanticText(AiSuggestionDraft suggestion) {
+    final normalizedTitle = _normalize(suggestion.title);
+    if (normalizedTitle.isNotEmpty) {
+      return normalizedTitle;
+    }
+    final extracted = suggestion.extractedText?.trim();
+    if (extracted != null && extracted.isNotEmpty) {
+      return _normalize(extracted);
+    }
+    return normalizedTitle;
+  }
+
+  String? _findExistingDuplicateKey(
+    Map<String, AiSuggestionDraft> deduped,
+    AiSuggestionDraft candidate,
+  ) {
+    for (final entry in deduped.entries) {
+      if (_suggestionsShouldCollapse(entry.value, candidate)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  bool _suggestionsShouldCollapse(
+    AiSuggestionDraft left,
+    AiSuggestionDraft right,
+  ) {
+    if (left.kind != right.kind) {
+      return false;
+    }
+    if (left.category != right.category) {
+      return false;
+    }
+    if (left.kind == AiSuggestionKind.event) {
+      return _eventSemanticMatch(left, right) &&
+          _eventScheduleCompatible(left, right) &&
+          _detailsCompatible(left.details, right.details);
+    }
+    return _dedupeKeyForSuggestion(left) == _dedupeKeyForSuggestion(right);
+  }
+
+  bool _eventSemanticMatch(
+    AiSuggestionDraft left,
+    AiSuggestionDraft right,
+  ) {
+    final leftText = _normalizeSuggestionSemanticText(left);
+    final rightText = _normalizeSuggestionSemanticText(right);
+    if (leftText.isEmpty || rightText.isEmpty) {
+      return false;
+    }
+    return leftText == rightText ||
+        leftText.contains(rightText) ||
+        rightText.contains(leftText);
+  }
+
+  bool _eventScheduleCompatible(
+    AiSuggestionDraft left,
+    AiSuggestionDraft right,
+  ) {
+    if (_strictScheduleKey(left) == _strictScheduleKey(right)) {
+      return true;
+    }
+    final leftAnchor = left.startAt ?? left.dueAt;
+    final rightAnchor = right.startAt ?? right.dueAt;
+    if (leftAnchor == null || rightAnchor == null) {
+      return false;
+    }
+    if (!_sameCalendarDay(leftAnchor, rightAnchor)) {
+      return false;
+    }
+    if (left.isAllDay ||
+        right.isAllDay ||
+        left.startAt == null ||
+        right.startAt == null) {
+      return true;
+    }
+    return left.startAt == right.startAt && left.endAt == right.endAt;
+  }
+
+  bool _sameCalendarDay(DateTime left, DateTime right) {
+    return left.year == right.year &&
+        left.month == right.month &&
+        left.day == right.day;
+  }
+
+  bool _detailsCompatible(String? left, String? right) {
+    final normalizedLeft = _normalize(left ?? '');
+    final normalizedRight = _normalize(right ?? '');
+    if (normalizedLeft.isEmpty || normalizedRight.isEmpty) {
+      return true;
+    }
+    return normalizedLeft == normalizedRight ||
+        normalizedLeft.contains(normalizedRight) ||
+        normalizedRight.contains(normalizedLeft);
+  }
+
+  String _strictScheduleKey(AiSuggestionDraft suggestion) {
+    return [
+      suggestion.dueAt?.toIso8601String() ?? '',
+      suggestion.startAt?.toIso8601String() ?? '',
+      suggestion.endAt?.toIso8601String() ?? '',
+      suggestion.isAllDay ? 'all_day' : '',
+      suggestion.repeatPattern ?? '',
+      suggestion.repeatDays.join(','),
+    ].join('|');
+  }
+
+  String _normalize(String value) {
+    return value
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r"""[\.,!?:;()\[\]\{\}"']+"""), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  AiSuggestionDraft _mergeDuplicateSuggestions(
+    AiSuggestionDraft left,
+    AiSuggestionDraft right,
+  ) {
+    final preferred = _suggestionMergeScore(right) > _suggestionMergeScore(left)
+        ? right
+        : left;
+    final fallback = identical(preferred, left) ? right : left;
+
+    return AiSuggestionDraft(
+      kind: preferred.kind,
+      title:
+          preferred.title.trim().isNotEmpty ? preferred.title : fallback.title,
+      details: _pickLongerText(preferred.details, fallback.details),
+      category: preferred.category ?? fallback.category,
+      commandIntent: preferred.commandIntent.isNone
+          ? fallback.commandIntent
+          : preferred.commandIntent,
+      suggestedDestination:
+          preferred.suggestedDestination ?? fallback.suggestedDestination,
+      dueAt: preferred.dueAt ?? fallback.dueAt,
+      startAt: preferred.startAt ?? fallback.startAt,
+      endAt: preferred.endAt ?? fallback.endAt,
+      repeatPattern: preferred.repeatPattern ?? fallback.repeatPattern,
+      repeatDays: preferred.repeatDays.isNotEmpty
+          ? preferred.repeatDays
+          : fallback.repeatDays,
+      taskPriority: preferred.taskPriority ?? fallback.taskPriority,
+      taskBucket: preferred.taskBucket ?? fallback.taskBucket,
+      colorIndex: preferred.colorIndex ?? fallback.colorIndex,
+      confidence:
+          _pickHigherConfidence(preferred.confidence, fallback.confidence),
+      extractedText: _pickLongerText(
+        preferred.extractedText,
+        fallback.extractedText,
+      ),
+      metadataJson: _mergeSuggestionMetadata(
+        preferred.metadataJson,
+        fallback.metadataJson,
+      ),
+      strength: _pickStrongerStrength(preferred.strength, fallback.strength),
+      surfaceState: _pickStrongerSurfaceState(
+        preferred.surfaceState,
+        fallback.surfaceState,
+      ),
+    );
+  }
+
+  int _suggestionMergeScore(AiSuggestionDraft suggestion) {
+    return (suggestion.details?.trim().isNotEmpty == true ? 6 : 0) +
+        (suggestion.extractedText?.trim().isNotEmpty == true ? 5 : 0) +
+        (suggestion.category != null ? 4 : 0) +
+        (suggestion.hasSchedule ? 4 : 0) +
+        (suggestion.repeatPattern?.trim().isNotEmpty == true ? 3 : 0) +
+        (suggestion.repeatDays.isNotEmpty ? 3 : 0) +
+        (suggestion.metadataJson?.trim().isNotEmpty == true ? 2 : 0) +
+        ((suggestion.confidence ?? 0) * 100).round();
+  }
+
+  String? _pickLongerText(String? left, String? right) {
+    final normalizedLeft = left?.trim();
+    final normalizedRight = right?.trim();
+    if (normalizedLeft == null || normalizedLeft.isEmpty) {
+      return normalizedRight;
+    }
+    if (normalizedRight == null || normalizedRight.isEmpty) {
+      return normalizedLeft;
+    }
+    return normalizedRight.length > normalizedLeft.length
+        ? normalizedRight
+        : normalizedLeft;
+  }
+
+  double? _pickHigherConfidence(double? left, double? right) {
+    if (left == null) return right;
+    if (right == null) return left;
+    return right > left ? right : left;
+  }
+
+  String? _mergeSuggestionMetadata(String? left, String? right) {
+    final merged = <String, Object?>{
+      ...AiSuggestionDraft.decodeMetadataJson(left),
+      ...AiSuggestionDraft.decodeMetadataJson(right),
+    };
+    if (merged.isEmpty) {
+      return null;
+    }
+    return jsonEncode(merged);
+  }
+
+  SuggestionStrength _pickStrongerStrength(
+    SuggestionStrength left,
+    SuggestionStrength right,
+  ) {
+    return _strengthRank(right) < _strengthRank(left) ? right : left;
+  }
+
+  int _strengthRank(SuggestionStrength strength) {
+    switch (strength) {
+      case SuggestionStrength.explicit:
+        return 0;
+      case SuggestionStrength.soft:
+        return 1;
+    }
+  }
+
+  SuggestionSurfaceState _pickStrongerSurfaceState(
+    SuggestionSurfaceState left,
+    SuggestionSurfaceState right,
+  ) {
+    return _surfaceStateRank(right) < _surfaceStateRank(left) ? right : left;
+  }
+
+  int _surfaceStateRank(SuggestionSurfaceState state) {
+    switch (state) {
+      case SuggestionSurfaceState.inbox:
+        return 0;
+      case SuggestionSurfaceState.noteOnly:
+        return 1;
+    }
   }
 
   String? _resolveDecisionReason({
@@ -2032,7 +3533,7 @@ class AiNoteProcessor {
       return AiCategory.idea;
     }
 
-    return inferredPassiveCategory;
+    return inferredPassiveCategory ?? AiCategory.personal;
   }
 
   AiCategory? _inferPassiveContentCategory(String content) {
@@ -2202,11 +3703,10 @@ class AiNoteProcessor {
       case AiCategory.shopping:
       case AiCategory.idea:
       case AiCategory.personal:
-        return true;
       case AiCategory.task:
       case AiCategory.event:
       case AiCategory.routine:
-        return false;
+        return true;
     }
   }
 
@@ -2304,6 +3804,14 @@ class AiNoteProcessor {
       final dueAt = _validateMonth(suggestion.dueAt, explicitMonth);
       final startAt = _validateMonth(suggestion.startAt, explicitMonth);
       final endAt = _validateMonth(suggestion.endAt, explicitMonth);
+      final normalizedEventSchedule = _normalizeEventSchedule(
+        suggestion: suggestion,
+        dueAt: dueAt,
+        startAt: startAt,
+        endAt: endAt,
+        sourceReference: sourceReference,
+        fallbackSource: fallbackSource,
+      );
       final normalizedTaskBucket = _sanitizeTaskBucket(
         suggestion: suggestion,
         dueAt: dueAt,
@@ -2335,9 +3843,9 @@ class AiNoteProcessor {
         commandIntent: suggestion.commandIntent,
         suggestedDestination:
             normalizedTaskBucket?.value ?? suggestion.suggestedDestination,
-        dueAt: dueAt,
-        startAt: startAt,
-        endAt: endAt,
+        dueAt: normalizedEventSchedule.dueAt,
+        startAt: normalizedEventSchedule.startAt,
+        endAt: normalizedEventSchedule.endAt,
         repeatPattern: normalizedRepeatPattern.trim().isEmpty
             ? null
             : normalizedRepeatPattern,
@@ -2353,6 +3861,7 @@ class AiNoteProcessor {
           taskBucket: normalizedTaskBucket,
           repeatDays: normalizedRepeatDays,
           colorIndex: _sanitizeNoteColorIndex(suggestion.colorIndex),
+          allDay: normalizedEventSchedule.allDay,
         ),
         strength: suggestion.strength,
         surfaceState: suggestion.surfaceState,
@@ -2360,9 +3869,66 @@ class AiNoteProcessor {
     }).toList(growable: false);
   }
 
+  _NormalizedEventSchedule _normalizeEventSchedule({
+    required AiSuggestionDraft suggestion,
+    required DateTime? dueAt,
+    required DateTime? startAt,
+    required DateTime? endAt,
+    required String sourceReference,
+    required String fallbackSource,
+  }) {
+    final metadata =
+        AiSuggestionDraft.decodeMetadataJson(suggestion.metadataJson);
+    final explicitAllDay =
+        AiSuggestionDraft.parseAllDay(metadata['all_day']) ?? false;
+    if (suggestion.kind != AiSuggestionKind.event) {
+      return _NormalizedEventSchedule(
+        dueAt: dueAt,
+        startAt: startAt,
+        endAt: endAt,
+        allDay: explicitAllDay,
+      );
+    }
+    if (dueAt != null || startAt != null || endAt != null || explicitAllDay) {
+      return _NormalizedEventSchedule(
+        dueAt: dueAt,
+        startAt: startAt,
+        endAt: endAt,
+        allDay: explicitAllDay,
+      );
+    }
+
+    final resolvedPayload = EventHandoffPayloadBuilder.build(
+      title: suggestion.title,
+      suggestionDetails: suggestion.details,
+      extractedText: suggestion.extractedText,
+      startAt: startAt,
+      dueAt: dueAt,
+      endAt: endAt,
+      sourceNoteRefinedText: fallbackSource,
+      sourceNoteOriginalText: sourceReference,
+    );
+    if (resolvedPayload.startAt == null) {
+      return const _NormalizedEventSchedule();
+    }
+    if (resolvedPayload.isAllDay) {
+      return _NormalizedEventSchedule(
+        dueAt: resolvedPayload.startAt,
+        endAt: resolvedPayload.endAt,
+        allDay: true,
+      );
+    }
+    return _NormalizedEventSchedule(
+      dueAt: dueAt ?? resolvedPayload.startAt,
+      startAt: resolvedPayload.startAt,
+      endAt: resolvedPayload.endAt,
+    );
+  }
+
   List<AiSuggestionDraft> _validateSuggestionsStrictly({
     required List<AiSuggestionDraft> suggestions,
     required HybridSafeAnalysis analysis,
+    required Set<AiSuggestionKind> allowedKindsOverride,
     required String originalContent,
     required String supportingContent,
     required String refinedText,
@@ -2374,10 +3940,7 @@ class AiNoteProcessor {
     ).toLowerCase();
 
     return suggestions.where((suggestion) {
-      if (!commandIntent.isNone) {
-        return analysis.allowedKinds.contains(suggestion.kind);
-      }
-      if (!analysis.allowedKinds.contains(suggestion.kind)) {
+      if (!allowedKindsOverride.contains(suggestion.kind)) {
         return false;
       }
 
@@ -2397,9 +3960,7 @@ class AiNoteProcessor {
 
       switch (suggestion.kind) {
         case AiSuggestionKind.event:
-          return suggestion.startAt != null ||
-              suggestion.endAt != null ||
-              _eventCuePattern.hasMatch(combinedSource);
+          return _eventHasStructuredSchedule(suggestion);
         case AiSuggestionKind.routine:
           return suggestion.repeatPattern != null ||
               suggestion.repeatDays.isNotEmpty ||
@@ -2410,6 +3971,13 @@ class AiNoteProcessor {
           return suggestion.category != null;
       }
     }).toList(growable: false);
+  }
+
+  bool _eventHasStructuredSchedule(AiSuggestionDraft suggestion) {
+    return suggestion.startAt != null ||
+        suggestion.endAt != null ||
+        suggestion.dueAt != null ||
+        suggestion.isAllDay;
   }
 
   List<String> _extractCandidateClauses(String originalContent) {
@@ -2817,6 +4385,11 @@ class AiNoteProcessor {
       'decisionReason': result.decisionReason,
       'rawResponseChars': result.rawResponse?.length,
       'recoveredFromPartialResponse': result.recoveredFromPartialResponse,
+      'hasActions': result.hasActions,
+      'actionClauseCount': result.actionClauses.length,
+      'actionClauses': result.actionClauses
+          .map((item) => item.toJson())
+          .toList(growable: false),
       'suggestions':
           result.suggestions.map(_suggestionDraftToLog).toList(growable: false),
     };
@@ -2833,6 +4406,7 @@ class AiNoteProcessor {
       'dueAt': suggestion.dueAt?.toIso8601String(),
       'startAt': suggestion.startAt?.toIso8601String(),
       'endAt': suggestion.endAt?.toIso8601String(),
+      'allDay': suggestion.isAllDay,
       'repeatPattern': suggestion.repeatPattern,
       'repeatDays': suggestion.repeatDays,
       'taskPriority': suggestion.taskPriority?.value,
@@ -2905,4 +4479,18 @@ class _QueuedNoteWork {
     }
     _completer.complete();
   }
+}
+
+class _NormalizedEventSchedule {
+  final DateTime? dueAt;
+  final DateTime? startAt;
+  final DateTime? endAt;
+  final bool allDay;
+
+  const _NormalizedEventSchedule({
+    this.dueAt,
+    this.startAt,
+    this.endAt,
+    this.allDay = false,
+  });
 }

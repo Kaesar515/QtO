@@ -36,6 +36,7 @@ const _largeModelBenchmarkThresholdBytes = 2 * 1024 * 1024 * 1024;
 const _veryLargeModelBenchmarkThresholdBytes = 3 * 1024 * 1024 * 1024;
 const _noteRuntimeDegradedThreshold = 2;
 const _gemma4ModelId = 'gemma-4-e2b-it-q4_k_m';
+const _quickBenchmarkShortenedPrefix = '[quick-shortened]';
 const _gemma4VulkanUnknownFamilyBlockedReason =
     'Gemma 4 GPU mode stays on CPU for unrecognized Android GPU families until that GPU family is validated for the unified device benchmark path.';
 const _gemma4VulkanAutoDisabledReason =
@@ -44,13 +45,89 @@ const _gemma4QnnAutoDisabledReason =
     'Gemma 4 QNN / Hexagon was turned off on this device after the previous risky NPU session did not finish cleanly.';
 const _experimentalGemmaVulkanAutoDisabledReason =
     'Experimental Gemma GPU was turned off after the previous risky Vulkan session did not finish cleanly on this device.';
+const _cpuFallbackNoAcceleratorReason =
+    'CPU fallback stays active because no accelerator is ready yet.';
 
 enum AiAndroidGpuFamily { unknown, adreno, xclipse, mali, powervr, other }
 
+enum AiRuntimeBenchmarkScope { quick, deep }
+
 enum AiRuntimeBenchmarkPlanKind { core, full }
+
+AiRuntimeBenchmarkScope decodeBenchmarkScope(Object? value) {
+  final raw = value?.toString().trim().toLowerCase();
+  return raw == AiRuntimeBenchmarkScope.deep.name
+      ? AiRuntimeBenchmarkScope.deep
+      : AiRuntimeBenchmarkScope.quick;
+}
+
+String benchmarkScopeLabel(AiRuntimeBenchmarkScope scope) {
+  return switch (scope) {
+    AiRuntimeBenchmarkScope.quick => 'Quick benchmark',
+    AiRuntimeBenchmarkScope.deep => 'Deep benchmark',
+  };
+}
+
+String cpuFallbackSelectionReasonFromFailures(
+  Map<AiBackendType, String?> acceleratorFailureReasons,
+) {
+  final entries = acceleratorFailureReasons.entries
+      .where(
+        (entry) =>
+            !entry.key.isCpuFallback &&
+            (entry.value?.trim().isNotEmpty ?? false),
+      )
+      .toList(growable: false);
+  if (entries.isEmpty) {
+    return _cpuFallbackNoAcceleratorReason;
+  }
+  final reasons = entries
+      .map((entry) => '${entry.key.label}: ${entry.value!.trim()}')
+      .join(' ');
+  return 'CPU stays active on this device. $reasons';
+}
+
+String backendProbeFailureReason({
+  required AiBackendType backendType,
+  required Map<String, dynamic>? probe,
+}) {
+  final explicitReason = _firstProbeText(
+    probe?['reason'],
+    probe?['error'],
+    probe?['message'],
+  );
+  if (explicitReason != null) {
+    return explicitReason;
+  }
+  if (probe == null) {
+    return '${backendType.label} probe did not run.';
+  }
+  return '${backendType.label} probe returned no concrete reason '
+      '(available=${_probeStateValue(probe['available'])}, '
+      'compatible=${_probeStateValue(probe['compatible'])}, '
+      'success=${_probeStateValue(probe['success'])}).';
+}
+
+String? _firstProbeText(Object? first, Object? second, Object? third) {
+  for (final value in <Object?>[first, second, third]) {
+    final text = value?.toString().trim();
+    if (text != null && text.isNotEmpty) {
+      return text;
+    }
+  }
+  return null;
+}
+
+String _probeStateValue(Object? value) {
+  if (value == null) {
+    return 'unknown';
+  }
+  return value.toString();
+}
 
 class AiRuntimeBenchmarkPlan {
   const AiRuntimeBenchmarkPlan._({
+    required this.scope,
     required this.kind,
     required this.includeTinyRefine,
     required this.includePassiveRefine,
@@ -60,19 +137,21 @@ class AiRuntimeBenchmarkPlan {
     required this.includeOcrActionExtract,
   });
 
-  const AiRuntimeBenchmarkPlan.full()
+  const AiRuntimeBenchmarkPlan.quickFull()
       : this._(
+          scope: AiRuntimeBenchmarkScope.quick,
           kind: AiRuntimeBenchmarkPlanKind.full,
           includeTinyRefine: true,
           includePassiveRefine: true,
           includeActionableRefine: true,
           includeChatFirstToken: true,
           includeActionExtract: true,
-          includeOcrActionExtract: true,
+          includeOcrActionExtract: false,
         );
 
-  const AiRuntimeBenchmarkPlan.core()
+  const AiRuntimeBenchmarkPlan.quickCore()
       : this._(
+          scope: AiRuntimeBenchmarkScope.quick,
           kind: AiRuntimeBenchmarkPlanKind.core,
           includeTinyRefine: false,
           includePassiveRefine: false,
@@ -82,6 +161,19 @@ class AiRuntimeBenchmarkPlan {
           includeOcrActionExtract: false,
         );
 
+  const AiRuntimeBenchmarkPlan.deep()
+      : this._(
+          scope: AiRuntimeBenchmarkScope.deep,
+          kind: AiRuntimeBenchmarkPlanKind.full,
+          includeTinyRefine: true,
+          includePassiveRefine: true,
+          includeActionableRefine: true,
+          includeChatFirstToken: true,
+          includeActionExtract: true,
+          includeOcrActionExtract: true,
+        );
+
+  final AiRuntimeBenchmarkScope scope;
   final AiRuntimeBenchmarkPlanKind kind;
   final bool includeTinyRefine;
   final bool includePassiveRefine;
@@ -89,6 +181,8 @@ class AiRuntimeBenchmarkPlan {
   final bool includeChatFirstToken;
   final bool includeActionExtract;
   final bool includeOcrActionExtract;
+
+  String get scopeLabel => benchmarkScopeLabel(scope);
 
   int get caseCount => includedCaseIds.length;
 
@@ -117,11 +211,15 @@ class AiRuntimeBenchmarkPlan {
 
 AiRuntimeBenchmarkPlan buildAiRuntimeBenchmarkPlan({
   required int expectedModelSizeBytes,
+  AiRuntimeBenchmarkScope scope = AiRuntimeBenchmarkScope.quick,
 }) {
-  if (expectedModelSizeBytes >= _veryLargeModelBenchmarkThresholdBytes) {
-    return const AiRuntimeBenchmarkPlan.core();
+  if (scope == AiRuntimeBenchmarkScope.deep) {
+    return const AiRuntimeBenchmarkPlan.deep();
   }
-  return const AiRuntimeBenchmarkPlan.full();
+  if (expectedModelSizeBytes >= _veryLargeModelBenchmarkThresholdBytes) {
+    return const AiRuntimeBenchmarkPlan.quickCore();
+  }
+  return const AiRuntimeBenchmarkPlan.quickFull();
 }
 
 List<String> _probeStringList(Object? value) {
@@ -285,6 +383,34 @@ AiBackendType effectiveSelectedBackendForCurrentRuntime({
   return selectedBackend;
 }
 
+class AiRuntimeBackendUsageSnapshot {
+  const AiRuntimeBackendUsageSnapshot({
+    required this.modelId,
+    required this.modelDisplayName,
+    required this.selectedBackend,
+    required this.manualOverrideBackend,
+    required this.effectiveNoteBackend,
+    required this.rankedBackends,
+    required this.selectionReason,
+  });
+
+  final String modelId;
+  final String modelDisplayName;
+  final AiBackendType selectedBackend;
+  final AiBackendType? manualOverrideBackend;
+  final AiBackendType effectiveNoteBackend;
+  final List<AiBackendType> rankedBackends;
+  final String selectionReason;
+
+  bool get isGpuSelected => selectedBackend == AiBackendType.llamaVulkan;
+  bool get isGpuManuallySelected =>
+      manualOverrideBackend == AiBackendType.llamaVulkan;
+  bool get isGpuEffectiveForNotes =>
+      effectiveNoteBackend == AiBackendType.llamaVulkan;
+  bool get shouldWarnForLongScenario =>
+      isGpuSelected || isGpuManuallySelected || isGpuEffectiveForNotes;
+}
+
 int benchmarkGeneratedTokenCount(Map<String, dynamic> payload) {
   return _benchmarkInt(payload['generatedTokens']);
 }
@@ -318,6 +444,116 @@ Map<String, dynamic> buildSkippedBenchmarkPayload({
     'promptChars': benchmarkCase.prompt.length,
     'operationMode': benchmarkCase.operationMode,
   };
+}
+
+Map<String, dynamic> buildProxyBenchmarkPayload({
+  required AiRuntimeBenchmarkCase benchmarkCase,
+  required String reason,
+  required int proxyTotalMs,
+  required double memoryMb,
+}) {
+  return <String, dynamic>{
+    'success': true,
+    'skipped': true,
+    'proxy': true,
+    'skipReason': reason,
+    'promptMs': 0,
+    'firstTokenMs': 0,
+    'decodeMsPerToken': 0,
+    'generatedTokens': 0,
+    'totalMs': proxyTotalMs,
+    'memoryMb': memoryMb,
+    'inputChars': 0,
+    'promptChars': benchmarkCase.prompt.length,
+    'operationMode': benchmarkCase.operationMode,
+  };
+}
+
+String buildQuickBenchmarkShortenedNote() {
+  return '$_quickBenchmarkShortenedPrefix'
+      'Quick benchmark stopped early after this backend was already behind the current winner. '
+      'The action-extract time shown here is a conservative proxy.';
+}
+
+String? aiRuntimeProfileBenchmarkNote(AiRuntimeProfileRecord record) {
+  final reason = record.failureReason?.trim();
+  if (reason == null || reason.isEmpty || !record.successful) {
+    return null;
+  }
+  if (!reason.startsWith(_quickBenchmarkShortenedPrefix)) {
+    return null;
+  }
+  return reason.substring(_quickBenchmarkShortenedPrefix.length).trim();
+}
+
+double scoreRuntimeMeasurements({
+  required AiPerformanceMode mode,
+  required int loadMs,
+  required int firstTokenMs,
+  required double decodeMsPerToken,
+  required int realisticCaseMs,
+  required double memoryMb,
+  double stabilityPenalty = 0,
+  double thermalPenalty = 0,
+}) {
+  final firstToken = firstTokenMs.toDouble();
+  final decode = decodeMsPerToken;
+  final realistic = realisticCaseMs.toDouble();
+  final load = loadMs.toDouble();
+  final memory = memoryMb;
+  final stability = stabilityPenalty * 100;
+  final thermal = thermalPenalty * 100;
+
+  return switch (mode) {
+    AiPerformanceMode.balanced => (firstToken * 0.20) +
+        (decode * 0.15) +
+        (realistic * 0.45) +
+        (load * 0.10) +
+        ((stability + (memory / 10)) * 0.10),
+    AiPerformanceMode.fastestResponse => (firstToken * 0.35) +
+        (decode * 0.25) +
+        (realistic * 0.25) +
+        (load * 0.05) +
+        (stability * 0.10),
+    AiPerformanceMode.batterySaver => (firstToken * 0.15) +
+        (decode * 0.10) +
+        (realistic * 0.25) +
+        (load * 0.10) +
+        (memory * 0.25) +
+        (thermal * 0.15),
+    AiPerformanceMode.stable => (stability * 0.35) +
+        (firstToken * 0.15) +
+        (decode * 0.10) +
+        (realistic * 0.25) +
+        (load * 0.05) +
+        ((memory + thermal) * 0.10),
+  };
+}
+
+bool shouldStopQuickBenchmarkEarly({
+  required AiRuntimeBenchmarkScope benchmarkScope,
+  required AiPerformanceMode performanceMode,
+  required double incumbentScore,
+  required int loadMs,
+  required int firstTokenMs,
+  required double decodeMsPerToken,
+  required double memoryMb,
+}) {
+  if (benchmarkScope != AiRuntimeBenchmarkScope.quick ||
+      incumbentScore >= _unusableBackendScore ||
+      (firstTokenMs <= 0 && decodeMsPerToken <= 0)) {
+    return false;
+  }
+
+  final optimisticScore = scoreRuntimeMeasurements(
+    mode: performanceMode,
+    loadMs: loadMs,
+    firstTokenMs: firstTokenMs,
+    decodeMsPerToken: decodeMsPerToken,
+    realisticCaseMs: 0,
+    memoryMb: memoryMb,
+  );
+  return optimisticScore >= incumbentScore;
 }
 
 Map<String, dynamic>? selectBenchmarkTimingPayloadForProfile({
@@ -648,11 +884,15 @@ bool _probeBackendIsUsable(Map<String, dynamic>? probe) {
 }
 
 String _probeReasonOrFallback(Map<String, dynamic>? probe, String fallback) {
-  final reason = probe?['reason']?.toString().trim();
-  if (reason == null || reason.isEmpty) {
-    return fallback;
+  final reason = _firstProbeText(
+    probe?['reason'],
+    probe?['error'],
+    probe?['message'],
+  );
+  if (reason != null) {
+    return reason;
   }
-  return reason;
+  return fallback;
 }
 
 class AiAndroidBackendPlan {
@@ -718,7 +958,7 @@ AiAndroidBackendPlan buildGemma4AndroidBackendPlan({
   final qnnStatus = qnnAutoDisabled
       ? _gemma4QnnAutoDisabledReason
       : qnnUsable
-          ? 'Qualcomm QNN / Hexagon path is available on this device.'
+          ? 'Qualcomm QNN / Hexagon path is available on this device, but this app has not certified it on a real QNN device yet.'
           : _probeReasonOrFallback(
               qnnProbe,
               'Qualcomm QNN / Hexagon is not available on this device.',
@@ -746,9 +986,10 @@ AiAndroidBackendPlan buildGemma4AndroidBackendPlan({
       gpuFamily: gpuFamily,
       preferredBackend: AiBackendType.androidQnnNpu,
       driverApiLabel: 'QNN / Hexagon',
-      headline: 'This device can try Gemma on Qualcomm QNN / Hexagon.',
+      headline:
+          'This device can try the uncertified Qualcomm QNN / Hexagon path.',
       details:
-          'The runtime can probe a dedicated Snapdragon NPU path on this device, so auto mode can benchmark both QNN and Vulkan and keep the better backend for the selected performance mode. If a risky QNN session crashes, the app will automatically disable QNN and fall back on the next launch.',
+          'The runtime can probe a dedicated Snapdragon NPU path on this device, so auto mode can benchmark both QNN and Vulkan and keep the better backend for the selected performance mode. Treat QNN as implemented but not certified until a real QNN-capable device completes a clean run. If a risky QNN session crashes, the app will automatically disable QNN and fall back on the next launch.',
       vulkanStatus: vulkanStatus,
       qnnStatus: qnnStatus,
       vulkanReady: vulkanUsable,
@@ -1024,10 +1265,8 @@ AiBackendType noteRouteFallbackBackendForFailure({
     isAndroidPlatform: isAndroidPlatform,
     androidVulkanBf16ShadersEnabled: androidVulkanBf16ShadersEnabled,
   );
-  for (final backend in noteBackends) {
-    if (backend != failingBackend) {
-      return backend;
-    }
+  if (noteBackends.contains(AiBackendType.llamaCpu)) {
+    return AiBackendType.llamaCpu;
   }
   return failingBackend;
 }
@@ -1095,6 +1334,16 @@ final aiRuntimeSelectionProvider =
     deviceKey: manager.deviceKey,
     modelId: activeModel.modelId,
   );
+});
+
+final aiRuntimeBackendUsageSnapshotProvider =
+    FutureProvider.autoDispose<AiRuntimeBackendUsageSnapshot?>((ref) async {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    return null;
+  }
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  return manager.currentBackendUsageSnapshot();
 });
 
 final aiNoteRoutePolicyProvider =
@@ -1265,6 +1514,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       <String, bool>{};
   final Map<String, Set<AiBackendType>> _autoDisabledRiskyBackendsCache =
       <String, Set<AiBackendType>>{};
+  _ScenarioNoteBackendLock? _scenarioNoteBackendLock;
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
@@ -1320,6 +1570,21 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return cancelRequested;
   }
 
+  Future<void> releaseBackgroundResources(String reason) async {
+    await _unloadAllRuntimeModels();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'background_runtime_released',
+        data: <String, Object?>{
+          'reason': reason,
+          'activeInteractive': _activeInteractiveInferenceCount,
+          'activeBackground': _activeBackgroundInferenceCount,
+        },
+      ),
+    );
+  }
+
   Future<void> initialize() {
     final current = _initializeFuture;
     if (current != null) {
@@ -1344,6 +1609,77 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     await initialize();
     final activeModel = await _ensureActiveModelInstalled();
     return activeModel.modelFileName;
+  }
+
+  Future<AiBackendType?> currentNoteBackendForDiagnostics() async {
+    try {
+      final snapshot = await currentBackendUsageSnapshot();
+      return snapshot.effectiveNoteBackend;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<AiRuntimeBackendUsageSnapshot> currentBackendUsageSnapshot() async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final rankedBackends = _decodeRankedBackends(selection.rankedBackendsJson);
+    final selectedRoute = await _resolveRoute();
+    final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
+    final route = await _applyNoteRoutingPolicies(baseRoute);
+    return AiRuntimeBackendUsageSnapshot(
+      modelId: activeModel.modelId,
+      modelDisplayName: activeModel.displayName,
+      selectedBackend: AiBackendType.fromValue(selection.selectedBackend),
+      manualOverrideBackend: selection.manualOverrideBackend == null
+          ? null
+          : AiBackendType.fromValue(selection.manualOverrideBackend!),
+      effectiveNoteBackend: route.backendType,
+      rankedBackends: rankedBackends,
+      selectionReason:
+          selection.lastFallbackReason ?? selection.selectionReason,
+    );
+  }
+
+  Future<T> withScenarioNoteBackendLock<T>({
+    required AiBackendType backendType,
+    required String reason,
+    required Future<T> Function() run,
+  }) async {
+    final previousLock = _scenarioNoteBackendLock;
+    await _setScenarioNoteBackendLock(
+      backendType: backendType,
+      reason: reason,
+      source: 'scenario_run_start',
+    );
+    try {
+      return await run();
+    } finally {
+      _scenarioNoteBackendLock = previousLock;
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'scenario_note_route_lock_released',
+          data: <String, Object?>{
+            'restoredBackend': previousLock?.backendType.value,
+            'restoredReason': previousLock?.reason,
+            'releasedBackend': backendType.value,
+          },
+        ),
+      );
+    }
+  }
+
+  Future<void> updateScenarioNoteBackendLock(
+    AiBackendType backendType, {
+    required String reason,
+  }) {
+    return _setScenarioNoteBackendLock(
+      backendType: backendType,
+      reason: reason,
+      source: 'scenario_run_update',
+    );
   }
 
   Future<void> installModel(String modelId) async {
@@ -1850,6 +2186,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return runCalibration(
       trigger: AiCalibrationTrigger.manualRerun,
       allowFullBenchmark: true,
+      benchmarkScope: AiRuntimeBenchmarkScope.quick,
+    );
+  }
+
+  Future<void> runDeepBenchmarkNow() {
+    return runCalibration(
+      trigger: AiCalibrationTrigger.manualRerun,
+      allowFullBenchmark: true,
+      benchmarkScope: AiRuntimeBenchmarkScope.deep,
     );
   }
 
@@ -1866,12 +2211,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     String? targetModelId,
     bool probeOnly = false,
     bool allowFullBenchmark = false,
+    AiRuntimeBenchmarkScope benchmarkScope = AiRuntimeBenchmarkScope.quick,
   }) {
     return _calibrationFuture ??= _runCalibrationInternal(
       trigger: trigger,
       targetModelId: targetModelId,
       probeOnly: probeOnly,
       allowFullBenchmark: allowFullBenchmark,
+      benchmarkScope: benchmarkScope,
     ).whenComplete(() {
       _calibrationFuture = null;
     });
@@ -1895,7 +2242,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         requestedBackendType: backendType,
       );
       final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
-      final route = await _applyPersistedNoteRoutePolicy(baseRoute);
+      final route = await _applyNoteRoutingPolicies(baseRoute);
       final engine = _engineForWork(AiWorkType.noteRefine, route);
       final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
       unawaited(
@@ -1908,6 +2255,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             'modelFileName': route.modelFileName,
             'backend': route.backendType.value,
             'selectedBackend': selectedRoute.backendType.value,
+            'scenarioLockBackend': _scenarioNoteBackendLock?.backendType.value,
             'usingBackgroundEngine': usingBackgroundEngine,
             'inputChars': text.length,
             'fallbackCommandIntent': fallbackCommandIntent.value,
@@ -2887,6 +3235,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     String? targetModelId,
     required bool probeOnly,
     required bool allowFullBenchmark,
+    required AiRuntimeBenchmarkScope benchmarkScope,
   }) async {
     await repository.ensureBundledModelsSeeded();
     final activeModel = targetModelId == null
@@ -2911,6 +3260,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           'probeOnly': effectiveProbeOnly,
           'requestedProbeOnly': probeOnly,
           'allowFullBenchmark': allowFullBenchmark,
+          'benchmarkScope': benchmarkScope.name,
           'modelId': activeModel.modelId,
           'modelFileName': activeModel.modelFileName,
           'performanceMode': performanceMode.value,
@@ -3028,7 +3378,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       final available = probe['available'] == true;
       final compatible = probe['compatible'] == true;
-      final failureReason = probe['reason']?.toString();
+      final failureReason = backendProbeFailureReason(
+        backendType: backend,
+        probe: probe,
+      );
 
       if (!available || !compatible) {
         final profile = _ProfileSnapshot(
@@ -3045,7 +3398,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           stabilityPenalty: 0,
           thermalPenalty: 0,
           score: _unusableBackendScore,
-          failureReason: failureReason ?? 'Backend probe failed.',
+          failureReason: failureReason,
         );
         profiles.add(profile);
         await _persistProfile(activeModel.modelId, profile);
@@ -3126,6 +3479,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         performanceMode: performanceMode,
         probeMemoryMb: _asDouble(probe['memoryMb']),
         expectedModelSizeBytes: activeModel.expectedSizeBytes,
+        benchmarkScope: benchmarkScope,
+        bestSuccessfulProfileSoFar: _bestSuccessfulProfileFromSnapshots(
+          profiles,
+        ),
       );
       profiles.add(measured);
     }
@@ -3163,7 +3520,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       eventType: 'calibration',
       details: effectiveProbeOnly
           ? 'Compatibility recheck finished after ${trigger.value}.'
-          : 'Benchmark calibration finished after ${trigger.value}.',
+          : '${benchmarkScopeLabel(benchmarkScope)} finished after ${trigger.value}.',
     );
     unawaited(
       AppDiagnosticsService.instance.logEvent(
@@ -3174,6 +3531,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           'probeOnly': effectiveProbeOnly,
           'requestedProbeOnly': probeOnly,
           'allowFullBenchmark': allowFullBenchmark,
+          'benchmarkScope': benchmarkScope.name,
           'modelId': activeModel.modelId,
           'selectedBackend': decision.selectedBackend.value,
           'rankedBackends': decision.rankedBackends
@@ -3199,14 +3557,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required AiPerformanceMode performanceMode,
     required double probeMemoryMb,
     required int expectedModelSizeBytes,
+    required AiRuntimeBenchmarkScope benchmarkScope,
+    required _ProfileSnapshot? bestSuccessfulProfileSoFar,
   }) async {
     final benchmarkPlan = buildAiRuntimeBenchmarkPlan(
       expectedModelSizeBytes: expectedModelSizeBytes,
+      scope: benchmarkScope,
     );
-    final skippedBenchmarkReason =
-        benchmarkPlan.kind == AiRuntimeBenchmarkPlanKind.core
-            ? 'Skipped in the core speed benchmark plan for very large models.'
-            : 'Skipped in the current benchmark plan.';
+    final skippedBenchmarkReason = benchmarkPlan.kind ==
+            AiRuntimeBenchmarkPlanKind.core
+        ? 'Skipped in the quick speed benchmark plan for very large models.'
+        : 'Skipped in the current ${benchmarkPlan.scopeLabel.toLowerCase()} plan.';
     await _runMaintenance(AiWorkType.benchmark, _unloadAllRuntimeModels);
     final loadWatch = Stopwatch()..start();
     final warmed = await _runWithExperimentalGpuGuard(
@@ -3247,36 +3608,42 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       expectedModelSizeBytes: expectedModelSizeBytes,
       veryLargeCap: 16,
       largeCap: 20,
+      benchmarkScope: benchmarkScope,
     );
     final passiveRefineMaxTokens = _benchmarkMaxTokens(
       defaultTokens: _passiveRefineBenchmarkCase.maxGenTokens,
       expectedModelSizeBytes: expectedModelSizeBytes,
       veryLargeCap: 24,
       largeCap: 32,
+      benchmarkScope: benchmarkScope,
     );
     final actionableRefineMaxTokens = _benchmarkMaxTokens(
       defaultTokens: _actionableRefineBenchmarkCase.maxGenTokens,
       expectedModelSizeBytes: expectedModelSizeBytes,
-      veryLargeCap: 24,
-      largeCap: 32,
+      veryLargeCap: 16,
+      largeCap: 24,
+      benchmarkScope: benchmarkScope,
     );
     final chatMaxTokens = _benchmarkMaxTokens(
       defaultTokens: _chatFirstTokenBenchmarkCase.maxGenTokens,
       expectedModelSizeBytes: expectedModelSizeBytes,
-      veryLargeCap: 16,
-      largeCap: 20,
+      veryLargeCap: 12,
+      largeCap: 16,
+      benchmarkScope: benchmarkScope,
     );
     final actionExtractMaxTokens = _benchmarkMaxTokens(
       defaultTokens: _actionExtractBenchmarkCase.maxGenTokens,
       expectedModelSizeBytes: expectedModelSizeBytes,
-      veryLargeCap: 40,
-      largeCap: 56,
+      veryLargeCap: 24,
+      largeCap: 32,
+      benchmarkScope: benchmarkScope,
     );
     final ocrActionExtractMaxTokens = _benchmarkMaxTokens(
       defaultTokens: _ocrActionExtractBenchmarkCase.maxGenTokens,
       expectedModelSizeBytes: expectedModelSizeBytes,
       veryLargeCap: 40,
       largeCap: 56,
+      benchmarkScope: benchmarkScope,
     );
 
     final tinyRefineResult = benchmarkPlan.includeTinyRefine
@@ -3355,21 +3722,46 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             benchmarkCase: _chatFirstTokenBenchmarkCase,
             reason: skippedBenchmarkReason,
           );
+    final preExtractMemoryMb = _largestDouble(<double>[
+      probeMemoryMb,
+      _asDouble(tinyRefineResult['memoryMb']),
+      _asDouble(passiveRefineResult['memoryMb']),
+      _asDouble(actionableRefineResult['memoryMb']),
+      _asDouble(chatFirstTokenResult['memoryMb']),
+    ]);
+    final shortenQuickBenchmark = benchmarkPlan.includeActionExtract &&
+        bestSuccessfulProfileSoFar != null &&
+        shouldStopQuickBenchmarkEarly(
+          benchmarkScope: benchmarkScope,
+          performanceMode: performanceMode,
+          incumbentScore: bestSuccessfulProfileSoFar.score,
+          loadMs: loadWatch.elapsedMilliseconds,
+          firstTokenMs: _asInt(chatFirstTokenResult['firstTokenMs']),
+          decodeMsPerToken: _asDouble(chatFirstTokenResult['decodeMsPerToken']),
+          memoryMb: preExtractMemoryMb,
+        );
     final actionExtractResult = benchmarkPlan.includeActionExtract
-        ? await _runWithExperimentalGpuGuard(
-            modelId: modelId,
-            backendType: backendType,
-            operation: () => _runMaintenance(
-              AiWorkType.benchmark,
-              () => orchestrator.benchmarkBackend(
-                modelFileName: modelFileName,
+        ? shortenQuickBenchmark
+            ? buildProxyBenchmarkPayload(
+                benchmarkCase: _actionExtractBenchmarkCase,
+                reason: buildQuickBenchmarkShortenedNote(),
+                proxyTotalMs: _asInt(actionableRefineResult['totalMs']),
+                memoryMb: preExtractMemoryMb,
+              )
+            : await _runWithExperimentalGpuGuard(
+                modelId: modelId,
                 backendType: backendType,
-                operationMode: _actionExtractBenchmarkCase.operationMode,
-                prompt: _actionExtractBenchmarkCase.prompt,
-                maxGenTokens: actionExtractMaxTokens,
-              ),
-            ),
-          )
+                operation: () => _runMaintenance(
+                  AiWorkType.benchmark,
+                  () => orchestrator.benchmarkBackend(
+                    modelFileName: modelFileName,
+                    backendType: backendType,
+                    operationMode: _actionExtractBenchmarkCase.operationMode,
+                    prompt: _actionExtractBenchmarkCase.prompt,
+                    maxGenTokens: actionExtractMaxTokens,
+                  ),
+                ),
+              )
         : buildSkippedBenchmarkPayload(
             benchmarkCase: _actionExtractBenchmarkCase,
             reason: skippedBenchmarkReason,
@@ -3416,9 +3808,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         data: <String, Object?>{
           'modelId': modelId,
           'backend': backendType.value,
+          'benchmarkScope': benchmarkScope.name,
           'benchmarkPlan': benchmarkPlan.kind.name,
           'benchmarkCaseCount': benchmarkPlan.caseCount,
           'skippedCases': benchmarkPlan.skippedCaseIds,
+          'actionExtractSkipReason': actionExtractResult['skipReason'],
+          'ocrActionExtractSkipReason': ocrActionExtractResult['skipReason'],
           'loadMs': loadWatch.elapsedMilliseconds,
           'tinyRefineResult': tinyRefineResult,
           'passiveRefineResult': passiveRefineResult,
@@ -3551,7 +3946,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       stabilityPenalty: 0,
       thermalPenalty: 0,
       score: 0,
-      failureReason: null,
+      failureReason:
+          shortenQuickBenchmark ? buildQuickBenchmarkShortenedNote() : null,
     );
     final rescored = profile.copyWith(
       score: _scoreProfile(profile, performanceMode),
@@ -3587,9 +3983,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required int timingGeneratedTokens,
   }) {
     final details = jsonEncode(<String, Object?>{
+      'benchmark_scope': benchmarkPlan.scope.name,
+      'benchmark_label': benchmarkPlan.scopeLabel,
       'benchmark_plan': benchmarkPlan.kind.name,
       'benchmark_case_count': benchmarkPlan.caseCount,
       'benchmark_skipped_cases': benchmarkPlan.skippedCaseIds,
+      'action_extract_skip_reason': actionExtractResult['skipReason'],
+      'ocr_action_extract_skip_reason': ocrActionExtractResult['skipReason'],
       'tiny_refine_total_ms': tinyRefineResult['totalMs'],
       'tiny_refine_generated_tokens':
           benchmarkGeneratedTokenCount(tinyRefineResult),
@@ -3633,7 +4033,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required int expectedModelSizeBytes,
     required int veryLargeCap,
     required int largeCap,
+    required AiRuntimeBenchmarkScope benchmarkScope,
   }) {
+    if (benchmarkScope == AiRuntimeBenchmarkScope.deep) {
+      return defaultTokens;
+    }
     if (expectedModelSizeBytes >= _veryLargeModelBenchmarkThresholdBytes) {
       return defaultTokens < veryLargeCap ? defaultTokens : veryLargeCap;
     }
@@ -3707,7 +4111,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required AiPerformanceMode performanceMode,
     required AiBackendType? manualOverride,
   }) {
+    final cpuFallbackReason = cpuFallbackSelectionReasonFromFailures(
+      <AiBackendType, String?>{
+        for (final profile in profiles)
+          profile.backendType: profile.failureReason?.trim(),
+      },
+    );
     final rankedProfiles = _rankUsableProfiles(modelId, profiles);
+    final hasConcreteAcceleratorReason =
+        cpuFallbackReason != _cpuFallbackNoAcceleratorReason;
     final rankedBackends = rankedProfiles.isEmpty
         ? const <AiBackendType>[AiBackendType.llamaCpu]
         : rankedProfiles
@@ -3715,16 +4127,16 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             .toList(growable: false);
 
     if (manualOverride != null) {
-      if (_blockedBackendReason(
-            modelId: modelId,
-            backendType: manualOverride,
-          ) !=
-          null) {
-        return const _AiRuntimeDecision(
+      final blockedReason = _blockedBackendReason(
+        modelId: modelId,
+        backendType: manualOverride,
+      );
+      if (blockedReason != null) {
+        return _AiRuntimeDecision(
           selectedBackend: AiBackendType.llamaCpu,
-          rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
-          reason:
-              'CPU fallback stays active because no other backend is usable.',
+          rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+          reason: 'CPU stays active because ${manualOverride.label} cannot '
+              'be used. $blockedReason',
           manualOverrideBackend: null,
         );
       }
@@ -3748,10 +4160,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
 
     if (rankedProfiles.isEmpty) {
-      return const _AiRuntimeDecision(
+      return _AiRuntimeDecision(
         selectedBackend: AiBackendType.llamaCpu,
         rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
-        reason: 'CPU fallback stays active because no other backend is usable.',
+        reason: cpuFallbackReason,
         manualOverrideBackend: null,
       );
     }
@@ -3762,8 +4174,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       rankedBackends: rankedBackends,
       reason: winner.backendType.isCpuFallback
           ? winner.successful
-              ? 'CPU ranked first for ${performanceMode.label.toLowerCase()} on this device.'
-              : 'CPU fallback stays active because no accelerator is ready yet.'
+              ? hasConcreteAcceleratorReason
+                  ? 'CPU ranked first for ${performanceMode.label.toLowerCase()} on this device. $cpuFallbackReason'
+                  : 'CPU ranked first for ${performanceMode.label.toLowerCase()} on this device.'
+              : cpuFallbackReason
           : winner.successful
               ? '${winner.backendType.label} ranked first for ${performanceMode.label.toLowerCase()} on this device.'
               : '${winner.backendType.label} is already compatible on this device, so auto mode keeps acceleration active even before benchmark timing is saved.',
@@ -3789,43 +4203,32 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (!profile.available || !profile.compatible || !profile.successful) {
       return _unusableBackendScore;
     }
+    return scoreRuntimeMeasurements(
+      mode: mode,
+      loadMs: profile.loadMs,
+      firstTokenMs: profile.firstTokenMs,
+      decodeMsPerToken: profile.decodeMsPerToken,
+      realisticCaseMs: profile.realisticCaseMs,
+      memoryMb: profile.memoryMb,
+      stabilityPenalty: profile.stabilityPenalty,
+      thermalPenalty: profile.thermalPenalty,
+    );
+  }
 
-    final firstToken = profile.firstTokenMs.toDouble();
-    final decode = profile.decodeMsPerToken;
-    final realistic = profile.realisticCaseMs.toDouble();
-    final load = profile.loadMs.toDouble();
-    final memory = profile.memoryMb;
-    final stability = profile.stabilityPenalty * 100;
-    final thermal = profile.thermalPenalty * 100;
-
-    switch (mode) {
-      case AiPerformanceMode.balanced:
-        return (firstToken * 0.20) +
-            (decode * 0.15) +
-            (realistic * 0.45) +
-            (load * 0.10) +
-            ((stability + (memory / 10)) * 0.10);
-      case AiPerformanceMode.fastestResponse:
-        return (firstToken * 0.35) +
-            (decode * 0.25) +
-            (realistic * 0.25) +
-            (load * 0.05) +
-            (stability * 0.10);
-      case AiPerformanceMode.batterySaver:
-        return (firstToken * 0.15) +
-            (decode * 0.10) +
-            (realistic * 0.25) +
-            (load * 0.10) +
-            (memory * 0.25) +
-            (thermal * 0.15);
-      case AiPerformanceMode.stable:
-        return (stability * 0.35) +
-            (firstToken * 0.15) +
-            (decode * 0.10) +
-            (realistic * 0.25) +
-            (load * 0.05) +
-            ((memory + thermal) * 0.10);
+  _ProfileSnapshot? _bestSuccessfulProfileFromSnapshots(
+    List<_ProfileSnapshot> profiles,
+  ) {
+    final successful = profiles
+        .where(
+          (profile) =>
+              profile.available && profile.compatible && profile.successful,
+        )
+        .toList(growable: false);
+    if (successful.isEmpty) {
+      return null;
     }
+    successful.sort((left, right) => left.score.compareTo(right.score));
+    return successful.first;
   }
 
   List<_ProfileSnapshot> _rankUsableProfiles(
@@ -4317,6 +4720,30 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (policy == null || policy.overrideBackend == route.backendType) {
       return route;
     }
+    if (route.backendType == AiBackendType.llamaCpu &&
+        policy.overrideBackend != AiBackendType.llamaCpu) {
+      unawaited(
+        _clearPersistedNoteRoutePolicy(
+          modelId: route.modelId,
+          reason:
+              'Ignored an outdated note-route override that would promote CPU note work to an accelerator.',
+        ),
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'note_route_policy_ignored',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'modelDisplayName': route.modelDisplayName,
+            'fromBackend': route.backendType.value,
+            'ignoredOverrideBackend': policy.overrideBackend.value,
+            'reason': 'cpu_note_route_locked',
+          },
+        ),
+      );
+      return route;
+    }
     final overridden = _copyRouteWithBackend(route, policy.overrideBackend);
     unawaited(
       AppDiagnosticsService.instance.logEvent(
@@ -4333,6 +4760,62 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       ),
     );
     return overridden;
+  }
+
+  Future<_AiRuntimeRoute> _applyNoteRoutingPolicies(
+      _AiRuntimeRoute route) async {
+    final routeWithPersistedPolicy =
+        await _applyPersistedNoteRoutePolicy(route);
+    return _applyScenarioNoteBackendLock(routeWithPersistedPolicy);
+  }
+
+  _AiRuntimeRoute _applyScenarioNoteBackendLock(_AiRuntimeRoute route) {
+    final lock = _scenarioNoteBackendLock;
+    if (lock == null || lock.backendType == route.backendType) {
+      return route;
+    }
+    final locked = _copyRouteWithBackend(route, lock.backendType);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'scenario_note_route_lock_applied',
+        data: <String, Object?>{
+          'modelId': route.modelId,
+          'modelDisplayName': route.modelDisplayName,
+          'fromBackend': route.backendType.value,
+          'toBackend': lock.backendType.value,
+          'reason': lock.reason,
+        },
+      ),
+    );
+    return locked;
+  }
+
+  Future<void> _setScenarioNoteBackendLock({
+    required AiBackendType backendType,
+    required String reason,
+    required String source,
+  }) async {
+    final previous = _scenarioNoteBackendLock;
+    if (previous?.backendType == backendType && previous?.reason == reason) {
+      return;
+    }
+    _scenarioNoteBackendLock = _ScenarioNoteBackendLock(
+      backendType: backendType,
+      reason: reason,
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'scenario_note_route_lock_set',
+        data: <String, Object?>{
+          'source': source,
+          'fromBackend': previous?.backendType.value,
+          'toBackend': backendType.value,
+          'reason': reason,
+        },
+      ),
+    );
   }
 
   Future<void> _persistNoteRouteContainment({
@@ -4833,6 +5316,16 @@ class _AiRuntimeDecision {
   final List<AiBackendType> rankedBackends;
   final String reason;
   final AiBackendType? manualOverrideBackend;
+}
+
+class _ScenarioNoteBackendLock {
+  const _ScenarioNoteBackendLock({
+    required this.backendType,
+    required this.reason,
+  });
+
+  final AiBackendType backendType;
+  final String reason;
 }
 
 class _ProfileSnapshot {

@@ -127,6 +127,23 @@ class _FakeNotePhotoTextExtractor extends NotePhotoTextExtractor {
   }
 }
 
+class _NoActionHybridSafePolicy extends HybridSafePolicy {
+  @override
+  HybridSafeAnalysis analyze({
+    required String text,
+    required String currentTitle,
+    required AiCommandIntent commandIntent,
+  }) {
+    return const HybridSafeAnalysis(
+      noteIntentClass: NoteIntentClass.actionableMixed,
+      decisionReason: 'stubbed actionable analysis without kinds',
+      allowedKinds: <AiSuggestionKind>{},
+      fallbackSuggestions: <AiSuggestionDraft>[],
+      actionEvidence: HybridActionEvidence.none(),
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -196,6 +213,83 @@ void main() {
         'Team sync Friday 18:00 room B',
       );
       expect(payload.containsKey('image_text_context'), isFalse);
+    });
+
+    test('drops OCR lines already present in the note body before prompting',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mindflow_ocr_dedupe_note_body',
+      );
+      addTearDown(() async {
+        if (await tempDirectory.exists()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final sourceImage = File(p.join(tempDirectory.path, 'receipt.jpg'));
+      await sourceImage.writeAsBytes(const <int>[1, 3, 3, 7]);
+
+      final noteId = await notesRepository.addNote(
+        'Meeting Scan',
+        'Team sync Friday 18:00 room B',
+        attachmentSourcePaths: <String>[sourceImage.path],
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Team sync Friday 18:00 room B'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        photoTextExtractor: const _FakeNotePhotoTextExtractor(
+          text: 'Team sync Friday 18:00 room B',
+        ),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final payload =
+          jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
+      expect(payload['input_text'], 'Team sync Friday 18:00 room B');
+      expect(payload.containsKey('ocr_text'), isFalse);
+    });
+
+    test('keeps only new OCR lines that are not already in the note body',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mindflow_ocr_partial_dedupe',
+      );
+      addTearDown(() async {
+        if (await tempDirectory.exists()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final sourceImage = File(p.join(tempDirectory.path, 'flyer.jpg'));
+      await sourceImage.writeAsBytes(const <int>[2, 4, 6, 8]);
+
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'Team sync Friday 18:00 room B',
+        attachmentSourcePaths: <String>[sourceImage.path],
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Team sync Friday 18:00 room B'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        photoTextExtractor: const _FakeNotePhotoTextExtractor(
+          text: 'Team sync Friday 18:00 room B\nBring projector cable',
+        ),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final payload =
+          jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
+      expect(payload['ocr_text'], 'Bring projector cable');
     });
 
     test('keeps OCR-driven refined text when the note body is empty', () async {
@@ -322,19 +416,35 @@ void main() {
         AiProcessResult.success(
           refinedText:
               'Meeting tomorrow at 10 about the visa documents and client handoff, call Diana about the missing passport copy, and review the supporting files before leaving',
+          hasActions: true,
+          actionClauses: const <AiActionClause>[
+            AiActionClause(
+              kindHint: AiSuggestionKind.event,
+              sourceText: 'meeting tomorrow at 10 about the visa documents',
+              dateTimeText: 'tomorrow at 10',
+              confidence: 0.81,
+            ),
+            AiActionClause(
+              kindHint: AiSuggestionKind.task,
+              sourceText: 'call Diana about the missing passport copy',
+              confidence: 0.74,
+            ),
+          ],
         ),
         AiProcessResult.success(
           refinedText:
               'Meeting tomorrow at 10 about the visa documents and client handoff, call Diana about the missing passport copy, and review the supporting files before leaving',
-          suggestions: const <AiSuggestionDraft>[
+          suggestions: <AiSuggestionDraft>[
             AiSuggestionDraft(
               kind: AiSuggestionKind.event,
               title: 'Meeting tomorrow at 10',
               category: AiCategory.event,
               suggestedDestination: 'calendar',
+              startAt: DateTime(2026, 4, 26, 10),
+              endAt: DateTime(2026, 4, 26, 11),
               extractedText: 'meeting tomorrow at 10 about the visa documents',
             ),
-            AiSuggestionDraft(
+            const AiSuggestionDraft(
               kind: AiSuggestionKind.task,
               title: 'Call Diana about the missing passport copy',
               category: AiCategory.task,
@@ -359,11 +469,11 @@ void main() {
 
       await processor.queueAndProcess(noteId, waitForCompletion: true);
 
-      expect(inference.requestPayloads, hasLength(2));
+      expect(inference.requestPayloads.length, greaterThanOrEqualTo(2));
       final refinePayload =
           jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
       final extractPayload =
-          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+          jsonDecode(inference.requestPayloads[1]) as Map<String, dynamic>;
       expect(refinePayload['operation_mode'], 'refine_only_note');
       expect(refinePayload['input_text'], startsWith('meeting tomorrow at 10'));
       expect(refinePayload.containsKey('text'), isFalse);
@@ -375,6 +485,346 @@ void main() {
         extractPayload['refined_text'],
         'Meeting tomorrow at 10 about the visa documents and client handoff, call Diana about the missing passport copy, and review the supporting files before leaving',
       );
+      expect(extractPayload['has_actions'], isTrue);
+      expect(extractPayload['action_context'], isA<List<dynamic>>());
+      final actionContext = extractPayload['action_context'] as List<dynamic>;
+      expect(actionContext.length, greaterThanOrEqualTo(2));
+      expect(
+        actionContext
+            .whereType<Map<dynamic, dynamic>>()
+            .map((item) => item['source_text'])
+            .whereType<String>(),
+        contains('meeting tomorrow at 10 about the visa documents'),
+      );
+    });
+
+    test(
+        'reruns action analysis on refined text before extraction gating when the raw note was typo-heavy',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meting tomorow 10 with sara and cal diana after',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10 with Sara. Call Diana after.',
+          noteIntentClass: NoteIntentClass.passiveNote,
+        ),
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10 with Sara. Call Diana after.',
+          suggestions: <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Meeting tomorrow at 10 with Sara',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              startAt: DateTime(2026, 4, 26, 10),
+              endAt: DateTime(2026, 4, 26, 11),
+              extractedText: 'meeting tomorrow at 10 with sara',
+            ),
+            const AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana after',
+              category: AiCategory.task,
+              suggestedDestination: 'today',
+              extractedText: 'call Diana after',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(2));
+      final extractPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(extractPayload['operation_mode'], 'extract_actions');
+      expect(extractPayload['allowed_kinds'], containsAll(<String>['event', 'task']));
+      expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+    });
+
+    test(
+        'runs extraction from refine-pass action clauses even when initial analysis missed allowed kinds',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'idea maybe later but also call Diana tomorrow',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          hasActions: true,
+          actionClauses: const <AiActionClause>[
+            AiActionClause(
+              kindHint: AiSuggestionKind.task,
+              sourceText: 'call Diana tomorrow',
+              dateTimeText: 'tomorrow',
+              confidence: 0.72,
+            ),
+          ],
+        ),
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana tomorrow',
+              category: AiCategory.task,
+              suggestedDestination: 'today',
+              extractedText: 'call Diana tomorrow',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(2));
+      final extractPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      expect(extractPayload['operation_mode'], 'extract_actions');
+      expect(extractPayload['allowed_kinds'], contains('task'));
+      expect((extractPayload['action_context'] as List<dynamic>).length, 1);
+    });
+
+    test(
+        'runs compact extraction when refine marks actionable mixed but no specific kinds are available',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'this note needs ai recovery',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Send Diana the updated presentation tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+        ),
+        AiProcessResult.success(
+          refinedText: 'Send Diana the updated presentation tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Send Diana the updated presentation',
+              category: AiCategory.task,
+              suggestedDestination: 'today',
+              extractedText: 'send Diana the updated presentation tomorrow',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: _NoActionHybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(2));
+      final extractPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      final note = await notesRepository.getNoteById(noteId);
+
+      expect(extractPayload['operation_mode'], 'extract_actions');
+      expect(
+        extractPayload['allowed_kinds'],
+        containsAll(<String>['task', 'event', 'routine']),
+      );
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+    });
+
+    test(
+        'runs compact extraction when the refine result is actionable mixed without action clauses',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'idea maybe later but also call Diana tomorrow',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          hasActions: true,
+          actionClauses: const <AiActionClause>[],
+        ),
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana tomorrow',
+              category: AiCategory.task,
+              suggestedDestination: 'week',
+              extractedText: 'call Diana tomorrow',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: _NoActionHybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(2));
+      final extractPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      expect(extractPayload['operation_mode'], 'extract_actions');
+      expect(
+        extractPayload['allowed_kinds'],
+        containsAll(<String>['task', 'event', 'routine']),
+      );
+    });
+
+    test(
+        'runs action extraction when refine-only downgrades actionable note to passive',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting tomorrow at 10 about the launch plan, call Diana about the missing slides, and review the checklist before the client update',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText:
+              'Meeting tomorrow at 10 about the launch plan. Call Diana about the missing slides. Review the checklist before the client update.',
+          noteIntentClass: NoteIntentClass.passiveNote,
+        ),
+        AiProcessResult.success(
+          refinedText:
+              'Meeting tomorrow at 10 about the launch plan. Call Diana about the missing slides. Review the checklist before the client update.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Meeting tomorrow at 10',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'meeting tomorrow at 10 about the launch plan',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana about the missing slides',
+              category: AiCategory.task,
+              suggestedDestination: 'week',
+              extractedText: 'call Diana about the missing slides',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(inference.requestPayloads, hasLength(2));
+      final extractPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      expect(extractPayload['operation_mode'], 'extract_actions');
+      expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+    });
+
+    test(
+        'does not accept label-only extraction when analysis expected action kinds',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'prepare the budget notes for tomorrow morning and send the update to Mira before the planning meeting',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText:
+              'Prepare the budget notes for tomorrow morning and send the update to Mira before the planning meeting.',
+          noteIntentClass: NoteIntentClass.passiveNote,
+        ),
+        AiProcessResult.success(
+          refinedText:
+              'Prepare the budget notes for tomorrow morning and send the update to Mira before the planning meeting.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.label,
+              title: 'Work',
+              category: AiCategory.work,
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(inference.requestPayloads, hasLength(2));
+      expect(suggestions.where((item) => item.kind == 'label'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
     });
 
     test('skips action extraction when refinement downgrades note to passive',
@@ -411,7 +861,7 @@ void main() {
       expect(note!.aiStatus, AiNoteStatus.succeeded);
     });
 
-    test('does not create helper suggestions for short keyword notes',
+    test('recovers confirmation suggestions for short obvious action notes',
         () async {
       final noteId = await notesRepository.addNote(
         'New Note',
@@ -442,8 +892,330 @@ void main() {
 
       final suggestions = await aiRepository.watchPendingSuggestions().first;
       expect(inference.requestPayloads, hasLength(2));
+      expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+    });
+
+    test('parses multiline explicit note command at the start of the note',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'ai make task\nbuy milk tomorrow',
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(
+          refinedText: 'Buy milk tomorrow.',
+          commandIntent: AiCommandIntent.makeTask,
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk tomorrow',
+              category: AiCategory.shopping,
+              commandIntent: AiCommandIntent.makeTask,
+              extractedText: 'buy milk tomorrow',
+            ),
+          ],
+        ),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: _NoActionHybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final payload =
+          jsonDecode(inference.lastRequestPayload!) as Map<String, dynamic>;
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(payload['operation_mode'], 'execute_command');
+      expect(payload['input_text'], 'buy milk tomorrow');
+      expect(
+        suggestions
+            .where((item) => item.kind == 'task')
+            .map((item) => item.title),
+        contains('Buy milk tomorrow'),
+      );
+    });
+
+    test(
+        'recovers an all-day event schedule from an explicit calendar date in the note',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'company offsite on 30/12/2026',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Company offsite on 30/12/2026.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Company offsite on 30/12/2026.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Company offsite',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'company offsite on 30/12/2026',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final event = suggestions.where((item) => item.kind == 'event').single;
+      final metadata = AiSuggestionDraft.decodeMetadataJson(event.metadataJson);
+
+      expect(event.dueAt, DateTime(2026, 12, 30));
+      expect(event.startAt, isNull);
+      expect(event.endAt, DateTime(2026, 12, 31));
+      expect(AiSuggestionDraft.parseAllDay(metadata['all_day']), isTrue);
+    });
+
+    test(
+        'compact event date_text time_text becomes a scheduled event suggestion',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'team sync tomorrow at 10 with Sara in room B',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Team sync tomorrow at 10 with Sara in room B.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          hasActions: true,
+          actionClauses: const <AiActionClause>[
+            AiActionClause(
+              kindHint: AiSuggestionKind.event,
+              sourceText: 'team sync tomorrow at 10 with Sara in room B',
+              dateTimeText: 'tomorrow at 10',
+              locationText: 'room B',
+              confidence: 0.85,
+            ),
+          ],
+        ),
+        AiProcessResult.fromActionExtractionResponse(
+          '{"suggestions":[{"kind":"event","title":"Team sync with Sara","category":"event","date_text":"tomorrow","time_text":"10:00","location":"room B"}]}',
+          fallbackCommandIntent: AiCommandIntent.none,
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final eventSuggestion = suggestions.firstWhere((item) => item.kind == 'event');
+      final metadata =
+          AiSuggestionDraft.decodeMetadataJson(eventSuggestion.metadataJson);
+
+      expect(eventSuggestion.startAt ?? eventSuggestion.dueAt, isNotNull);
+      expect(eventSuggestion.endAt, isNotNull);
+      expect(AiSuggestionDraft.parseAllDay(metadata['all_day']), isNot(true));
+    });
+
+    test('deduplicates overlapping event suggestions on the same schedule',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'team sync tomorrow at 10 with Sara in room B',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Team sync tomorrow at 10 with Sara in room B.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Team sync tomorrow at 10 with Sara in room B.',
+          suggestions: <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Team sync with Sara',
+              details: 'room B',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              startAt: DateTime(2026, 4, 26, 10),
+              endAt: DateTime(2026, 4, 26, 11),
+              extractedText: 'team sync tomorrow at 10 with Sara in room B',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Team sync with Sara in room B',
+              details: 'team sync room B',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              startAt: DateTime(2026, 4, 26, 10),
+              endAt: DateTime(2026, 4, 26, 11),
+              extractedText: 'team sync tomorrow at 10 with Sara',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(suggestions.where((item) => item.kind == 'event'), hasLength(1));
+    });
+
+    test('compact event without schedule is rejected', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'team sync with Sara sometime later',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Team sync with Sara sometime later.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          hasActions: true,
+          actionClauses: const <AiActionClause>[
+            AiActionClause(
+              kindHint: AiSuggestionKind.event,
+              sourceText: 'team sync with Sara sometime later',
+              confidence: 0.63,
+            ),
+          ],
+        ),
+        AiProcessResult.fromActionExtractionResponse(
+          '{"suggestions":[{"kind":"event","title":"Team sync with Sara","category":"event"}]}',
+          fallbackCommandIntent: AiCommandIntent.none,
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
       expect(suggestions.where((item) => item.kind == 'event'), isEmpty);
-      expect(suggestions.where((item) => item.kind == 'task'), isEmpty);
+    });
+
+    test('drops calendar suggestions that still have no structured schedule',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'plan the annual meetup someday',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Plan the annual meetup someday.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Plan the annual meetup someday.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Annual meetup',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'annual meetup',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(suggestions.where((item) => item.kind == 'event'), isEmpty);
+    });
+
+    test('keeps all task suggestions for a short multi-action list', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'buy milk, buy eggs, buy bread',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Buy milk, buy eggs, and buy bread.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Buy milk, buy eggs, and buy bread.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk',
+              category: AiCategory.shopping,
+              extractedText: 'buy milk',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy eggs',
+              category: AiCategory.shopping,
+              extractedText: 'buy eggs',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy bread',
+              category: AiCategory.shopping,
+              extractedText: 'buy bread',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(
+        suggestions
+            .where((item) => item.kind == 'task')
+            .map((item) => item.title),
+        containsAll(const <String>['Buy milk', 'Buy eggs', 'Buy bread']),
+      );
     });
 
     test('marks the note failed when structured AI output fails', () async {
@@ -481,7 +1253,7 @@ void main() {
       expect(suggestions, isEmpty);
     });
 
-    test('keeps partial refined text when action extraction is malformed',
+    test('recovers safe action drafts when action extraction is malformed',
         () async {
       final noteId = await notesRepository.addNote(
         'New Note',
@@ -509,16 +1281,23 @@ void main() {
 
       final note = await notesRepository.getNoteById(noteId);
       final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final recoveredSuggestion = suggestions
+          .firstWhere((item) => item.kind == 'event' || item.kind == 'task');
+      final metadata =
+          AiSuggestionDraft.decodeMetadataJson(recoveredSuggestion.metadataJson);
 
       expect(note, isNotNull);
-      expect(note!.aiStatus, AiNoteStatus.failed);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
       expect(note.refinedText, contains('Meeting tomorrow at 10'));
-      expect(note.aiError, contains('refined note was kept'));
-      expect(suggestions.where((item) => item.kind != 'label'), isEmpty);
+      expect(note.aiError, isNull);
+      expect(suggestions.where((item) => item.kind != 'label'), isNotEmpty);
+      expect(metadata['recovered_action_suggestions'], isTrue);
+      expect(metadata['action_extract_failure_stage'], 'parse');
       expect(inference.requestPayloads, hasLength(2));
     });
 
-    test('surfaces watchdog-expired action extraction as timeout, not parse',
+    test(
+        'recovers pending action suggestions after watchdog-expired extraction timeout',
         () async {
       final noteId = await notesRepository.addNote(
         'New Note',
@@ -565,14 +1344,146 @@ void main() {
 
       final note = await notesRepository.getNoteById(noteId);
       final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final recoveredTask = suggestions.firstWhere((item) => item.kind == 'task');
+      final recoveredEvent =
+          suggestions.firstWhere((item) => item.kind == 'event');
+      final taskMetadata =
+          AiSuggestionDraft.decodeMetadataJson(recoveredTask.metadataJson);
+      final eventMetadata =
+          AiSuggestionDraft.decodeMetadataJson(recoveredEvent.metadataJson);
+      final actionableCount =
+          suggestions.where((item) => item.kind != 'label').length;
+
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(note.refinedText, contains('Meeting tomorrow at 10'));
+      expect(note.aiError, isNull);
+      expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+      expect(recoveredEvent.startAt ?? recoveredEvent.dueAt, isNotNull);
+      expect(taskMetadata['recovered_action_suggestions'], isTrue);
+      expect(taskMetadata['action_recovery_source'], 'fallback_suggestions');
+      expect(taskMetadata['action_recovery_count'], actionableCount);
+      expect(taskMetadata['action_extract_failure_stage'], 'timeout');
+      expect(eventMetadata['recovered_action_suggestions'], isTrue);
+      expect(eventMetadata['action_recovery_source'], 'fallback_suggestions');
+      expect(eventMetadata['action_recovery_count'], actionableCount);
+      expect(eventMetadata['action_extract_failure_stage'], 'timeout');
+      expect(inference.lastDelayedRequestTimeout, isNotNull);
+      expect(inference.requestPayloads, hasLength(4));
+    });
+
+    test(
+        'recovers an event after extraction timeout only when schedule normalization succeeds',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'company offsite on 30/12/2026',
+      );
+      final inference = _DelayedSequencedNoteInference(
+        results: <AiProcessResult>[
+          AiProcessResult.success(
+            refinedText: 'Company offsite on 30/12/2026.',
+          ),
+          AiProcessResult.failure(
+            stage: 'parse',
+            error: 'AI returned invalid JSON.',
+            recoveredFromPartialResponse: true,
+          ),
+          AiProcessResult.success(
+            refinedText: 'Company offsite on 30/12/2026.',
+          ),
+          AiProcessResult.failure(
+            stage: 'parse',
+            error: 'AI returned invalid JSON.',
+            recoveredFromPartialResponse: true,
+          ),
+        ],
+        delayedCallNumbers: const <int>{2, 4},
+        delayPastTimeout: const Duration(milliseconds: 20),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final event = suggestions.firstWhere((item) => item.kind == 'event');
+      final metadata = AiSuggestionDraft.decodeMetadataJson(event.metadataJson);
+
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(event.dueAt, DateTime(2026, 12, 30));
+      expect(event.startAt, isNull);
+      expect(event.endAt, DateTime(2026, 12, 31));
+      expect(AiSuggestionDraft.parseAllDay(metadata['all_day']), isTrue);
+      expect(metadata['recovered_action_suggestions'], isTrue);
+      expect(metadata['action_extract_failure_stage'], 'timeout');
+    });
+
+    test(
+        'keeps refined text but fails when extraction timeout leaves event drafts without schedule',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting with Diana next month',
+      );
+      final inference = _DelayedSequencedNoteInference(
+        results: <AiProcessResult>[
+          AiProcessResult.success(
+            refinedText: 'Meeting with Diana next month.',
+          ),
+          AiProcessResult.failure(
+            stage: 'parse',
+            error: 'AI returned invalid JSON.',
+            recoveredFromPartialResponse: true,
+          ),
+          AiProcessResult.success(
+            refinedText: 'Meeting with Diana next month.',
+          ),
+          AiProcessResult.failure(
+            stage: 'parse',
+            error: 'AI returned invalid JSON.',
+            recoveredFromPartialResponse: true,
+          ),
+        ],
+        delayedCallNumbers: const <int>{2, 4},
+        delayPastTimeout: const Duration(milliseconds: 20),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
 
       expect(note, isNotNull);
       expect(note!.aiStatus, AiNoteStatus.failed);
-      expect(note.refinedText, contains('Meeting tomorrow at 10'));
-      expect(note.aiError, contains('took too long'));
-      expect(note.aiError, isNot(contains('incomplete suggestions')));
-      expect(suggestions.where((item) => item.kind != 'label'), isEmpty);
-      expect(inference.lastDelayedRequestTimeout, isNotNull);
+      expect(note.refinedText, contains('Meeting with Diana next month'));
+      expect(note.aiError, contains('did not finish'));
+      expect(suggestions.where((item) => item.kind == 'event'), isEmpty);
       expect(inference.requestPayloads, hasLength(4));
     });
 
@@ -618,6 +1529,8 @@ void main() {
 
       final note = await notesRepository.getNoteById(noteId);
       final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final eventSuggestion =
+          suggestions.where((item) => item.kind == 'event').single;
 
       expect(note, isNotNull);
       expect(
@@ -627,10 +1540,248 @@ void main() {
       expect(note.aiStatus, AiNoteStatus.succeeded);
       expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
       expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+      expect(eventSuggestion.startAt ?? eventSuggestion.dueAt, isNotNull);
     });
 
-    test('does not add a fallback event when model returns only one task',
+    test('deduplicates repeated task suggestions before persistence',
         () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'buy milk',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Buy milk.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Buy milk.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk',
+              category: AiCategory.shopping,
+              suggestedDestination: 'today',
+              extractedText: 'buy milk',
+              confidence: 0.94,
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk',
+              category: AiCategory.shopping,
+              suggestedDestination: 'today',
+              extractedText: 'buy milk',
+              confidence: 0.79,
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(suggestions.where((item) => item.kind == 'task'), hasLength(1));
+    });
+
+    test('deduplicates repeated event suggestions with the same schedule',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting tomorrow at 10 with Diana',
+      );
+      final startAt = DateTime(2026, 4, 16, 10);
+      final endAt = DateTime(2026, 4, 16, 11);
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10 with Diana.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10 with Diana.',
+          suggestions: <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Meeting with Diana',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'meeting tomorrow at 10 with Diana',
+              startAt: startAt,
+              endAt: endAt,
+              confidence: 0.93,
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Meeting with Diana',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'meeting tomorrow at 10 with Diana',
+              startAt: startAt,
+              endAt: endAt,
+              confidence: 0.72,
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(suggestions.where((item) => item.kind == 'event'), hasLength(1));
+    });
+
+    test('preserves distinct shopping items after deduplication', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'buy milk, eggs, bread',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Buy milk, eggs, and bread.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Buy milk, eggs, and bread.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk',
+              category: AiCategory.shopping,
+              suggestedDestination: 'today',
+              extractedText: 'buy milk',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy eggs',
+              category: AiCategory.shopping,
+              suggestedDestination: 'today',
+              extractedText: 'buy eggs',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy bread',
+              category: AiCategory.shopping,
+              suggestedDestination: 'today',
+              extractedText: 'buy bread',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(
+        suggestions.where((item) => item.kind == 'task').map((item) => item.title),
+        containsAll(const <String>['Buy milk', 'Buy eggs', 'Buy bread']),
+      );
+      expect(suggestions.where((item) => item.kind == 'task'), hasLength(3));
+    });
+
+    test('deduplicates repeated label suggestions before persistence',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'office market printer paper',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Office market printer paper.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Office market printer paper.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.label,
+              title: 'Work',
+              category: AiCategory.work,
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.label,
+              title: 'work.',
+              category: AiCategory.work,
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(suggestions.where((item) => item.kind == 'label'), hasLength(1));
+    });
+
+    test(
+        'deduplicates repeated task suggestions even when extracted text differs',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'idea maybe later but also call Diana tomorrow',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          hasActions: true,
+          actionClauses: const <AiActionClause>[],
+        ),
+        AiProcessResult.success(
+          refinedText: 'Idea for later. Call Diana tomorrow.',
+          noteIntentClass: NoteIntentClass.actionableMixed,
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana tomorrow',
+              category: AiCategory.task,
+              suggestedDestination: 'week',
+              extractedText: 'call Diana tomorrow',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana tomorrow.',
+              category: AiCategory.task,
+              suggestedDestination: 'week',
+              extractedText: 'remember to call Diana tomorrow about it',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      expect(suggestions.where((item) => item.kind == 'task'), hasLength(1));
+    });
+
+    test('recovers a missing event when model returns only the task', () async {
       final noteId = await notesRepository.addNote(
         'New Note',
         'meeting tomorrow at 10 am, call Diana',
@@ -662,7 +1813,7 @@ void main() {
         suggestions
             .where((item) => item.kind == 'event')
             .map((item) => item.title),
-        isEmpty,
+        isNotEmpty,
       );
       expect(
         suggestions
@@ -670,6 +1821,93 @@ void main() {
             .map((item) => item.title),
         contains('Call Diana'),
       );
+    });
+
+    test('recovers task suggestions from preparation wording', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'we should prepare slides for client review',
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(
+          refinedText: 'We should prepare slides for client review.',
+        ),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
+      expect(suggestions.where((item) => item.kind == 'label'), isNotEmpty);
+    });
+
+    test('keeps passive meeting thoughts note-only with a label', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting thoughts were strange today',
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(
+          refinedText: 'Meeting thoughts were strange today.',
+          noteIntentClass: NoteIntentClass.passiveNote,
+        ),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(suggestions.where((item) => item.kind == 'event'), isEmpty);
+      expect(suggestions.where((item) => item.kind == 'task'), isEmpty);
+      expect(suggestions.where((item) => item.kind == 'label'), isNotEmpty);
+    });
+
+    test('adds fallback title category and label for generic passive notes',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'blue note',
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(
+          refinedText: 'Blue note.',
+        ),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+
+      expect(note, isNotNull);
+      expect(note!.title, 'Blue note.');
+      expect(note.aiPrimaryCategory, 'personal');
+      expect(suggestions.where((item) => item.kind == 'label'), isNotEmpty);
     });
 
     test('adds study category label and fallback title for passive study note',

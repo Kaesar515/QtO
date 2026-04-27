@@ -6,6 +6,35 @@ import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
 import 'package:mind_flow/ai/domain/entities/note_intent_class.dart';
 
+class AiActionClause {
+  const AiActionClause({
+    required this.sourceText,
+    this.kindHint,
+    this.dateTimeText,
+    this.locationText,
+    this.repeatText,
+    this.confidence,
+  });
+
+  final String sourceText;
+  final AiSuggestionKind? kindHint;
+  final String? dateTimeText;
+  final String? locationText;
+  final String? repeatText;
+  final double? confidence;
+
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'source_text': sourceText,
+      'kind_hint': kindHint?.value,
+      'date_time_text': dateTimeText,
+      'location_text': locationText,
+      'repeat_text': repeatText,
+      'confidence': confidence,
+    };
+  }
+}
+
 class AiProcessResult {
   final String stage;
   final String? refinedTitle;
@@ -22,6 +51,8 @@ class AiProcessResult {
   final String? decisionReason;
   final String? rawResponse;
   final bool recoveredFromPartialResponse;
+  final bool? hasActions;
+  final List<AiActionClause> actionClauses;
 
   const AiProcessResult._({
     required this.stage,
@@ -39,6 +70,8 @@ class AiProcessResult {
     this.decisionReason,
     this.rawResponse,
     this.recoveredFromPartialResponse = false,
+    this.hasActions,
+    this.actionClauses = const <AiActionClause>[],
   });
 
   bool get isSuccess =>
@@ -58,6 +91,8 @@ class AiProcessResult {
     String? decisionReason,
     String? rawResponse,
     bool recoveredFromPartialResponse = false,
+    bool? hasActions,
+    List<AiActionClause> actionClauses = const <AiActionClause>[],
   }) {
     return AiProcessResult._(
       stage: 'completed',
@@ -74,6 +109,8 @@ class AiProcessResult {
       decisionReason: decisionReason,
       rawResponse: rawResponse,
       recoveredFromPartialResponse: recoveredFromPartialResponse,
+      hasActions: hasActions,
+      actionClauses: actionClauses,
     );
   }
 
@@ -110,6 +147,8 @@ class AiProcessResult {
     String? decisionReason,
     String? rawResponse,
     bool? recoveredFromPartialResponse,
+    bool? hasActions,
+    List<AiActionClause>? actionClauses,
   }) {
     return AiProcessResult._(
       stage: stage ?? this.stage,
@@ -128,12 +167,37 @@ class AiProcessResult {
       rawResponse: rawResponse ?? this.rawResponse,
       recoveredFromPartialResponse:
           recoveredFromPartialResponse ?? this.recoveredFromPartialResponse,
+      hasActions: hasActions ?? this.hasActions,
+      actionClauses: actionClauses ?? this.actionClauses,
     );
   }
 
   factory AiProcessResult.fromRawResponse(
     String rawResponse, {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+  }) {
+    return _parseResponse(
+      rawResponse,
+      fallbackCommandIntent: fallbackCommandIntent,
+      allowMissingRefinedText: false,
+    );
+  }
+
+  factory AiProcessResult.fromActionExtractionResponse(
+    String rawResponse, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+  }) {
+    return _parseResponse(
+      rawResponse,
+      fallbackCommandIntent: fallbackCommandIntent,
+      allowMissingRefinedText: true,
+    );
+  }
+
+  static AiProcessResult _parseResponse(
+    String rawResponse, {
+    required AiCommandIntent fallbackCommandIntent,
+    required bool allowMissingRefinedText,
   }) {
     final trimmed = rawResponse.trim();
     if (trimmed.isEmpty) {
@@ -168,6 +232,24 @@ class AiProcessResult {
           recoveredFromPartialResponse: true,
         );
       }
+      if (allowMissingRefinedText) {
+        final salvagedSuggestions = salvageSuggestionsFromRawResponse(
+          rawResponse,
+          fallbackCommandIntent: fallbackCommandIntent,
+        );
+        if (salvagedSuggestions.isNotEmpty) {
+          return _actionExtractionResult(
+            fallbackCommandIntent: fallbackCommandIntent,
+            suggestions: salvagedSuggestions,
+            rawResponse: rawResponse,
+            recoveredFromPartialResponse: true,
+            warnings: const <String>[
+              'compact_action_extract_result',
+              'partial_action_extract_response',
+            ],
+          );
+        }
+      }
       return AiProcessResult.failure(
         stage: 'parse',
         error: 'AI returned invalid JSON.',
@@ -186,8 +268,58 @@ class AiProcessResult {
       );
     }
 
+    final suggestions = _parseSuggestions(
+      decoded['suggestions'] ?? decoded['detected'],
+      fallbackCommandIntent: fallbackCommandIntent,
+    );
+    final resolvedCommandIntent = AiCommandIntent.fromValue(
+      decoded['command_intent']?.toString(),
+    ).isNone
+        ? fallbackCommandIntent
+        : AiCommandIntent.fromValue(decoded['command_intent']?.toString());
     final refinedText = decoded['refined_text']?.toString().trim() ??
         decoded['cleaned']?.toString().trim();
+    if (allowMissingRefinedText &&
+        (refinedText == null || refinedText.isEmpty)) {
+      final hasSuggestionField =
+          decoded.containsKey('suggestions') || decoded.containsKey('detected');
+      if (!hasSuggestionField) {
+        return AiProcessResult.failure(
+          stage: 'parse',
+          error: 'AI output did not include action suggestions.',
+          rawResponse: rawResponse,
+          recoveredFromPartialResponse: recoveredFromPartialResponse,
+        );
+      }
+      return _actionExtractionResult(
+        fallbackCommandIntent: resolvedCommandIntent,
+        suggestions: suggestions,
+        warnings: <String>{
+          ..._parseWarnings(decoded['warnings']),
+          'compact_action_extract_result',
+        }.toList(growable: false),
+        rawResponse: rawResponse,
+        recoveredFromPartialResponse: recoveredFromPartialResponse,
+        stage: stage == 'native' ? 'completed' : stage,
+        suggestedColorIndex: AiSuggestionDraft.parseColorIndex(
+          decoded['color_index'] ?? decoded['note_color_index'],
+        ),
+        primaryKind: AiSuggestionKind.fromValue(
+          decoded['primary_kind']?.toString() ?? decoded['item_type']?.toString(),
+        ),
+        primaryCategory: AiCategory.fromValue(
+          decoded['primary_category']?.toString() ??
+              decoded['category']?.toString(),
+        ),
+        confidence: _parseDouble(decoded['confidence']),
+        noteIntentClass: NoteIntentClass.fromValue(
+          decoded['note_intent_class']?.toString(),
+        ),
+        decisionReason: decoded['decision_reason']?.toString().trim(),
+        hasActions: _parseBool(decoded['has_actions']),
+        actionClauses: _parseActionClauses(decoded['action_clauses']),
+      );
+    }
     if (refinedText == null || refinedText.isEmpty) {
       return AiProcessResult.failure(
         stage: 'parse',
@@ -197,10 +329,6 @@ class AiProcessResult {
       );
     }
 
-    final suggestions = _parseSuggestions(
-      decoded['suggestions'] ?? decoded['detected'],
-      fallbackCommandIntent: fallbackCommandIntent,
-    );
     final refinedTitle = decoded['refined_title']?.toString().trim() ??
         decoded['title']?.toString().trim();
     return AiProcessResult.success(
@@ -218,19 +346,51 @@ class AiProcessResult {
             decoded['category']?.toString(),
       ),
       confidence: _parseDouble(decoded['confidence']),
-      commandIntent: AiCommandIntent.fromValue(
-        decoded['command_intent']?.toString(),
-      ).isNone
-          ? fallbackCommandIntent
-          : AiCommandIntent.fromValue(decoded['command_intent']?.toString()),
+      commandIntent: resolvedCommandIntent,
       suggestions: suggestions,
       warnings: _parseWarnings(decoded['warnings']),
       noteIntentClass: NoteIntentClass.fromValue(
         decoded['note_intent_class']?.toString(),
       ),
       decisionReason: decoded['decision_reason']?.toString().trim(),
+      hasActions: _parseBool(decoded['has_actions']),
+      actionClauses: _parseActionClauses(decoded['action_clauses']),
       rawResponse: rawResponse,
       recoveredFromPartialResponse: recoveredFromPartialResponse,
+    );
+  }
+
+  static AiProcessResult _actionExtractionResult({
+    required AiCommandIntent fallbackCommandIntent,
+    required List<AiSuggestionDraft> suggestions,
+    required List<String> warnings,
+    required String rawResponse,
+    required bool recoveredFromPartialResponse,
+    String stage = 'completed',
+    int? suggestedColorIndex,
+    AiSuggestionKind? primaryKind,
+    AiCategory? primaryCategory,
+    double? confidence,
+    NoteIntentClass? noteIntentClass,
+    String? decisionReason,
+    bool? hasActions,
+    List<AiActionClause> actionClauses = const <AiActionClause>[],
+  }) {
+    return AiProcessResult._(
+      stage: stage,
+      commandIntent: fallbackCommandIntent,
+      suggestions: suggestions,
+      warnings: warnings,
+      rawResponse: rawResponse,
+      recoveredFromPartialResponse: recoveredFromPartialResponse,
+      suggestedColorIndex: suggestedColorIndex,
+      primaryKind: primaryKind,
+      primaryCategory: primaryCategory,
+      confidence: confidence,
+      noteIntentClass: noteIntentClass,
+      decisionReason: decisionReason,
+      hasActions: hasActions,
+      actionClauses: actionClauses,
     );
   }
 
@@ -655,6 +815,73 @@ class AiProcessResult {
         .map((item) => item.toString().trim())
         .where((item) => item.isNotEmpty)
         .toList(growable: false);
+  }
+
+  static List<AiActionClause> _parseActionClauses(dynamic raw) {
+    if (raw is! List) {
+      return const <AiActionClause>[];
+    }
+    final clauses = <AiActionClause>[];
+    for (final item in raw) {
+      if (item is! Map) {
+        continue;
+      }
+      final map = item.map(
+        (key, value) => MapEntry(key.toString(), value),
+      );
+      final sourceText =
+          map['source_text']?.toString().trim() ??
+          map['text']?.toString().trim() ??
+          '';
+      if (sourceText.isEmpty) {
+        continue;
+      }
+      clauses.add(
+        AiActionClause(
+          sourceText: _truncateActionClauseField(sourceText),
+          kindHint: AiSuggestionKind.fromValue(
+            map['kind_hint']?.toString() ?? map['kind']?.toString(),
+          ),
+          dateTimeText: _normalizeActionClauseField(map['date_time_text']),
+          locationText: _normalizeActionClauseField(map['location_text']),
+          repeatText: _normalizeActionClauseField(map['repeat_text']),
+          confidence: _parseDouble(map['confidence']),
+        ),
+      );
+      if (clauses.length >= 5) {
+        break;
+      }
+    }
+    return clauses;
+  }
+
+  static String _truncateActionClauseField(String text) {
+    final normalized = text.trim();
+    if (normalized.length <= 160) {
+      return normalized;
+    }
+    return normalized.substring(0, 160).trimRight();
+  }
+
+  static String? _normalizeActionClauseField(dynamic raw) {
+    final value = raw?.toString().trim();
+    if (value == null || value.isEmpty) {
+      return null;
+    }
+    return _truncateActionClauseField(value);
+  }
+
+  static bool? _parseBool(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is bool) return raw;
+    final normalized = raw.toString().trim().toLowerCase();
+    if (normalized == 'true') {
+      return true;
+    }
+    if (normalized == 'false') {
+      return false;
+    }
+    return null;
   }
 
   static double? _parseDouble(dynamic raw) {

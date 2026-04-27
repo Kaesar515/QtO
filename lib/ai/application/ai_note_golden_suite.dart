@@ -177,12 +177,29 @@ List<String> validateAiGoldenNoteSuite(
 ) {
   final issues = <String>[];
   final seenIds = <String>{};
+  var checklistCoverageCount = 0;
+  var explicitCommandCount = 0;
+  var multilineExplicitCommandCount = 0;
+  var eventBearingCoverageCount = 0;
   for (final item in cases) {
     if (!seenIds.add(item.id)) {
       issues.add('Duplicate golden-note case id: ${item.id}');
     }
     if (item.expectedChecks.isEmpty) {
       issues.add('Golden-note case has no expected checks: ${item.id}');
+    }
+    final category = item.category.toLowerCase();
+    if (category.contains('checklist') || item.inputText.contains('- [') || item.inputText.contains('- [x]')) {
+      checklistCoverageCount++;
+    }
+    if (item.expectedLane == AiGoldenNoteLane.explicitCommand) {
+      explicitCommandCount++;
+      if (item.inputText.contains('\n')) {
+        multilineExplicitCommandCount++;
+      }
+    }
+    if (item.expectedChecks.contains('event_ok')) {
+      eventBearingCoverageCount++;
     }
   }
 
@@ -201,6 +218,31 @@ List<String> validateAiGoldenNoteSuite(
   }
   if (summary.ocrCaseCount == 0) {
     issues.add('Golden-note suite is missing OCR-assisted cases.');
+  }
+  if (summary.ocrCaseCount < 3) {
+    issues.add(
+      'Golden-note suite should contain at least 3 OCR-assisted cases, found ${summary.ocrCaseCount}.',
+    );
+  }
+  if (checklistCoverageCount < 2) {
+    issues.add(
+      'Golden-note suite should contain at least 2 checklist/todo cases, found $checklistCoverageCount.',
+    );
+  }
+  if (explicitCommandCount < 4) {
+    issues.add(
+      'Golden-note suite should contain at least 4 explicit-command cases, found $explicitCommandCount.',
+    );
+  }
+  if (multilineExplicitCommandCount == 0) {
+    issues.add(
+      'Golden-note suite is missing multiline explicit-command coverage.',
+    );
+  }
+  if (eventBearingCoverageCount < 4) {
+    issues.add(
+      'Golden-note suite should contain at least 4 event-bearing cases, found $eventBearingCoverageCount.',
+    );
   }
   return issues;
 }

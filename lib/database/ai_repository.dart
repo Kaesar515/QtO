@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/domain/entities/ai_job_status.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
@@ -44,15 +45,26 @@ class AiRepository {
   Stream<List<AiSuggestionEntry>> watchPendingSuggestions({
     Duration softPromotionDelay = const Duration(hours: 6),
   }) {
-    return (db.select(db.aiSuggestions)
-          ..where(
-            (t) => t.status.equals(AiSuggestionStatus.pending.value),
-          )
-          ..orderBy([
-            (t) => OrderingTerm.desc(t.noteRevision),
-            (t) => OrderingTerm.desc(t.createdAt),
-          ]))
-        .watch();
+    final query = db.select(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
+      ..where(
+        db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.notes.trashedAt.isNull(),
+      )
+      ..orderBy([
+        OrderingTerm.desc(db.aiSuggestions.noteRevision),
+        OrderingTerm.desc(db.aiSuggestions.createdAt),
+      ]);
+
+    return query.watch().map(
+          (rows) => rows
+              .map((row) => row.readTable(db.aiSuggestions))
+              .toList(growable: false),
+        );
   }
 
   Stream<List<AiSuggestionEntry>> watchSuggestionsForNoteRevision(
@@ -74,9 +86,17 @@ class AiRepository {
 
   Stream<Map<int, int>> watchPendingSuggestionCountsByNote() {
     final countExpr = db.aiSuggestions.id.count();
-    final query = db.selectOnly(db.aiSuggestions)
+    final query = db.selectOnly(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
       ..addColumns([db.aiSuggestions.sourceNoteId, countExpr])
-      ..where(db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value))
+      ..where(
+        db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.notes.trashedAt.isNull(),
+      )
       ..groupBy([db.aiSuggestions.sourceNoteId]);
 
     return query.watch().map((rows) {
@@ -89,11 +109,17 @@ class AiRepository {
 
   Stream<int> watchPendingSuggestionCountForNote(int noteId) {
     final countExpr = db.aiSuggestions.id.count();
-    final query = db.selectOnly(db.aiSuggestions)
+    final query = db.selectOnly(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
       ..addColumns([countExpr])
       ..where(
         db.aiSuggestions.sourceNoteId.equals(noteId) &
-            db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value),
+            db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.notes.trashedAt.isNull(),
       );
 
     return query.watchSingle().map((row) => row.read(countExpr) ?? 0);
@@ -223,6 +249,10 @@ class AiRepository {
         await _discardJob(jobId, 'missing_note');
         return false;
       }
+      if (note.trashedAt != null) {
+        await _discardJob(jobId, 'trashed_note');
+        return false;
+      }
       if (note.aiRevision != expectedRevision) {
         await _discardJob(jobId, 'stale_revision');
         return false;
@@ -237,7 +267,7 @@ class AiRepository {
             ))
           .go();
 
-      for (final suggestion in result.suggestions) {
+      for (final suggestion in _dedupeSuggestionDrafts(result.suggestions)) {
         await db.into(db.aiSuggestions).insert(
               AiSuggestionsCompanion.insert(
                 sourceNoteId: noteId,
@@ -305,7 +335,7 @@ class AiRepository {
       final note = await (db.select(db.notes)
             ..where((t) => t.id.equals(noteId)))
           .getSingleOrNull();
-      if (note == null || note.aiRevision != expectedRevision) {
+      if (note == null || note.trashedAt != null || note.aiRevision != expectedRevision) {
         return false;
       }
 
@@ -331,6 +361,123 @@ class AiRepository {
     });
   }
 
+  List<AiSuggestionDraft> _dedupeSuggestionDrafts(
+    List<AiSuggestionDraft> suggestions,
+  ) {
+    if (suggestions.length < 2) {
+      return suggestions;
+    }
+
+    final deduped = <String, AiSuggestionDraft>{};
+    for (final suggestion in suggestions) {
+      final key = _suggestionDraftKey(suggestion);
+      final existing = deduped[key];
+      deduped[key] = existing == null
+          ? suggestion
+          : _mergeSuggestionDrafts(existing, suggestion);
+    }
+    return deduped.values.toList(growable: false);
+  }
+
+  String _suggestionDraftKey(AiSuggestionDraft suggestion) {
+    return [
+      suggestion.kind.value,
+      _normalizeSuggestionSemanticText(suggestion),
+      suggestion.category?.value ?? '',
+      suggestion.suggestedDestination ?? '',
+      suggestion.dueAt?.toIso8601String() ?? '',
+      suggestion.startAt?.toIso8601String() ?? '',
+      suggestion.endAt?.toIso8601String() ?? '',
+      suggestion.repeatPattern ?? '',
+      suggestion.repeatDays.join(','),
+      suggestion.isAllDay ? 'all_day' : '',
+    ].join('::');
+  }
+
+  String _normalizeSuggestionSemanticText(AiSuggestionDraft suggestion) {
+    final normalizedTitle = _normalizeSuggestionText(suggestion.title);
+    if (normalizedTitle.isNotEmpty) {
+      return normalizedTitle;
+    }
+    return _normalizeSuggestionText(suggestion.extractedText ?? '');
+  }
+
+  AiSuggestionDraft _mergeSuggestionDrafts(
+    AiSuggestionDraft left,
+    AiSuggestionDraft right,
+  ) {
+    final keepRight = _suggestionDraftScore(right) > _suggestionDraftScore(left);
+    final preferred = keepRight ? right : left;
+    final fallback = keepRight ? left : right;
+    return AiSuggestionDraft(
+      kind: preferred.kind,
+      title: preferred.title.trim().isNotEmpty ? preferred.title : fallback.title,
+      details: _pickLongerText(preferred.details, fallback.details),
+      category: preferred.category ?? fallback.category,
+      commandIntent: preferred.commandIntent.isNone
+          ? fallback.commandIntent
+          : preferred.commandIntent,
+      suggestedDestination:
+          preferred.suggestedDestination ?? fallback.suggestedDestination,
+      dueAt: preferred.dueAt ?? fallback.dueAt,
+      startAt: preferred.startAt ?? fallback.startAt,
+      endAt: preferred.endAt ?? fallback.endAt,
+      repeatPattern: preferred.repeatPattern ?? fallback.repeatPattern,
+      repeatDays: preferred.repeatDays.isNotEmpty
+          ? preferred.repeatDays
+          : fallback.repeatDays,
+      taskPriority: preferred.taskPriority ?? fallback.taskPriority,
+      taskBucket: preferred.taskBucket ?? fallback.taskBucket,
+      colorIndex: preferred.colorIndex ?? fallback.colorIndex,
+      confidence: _pickHigherConfidence(preferred.confidence, fallback.confidence),
+      extractedText: _pickLongerText(
+        preferred.extractedText,
+        fallback.extractedText,
+      ),
+      metadataJson: preferred.encodeMetadataJson() ?? fallback.encodeMetadataJson(),
+      strength: preferred.strength,
+      surfaceState: preferred.surfaceState,
+    );
+  }
+
+  int _suggestionDraftScore(AiSuggestionDraft suggestion) {
+    return (suggestion.details?.trim().isNotEmpty == true ? 5 : 0) +
+        (suggestion.extractedText?.trim().isNotEmpty == true ? 4 : 0) +
+        (suggestion.hasSchedule ? 4 : 0) +
+        (suggestion.repeatPattern?.trim().isNotEmpty == true ? 3 : 0) +
+        (suggestion.repeatDays.isNotEmpty ? 3 : 0) +
+        ((suggestion.confidence ?? 0) * 100).round();
+  }
+
+  String _normalizeSuggestionText(String value) {
+    return value
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r"""[\.,!?:;()\[\]\{\}"']+"""), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  String? _pickLongerText(String? left, String? right) {
+    final normalizedLeft = left?.trim();
+    final normalizedRight = right?.trim();
+    if (normalizedLeft == null || normalizedLeft.isEmpty) {
+      return normalizedRight;
+    }
+    if (normalizedRight == null || normalizedRight.isEmpty) {
+      return normalizedLeft;
+    }
+    return normalizedRight.length > normalizedLeft.length
+        ? normalizedRight
+        : normalizedLeft;
+  }
+
+  double? _pickHigherConfidence(double? left, double? right) {
+    if (left == null) return right;
+    if (right == null) return left;
+    return right > left ? right : left;
+  }
+
   Future<bool> persistFailure({
     required int jobId,
     required int noteId,
@@ -345,6 +492,10 @@ class AiRepository {
           .getSingleOrNull();
       if (note == null) {
         await _discardJob(jobId, 'missing_note');
+        return false;
+      }
+      if (note.trashedAt != null) {
+        await _discardJob(jobId, 'trashed_note');
         return false;
       }
       if (note.aiRevision != expectedRevision) {
@@ -412,6 +563,20 @@ class AiRepository {
           ))
         .getSingle();
     return row.read(countExpr) ?? 0;
+  }
+
+  Future<List<AiSuggestionEntry>> getSuggestionsForNoteRevision({
+    required int noteId,
+    required int noteRevision,
+  }) {
+    return (db.select(db.aiSuggestions)
+          ..where(
+            (t) =>
+                t.sourceNoteId.equals(noteId) &
+                t.noteRevision.equals(noteRevision),
+          )
+          ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+        .get();
   }
 
   Future<List<String>> getAttachmentPathsForNote(int noteId) async {

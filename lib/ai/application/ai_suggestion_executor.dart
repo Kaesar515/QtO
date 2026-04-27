@@ -104,7 +104,8 @@ class AiSuggestionExecutor {
           final suggestedColorIndex =
               AiSuggestionDraft.parseColorIndex(metadata['color_index']);
           if (suggestedColorIndex != null) {
-            final note = await notesRepository.getNoteById(suggestion.sourceNoteId);
+            final note =
+                await notesRepository.getNoteById(suggestion.sourceNoteId);
             if (note != null && note.colorIndex == null) {
               await notesRepository.updateNote(
                 note.copyWith(colorIndex: Value(suggestedColorIndex)),
@@ -120,7 +121,8 @@ class AiSuggestionExecutor {
             message: '"$label" label applied.',
           );
         case AiSuggestionKind.event:
-          final note = await notesRepository.getNoteById(suggestion.sourceNoteId);
+          final note =
+              await notesRepository.getNoteById(suggestion.sourceNoteId);
           final payload = EventHandoffPayloadBuilder.build(
             title: suggestion.title,
             suggestionDetails: suggestion.details,
@@ -136,6 +138,7 @@ class AiSuggestionExecutor {
             description: payload.description,
             startAt: payload.startAt,
             endAt: payload.endAt,
+            isAllDay: payload.isAllDay,
           );
           if (!handoff.completed) {
             return const SuggestionExecutionResult(

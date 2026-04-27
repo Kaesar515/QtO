@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:intl/intl.dart';
@@ -46,6 +45,7 @@ class AiSettingsSection extends ConsumerWidget {
         final allProfiles = allProfilesAsync.valueOrNull ?? profiles;
         final events =
             eventsAsync.valueOrNull ?? const <AiRuntimeEventRecord>[];
+        final latestBenchmarkEvent = _latestBenchmarkEvent(events);
         final workStatus = workStatusAsync.valueOrNull;
         final androidBackendPlan = androidBackendPlanAsync.valueOrNull;
         final visibleBackends = _visibleBackendsForCurrentPlatform();
@@ -93,6 +93,9 @@ class AiSettingsSection extends ConsumerWidget {
               nativeRuntimeInfo: nativeRuntimeInfo,
               deviceKey: runtimeManager.deviceKey,
               osVersion: runtimeManager.osVersion,
+              latestBenchmarkLabel: latestBenchmarkEvent == null
+                  ? null
+                  : _benchmarkLabelForEvent(latestBenchmarkEvent),
             ),
             if (androidBackendPlan != null) ...[
               const SizedBox(height: 12),
@@ -309,7 +312,12 @@ class AiSettingsSection extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Backend check safely verifies CPU and accelerators. Gemma on Android can choose a compatible GPU before CPU-vs-GPU speed numbers exist; run speed benchmark when you want the actual timings.',
+                    'Backend check safely verifies CPU and accelerators. Gemma on Android can choose a compatible GPU before CPU-vs-GPU speed numbers exist; run speed benchmark when you want practical timing numbers.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Quick benchmark now shortens itself on heavier local models and can stop early when one backend is already losing. Use deep benchmark only for slower investigation work.',
                     style: theme.textTheme.bodySmall,
                   ),
                   if (Platform.isAndroid) ...[
@@ -351,13 +359,31 @@ class AiSettingsSection extends ConsumerWidget {
                             ref.invalidate(aiRuntimeAndroidBackendPlanProvider);
                           },
                           pendingMessage:
-                              'Measuring CPU and available accelerator speed with core chat/note cases...',
+                              'Running the quick speed benchmark with the shortened practical chat/note cases...',
                           successMessage:
-                              'Speed benchmark finished. Timing rows were refreshed below when available.',
+                              'Quick speed benchmark finished. Shortened timing rows were refreshed below when available.',
                           allowDismissWhileRunning: true,
                         ),
                         icon: const Icon(Icons.speed_rounded),
                         label: const Text('Run speed benchmark'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _runAction(
+                          context,
+                          () async {
+                            await ref
+                                .read(aiRuntimeManagerProvider)
+                                .runDeepBenchmarkNow();
+                            ref.invalidate(aiRuntimeAndroidBackendPlanProvider);
+                          },
+                          pendingMessage:
+                              'Running the deep benchmark with the extended note/chat cases for investigation...',
+                          successMessage:
+                              'Deep benchmark finished. Extended timing rows were refreshed below when available.',
+                          allowDismissWhileRunning: true,
+                        ),
+                        icon: const Icon(Icons.science_rounded),
+                        label: const Text('Run deep benchmark'),
                       ),
                       OutlinedButton(
                         onPressed: () => _runAction(
@@ -402,7 +428,7 @@ class AiSettingsSection extends ConsumerWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'On very large local models, speed benchmark uses the core chat/note cases so it stays practical on device.',
+                    'Run speed benchmark for the normal short timing check. Run deep benchmark only for slower investigation work. On very large local models, the quick path stays practical by trimming the case list.',
                     style: theme.textTheme.bodySmall,
                   ),
                 ],
@@ -577,7 +603,7 @@ class AiSettingsSection extends ConsumerWidget {
   String _historyTitle(AiRuntimeEventRecord event) {
     switch (event.eventType) {
       case 'benchmark_cases':
-        return 'benchmark cases';
+        return '${_benchmarkLabelForEvent(event).toLowerCase()} cases';
       default:
         return event.eventType;
     }
@@ -592,14 +618,24 @@ class AiSettingsSection extends ConsumerWidget {
       if (decoded is! Map<String, dynamic>) {
         return event.details;
       }
-      final refine = decoded['refine_only_total_ms'];
+      final benchmarkLabel = _benchmarkLabelForEvent(event);
+      final benchmarkPlan = decoded['benchmark_plan'];
+      final benchmarkCaseCount = decoded['benchmark_case_count'];
+      final tinyRefine = decoded['tiny_refine_total_ms'];
+      final passiveRefine = decoded['passive_refine_total_ms'];
+      final actionableRefine = decoded['actionable_refine_total_ms'];
       final chatFirst = decoded['chat_first_token_ms'];
       final chatDecode = decoded['chat_decode_ms_per_token'];
       final chatTotal = decoded['chat_total_ms'];
       final action = decoded['action_extract_total_ms'];
       final ocr = decoded['ocr_action_extract_total_ms'];
       final parts = <String>[
-        if (refine != null) 'Refine only: $refine ms',
+        'Run type: $benchmarkLabel',
+        if (benchmarkPlan != null) 'Plan: $benchmarkPlan',
+        if (benchmarkCaseCount != null) 'Cases: $benchmarkCaseCount',
+        if (tinyRefine != null) 'Tiny refine: $tinyRefine ms',
+        if (passiveRefine != null) 'Passive refine: $passiveRefine ms',
+        if (actionableRefine != null) 'Actionable refine: $actionableRefine ms',
         if (chatFirst != null) 'Chat first token: $chatFirst ms',
         if (chatDecode != null) 'Chat decode: $chatDecode ms/token',
         if (chatTotal != null) 'Short chat total: $chatTotal ms',
@@ -672,6 +708,31 @@ class AiSettingsSection extends ConsumerWidget {
   }
 }
 
+AiRuntimeEventRecord? _latestBenchmarkEvent(List<AiRuntimeEventRecord> events) {
+  for (final event in events) {
+    if (event.eventType == 'benchmark_cases') {
+      return event;
+    }
+  }
+  return null;
+}
+
+String _benchmarkLabelForEvent(AiRuntimeEventRecord event) {
+  if (event.eventType != 'benchmark_cases') {
+    return event.eventType;
+  }
+  try {
+    final decoded = jsonDecode(event.details);
+    if (decoded is Map<String, dynamic>) {
+      final scope = decodeBenchmarkScope(decoded['benchmark_scope']);
+      return benchmarkScopeLabel(scope);
+    }
+  } catch (_) {
+    // Fall through to the default label.
+  }
+  return benchmarkScopeLabel(AiRuntimeBenchmarkScope.quick);
+}
+
 class _SectionCard extends StatelessWidget {
   const _SectionCard({required this.title, required this.child});
 
@@ -710,6 +771,7 @@ class _StatusCard extends StatelessWidget {
     required this.nativeRuntimeInfo,
     required this.deviceKey,
     required this.osVersion,
+    required this.latestBenchmarkLabel,
   });
 
   final AiRuntimeSelectionRecord? selection;
@@ -724,6 +786,7 @@ class _StatusCard extends StatelessWidget {
   final Map<String, Object?> nativeRuntimeInfo;
   final String deviceKey;
   final String osVersion;
+  final String? latestBenchmarkLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -741,7 +804,7 @@ class _StatusCard extends StatelessWidget {
                 nativeAndroidVulkanBf16ShadersEnabled(nativeRuntimeInfo),
           );
     final lastBenchText = selection?.lastBenchAt == null
-        ? 'No benchmark yet'
+        ? 'No calibration yet'
         : DateFormat('yyyy-MM-dd HH:mm').format(selection!.lastBenchAt!);
     final laneLabel =
         workStatus?.parallelSupported == true ? 'Parallel lane' : 'Single lane';
@@ -792,7 +855,11 @@ class _StatusCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text('Execution: $laneLabel'),
           const SizedBox(height: 4),
-          Text('Last benchmark: $lastBenchText'),
+          Text('Last calibration: $lastBenchText'),
+          if (latestBenchmarkLabel != null) ...[
+            const SizedBox(height: 4),
+            Text('Latest timing run: $latestBenchmarkLabel'),
+          ],
           const SizedBox(height: 4),
           const Text('App build: $mindFlowAppVersion ($mindFlowBuildStamp)'),
           const SizedBox(height: 4),
@@ -831,7 +898,7 @@ class _StatusCard extends StatelessWidget {
           Text('OS: $osVersion', style: theme.textTheme.bodySmall),
           const SizedBox(height: 4),
           Text(
-            'Scenario load cap: $aiScenarioLoadQueueCap; load wave size: $aiScenarioLoadWaveSize; font runtime fetch: ${GoogleFonts.config.allowRuntimeFetching ? 'on' : 'off'}',
+            'Scenario load cap: $aiScenarioLoadQueueCap; load wave size: $aiScenarioLoadWaveSize; bundled fonts: on',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 4),
@@ -998,6 +1065,7 @@ class _StatusCard extends StatelessWidget {
     AiRuntimeProfileRecord record, {
     AiBackendType? backend,
   }) {
+    final benchmarkNote = aiRuntimeProfileBenchmarkNote(record);
     if (_isCompatibleWithoutBenchmark(record)) {
       final backendLabel = backend?.label ?? 'This backend';
       return '$backendLabel is compatible on this device, but no saved timing result exists yet. Run speed benchmark to measure it.';
@@ -1018,7 +1086,12 @@ class _StatusCard extends StatelessWidget {
     final estimatedShortChatMs =
         record.firstTokenMs + (record.decodeMsPerToken * 10).round();
     final backendLabel = backend?.label ?? 'this backend';
-    return 'Latest result for $backendLabel: backend score ${record.score.toStringAsFixed(1)} | refine ${record.promptMs} ms | chat starts in ${record.firstTokenMs} ms | estimated short chat ~$estimatedShortChatMs ms | action extract ${record.realisticCaseMs} ms';
+    final summary =
+        'Latest result for $backendLabel: backend score ${record.score.toStringAsFixed(1)} | refine ${record.promptMs} ms | chat starts in ${record.firstTokenMs} ms | estimated short chat ~$estimatedShortChatMs ms | action extract ${record.realisticCaseMs} ms';
+    if (benchmarkNote == null) {
+      return summary;
+    }
+    return '$summary | $benchmarkNote';
   }
 }
 
@@ -1156,8 +1229,10 @@ class _BenchmarkTile extends StatelessWidget {
     final estimatedShortChatMs = record == null
         ? null
         : record!.firstTokenMs + (record!.decodeMsPerToken * 10).round();
+    final benchmarkNote =
+        record == null ? null : aiRuntimeProfileBenchmarkNote(record!);
     final subtitle = switch (record) {
-      null => 'No data yet',
+      null => 'Run backend check to see whether this phone exposes this backend.',
       _ when _isCompatibleWithoutBenchmark(record!) =>
         'Compatible on this device. AI can use it now. Run speed benchmark to measure timing here.',
       _ when !record!.available => record!.failureReason ?? 'Unavailable',
@@ -1168,6 +1243,9 @@ class _BenchmarkTile extends StatelessWidget {
       _ =>
         'Backend score ${record!.score.toStringAsFixed(1)} | refine ${record!.promptMs} ms | chat starts ${record!.firstTokenMs} ms | short chat ~$estimatedShortChatMs ms | action extract ${record!.realisticCaseMs} ms',
     };
+    final displaySubtitle = benchmarkNote == null
+        ? subtitle
+        : '$subtitle\n$benchmarkNote';
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1199,7 +1277,7 @@ class _BenchmarkTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Text(subtitle, style: theme.textTheme.bodySmall),
+          Text(displaySubtitle, style: theme.textTheme.bodySmall),
         ],
       ),
     );
@@ -1255,7 +1333,7 @@ class _BackendOverrideTile extends StatelessWidget {
       title: Text(backend.label),
       subtitle: Text(
         record == null
-            ? 'No benchmark data'
+            ? 'Run backend check to see whether this phone exposes this backend.'
             : _isCompatibleWithoutBenchmark(record!)
                 ? 'Compatible on this device. You can choose it now; speed benchmark refreshes timing results.'
                 : !record!.available

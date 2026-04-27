@@ -73,6 +73,14 @@ class _NoopDiagnosticsService implements AppDiagnosticsService {
 
   @override
   Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  List<AppDiagnosticEventRecord> recentEvents({
+    String? scope,
+    String? event,
+  }) {
+    return const <AppDiagnosticEventRecord>[];
+  }
 }
 
 const _idleQueueStatus = AiNoteQueueStatus(

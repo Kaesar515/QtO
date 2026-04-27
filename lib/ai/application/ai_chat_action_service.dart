@@ -33,10 +33,22 @@ abstract interface class ChatActionHandler {
 
 class AiChatActionResult {
   final String message;
+  final AiChatActionStatus status;
+  final String? actionKind;
+  final int appliedCount;
 
   const AiChatActionResult({
     required this.message,
+    required this.status,
+    this.actionKind,
+    this.appliedCount = 0,
   });
+}
+
+enum AiChatActionStatus {
+  executed,
+  rejected,
+  parseFailure,
 }
 
 enum _ChatActionKind {
@@ -65,15 +77,31 @@ class AiChatActionService implements ChatActionHandler {
     caseSensitive: false,
   );
   static final RegExp _notePattern = RegExp(
-    r'^(?:create|add|make|save)\s+(?:me\s+)?(?:a\s+|an\s+)?note\b[:\s-]*(.*)$',
+    r'^(?:create|add|make|save|write)\s+(?:me\s+)?(?:a\s+|an\s+)?note\b[:\s-]*(.*)$',
+    caseSensitive: false,
+  );
+  static final RegExp _taskListPattern = RegExp(
+    r'^(?:add|put)\s+(.*)\s+(?:to|on)\s+(?:my\s+)?(?:task|tasks|task list)\b$',
     caseSensitive: false,
   );
   static final RegExp _taskPattern = RegExp(
     r'^(?:create|add|make)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:task|todo|to-do|reminder)\b[:\s-]*(.*)$',
     caseSensitive: false,
   );
+  static final RegExp _taskAsPattern = RegExp(
+    r'^(.*)\s+(?:as|into)\s+(?:a\s+)?(?:task|todo|to-do|reminder)\b$',
+    caseSensitive: false,
+  );
+  static final RegExp _routineListPattern = RegExp(
+    r'^(?:add|put)\s+(.*)\s+(?:to|into|on)\s+(?:my\s+)?(?:routine|routines|habit|habits)\b$',
+    caseSensitive: false,
+  );
   static final RegExp _routinePattern = RegExp(
     r'^(?:create|add|make|start)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:routine|habit)\b[:\s-]*(.*)$',
+    caseSensitive: false,
+  );
+  static final RegExp _routineAsPattern = RegExp(
+    r'^(.*)\s+(?:as|into)\s+(?:a\s+)?(?:routine|habit)\b$',
     caseSensitive: false,
   );
   static final RegExp _eventPattern = RegExp(
@@ -82,6 +110,10 @@ class AiChatActionService implements ChatActionHandler {
   );
   static final RegExp _calendarPattern = RegExp(
     r'^(?:add|put|schedule)\s+(.*)\s+(?:to|on)\s+(?:my\s+)?calendar$',
+    caseSensitive: false,
+  );
+  static final RegExp _eventAsPattern = RegExp(
+    r'^(.*)\s+(?:as|into)\s+(?:an\s+|a\s+)?event\b$',
     caseSensitive: false,
   );
 
@@ -181,11 +213,43 @@ class AiChatActionService implements ChatActionHandler {
       );
     }
 
+    final taskListMatch = _taskListPattern.firstMatch(normalized);
+    if (taskListMatch != null) {
+      return _ChatActionMatch(
+        kind: _ChatActionKind.task,
+        content: _cleanActionContent(taskListMatch.group(1)),
+      );
+    }
+
+    final taskAsMatch = _taskAsPattern.firstMatch(normalized);
+    if (taskAsMatch != null) {
+      return _ChatActionMatch(
+        kind: _ChatActionKind.task,
+        content: _cleanActionContent(taskAsMatch.group(1)),
+      );
+    }
+
     final routineMatch = _routinePattern.firstMatch(normalized);
     if (routineMatch != null) {
       return _ChatActionMatch(
         kind: _ChatActionKind.routine,
         content: _cleanActionContent(routineMatch.group(1)),
+      );
+    }
+
+    final routineListMatch = _routineListPattern.firstMatch(normalized);
+    if (routineListMatch != null) {
+      return _ChatActionMatch(
+        kind: _ChatActionKind.routine,
+        content: _cleanActionContent(routineListMatch.group(1)),
+      );
+    }
+
+    final routineAsMatch = _routineAsPattern.firstMatch(normalized);
+    if (routineAsMatch != null) {
+      return _ChatActionMatch(
+        kind: _ChatActionKind.routine,
+        content: _cleanActionContent(routineAsMatch.group(1)),
       );
     }
 
@@ -207,6 +271,15 @@ class AiChatActionService implements ChatActionHandler {
       );
     }
 
+    final eventAsMatch = _eventAsPattern.firstMatch(normalized);
+    if (eventAsMatch != null) {
+      return _ChatActionMatch(
+        kind: _ChatActionKind.event,
+        content: _cleanActionContent(eventAsMatch.group(1)),
+        commandIntent: AiCommandIntent.makeEvent,
+      );
+    }
+
     return null;
   }
 
@@ -216,6 +289,8 @@ class AiChatActionService implements ChatActionHandler {
       return const AiChatActionResult(
         message:
             'Tell me what note text to save after asking to create a note.',
+        status: AiChatActionStatus.rejected,
+        actionKind: 'note',
       );
     }
 
@@ -229,6 +304,9 @@ class AiChatActionService implements ChatActionHandler {
     return const AiChatActionResult(
       message:
           'Note created. It will appear in Notes and the AI will refine it there.',
+      status: AiChatActionStatus.executed,
+      actionKind: 'note',
+      appliedCount: 1,
     );
   }
 
@@ -241,6 +319,8 @@ class AiChatActionService implements ChatActionHandler {
     if (normalized.isEmpty) {
       return AiChatActionResult(
         message: _missingDetailsMessage(kind),
+        status: AiChatActionStatus.rejected,
+        actionKind: kind.value,
       );
     }
 
@@ -254,6 +334,8 @@ class AiChatActionService implements ChatActionHandler {
         message: result.error?.trim().isNotEmpty == true
             ? 'I could not create that yet: ${result.error!.trim()}'
             : 'I could not create that yet.',
+        status: AiChatActionStatus.parseFailure,
+        actionKind: kind.value,
       );
     }
 
@@ -263,6 +345,8 @@ class AiChatActionService implements ChatActionHandler {
     if (suggestions.isEmpty) {
       return AiChatActionResult(
         message: _unsupportedActionMessage(kind),
+        status: AiChatActionStatus.rejected,
+        actionKind: kind.value,
       );
     }
 
@@ -282,6 +366,9 @@ class AiChatActionService implements ChatActionHandler {
           message: suggestions.length == 1
               ? 'Task created: ${suggestions.first.title}.'
               : '${suggestions.length} tasks created.',
+          status: AiChatActionStatus.executed,
+          actionKind: kind.value,
+          appliedCount: suggestions.length,
         );
       case AiSuggestionKind.routine:
         for (final suggestion in suggestions) {
@@ -296,6 +383,9 @@ class AiChatActionService implements ChatActionHandler {
           message: suggestions.length == 1
               ? 'Routine created: ${suggestions.first.title}.'
               : '${suggestions.length} routines created.',
+          status: AiChatActionStatus.executed,
+          actionKind: kind.value,
+          appliedCount: suggestions.length,
         );
       case AiSuggestionKind.event:
         final suggestion = suggestions.first;
@@ -312,15 +402,23 @@ class AiChatActionService implements ChatActionHandler {
           description: payload.description,
           startAt: payload.startAt,
           endAt: payload.endAt,
+          isAllDay: payload.isAllDay,
         );
         return AiChatActionResult(
           message: handoff.completed
               ? 'Calendar handoff opened for ${suggestion.title}.'
               : 'I prepared the event details, but the calendar handoff did not complete.',
+          status: handoff.completed
+              ? AiChatActionStatus.executed
+              : AiChatActionStatus.rejected,
+          actionKind: kind.value,
+          appliedCount: handoff.completed ? 1 : 0,
         );
       case AiSuggestionKind.label:
         return const AiChatActionResult(
           message: 'Label creation from chat is not supported yet.',
+          status: AiChatActionStatus.rejected,
+          actionKind: 'label',
         );
     }
   }

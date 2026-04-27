@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/note_editor_state.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -32,6 +33,16 @@ final labelColorDefaultsProvider =
     StreamProvider.autoDispose<Map<String, int>>((ref) {
   return ref.watch(notesRepositoryProvider).watchLabelColorDefaults();
 });
+
+class AiQualityReviewCandidateCounts {
+  const AiQualityReviewCandidateCounts({
+    required this.eligibleRealNotes,
+    required this.excludedScenarioNotes,
+  });
+
+  final int eligibleRealNotes;
+  final int excludedScenarioNotes;
+}
 
 int? resolveDefaultNoteColorForLabels(
   Iterable<String> labels, {
@@ -448,6 +459,73 @@ class NotesRepository {
         .getSingleOrNull();
   }
 
+  Future<AiQualityReviewCandidateCounts> getAiQualityReviewCandidateCounts({
+    int limit = 100,
+  }) async {
+    final fetchLimit = limit < 25 ? 100 : limit * 4;
+    final rows = await (db.select(db.notes)
+          ..where(
+            (t) =>
+                t.trashedAt.isNull() &
+                (t.aiRevision.isBiggerThanValue(0) |
+                    t.lastAiProcessedAt.isNotNull() |
+                    t.refinedText.isNotNull()),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.lastAiProcessedAt),
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.desc(t.createdAt),
+          ])
+          ..limit(fetchLimit))
+        .get();
+
+    var eligibleRealNotes = 0;
+    var excludedScenarioNotes = 0;
+    for (final note in rows) {
+      if (storedLabelsContain(note.tags, 'diagnostic-scenario')) {
+        excludedScenarioNotes += 1;
+        continue;
+      }
+      if (eligibleRealNotes < limit) {
+        eligibleRealNotes += 1;
+      }
+    }
+    return AiQualityReviewCandidateCounts(
+      eligibleRealNotes: eligibleRealNotes,
+      excludedScenarioNotes: excludedScenarioNotes,
+    );
+  }
+
+  Future<List<Note>> getNotesForAiQualityReview({int limit = 100}) async {
+    final fetchLimit = limit < 25 ? 100 : limit * 4;
+    final rows = await (db.select(db.notes)
+          ..where(
+            (t) =>
+                t.trashedAt.isNull() &
+                (t.aiRevision.isBiggerThanValue(0) |
+                    t.lastAiProcessedAt.isNotNull() |
+                    t.refinedText.isNotNull()),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.lastAiProcessedAt),
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.desc(t.createdAt),
+          ])
+          ..limit(fetchLimit))
+        .get();
+    final realNotes = rows
+        .where((note) => !storedLabelsContain(note.tags, 'diagnostic-scenario'))
+        .take(limit)
+        .toList(growable: false);
+    if (realNotes.isNotEmpty) {
+      return realNotes;
+    }
+    return rows
+        .where((note) => storedLabelsContain(note.tags, 'diagnostic-scenario'))
+        .take(limit)
+        .toList(growable: false);
+  }
+
   Future<List<NoteAttachment>> getAttachmentsForNote(int noteId) {
     return (db.select(db.noteAttachments)
           ..where((t) => t.noteId.equals(noteId))
@@ -466,6 +544,90 @@ class NotesRepository {
       updatedAt: DateTime.now(),
     );
     return db.update(db.notes).replace(updated);
+  }
+
+  Future<NoteEditorStateRecord> loadNoteEditorState(int noteId) async {
+    final row = await db.customSelect(
+      '''
+      SELECT
+        original_body_size,
+        original_style_ranges_json,
+        original_typing_style_json,
+        refined_body_size,
+        refined_style_ranges_json,
+        refined_typing_style_json
+      FROM note_editor_states
+      WHERE note_id = ?
+      LIMIT 1
+      ''',
+      variables: <Variable<Object>>[Variable.withInt(noteId)],
+    ).getSingleOrNull();
+    if (row == null) {
+      return NoteEditorStateRecord.empty;
+    }
+
+    return NoteEditorStateRecord(
+      original: NoteEditorTextState(
+        bodySize: NoteBodySize.fromValue(
+          row.read<String>('original_body_size'),
+        ),
+        styleRanges: NoteInlineStyleRange.decodeAll(
+          row.read<String?>('original_style_ranges_json'),
+        ),
+        typingStyle: NoteInlineStyle.decode(
+          row.read<String?>('original_typing_style_json'),
+        ),
+      ),
+      refined: NoteEditorTextState(
+        bodySize: NoteBodySize.fromValue(
+          row.read<String>('refined_body_size'),
+        ),
+        styleRanges: NoteInlineStyleRange.decodeAll(
+          row.read<String?>('refined_style_ranges_json'),
+        ),
+        typingStyle: NoteInlineStyle.decode(
+          row.read<String?>('refined_typing_style_json'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> saveNoteEditorState({
+    required int noteId,
+    required NoteEditorStateRecord state,
+  }) async {
+    await db.customStatement(
+      '''
+      INSERT INTO note_editor_states (
+        note_id,
+        original_body_size,
+        original_style_ranges_json,
+        original_typing_style_json,
+        refined_body_size,
+        refined_style_ranges_json,
+        refined_typing_style_json,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(note_id) DO UPDATE SET
+        original_body_size = excluded.original_body_size,
+        original_style_ranges_json = excluded.original_style_ranges_json,
+        original_typing_style_json = excluded.original_typing_style_json,
+        refined_body_size = excluded.refined_body_size,
+        refined_style_ranges_json = excluded.refined_style_ranges_json,
+        refined_typing_style_json = excluded.refined_typing_style_json,
+        updated_at = excluded.updated_at
+      ''',
+      <Object?>[
+        noteId,
+        state.original.bodySize.value,
+        NoteInlineStyleRange.encodeAll(state.original.styleRanges),
+        NoteInlineStyle.encode(state.original.typingStyle),
+        state.refined.bodySize.value,
+        NoteInlineStyleRange.encodeAll(state.refined.styleRanges),
+        NoteInlineStyle.encode(state.refined.typingStyle),
+        DateTime.now().millisecondsSinceEpoch,
+      ],
+    );
   }
 
   Future<Note?> appendTextToNote({
@@ -520,11 +682,32 @@ class NotesRepository {
     if (note == null) return;
     await db.update(db.notes).replace(
           note.copyWith(
+            aiRevision: note.aiRevision + 1,
+            aiStatus: AiNoteStatus.dismissed,
+            aiError: const Value(null),
+            aiPrimaryKind: const Value(null),
+            aiPrimaryCategory: const Value(null),
+            aiConfidence: const Value(null),
+            aiIntentClass: const Value(null),
+            aiDecisionReason: const Value(null),
+            lastAiProcessedAt: const Value(null),
             isArchived: false,
             trashedAt: Value(DateTime.now()),
             updatedAt: DateTime.now(),
           ),
         );
+    await (db.update(db.aiSuggestions)
+          ..where(
+            (t) =>
+                t.sourceNoteId.equals(id) &
+                t.status.equals('pending'),
+          ))
+        .write(
+      AiSuggestionsCompanion(
+        status: const Value('superseded'),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
   }
 
   Future<void> restoreFromTrash(int id) async {

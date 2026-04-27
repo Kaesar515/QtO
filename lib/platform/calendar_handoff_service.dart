@@ -30,6 +30,7 @@ class CalendarHandoffService {
     String? description,
     DateTime? startAt,
     DateTime? endAt,
+    bool isAllDay = false,
   }) async {
     if (!(Platform.isAndroid || Platform.isIOS)) {
       return const CalendarHandoffResult(
@@ -43,11 +44,12 @@ class CalendarHandoffService {
       'description': description,
       'startAtMillis': startAt?.millisecondsSinceEpoch,
       'endAtMillis': endAt?.millisecondsSinceEpoch,
+      'isAllDay': isAllDay,
     };
 
     try {
-      final result =
-          await _channel.invokeMapMethod<String, dynamic>('openCreateEvent', payload);
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+          'openCreateEvent', payload);
       return CalendarHandoffResult(
         completed: result?['completed'] == true,
         externalRef: result?['externalRef']?.toString(),

@@ -4,7 +4,6 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -15,6 +14,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
+import 'package:mind_flow/services/task_day_rollover_service.dart';
 
 const _seedMockDataInDebug = bool.fromEnvironment(
   'SEED_MOCK_DATA',
@@ -23,7 +23,6 @@ const _seedMockDataInDebug = bool.fromEnvironment(
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
 
   final db = AppDatabase();
   final container = ProviderContainer(
@@ -119,6 +118,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _logCurrentRoute();
       unawaited(() async {
+        await ref.read(taskDayRolloverServiceProvider).initialize();
         await ref.read(aiRuntimeManagerProvider).initialize();
         await ref
             .read(aiNoteProcessorProvider)
@@ -139,8 +139,26 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       ),
     );
     if (state == AppLifecycleState.resumed) {
-      unawaited(_recoverInterruptedAiNotes('app_resumed'));
+      unawaited(_handleAppResumed());
+      return;
     }
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(
+        ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
+              reason: 'app_${state.name}',
+            ),
+      );
+    }
+  }
+
+  Future<void> _handleAppResumed() async {
+    await ref
+        .read(aiNoteProcessorProvider)
+        .resumeForegroundProcessing(reason: 'app_resumed');
+    await ref.read(taskDayRolloverServiceProvider).handleAppResumed();
+    await _recoverInterruptedAiNotes('app_resumed');
   }
 
   Future<void> _recoverInterruptedAiNotes(String reason) {

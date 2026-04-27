@@ -275,12 +275,13 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+          await _createCustomTablesIfNeeded();
         },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
@@ -642,8 +643,26 @@ class AppDatabase extends _$AppDatabase {
               ''',
             );
           }
+          if (from < 23) {
+            await _createCustomTablesIfNeeded();
+          }
         },
       );
+
+  Future<void> _createCustomTablesIfNeeded() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS note_editor_states (
+        note_id INTEGER NOT NULL PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+        original_body_size TEXT NOT NULL DEFAULT 'normal',
+        original_style_ranges_json TEXT,
+        original_typing_style_json TEXT,
+        refined_body_size TEXT NOT NULL DEFAULT 'normal',
+        refined_style_ranges_json TEXT,
+        refined_typing_style_json TEXT,
+        updated_at INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+  }
 
   Future<void> _normalizeStoredLabels() async {
     final allNotes = await select(notes).get();

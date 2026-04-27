@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -10,13 +11,16 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/note_editor_state.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
+import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
 
 const _defaultNewNoteTitle = 'New Note';
 
-enum _EditorTextTool { small, normal, large, bold, italic, underline }
+enum _EditorTextTool { small, normal, medium, large, bold, italic, underline }
 
 enum NoteEditorContentVersion { refined, original }
 
@@ -40,8 +44,12 @@ class NoteEditorDialog extends ConsumerStatefulWidget {
 
 class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   final TextEditingController _titleController = TextEditingController();
-  final TextEditingController _contentController = TextEditingController();
+  final _StyledNoteTextController _contentController =
+      _StyledNoteTextController();
   final ImagePicker _imagePicker = ImagePicker();
+  final List<TextEditingController> _checklistControllers =
+      <TextEditingController>[];
+  final List<FocusNode> _checklistFocusNodes = <FocusNode>[];
 
   late List<NoteAttachment> _keptExistingAttachments;
   final List<String> _pendingAttachmentPaths = <String>[];
@@ -57,6 +65,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   late NoteEditorContentVersion _contentVersion;
   late String _originalDraftContent;
   String? _refinedDraftContent;
+  NoteEditorStateRecord _editorStateRecord = NoteEditorStateRecord.empty;
+  NoteEditorStateRecord _initialEditorStateRecord = NoteEditorStateRecord.empty;
 
   bool get _isEditing => widget.note != null;
   String? get _refinedSourceText {
@@ -93,20 +103,62 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _refinedDraftContent = _contentController.text;
   }
 
+  NoteEditorTextState _editorTextStateFor(NoteEditorContentVersion version) {
+    return version == NoteEditorContentVersion.original
+        ? _editorStateRecord.original
+        : _editorStateRecord.refined;
+  }
+
+  void _captureEditorStateForCurrentVersion() {
+    final currentState = _contentController.exportState();
+    _editorStateRecord = NoteEditorStateRecord(
+      original: _contentVersion == NoteEditorContentVersion.original
+          ? currentState
+          : _editorStateRecord.original,
+      refined: _contentVersion == NoteEditorContentVersion.refined
+          ? currentState
+          : _editorStateRecord.refined,
+    );
+  }
+
+  Future<void> _loadEditorState() async {
+    if (!_isEditing) {
+      _contentController.setTextAndState(
+        _draftContentFor(_contentVersion),
+        _editorTextStateFor(_contentVersion),
+      );
+      _initialEditorStateRecord = _editorStateRecord;
+      return;
+    }
+    final state = await ref
+        .read(notesRepositoryProvider)
+        .loadNoteEditorState(widget.note!.id);
+    if (!mounted) {
+      return;
+    }
+    _editorStateRecord = state;
+    _initialEditorStateRecord = state;
+    _contentController.setTextAndState(
+      _draftContentFor(_contentVersion),
+      _editorTextStateFor(_contentVersion),
+    );
+  }
+
   void _switchContentVersion() {
     if (!_hasRefinedText) {
       return;
     }
     _syncDraftFromController();
+    _captureEditorStateForCurrentVersion();
     final nextVersion = _isShowingOriginal
         ? NoteEditorContentVersion.refined
         : NoteEditorContentVersion.original;
     final nextText = _draftContentFor(nextVersion);
     setState(() {
       _contentVersion = nextVersion;
-      _contentController.value = TextEditingValue(
-        text: nextText,
-        selection: TextSelection.collapsed(offset: nextText.length),
+      _contentController.setTextAndState(
+        nextText,
+        _editorTextStateFor(nextVersion),
       );
     });
     widget.onContentVersionChanged?.call(nextVersion);
@@ -119,7 +171,10 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _originalDraftContent = widget.note?.originalText ?? '';
     _refinedDraftContent = _refinedSourceText;
     _contentVersion = _resolveInitialContentVersion();
-    _contentController.text = _draftContentFor(_contentVersion);
+    _contentController.setTextAndState(
+      _draftContentFor(_contentVersion),
+      _editorTextStateFor(_contentVersion),
+    );
     _contentController.addListener(_syncDraftFromController);
     _keptExistingAttachments =
         List<NoteAttachment>.from(widget.initialAttachments);
@@ -128,6 +183,9 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _isPinned = widget.note?.isPinned ?? false;
     _isArchived = widget.note?.isArchived ?? false;
     _selectedLabels = decodeStoredLabels(widget.note?.tags).toSet();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_loadEditorState());
+    });
   }
 
   @override
@@ -135,6 +193,12 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _contentController.removeListener(_syncDraftFromController);
     _titleController.dispose();
     _contentController.dispose();
+    for (final controller in _checklistControllers) {
+      controller.dispose();
+    }
+    for (final focusNode in _checklistFocusNodes) {
+      focusNode.dispose();
+    }
     super.dispose();
   }
 
@@ -261,12 +325,14 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                             onRemove: () => setState(
                               () => _keptExistingAttachments.remove(attachment),
                             ),
+                            extractOcrText: _extractAttachmentOcrText,
                           ),
                         for (final path in _pendingAttachmentPaths)
                           _NoteDraftAttachmentPreview(
                             imagePath: path,
                             onRemove: () => setState(
                                 () => _pendingAttachmentPaths.remove(path)),
+                            extractOcrText: _extractAttachmentOcrText,
                           ),
                       ],
                     ),
@@ -344,10 +410,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       return TextField(
         controller: _contentController,
         maxLines: null,
-        style: theme.textTheme.bodyLarge?.copyWith(
-          color: theme.colorScheme.onSurface,
-          height: 1.55,
-        ),
+        style: _contentTextStyle(theme),
         decoration: InputDecoration(
           hintText: 'Type your note...',
           hintStyle: theme.textTheme.bodyLarge?.copyWith(
@@ -358,9 +421,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       );
     }
 
-    final lines = _contentController.text.isEmpty
-        ? <String>['[ ] ']
-        : _contentController.text.split('\n');
+    final lines = _parseChecklistLines();
+    _syncChecklistEditors(lines);
     return Column(
       children: [
         for (int index = 0; index < lines.length; index++)
@@ -370,56 +432,179 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     );
   }
 
-  Widget _buildChecklistItem(BuildContext context, int index, String line) {
-    final theme = Theme.of(context);
-    final isChecked = line.trim().startsWith('[x] ');
-    var text = line;
-    if (line.trim().startsWith('[ ] ')) {
-      text = line.replaceFirst('[ ] ', '');
-    } else if (line.trim().startsWith('[x] ')) {
-      text = line.replaceFirst('[x] ', '');
+  List<_ChecklistLine> _parseChecklistLines() {
+    final rawLines = _contentController.text.isEmpty
+        ? <String>['[ ] ']
+        : _contentController.text.split('\n');
+    return rawLines.map(_parseChecklistLine).toList(growable: true);
+  }
+
+  _ChecklistLine _parseChecklistLine(String line) {
+    if (line.startsWith('[x] ')) {
+      return _ChecklistLine(text: line.substring(4), isChecked: true);
     }
+    if (line.startsWith('[ ] ')) {
+      return _ChecklistLine(text: line.substring(4), isChecked: false);
+    }
+    return _ChecklistLine(text: line, isChecked: false);
+  }
+
+  void _syncChecklistEditors(List<_ChecklistLine> lines) {
+    while (_checklistControllers.length < lines.length) {
+      _checklistControllers.add(TextEditingController());
+      _checklistFocusNodes.add(FocusNode());
+    }
+    while (_checklistControllers.length > lines.length) {
+      _checklistControllers.removeLast().dispose();
+      _checklistFocusNodes.removeLast().dispose();
+    }
+    for (var index = 0; index < lines.length; index++) {
+      final controller = _checklistControllers[index];
+      final focusNode = _checklistFocusNodes[index];
+      final text = lines[index].text;
+      if (!focusNode.hasFocus && controller.text != text) {
+        controller.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+      }
+    }
+  }
+
+  void _setChecklistLines(
+    List<_ChecklistLine> lines, {
+    int? focusIndex,
+  }) {
+    final normalized = lines.isEmpty
+        ? <_ChecklistLine>[const _ChecklistLine(text: '', isChecked: false)]
+        : lines;
+    final nextText = normalized.map((line) => line.rawLine).join('\n');
+    setState(() {
+      _contentController.setTextAndState(
+        nextText,
+        _contentController.exportState(),
+      );
+    });
+    if (focusIndex == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          focusIndex < 0 ||
+          focusIndex >= _checklistFocusNodes.length) {
+        return;
+      }
+      final focusNode = _checklistFocusNodes[focusIndex];
+      final controller = _checklistControllers[focusIndex];
+      focusNode.requestFocus();
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
+    });
+  }
+
+  void _updateChecklistLineText(int index, String value) {
+    final lines = _parseChecklistLines();
+    if (index < 0 || index >= lines.length) {
+      return;
+    }
+    final enteredLines = value.split(RegExp(r'\r?\n'));
+    if (enteredLines.length > 1) {
+      final expanded = lines.toList(growable: true);
+      expanded[index] = expanded[index].copyWith(text: enteredLines.first);
+      for (var offset = 1; offset < enteredLines.length; offset++) {
+        expanded.insert(
+          index + offset,
+          _ChecklistLine(text: enteredLines[offset], isChecked: false),
+        );
+      }
+      _setChecklistLines(expanded, focusIndex: index + 1);
+      return;
+    }
+    lines[index] = lines[index].copyWith(text: value);
+    final nextText = lines.map((line) => line.rawLine).join('\n');
+    _contentController.setTextAndState(
+      nextText,
+      _contentController.exportState(),
+    );
+  }
+
+  Widget _buildChecklistItem(
+    BuildContext context,
+    int index,
+    _ChecklistLine line,
+  ) {
+    final theme = Theme.of(context);
+    final controller = _checklistControllers[index];
+    final focusNode = _checklistFocusNodes[index];
+    final isChecked = line.isChecked;
 
     return Row(
+      key: ValueKey<String>('checklist-row-$index'),
       children: [
         Checkbox(
+          key: ValueKey<String>('checklist-checkbox-$index'),
           value: isChecked,
           activeColor: AppTheme.primary,
           onChanged: (value) {
-            final lines = _contentController.text.split('\n');
-            lines[index] = value == true ? '[x] $text' : '[ ] $text';
-            setState(() {
-              _contentController.text = lines.join('\n');
-            });
+            final lines = _parseChecklistLines();
+            if (index >= lines.length) {
+              return;
+            }
+            lines[index] = lines[index].copyWith(
+              isChecked: value ?? false,
+              text: controller.text,
+            );
+            _setChecklistLines(lines, focusIndex: index);
           },
         ),
         Expanded(
-          child: TextField(
-            controller: TextEditingController(text: text)
-              ..selection = TextSelection.fromPosition(
-                TextPosition(offset: text.length),
-              ),
-            onChanged: (value) {
-              final lines = _contentController.text.split('\n');
-              lines[index] = isChecked ? '[x] $value' : '[ ] $value';
-              _contentController.text = lines.join('\n');
+          child: Focus(
+            onKeyEvent: (node, event) {
+              if (event is! KeyDownEvent ||
+                  event.logicalKey != LogicalKeyboardKey.backspace ||
+                  controller.text.isNotEmpty) {
+                return KeyEventResult.ignored;
+              }
+              final lines = _parseChecklistLines();
+              if (lines.length <= 1 || index >= lines.length) {
+                return KeyEventResult.ignored;
+              }
+              lines.removeAt(index);
+              _setChecklistLines(
+                lines,
+                focusIndex: index > 0 ? index - 1 : 0,
+              );
+              return KeyEventResult.handled;
             },
-            style: theme.textTheme.bodyLarge?.copyWith(
-              decoration: isChecked ? TextDecoration.lineThrough : null,
-              color: isChecked
-                  ? AppTheme.mutedTextColor(context, opacity: 0.84)
-                  : theme.colorScheme.onSurface,
+            child: TextField(
+              key: ValueKey<String>('checklist-field-$index'),
+              controller: controller,
+              focusNode: focusNode,
+              keyboardType: TextInputType.multiline,
+              maxLines: null,
+              textInputAction: TextInputAction.next,
+              onChanged: (value) {
+                _updateChecklistLineText(index, value);
+              },
+              onSubmitted: (_) => _insertChecklistLineAfter(index),
+              style: theme.textTheme.bodyLarge?.copyWith(
+                decoration: isChecked ? TextDecoration.lineThrough : null,
+                color: isChecked
+                    ? AppTheme.mutedTextColor(context, opacity: 0.84)
+                    : theme.colorScheme.onSurface,
+              ),
+              decoration: const InputDecoration(border: InputBorder.none),
             ),
-            decoration: const InputDecoration(border: InputBorder.none),
           ),
         ),
         IconButton(
           onPressed: () {
-            final lines = _contentController.text.split('\n');
+            final lines = _parseChecklistLines();
             lines.removeAt(index);
-            setState(() {
-              _contentController.text = lines.join('\n');
-            });
+            final nextFocusIndex =
+                lines.isEmpty ? 0 : index.clamp(0, lines.length - 1);
+            _setChecklistLines(lines, focusIndex: nextFocusIndex);
           },
           icon: const Icon(Icons.close_rounded, size: 20),
         ),
@@ -430,18 +615,25 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   Widget _buildAddItemButton(BuildContext context) {
     return TextButton.icon(
       onPressed: () {
-        final lines = _contentController.text.isEmpty
-            ? <String>[]
-            : _contentController.text.split('\n');
-        lines.add('[ ] ');
-        setState(() {
-          _contentController.text = lines.join('\n');
-        });
+        final lines = _parseChecklistLines();
+        lines.add(const _ChecklistLine(text: '', isChecked: false));
+        _setChecklistLines(lines, focusIndex: lines.length - 1);
       },
       icon: const Icon(Icons.add_rounded),
       label: const Text('Add item'),
       style: TextButton.styleFrom(foregroundColor: AppTheme.primary),
     );
+  }
+
+  void _insertChecklistLineAfter(int index) {
+    final lines = _parseChecklistLines().toList(growable: true);
+    if (index < 0 || index >= lines.length) {
+      return;
+    }
+    final controller = _checklistControllers[index];
+    lines[index] = lines[index].copyWith(text: controller.text);
+    lines.insert(index + 1, const _ChecklistLine(text: '', isChecked: false));
+    _setChecklistLines(lines, focusIndex: index + 1);
   }
 
   Widget _buildBottomToolbar(BuildContext context, Color outerColor) {
@@ -483,7 +675,9 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                   builder: (buttonContext) => _ToolbarAction(
                     icon: Icons.text_fields_rounded,
                     compact: compact,
-                    onTap: () => _showTextToolsMenu(buttonContext),
+                    onTap: _isChecklist
+                        ? null
+                        : () => _showTextToolsMenu(buttonContext),
                   ),
                 ),
                 _ToolbarAction(
@@ -505,19 +699,21 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                   onTap: () {
                     setState(() {
                       _isChecklist = !_isChecklist;
-                      if (_isChecklist) {
-                        final text = _contentController.text;
-                        if (text.isNotEmpty && !text.startsWith('[')) {
-                          _contentController.text = text
+                      final lines = _contentController.text.isEmpty
+                          ? <_ChecklistLine>[
+                              const _ChecklistLine(text: '', isChecked: false),
+                            ]
+                          : _contentController.text
                               .split('\n')
-                              .map((line) => '[ ] $line')
-                              .join('\n');
-                        }
-                      } else {
-                        _contentController.text = _contentController.text
-                            .replaceAll('[ ] ', '')
-                            .replaceAll('[x] ', '');
-                      }
+                              .map(_parseChecklistLine)
+                              .toList(growable: true);
+                      final nextText = _isChecklist
+                          ? lines.map((line) => line.rawLine).join('\n')
+                          : lines.map((line) => line.text).join('\n');
+                      _contentController.setTextAndState(
+                        nextText,
+                        _contentController.exportState(),
+                      );
                     });
                   },
                 ),
@@ -778,8 +974,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       ancestor: overlayBox,
     );
     final buttonRect = buttonOffset & anchorBox.size;
-    const menuWidth = 168.0;
-    const menuHeight = 116.0;
+    const menuWidth = 220.0;
+    const menuHeight = 170.0;
     final maxLeft = overlayBox.size.width - menuWidth - 12;
     final left = (buttonRect.left - 18).clamp(12.0, maxLeft).toDouble();
     final preferredTop = buttonRect.top - menuHeight - 10;
@@ -792,7 +988,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
             )
             .toDouble();
 
-    final tool = await showGeneralDialog<_EditorTextTool>(
+    await showGeneralDialog<void>(
       context: context,
       barrierLabel: 'Text tools',
       barrierDismissible: true,
@@ -820,70 +1016,108 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                     ),
                     boxShadow: AppTheme.panelShadow(context),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: SizedBox(
-                      width: menuWidth - 20,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _TextToolButton(
-                            label: 'S',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.small,
-                            ),
+                  child: StatefulBuilder(
+                    builder: (context, setDialogState) {
+                      void applyTool(_EditorTextTool tool) {
+                        _applyTextTool(tool);
+                        setDialogState(() {});
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: SizedBox(
+                          width: menuWidth - 20,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-small'),
+                                label: 'S',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.small,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.small),
+                              ),
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-normal'),
+                                label: 'N',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.normal,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.normal),
+                              ),
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-medium'),
+                                label: 'M',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.medium,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.medium),
+                              ),
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-large'),
+                                label: 'L',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.large,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.large),
+                              ),
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-bold'),
+                                label: 'B',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.bold,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.bold),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              _TextToolButton(
+                                buttonKey:
+                                    const ValueKey<String>('text-tool-italic'),
+                                label: 'I',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.italic,
+                                ),
+                                onTap: () => applyTool(_EditorTextTool.italic),
+                                style: const TextStyle(
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                              _TextToolButton(
+                                buttonKey: const ValueKey<String>(
+                                  'text-tool-underline',
+                                ),
+                                label: 'U',
+                                size: 44,
+                                active: _isTextToolActive(
+                                  _EditorTextTool.underline,
+                                ),
+                                onTap: () => applyTool(
+                                  _EditorTextTool.underline,
+                                ),
+                                style: const TextStyle(
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ],
                           ),
-                          _TextToolButton(
-                            label: 'N',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.normal,
-                            ),
-                          ),
-                          _TextToolButton(
-                            label: 'L',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.large,
-                            ),
-                          ),
-                          _TextToolButton(
-                            label: 'B',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.bold,
-                            ),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          _TextToolButton(
-                            label: 'I',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.italic,
-                            ),
-                            style: const TextStyle(fontStyle: FontStyle.italic),
-                          ),
-                          _TextToolButton(
-                            label: 'U',
-                            size: 44,
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _EditorTextTool.underline,
-                            ),
-                            style: const TextStyle(
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -892,92 +1126,26 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
         );
       },
     );
-
-    if (tool != null) {
-      _applyTextTool(tool);
-    }
   }
 
   void _applyTextTool(_EditorTextTool tool) {
-    switch (tool) {
-      case _EditorTextTool.small:
-        _transformSelectedText((text) => text.toLowerCase());
-        return;
-      case _EditorTextTool.normal:
-        _transformSelectedText(_stripFormatting);
-        return;
-      case _EditorTextTool.large:
-        _transformSelectedText((text) => text.toUpperCase());
-        return;
-      case _EditorTextTool.bold:
-        _wrapSelectedText('**', '**');
-        return;
-      case _EditorTextTool.italic:
-        _wrapSelectedText('_', '_');
-        return;
-      case _EditorTextTool.underline:
-        _wrapSelectedText('<u>', '</u>');
-        return;
-    }
+    setState(() {
+      _contentController.applyTextTool(tool);
+    });
   }
 
-  void _transformSelectedText(String Function(String text) transform) {
-    final selection = _resolvedSelection();
-    final original = _contentController.text;
-    final selectedText = original.substring(selection.start, selection.end);
-    final updatedText = original.replaceRange(
-      selection.start,
-      selection.end,
-      transform(selectedText),
-    );
-    _contentController.value = TextEditingValue(
-      text: updatedText,
-      selection: TextSelection(
-        baseOffset: selection.start,
-        extentOffset: selection.start + transform(selectedText).length,
-      ),
-    );
-  }
+  bool _isTextToolActive(_EditorTextTool tool) =>
+      _contentController.isTextToolActive(tool);
 
-  void _wrapSelectedText(String prefix, String suffix) {
-    final selection = _resolvedSelection();
-    final original = _contentController.text;
-    final selectedText = original.substring(selection.start, selection.end);
-    final replacement = '$prefix$selectedText$suffix';
-    final updatedText = original.replaceRange(
-      selection.start,
-      selection.end,
-      replacement,
-    );
-    _contentController.value = TextEditingValue(
-      text: updatedText,
-      selection: TextSelection(
-        baseOffset: selection.start,
-        extentOffset: selection.start + replacement.length,
-      ),
-    );
-  }
-
-  TextSelection _resolvedSelection() {
-    final selection = _contentController.selection;
-    if (!selection.isValid ||
-        selection.start < 0 ||
-        selection.end < 0 ||
-        selection.isCollapsed) {
-      return TextSelection(
-        baseOffset: 0,
-        extentOffset: _contentController.text.length,
-      );
-    }
-    return selection;
-  }
-
-  String _stripFormatting(String text) {
-    return text
-        .replaceAll('**', '')
-        .replaceAll('_', '')
-        .replaceAll('<u>', '')
-        .replaceAll('</u>', '');
+  TextStyle? _contentTextStyle(ThemeData theme) {
+    final baseStyle = theme.textTheme.bodyLarge;
+    return _contentController.applyBaseBodySize(baseStyle)?.copyWith(
+          color: theme.colorScheme.onSurface,
+          height: 1.55,
+          fontWeight: FontWeight.w400,
+          fontStyle: FontStyle.normal,
+          decoration: null,
+        );
   }
 
   Future<void> _showColorPicker(BuildContext anchorContext) async {
@@ -1154,6 +1322,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
   Future<void> _saveNote() async {
     _syncDraftFromController();
+    _captureEditorStateForCurrentVersion();
     final title = _titleController.text.trim();
     final content = _contentController.text.trim();
 
@@ -1177,6 +1346,13 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
       int noteId;
       var shouldQueueAi = false;
+      final hasAnyAttachments =
+          _keptExistingAttachments.isNotEmpty || _pendingAttachmentPaths.isNotEmpty;
+      final attachmentsChanged = !_sameAttachmentIds(
+            _keptExistingAttachments,
+            widget.initialAttachments,
+          ) ||
+          _pendingAttachmentPaths.isNotEmpty;
 
       if (_isEditing) {
         noteId = widget.note!.id;
@@ -1198,17 +1374,20 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           );
         } else {
           final contentChanged = content != widget.note?.originalText;
-          shouldQueueAi = contentChanged && content.isNotEmpty;
+          final aiInputChanged = contentChanged || attachmentsChanged;
+          shouldQueueAi =
+              aiInputChanged && (content.isNotEmpty || hasAnyAttachments);
           await repo.updateNote(
             widget.note!.copyWith(
               title: finalTitle,
               originalText: content,
-              refinedText: contentChanged
+              refinedText: aiInputChanged
                   ? const Value(null)
                   : Value(widget.note!.refinedText),
-              aiStatus:
-                  contentChanged ? AiNoteStatus.queued : widget.note!.aiStatus,
-              aiError: contentChanged
+              aiStatus: aiInputChanged
+                  ? AiNoteStatus.queued
+                  : widget.note!.aiStatus,
+              aiError: aiInputChanged
                   ? const Value(null)
                   : Value(widget.note!.aiError),
               colorIndex: Value(_selectedColorIndex),
@@ -1229,7 +1408,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           isPinned: _isPinned,
           isArchived: _isArchived,
         );
-        shouldQueueAi = content.isNotEmpty;
+        shouldQueueAi = content.isNotEmpty || hasAnyAttachments;
       }
 
       await repo.syncAttachments(
@@ -1237,6 +1416,10 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
         keptAttachmentIds:
             _keptExistingAttachments.map((attachment) => attachment.id),
         newAttachmentSourcePaths: _pendingAttachmentPaths,
+      );
+      await repo.saveNoteEditorState(
+        noteId: noteId,
+        state: _editorStateRecord,
       );
 
       if (shouldQueueAi) {
@@ -1282,6 +1465,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
   bool get _hasUnsavedChanges {
     _syncDraftFromController();
+    _captureEditorStateForCurrentVersion();
     final title = _titleController.text.trim();
     final content = _contentController.text.trim();
 
@@ -1294,7 +1478,8 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           _selectedColorIndex != null ||
           _isChecklist ||
           _isPinned ||
-          _isArchived;
+          _isArchived ||
+          _editorStateRecord != NoteEditorStateRecord.empty;
     }
 
     final note = widget.note!;
@@ -1315,7 +1500,19 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
         _selectedColorIndex != note.colorIndex ||
         _isChecklist != note.isChecklist ||
         _isPinned != note.isPinned ||
-        _isArchived != note.isArchived;
+        _isArchived != note.isArchived ||
+        _editorStateRecord != _initialEditorStateRecord;
+  }
+
+  Future<String?> _extractAttachmentOcrText(String imagePath) async {
+    final extracted = await ref
+        .read(notePhotoTextExtractorProvider)
+        .extractTextFromImages(<String>[imagePath]);
+    if (extracted.isEmpty) {
+      return null;
+    }
+    final text = extracted.first.text.trim();
+    return text.isEmpty ? null : text;
   }
 
   bool _sameLabels(Set<String> current, Set<String> initial) {
@@ -1343,6 +1540,28 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       }
     }
     return true;
+  }
+}
+
+class _ChecklistLine {
+  const _ChecklistLine({
+    required this.text,
+    required this.isChecked,
+  });
+
+  final String text;
+  final bool isChecked;
+
+  String get rawLine => isChecked ? '[x] $text' : '[ ] $text';
+
+  _ChecklistLine copyWith({
+    String? text,
+    bool? isChecked,
+  }) {
+    return _ChecklistLine(
+      text: text ?? this.text,
+      isChecked: isChecked ?? this.isChecked,
+    );
   }
 }
 
@@ -1471,16 +1690,396 @@ class _QuickLabelChoice extends StatelessWidget {
   }
 }
 
+class _StyledNoteTextController extends TextEditingController {
+  final List<NoteInlineStyleRange> _styleRanges = <NoteInlineStyleRange>[];
+  NoteBodySize _bodySize = NoteBodySize.normal;
+  NoteInlineStyle _typingStyle = const NoteInlineStyle();
+
+  @override
+  set value(TextEditingValue newValue) {
+    final oldValue = super.value;
+    if (newValue.text != oldValue.text) {
+      _applyTextEdit(oldValue, newValue);
+    } else if (newValue.selection.isValid && newValue.selection.isCollapsed) {
+      _typingStyle = _styleNearOffset(
+        newValue.selection.extentOffset,
+        textLength: newValue.text.length,
+      );
+    }
+    super.value = newValue;
+  }
+
+  void setTextAndState(String nextText, NoteEditorTextState state) {
+    _bodySize = state.bodySize;
+    _typingStyle = state.typingStyle;
+    _styleRanges
+      ..clear()
+      ..addAll(_sanitizeRanges(state.styleRanges, nextText.length));
+    super.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    notifyListeners();
+  }
+
+  NoteEditorTextState exportState() {
+    return NoteEditorTextState(
+      bodySize: _bodySize,
+      styleRanges: List<NoteInlineStyleRange>.unmodifiable(_styleRanges),
+      typingStyle: _typingStyle,
+    );
+  }
+
+  TextStyle? applyBaseBodySize(TextStyle? baseStyle) {
+    if (baseStyle == null) {
+      return null;
+    }
+    final size = baseStyle.fontSize;
+    if (size == null) {
+      return baseStyle;
+    }
+    return baseStyle.copyWith(fontSize: size * _bodySize.scaleFactor);
+  }
+
+  void applyTextTool(_EditorTextTool tool) {
+    if (tool == _EditorTextTool.small ||
+        tool == _EditorTextTool.normal ||
+        tool == _EditorTextTool.medium ||
+        tool == _EditorTextTool.large) {
+      _bodySize = switch (tool) {
+        _EditorTextTool.small => NoteBodySize.small,
+        _EditorTextTool.normal => NoteBodySize.normal,
+        _EditorTextTool.medium => NoteBodySize.medium,
+        _EditorTextTool.large => NoteBodySize.large,
+        _ => _bodySize,
+      };
+      notifyListeners();
+      return;
+    }
+    final range = _selectedRange;
+    if (range == null) {
+      _typingStyle = _toggleInlineTool(_typingStyle, tool);
+      notifyListeners();
+      return;
+    }
+    final current = _styleForSelection(range.$1, range.$2);
+    final next = _toggleInlineTool(current, tool);
+    _replaceSelectionStyle(range.$1, range.$2, next);
+    _typingStyle = next;
+    notifyListeners();
+  }
+
+  bool isTextToolActive(_EditorTextTool tool) {
+    if (tool == _EditorTextTool.small) {
+      return _bodySize == NoteBodySize.small;
+    }
+    if (tool == _EditorTextTool.normal) {
+      return _bodySize == NoteBodySize.normal;
+    }
+    if (tool == _EditorTextTool.large) {
+      return _bodySize == NoteBodySize.large;
+    }
+    if (tool == _EditorTextTool.medium) {
+      return _bodySize == NoteBodySize.medium;
+    }
+    final range = _selectedRange;
+    if (range == null) {
+      return _inlineToolActive(_typingStyle, tool);
+    }
+    return _inlineToolActive(_styleForSelection(range.$1, range.$2), tool);
+  }
+
+  (int, int)? get _selectedRange {
+    final selected = selection;
+    if (!selected.isValid || selected.isCollapsed) {
+      return null;
+    }
+    final start = selected.start.clamp(0, text.length).toInt();
+    final end = selected.end.clamp(0, text.length).toInt();
+    if (start == end) {
+      return null;
+    }
+    return (start, end);
+  }
+
+  NoteInlineStyle _styleForSelection(int start, int end) {
+    final first = _styleAt(start);
+    for (var index = start + 1; index < end; index++) {
+      if (_styleAt(index) != first) {
+        return const NoteInlineStyle();
+      }
+    }
+    return first;
+  }
+
+  NoteInlineStyle _styleAt(int index) {
+    for (final range in _styleRanges.reversed) {
+      if (index >= range.start && index < range.end) {
+        return range.style;
+      }
+    }
+    return const NoteInlineStyle();
+  }
+
+  void _replaceSelectionStyle(
+    int start,
+    int end,
+    NoteInlineStyle style,
+  ) {
+    final nextRanges = <NoteInlineStyleRange>[];
+    for (final range in _styleRanges) {
+      if (range.end <= start || range.start >= end) {
+        nextRanges.add(range);
+        continue;
+      }
+      if (range.start < start) {
+        nextRanges.add(
+          NoteInlineStyleRange(
+              start: range.start, end: start, style: range.style),
+        );
+      }
+      if (range.end > end) {
+        nextRanges.add(
+          NoteInlineStyleRange(start: end, end: range.end, style: range.style),
+        );
+      }
+    }
+    if (style.hasFormatting) {
+      nextRanges
+          .add(NoteInlineStyleRange(start: start, end: end, style: style));
+    }
+    nextRanges.sort((a, b) => a.start.compareTo(b.start));
+    _styleRanges
+      ..clear()
+      ..addAll(_mergeAdjacentRanges(nextRanges));
+  }
+
+  List<NoteInlineStyleRange> _mergeAdjacentRanges(
+    List<NoteInlineStyleRange> ranges,
+  ) {
+    final merged = <NoteInlineStyleRange>[];
+    for (final range in ranges) {
+      if (range.start >= range.end) {
+        continue;
+      }
+      if (merged.isNotEmpty &&
+          merged.last.end == range.start &&
+          merged.last.style == range.style) {
+        final previous = merged.removeLast();
+        merged.add(
+          NoteInlineStyleRange(
+            start: previous.start,
+            end: range.end,
+            style: previous.style,
+          ),
+        );
+        continue;
+      }
+      merged.add(range);
+    }
+    return merged;
+  }
+
+  List<NoteInlineStyleRange> _sanitizeRanges(
+    List<NoteInlineStyleRange> ranges,
+    int textLength,
+  ) {
+    final sanitized = <NoteInlineStyleRange>[];
+    for (final range in ranges) {
+      final start = range.start.clamp(0, textLength);
+      final end = range.end.clamp(0, textLength);
+      if (start >= end || !range.style.hasFormatting) {
+        continue;
+      }
+      sanitized.add(
+        NoteInlineStyleRange(start: start, end: end, style: range.style),
+      );
+    }
+    sanitized.sort((a, b) => a.start.compareTo(b.start));
+    return _mergeAdjacentRanges(sanitized);
+  }
+
+  void _applyTextEdit(TextEditingValue oldValue, TextEditingValue newValue) {
+    final oldText = oldValue.text;
+    final newText = newValue.text;
+    final maxPrefix =
+        oldText.length < newText.length ? oldText.length : newText.length;
+    var prefix = 0;
+    while (prefix < maxPrefix &&
+        oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
+      prefix++;
+    }
+
+    var oldSuffix = oldText.length;
+    var newSuffix = newText.length;
+    while (oldSuffix > prefix &&
+        newSuffix > prefix &&
+        oldText.codeUnitAt(oldSuffix - 1) ==
+            newText.codeUnitAt(newSuffix - 1)) {
+      oldSuffix--;
+      newSuffix--;
+    }
+
+    final removedLength = oldSuffix - prefix;
+    final insertedLength = newSuffix - prefix;
+    final delta = insertedLength - removedLength;
+    final updated = <NoteInlineStyleRange>[];
+    for (final range in _styleRanges) {
+      if (range.end <= prefix) {
+        updated.add(range);
+        continue;
+      }
+      if (range.start >= oldSuffix) {
+        updated.add(
+          NoteInlineStyleRange(
+            start: range.start + delta,
+            end: range.end + delta,
+            style: range.style,
+          ),
+        );
+        continue;
+      }
+      if (range.start < prefix) {
+        updated.add(
+          NoteInlineStyleRange(
+              start: range.start, end: prefix, style: range.style),
+        );
+      }
+      if (range.end > oldSuffix) {
+        updated.add(
+          NoteInlineStyleRange(
+            start: prefix + insertedLength,
+            end: range.end + delta,
+            style: range.style,
+          ),
+        );
+      }
+    }
+    _styleRanges
+      ..clear()
+      ..addAll(_mergeAdjacentRanges(updated));
+    if (insertedLength > 0 && _typingStyle.hasFormatting) {
+      _replaceSelectionStyle(prefix, prefix + insertedLength, _typingStyle);
+    }
+    if (newValue.selection.isValid && newValue.selection.isCollapsed) {
+      _typingStyle = _styleNearOffset(
+        newValue.selection.extentOffset,
+        textLength: newValue.text.length,
+      );
+    }
+  }
+
+  NoteInlineStyle _styleNearOffset(int offset, {required int textLength}) {
+    if (textLength <= 0) {
+      return _typingStyle;
+    }
+    final normalized = offset.clamp(0, textLength);
+    if (normalized > 0) {
+      final previous = _styleAt(normalized - 1);
+      if (previous.hasFormatting) {
+        return previous;
+      }
+    }
+    if (normalized < textLength) {
+      return _styleAt(normalized);
+    }
+    return const NoteInlineStyle();
+  }
+
+  NoteInlineStyle _toggleInlineTool(
+      NoteInlineStyle style, _EditorTextTool tool) {
+    switch (tool) {
+      case _EditorTextTool.bold:
+        return style.copyWith(bold: !style.bold);
+      case _EditorTextTool.italic:
+        return style.copyWith(italic: !style.italic);
+      case _EditorTextTool.underline:
+        return style.copyWith(underline: !style.underline);
+      case _EditorTextTool.small:
+      case _EditorTextTool.normal:
+      case _EditorTextTool.medium:
+      case _EditorTextTool.large:
+        return style;
+    }
+  }
+
+  bool _inlineToolActive(NoteInlineStyle style, _EditorTextTool tool) {
+    switch (tool) {
+      case _EditorTextTool.bold:
+        return style.bold;
+      case _EditorTextTool.italic:
+        return style.italic;
+      case _EditorTextTool.underline:
+        return style.underline;
+      case _EditorTextTool.small:
+      case _EditorTextTool.normal:
+      case _EditorTextTool.medium:
+      case _EditorTextTool.large:
+        return false;
+    }
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final baseStyle =
+        applyBaseBodySize(style ?? DefaultTextStyle.of(context).style) ??
+            DefaultTextStyle.of(context).style;
+    if (_styleRanges.isEmpty || text.isEmpty) {
+      return TextSpan(text: text, style: baseStyle);
+    }
+
+    final children = <TextSpan>[];
+    var offset = 0;
+    for (final range in _styleRanges) {
+      final start = range.start.clamp(0, text.length).toInt();
+      final end = range.end.clamp(0, text.length).toInt();
+      if (start >= end) {
+        continue;
+      }
+      if (offset < start) {
+        children.add(TextSpan(text: text.substring(offset, start)));
+      }
+      children.add(
+        TextSpan(
+          text: text.substring(start, end),
+          style: baseStyle.copyWith(
+            fontWeight:
+                range.style.bold ? FontWeight.w700 : baseStyle.fontWeight,
+            fontStyle:
+                range.style.italic ? FontStyle.italic : baseStyle.fontStyle,
+            decoration: range.style.underline
+                ? TextDecoration.underline
+                : baseStyle.decoration,
+          ),
+        ),
+      );
+      offset = end;
+    }
+    if (offset < text.length) {
+      children.add(TextSpan(text: text.substring(offset)));
+    }
+    return TextSpan(style: baseStyle, children: children);
+  }
+}
+
 class _TextToolButton extends StatelessWidget {
   const _TextToolButton({
+    required this.buttonKey,
     required this.label,
     required this.onTap,
+    this.active = false,
     this.size = 44,
     this.style,
   });
 
+  final Key buttonKey;
   final String label;
   final VoidCallback onTap;
+  final bool active;
   final double size;
   final TextStyle? style;
 
@@ -1490,14 +2089,20 @@ class _TextToolButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
+        key: buttonKey,
         width: size,
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: AppTheme.cardSurfaceColor(context),
+          color: active
+              ? AppTheme.primary.withValues(alpha: 0.18)
+              : AppTheme.cardSurfaceColor(context),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: AppTheme.borderColorFor(context, opacity: 0.88),
+            color: active
+                ? AppTheme.primary
+                : AppTheme.borderColorFor(context, opacity: 0.88),
+            width: active ? 1.6 : 1,
           ),
         ),
         child: Text(
@@ -1506,7 +2111,9 @@ class _TextToolButton extends StatelessWidget {
               .textTheme
               .titleMedium
               ?.copyWith(
-                color: Theme.of(context).colorScheme.onSurface,
+                color: active
+                    ? AppTheme.primary
+                    : Theme.of(context).colorScheme.onSurface,
                 fontSize: 15,
               )
               .merge(style),
@@ -1596,58 +2203,196 @@ class _EditorLabelChip extends StatelessWidget {
   }
 }
 
-class _NoteDraftAttachmentPreview extends StatelessWidget {
+class _NoteDraftAttachmentPreview extends StatefulWidget {
   const _NoteDraftAttachmentPreview({
     required this.imagePath,
     required this.onRemove,
+    required this.extractOcrText,
   });
 
   final String imagePath;
   final VoidCallback onRemove;
+  final Future<String?> Function(String imagePath) extractOcrText;
+
+  @override
+  State<_NoteDraftAttachmentPreview> createState() =>
+      _NoteDraftAttachmentPreviewState();
+}
+
+class _NoteDraftAttachmentPreviewState
+    extends State<_NoteDraftAttachmentPreview> {
+  bool _showOcr = false;
+  bool _isLoadingOcr = false;
+  String? _ocrText;
+  bool _ocrLoaded = false;
+
+  Future<void> _toggleOcr() async {
+    if (_showOcr) {
+      setState(() {
+        _showOcr = false;
+      });
+      return;
+    }
+    if (!_ocrLoaded) {
+      setState(() {
+        _isLoadingOcr = true;
+      });
+      final text = await widget.extractOcrText(widget.imagePath);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _ocrText = text;
+        _ocrLoaded = true;
+        _isLoadingOcr = false;
+        _showOcr = true;
+      });
+      return;
+    }
+    setState(() {
+      _showOcr = true;
+    });
+  }
+
+  Future<void> _copyOcrText() async {
+    final text = _ocrText?.trim();
+    if (text == null || text.isEmpty) {
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Extracted text copied.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Image.file(
-            File(imagePath),
-            width: 110,
-            height: 110,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-              width: 110,
-              height: 110,
-              color: AppTheme.softSurfaceColor(context),
-              alignment: Alignment.center,
-              child: const Icon(Icons.broken_image_outlined),
+    return SizedBox(
+      width: 180,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Stack(
+            children: [
+              InkWell(
+                onTap: () =>
+                    showLocalImageViewer(context, imagePath: widget.imagePath),
+                borderRadius: BorderRadius.circular(16),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Image.file(
+                    File(widget.imagePath),
+                    width: 180,
+                    height: 120,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      width: 180,
+                      height: 120,
+                      color: AppTheme.softSurfaceColor(context),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.broken_image_outlined),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 6,
+                right: 6,
+                child: InkWell(
+                  onTap: widget.onRemove,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .scrim
+                          .withValues(alpha: 0.42),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: _isLoadingOcr ? null : _toggleOcr,
+            icon: _isLoadingOcr
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(_showOcr
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded),
+            label:
+                Text(_showOcr ? 'Hide extracted text' : 'Show extracted text'),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),
-        ),
-        Positioned(
-          top: 6,
-          right: 6,
-          child: InkWell(
-            onTap: onRemove,
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              width: 28,
-              height: 28,
+          if (_showOcr) ...[
+            const SizedBox(height: 6),
+            DecoratedBox(
               decoration: BoxDecoration(
-                color:
-                    Theme.of(context).colorScheme.scrim.withValues(alpha: 0.42),
-                borderRadius: BorderRadius.circular(999),
+                color: AppTheme.softSurfaceColor(context),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.borderColorFor(context, opacity: 0.82),
+                ),
               ),
-              child: const Icon(
-                Icons.close_rounded,
-                size: 18,
-                color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_ocrText?.trim().isNotEmpty ?? false)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _copyOcrText,
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: const Text('Copy'),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: const Size(0, 28),
+                            tapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ),
+                    SelectableText(
+                      (_ocrText?.trim().isNotEmpty ?? false)
+                          ? _ocrText!.trim()
+                          : 'No text found in this photo.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        ],
+      ),
     );
   }
 }

@@ -23,6 +23,7 @@ class CommandDetector {
           final prefixPattern = RegExp(
             '^$prefix\\s+${RegExp.escape(command)}\\b[:\\s-]*(.*)\$',
             caseSensitive: false,
+            dotAll: true,
           );
           final prefixMatch = prefixPattern.firstMatch(trimmed);
           if (prefixMatch != null) {

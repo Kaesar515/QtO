@@ -1,1 +1,1 @@
-const aiPromptVersion = 'mindflow-v8-staged-note-runtime';
+const aiPromptVersion = 'mindflow-v9-output-invariants';

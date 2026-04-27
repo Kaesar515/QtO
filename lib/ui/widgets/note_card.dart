@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
 enum NoteCardViewMode { grid, list }
@@ -174,9 +175,9 @@ class _NoteCardState extends State<NoteCard> {
         );
       case AiNoteStatus.failed:
         return _ActionIcon(
-          icon: Icons.refresh_rounded,
+          icon: Icons.replay_rounded,
           onPressed: widget.onAiStatusTap,
-          color: Colors.redAccent,
+          color: AppTheme.secondary,
           compact: compact,
         );
       case AiNoteStatus.succeeded:
@@ -768,43 +769,48 @@ class _NoteAttachmentThumb extends StatelessWidget {
       height: 92,
     );
 
-    return ClipRRect(
+    return InkWell(
+      key: ValueKey<String>('note-attachment-thumb-$imagePath'),
+      onTap: () => showLocalImageViewer(context, imagePath: imagePath),
       borderRadius: BorderRadius.circular(14),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Image(
-            image: imageProvider,
-            width: 46,
-            height: 46,
-            fit: BoxFit.cover,
-            filterQuality: FilterQuality.low,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                width: 46,
-                height: 46,
-                color: AppTheme.softSurfaceColor(context),
-                alignment: Alignment.center,
-                child: const Icon(Icons.image_outlined, size: 18),
-              );
-            },
-          ),
-          if (extraCount != null && extraCount! > 0)
-            Container(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Image(
+              image: imageProvider,
               width: 46,
               height: 46,
-              color:
-                  Theme.of(context).colorScheme.scrim.withValues(alpha: 0.54),
-              alignment: Alignment.center,
-              child: Text(
-                '+$extraCount',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.low,
+              errorBuilder: (context, error, stackTrace) {
+                return Container(
+                  width: 46,
+                  height: 46,
+                  color: AppTheme.softSurfaceColor(context),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.image_outlined, size: 18),
+                );
+              },
+            ),
+            if (extraCount != null && extraCount! > 0)
+              Container(
+                width: 46,
+                height: 46,
+                color:
+                    Theme.of(context).colorScheme.scrim.withValues(alpha: 0.54),
+                alignment: Alignment.center,
+                child: Text(
+                  '+$extraCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -11,6 +11,20 @@ final appDiagnosticsServiceProvider = Provider<AppDiagnosticsService>((ref) {
   return AppDiagnosticsService.instance;
 });
 
+class AppDiagnosticEventRecord {
+  const AppDiagnosticEventRecord({
+    required this.timestamp,
+    required this.scope,
+    required this.event,
+    required this.data,
+  });
+
+  final DateTime timestamp;
+  final String scope;
+  final String event;
+  final Map<String, Object?> data;
+}
+
 class AppDiagnosticsService {
   AppDiagnosticsService._();
 
@@ -21,11 +35,14 @@ class AppDiagnosticsService {
   static const String _nativeAiLogFileName = 'ai_diagnostics.log';
   static const int _maxStringLength = 24000;
   static const int _forceFlushEveryEntries = 20;
+  static const int _maxRecentEvents = 400;
 
   Future<File>? _logFileFuture;
   Future<void> _writeQueue = Future<void>.value();
   bool _headerWritten = false;
   int _pendingUnflushedWrites = 0;
+  final List<AppDiagnosticEventRecord> _recentEvents =
+      <AppDiagnosticEventRecord>[];
 
   Future<void> initialize() async {
     await _ensureLogFile();
@@ -46,8 +63,9 @@ class AppDiagnosticsService {
     String? message,
     Map<String, Object?>? data,
   }) async {
+    final now = DateTime.now();
     final entry = StringBuffer()
-      ..writeln('## ${DateTime.now().toIso8601String()} [$scope/$event]');
+      ..writeln('## ${now.toIso8601String()} [$scope/$event]');
 
     final resolvedMessage = message?.trim();
     if (resolvedMessage != null && resolvedMessage.isNotEmpty) {
@@ -57,6 +75,14 @@ class AppDiagnosticsService {
     }
 
     final sanitized = _sanitizeMap(data);
+    _storeRecentEvent(
+      AppDiagnosticEventRecord(
+        timestamp: now,
+        scope: scope,
+        event: event,
+        data: sanitized,
+      ),
+    );
     if (sanitized.isNotEmpty) {
       entry
         ..writeln()
@@ -67,6 +93,21 @@ class AppDiagnosticsService {
 
     entry.writeln();
     await _append(entry.toString());
+  }
+
+  List<AppDiagnosticEventRecord> recentEvents({
+    String? scope,
+    String? event,
+  }) {
+    return _recentEvents.where((record) {
+      if (scope != null && record.scope != scope) {
+        return false;
+      }
+      if (event != null && record.event != event) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
   }
 
   Future<void> logError({
@@ -281,6 +322,13 @@ class AppDiagnosticsService {
           debugPrint('$stackTrace');
         });
     return _writeQueue;
+  }
+
+  void _storeRecentEvent(AppDiagnosticEventRecord record) {
+    _recentEvents.add(record);
+    if (_recentEvents.length > _maxRecentEvents) {
+      _recentEvents.removeRange(0, _recentEvents.length - _maxRecentEvents);
+    }
   }
 
   Map<String, Object?> _sanitizeMap(Map<String, Object?>? data) {

@@ -297,5 +297,60 @@
     "minimum_outcome": "note_only_refinement",
     "input_text": "Ali seemed calmer today, and I think that changed the whole meeting tone.",
     "expected_checks": ["refined_text", "suggestions_empty_ok"]
+  },
+  {
+    "id": "timed_event_with_location",
+    "language": "en",
+    "category": "calendar_timed_event",
+    "expected_lane": "mixed_staged",
+    "minimum_outcome": "actionable_suggestions",
+    "input_text": "Wednesday 18:45 dinner with Noor at Cedar Cafe. Bring the signed contract copy.",
+    "expected_checks": ["refined_text", "event_ok", "task_ok"]
+  },
+  {
+    "id": "checklist_trip_prep",
+    "language": "en",
+    "category": "checklist_actionable",
+    "expected_lane": "simple_actionable",
+    "minimum_outcome": "actionable_suggestions",
+    "input_text": "- [ ] renew passport\n- [ ] call the bank about the travel card\n- [ ] buy a new adapter",
+    "expected_checks": ["refined_text", "task_ok", "multi_task_ok"]
+  },
+  {
+    "id": "checklist_idea_board",
+    "language": "en",
+    "category": "checklist_passive",
+    "expected_lane": "passive_refine_only",
+    "minimum_outcome": "note_only_refinement",
+    "input_text": "- calmer onboarding tone\n- shorter AI stage labels\n- softer retry affordance",
+    "expected_checks": ["refined_text", "suggestions_empty_ok", "idea_preserved"]
+  },
+  {
+    "id": "explicit_multiline_task_command",
+    "language": "en",
+    "category": "explicit_command",
+    "expected_lane": "explicit_command",
+    "minimum_outcome": "explicit_command_routing",
+    "input_text": "ai make task\nsend the rent receipt to the landlord tonight",
+    "expected_checks": ["refined_text", "task_ok", "explicit_command_path"]
+  },
+  {
+    "id": "explicit_multiline_routine_command",
+    "language": "en",
+    "category": "explicit_command",
+    "expected_lane": "explicit_command",
+    "minimum_outcome": "explicit_command_routing",
+    "input_text": "mindflow routine\nEvery evening prepare tomorrow's desk and review the calendar.",
+    "expected_checks": ["refined_text", "routine_ok", "explicit_command_path"]
+  },
+  {
+    "id": "ocr_whiteboard_meeting",
+    "language": "en",
+    "category": "ocr_meeting_board",
+    "expected_lane": "mixed_staged",
+    "minimum_outcome": "actionable_suggestions",
+    "input_text": "whiteboard photo from planning room",
+    "ocr_text": "Launch review Thursday 15:30 Room C\nSend revised timeline to Noor\nCheck GPU regression on Pixel",
+    "expected_checks": ["refined_text", "ocr_used", "event_ok", "task_ok"]
   }
 ]

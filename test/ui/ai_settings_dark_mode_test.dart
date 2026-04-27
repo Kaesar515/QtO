@@ -21,4 +21,13 @@ void main() {
       expect(style.color, isNot(const Color(0xFF000000)));
     }
   });
+
+  test('app theme uses bundled font families instead of runtime google fonts',
+      () {
+    final theme = AppTheme.darkTheme;
+
+    expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.headingFontFamily);
+    expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.bodyFontFamily);
+    expect(theme.textTheme.labelMedium?.fontFamily, AppTheme.bodyFontFamily);
+  });
 }

@@ -9,6 +9,7 @@ import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 
 class _FakeChatInference implements ChatInference {
   _FakeChatInference({
@@ -89,14 +90,74 @@ class _FakeChatActionHandler implements ChatActionHandler {
   }
 }
 
+class _DiagnosticsEntry {
+  final String scope;
+  final String event;
+  final Map<String, Object?>? data;
+
+  const _DiagnosticsEntry({
+    required this.scope,
+    required this.event,
+    this.data,
+  });
+}
+
+class _RecordingDiagnosticsService implements AppDiagnosticsService {
+  final List<_DiagnosticsEntry> entries = <_DiagnosticsEntry>[];
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<String> getCurrentLogPath() async => 'memory://chat-diagnostics.md';
+
+  @override
+  Future<void> logEvent({
+    required String scope,
+    required String event,
+    String? message,
+    Map<String, Object?>? data,
+  }) async {
+    entries.add(_DiagnosticsEntry(scope: scope, event: event, data: data));
+  }
+
+  @override
+  Future<void> logError({
+    required String scope,
+    required String event,
+    required Object error,
+    StackTrace? stackTrace,
+    Map<String, Object?>? data,
+  }) async {
+    entries.add(_DiagnosticsEntry(scope: scope, event: event, data: data));
+  }
+
+  @override
+  Future<String> exportCombinedLog() async =>
+      'memory://chat-diagnostics-export.md';
+
+  @override
+  Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  List<AppDiagnosticEventRecord> recentEvents({
+    String? scope,
+    String? event,
+  }) {
+    return const <AppDiagnosticEventRecord>[];
+  }
+}
+
 void main() {
   group('AiChatService', () {
     late AppDatabase db;
     late AiChatRepository repository;
+    late _RecordingDiagnosticsService diagnostics;
 
     setUp(() {
       db = AppDatabase.forTesting(NativeDatabase.memory());
       repository = AiChatRepository(db);
+      diagnostics = _RecordingDiagnosticsService();
     });
 
     tearDown(() async {
@@ -110,6 +171,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -132,6 +194,14 @@ void main() {
       expect(payload['prompt_version'], aiChatPromptVersion);
       expect(conversation.single['role'], 'user');
       expect(conversation.single['content'], contains('Hello chat'));
+      expect(
+        diagnostics.entries
+            .where((entry) =>
+                entry.scope == 'ai.chat' && entry.event == 'message_done')
+            .single
+            .data?['chatOutcome'],
+        'assistant_reply',
+      );
     });
 
     test('marks assistant placeholder as failed when inference throws',
@@ -142,6 +212,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -166,6 +237,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -195,6 +267,7 @@ void main() {
           expect(attachmentPath, r'C:\photos\meeting.png');
           return 'Board says client sync tomorrow 14:00';
         },
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -214,6 +287,45 @@ void main() {
       expect(attachmentLoaderCalls, 1);
     });
 
+    test(
+        'builds an image-only chat prompt with OCR text when no typed text exists',
+        () async {
+      final inference =
+          _FakeChatInference(response: 'Looks like a meeting board.');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        attachmentTextLoader: (attachmentPath) async {
+          expect(attachmentPath, r'C:\photos\whiteboard.png');
+          return 'Ship review Friday 11:00 and email the final agenda';
+        },
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: '',
+        attachmentPath: r'C:\photos\whiteboard.png',
+      );
+
+      final payload = jsonDecode(inference.lastPrompt!) as Map<String, dynamic>;
+      final conversation = (payload['conversation'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+
+      expect(
+        conversation.single['content'],
+        contains('[Image attached: whiteboard.png]'),
+      );
+      expect(
+        conversation.single['content'],
+        contains(
+            '[Image text OCR]\nShip review Friday 11:00 and email the final agenda'),
+      );
+    });
+
     test('strips think tags from chat replies', () async {
       final inference = _FakeChatInference(
         response: '<think>internal reasoning</think>\n\n3',
@@ -223,6 +335,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -247,6 +360,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -275,6 +389,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -302,6 +417,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -328,6 +444,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -345,13 +462,19 @@ void main() {
     test('uses direct chat actions without calling the model', () async {
       final inference = _FakeChatInference(response: 'This should not be used');
       final actionHandler = _FakeChatActionHandler(
-        const AiChatActionResult(message: 'Task created: Buy milk.'),
+        const AiChatActionResult(
+          message: 'Task created: Buy milk.',
+          status: AiChatActionStatus.executed,
+          actionKind: 'task',
+          appliedCount: 1,
+        ),
       );
       final service = AiChatService(
         repository: repository,
         orchestrator: inference,
         actionHandler: actionHandler,
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -366,6 +489,12 @@ void main() {
           actionHandler.lastUserMessage, 'Create a task to buy milk tomorrow');
       expect(messages.last.content, 'Task created: Buy milk.');
       expect(inference.lastPrompt, isNull);
+      final doneEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_done')
+          .single;
+      expect(doneEvent.data?['chatOutcome'], 'action_executed');
+      expect(doneEvent.data?['actionStatus'], 'executed');
     });
 
     test('streams assistant reply chunks into the pending message', () async {
@@ -379,6 +508,7 @@ void main() {
         orchestrator: inference,
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
       );
       final conversationId = await service.createConversation();
 
@@ -391,6 +521,72 @@ void main() {
 
       expect(messages.last.content, 'Hello there');
       expect(messages.last.status, AiChatMessageStatus.sent.value);
+    });
+
+    test('records rejected chat actions distinctly from plain replies',
+        () async {
+      final inference = _FakeChatInference(response: 'This should not be used');
+      final actionHandler = _FakeChatActionHandler(
+        const AiChatActionResult(
+          message: 'Tell me the task details after asking to create a task.',
+          status: AiChatActionStatus.rejected,
+          actionKind: 'task',
+        ),
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: actionHandler,
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'Create a task',
+      );
+
+      final doneEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_done')
+          .single;
+      expect(doneEvent.data?['chatOutcome'], 'action_rejected');
+      expect(doneEvent.data?['actionStatus'], 'rejected');
+      expect(inference.lastPrompt, isNull);
+    });
+
+    test('records parse-failed chat actions distinctly from plain replies',
+        () async {
+      final inference = _FakeChatInference(response: 'This should not be used');
+      final actionHandler = _FakeChatActionHandler(
+        const AiChatActionResult(
+          message: 'I could not create that yet.',
+          status: AiChatActionStatus.parseFailure,
+          actionKind: 'event',
+        ),
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: actionHandler,
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'Add event tomorrow',
+      );
+
+      final doneEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_done')
+          .single;
+      expect(doneEvent.data?['chatOutcome'], 'action_parse_failure');
+      expect(doneEvent.data?['actionStatus'], 'parseFailure');
+      expect(inference.lastPrompt, isNull);
     });
   });
 }

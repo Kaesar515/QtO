@@ -89,6 +89,7 @@ void main() {
                 originalContent: 'messy raw text',
                 viewMode: NoteCardViewMode.grid,
                 aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
                 onCopy: () {},
                 onDelete: () {},
                 onSend: () {},
@@ -139,6 +140,39 @@ void main() {
     expect(find.text('Running model | CPU (llama.cpp)'), findsOneWidget);
   });
 
+  testWidgets('NoteCard uses a softer retry icon for failed AI notes',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Quick note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.failed,
+                onAiStatusTap: () {},
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byIcon(Icons.replay_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+  });
+
   testWidgets('NoteCard respects an explicit original-version override',
       (tester) async {
     await tester.pumpWidget(
@@ -170,5 +204,43 @@ void main() {
 
     expect(find.text('messy raw text'), findsOneWidget);
     expect(find.text('Refined summary'), findsNothing);
+  });
+
+  testWidgets('NoteCard opens attached photo thumbnails in a local viewer',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Photo note',
+                content: '',
+                originalContent: '',
+                attachmentPaths: const ['C:/missing/photo.jpg'],
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.succeeded,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(
+      find.byKey(
+          const ValueKey<String>('note-attachment-thumb-C:/missing/photo.jpg')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Photo unavailable'), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
   });
 }

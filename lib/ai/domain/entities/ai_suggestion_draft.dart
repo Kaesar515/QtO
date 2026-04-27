@@ -53,6 +53,9 @@ class AiSuggestionDraft {
 
   bool get hasSchedule => dueAt != null || startAt != null || endAt != null;
 
+  bool get isAllDay =>
+      parseAllDay(decodeMetadataJson(metadataJson)['all_day']) ?? false;
+
   AiSuggestionDraft copyWith({
     AiSuggestionKind? kind,
     String? title,
@@ -108,6 +111,26 @@ class AiSuggestionDraft {
     final title = json['title']?.toString().trim() ??
         json['text']?.toString().trim() ??
         '';
+    final dateText = _nullableString(json['date_text']);
+    final timeText = _nullableString(json['time_text']);
+    final locationText = _nullableString(json['location']);
+    final repeatText = _nullableString(json['repeat_text']);
+    final normalizedDetails = _normalizeCompactDetails(
+      explicitDetails: _nullableString(json['details']),
+      dateText: dateText,
+      timeText: timeText,
+      locationText: locationText,
+      repeatText: repeatText,
+    );
+    final normalizedExtractedText = _normalizeExtractedText(
+      explicitExtractedText: _nullableString(json['extracted_text']) ??
+          _nullableString(json['text']),
+      title: title,
+      dateText: dateText,
+      timeText: timeText,
+      locationText: locationText,
+      repeatText: repeatText,
+    );
 
     if (kind == null || title.isEmpty) {
       throw const FormatException('Invalid AI suggestion payload.');
@@ -116,7 +139,7 @@ class AiSuggestionDraft {
     return AiSuggestionDraft(
       kind: kind,
       title: title,
-      details: _nullableString(json['details']),
+      details: normalizedDetails,
       category: AiCategory.fromValue(
         json['category']?.toString() ?? json['label']?.toString(),
       ),
@@ -134,8 +157,10 @@ class AiSuggestionDraft {
       startAt: _parseDateTime(json['start_at']),
       endAt: _parseDateTime(json['end_at']),
       repeatPattern: _nullableString(json['repeat_pattern']) ??
+          repeatText ??
           _nullableString(metadata['repeat_pattern']),
-      repeatDays: parseRepeatDays(json['repeat_days'] ?? metadata['repeat_days']),
+      repeatDays:
+          parseRepeatDays(json['repeat_days'] ?? metadata['repeat_days']),
       taskPriority: parseTaskPriority(
         json['task_priority'] ?? json['priority'] ?? metadata['task_priority'],
       ),
@@ -149,8 +174,7 @@ class AiSuggestionDraft {
         json['color_index'] ?? metadata['color_index'],
       ),
       confidence: _parseDouble(json['confidence']),
-      extractedText: _nullableString(json['extracted_text']) ??
-          _nullableString(json['text']),
+      extractedText: normalizedExtractedText,
       metadataJson: buildMetadataJson(
         existingMetadataJson: _nullableString(json['metadata_json']),
         taskPriority: parseTaskPriority(
@@ -169,6 +193,7 @@ class AiSuggestionDraft {
         colorIndex: parseColorIndex(
           json['color_index'] ?? metadata['color_index'],
         ),
+        allDay: parseAllDay(json['all_day'] ?? metadata['all_day']),
       ),
       strength: SuggestionStrength.fromValue(json['strength']?.toString()),
       surfaceState: SuggestionSurfaceState.fromValue(
@@ -184,6 +209,7 @@ class AiSuggestionDraft {
       taskBucket: taskBucket,
       repeatDays: repeatDays,
       colorIndex: colorIndex,
+      allDay: parseAllDay(decodeMetadataJson(metadataJson)['all_day']),
     );
   }
 
@@ -209,6 +235,7 @@ class AiSuggestionDraft {
     TaskPlacement? taskBucket,
     List<int>? repeatDays,
     int? colorIndex,
+    bool? allDay,
   }) {
     final metadata = <String, dynamic>{
       ...decodeMetadataJson(existingMetadataJson),
@@ -241,10 +268,31 @@ class AiSuggestionDraft {
       metadata.remove('color_index');
     }
 
+    if (allDay == true) {
+      metadata['all_day'] = true;
+    } else {
+      metadata.remove('all_day');
+    }
+
     if (metadata.isEmpty) {
       return null;
     }
     return jsonEncode(metadata);
+  }
+
+  static bool? parseAllDay(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is bool) {
+      return raw;
+    }
+    final normalized = raw.toString().trim().toLowerCase();
+    if (normalized == 'true') {
+      return true;
+    }
+    if (normalized == 'false') {
+      return false;
+    }
+    return null;
   }
 
   static TaskPriority? parseTaskPriority(dynamic raw) {
@@ -412,6 +460,50 @@ class AiSuggestionDraft {
     if (raw == null) return null;
     if (raw is num) return raw.toDouble();
     return double.tryParse(raw.toString());
+  }
+
+  static String? _normalizeCompactDetails({
+    required String? explicitDetails,
+    required String? dateText,
+    required String? timeText,
+    required String? locationText,
+    required String? repeatText,
+  }) {
+    if (explicitDetails != null && explicitDetails.trim().isNotEmpty) {
+      return explicitDetails.trim();
+    }
+    final parts = <String>[
+      if (dateText != null) dateText,
+      if (timeText != null) timeText,
+      if (locationText != null) locationText,
+      if (repeatText != null) repeatText,
+    ];
+    if (parts.isEmpty) {
+      return null;
+    }
+    return parts.join(' | ');
+  }
+
+  static String? _normalizeExtractedText({
+    required String? explicitExtractedText,
+    required String title,
+    required String? dateText,
+    required String? timeText,
+    required String? locationText,
+    required String? repeatText,
+  }) {
+    if (explicitExtractedText != null && explicitExtractedText.trim().isNotEmpty) {
+      return explicitExtractedText.trim();
+    }
+    final parts = <String>[
+      title,
+      if (dateText != null) dateText,
+      if (timeText != null) timeText,
+      if (locationText != null) locationText,
+      if (repeatText != null) repeatText,
+    ];
+    final normalized = parts.where((item) => item.trim().isNotEmpty).join(' ');
+    return normalized.trim().isEmpty ? null : normalized.trim();
   }
 
   static String? _nullableString(dynamic raw) {

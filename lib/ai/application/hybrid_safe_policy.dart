@@ -8,12 +8,49 @@ import 'package:mind_flow/ai/domain/entities/suggestion_strength.dart';
 import 'package:mind_flow/ai/domain/entities/suggestion_surface_state.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 
+enum HybridActionEvidenceStrength {
+  none('none'),
+  weak('weak'),
+  clear('clear');
+
+  const HybridActionEvidenceStrength(this.value);
+
+  final String value;
+}
+
+class HybridActionEvidence {
+  const HybridActionEvidence({
+    required this.kinds,
+    required this.candidateClauseCount,
+    required this.fallbackDraftCount,
+    required this.blockedByPassiveReflection,
+    required this.strength,
+  });
+
+  const HybridActionEvidence.none()
+      : kinds = const <AiSuggestionKind>{},
+        candidateClauseCount = 0,
+        fallbackDraftCount = 0,
+        blockedByPassiveReflection = false,
+        strength = HybridActionEvidenceStrength.none;
+
+  final Set<AiSuggestionKind> kinds;
+  final int candidateClauseCount;
+  final int fallbackDraftCount;
+  final bool blockedByPassiveReflection;
+  final HybridActionEvidenceStrength strength;
+
+  bool get hasAnyAction => strength != HybridActionEvidenceStrength.none;
+  bool get hasClearAction => strength == HybridActionEvidenceStrength.clear;
+}
+
 class HybridSafeAnalysis {
   final NoteIntentClass noteIntentClass;
   final String decisionReason;
   final Set<AiSuggestionKind> allowedKinds;
   final List<AiSuggestionDraft> fallbackSuggestions;
   final bool ruleFastPathEligible;
+  final HybridActionEvidence actionEvidence;
 
   const HybridSafeAnalysis({
     required this.noteIntentClass,
@@ -21,6 +58,7 @@ class HybridSafeAnalysis {
     required this.allowedKinds,
     required this.fallbackSuggestions,
     this.ruleFastPathEligible = false,
+    this.actionEvidence = const HybridActionEvidence.none(),
   });
 }
 
@@ -73,7 +111,7 @@ class HybridSafePolicy {
     caseSensitive: false,
   );
   static final RegExp _taskLeadPattern = RegExp(
-    r'^(call|email|text|send|finish|submit|buy|pick up|pickup|bring|review|remember to|need to|should|ask|check|book|pay|prepare|follow up|anrufen|kaufen|senden|prüfen|prufen|bezahlen|buchen|vorbereiten|erinnern|позвонить|купить|отправить|проверить|оплатить|забронировать|подготовить|напомнить|اتصل|اتصل ب|اشتر|اشتري|أرسل|ارسل|راجع|تأكد|تاكد|احجز|ادفع|ذكرني)\b',
+    r'^(call|email|text|send|finish|submit|buy|pick up|pickup|bring|review|remember to|need to|should|ask|check|book|pay|prepare|follow up|make|create|anrufen|kaufen|senden|prüfen|prufen|bezahlen|buchen|vorbereiten|erinnern|позвонить|купить|отправить|проверить|оплатить|забронировать|подготовить|напомнить|اتصل|اتصل ب|اشتر|اشتري|أرسل|ارسل|راجع|تأكد|تاكد|احجز|ادفع|ذكرني)\b',
     caseSensitive: false,
   );
   static final RegExp _eventWordPattern = RegExp(
@@ -82,6 +120,22 @@ class HybridSafePolicy {
   );
   static final RegExp _dateCuePattern = RegExp(
     r'\b(today|tomorrow|tonight|this morning|this evening|this afternoon|next week|next month|monday|tuesday|wednesday|thursday|friday|saturday|sunday|heute|morgen|heute abend|diese woche|nächste woche|naechste woche|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|januar|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember|сегодня|завтра|сегодня вечером|на следующей неделе|понедельник|вторник|среда|среду|четверг|пятница|суббота|воскресенье|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b|(?:\bاليوم\b|\bغدًا\b|\bغدا\b|\bالليلة\b|\bهذا الأسبوع\b|\bالأسبوع القادم\b|\bالاثنين\b|\bالثلاثاء\b|\bالأربعاء\b|\bالخميس\b|\bالجمعة\b|\bالسبت\b|\bالأحد\b)|\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\bum\s+\d{1,2}(?::\d{2})?\b|\bв\s+\d{1,2}(?::\d{2})?\b|\bat\s+\d{1,2}(?::\d{2})?\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b',
+    caseSensitive: false,
+  );
+  static final RegExp _passiveEventReflectionPattern = RegExp(
+    r'\b(meeting|meetings|call|calls|appointment|class|lecture)\b.*\b(thought|thoughts|thinking|reflect|reflection|felt|feel|strange|weird|note|notes)\b|\b(thought|thoughts|thinking|reflect|reflection|felt|feel|strange|weird|note|notes)\b.*\b(meeting|meetings|call|calls|appointment|class|lecture)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _tentativePassiveEventPattern = RegExp(
+    r'\b(thinking out loud|thinking aloud|just thinking|mostly me thinking|just a thought)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _embeddedTaskCuePattern = RegExp(
+    r"\b(need to|needs to|should|have to|has to|must|remember to|don't forget to|do not forget to|please|also|then|and|und|dann)\s+(call|email|text|send|finish|submit|bring|review|ask|check|book|pay|prepare|follow up|write|make|create|update)\b",
+    caseSensitive: false,
+  );
+  static final RegExp _contextualTaskCuePattern = RegExp(
+    r'\b(after|following|from|for)\s+(the\s+)?(meeting|call|appointment|session|workshop|planning)\b.*\b(send|review|check|call|email|prepare|finish|update|bring|write|make|create|share)\b',
     caseSensitive: false,
   );
   static final RegExp _routineCuePattern = RegExp(
@@ -131,6 +185,7 @@ class HybridSafePolicy {
         decisionReason: '',
         allowedKinds: <AiSuggestionKind>{},
         fallbackSuggestions: <AiSuggestionDraft>[],
+        actionEvidence: HybridActionEvidence.none(),
       );
     }
 
@@ -142,28 +197,30 @@ class HybridSafePolicy {
             'Refined only: this looked like a note, not a clear action.',
         allowedKinds: <AiSuggestionKind>{},
         fallbackSuggestions: <AiSuggestionDraft>[],
-      );
-    }
-
-    if (_looksLikeIdeaNote(normalizedText) &&
-        !_hasStrongActionCue(normalizedText)) {
-      return const HybridSafeAnalysis(
-        noteIntentClass: NoteIntentClass.ideaNote,
-        decisionReason: 'Refined only: idea kept as note.',
-        allowedKinds: <AiSuggestionKind>{},
-        fallbackSuggestions: <AiSuggestionDraft>[],
+        actionEvidence: HybridActionEvidence.none(),
       );
     }
 
     final clauses = _extractClauses(normalizedText);
+    final blockEventRecovery = _isPassiveEventReflection(
+      _normalizeForCueDetection(normalizedText.toLowerCase()),
+    );
     final fallbackSuggestions = <AiSuggestionDraft>[];
     final allowedKinds = <AiSuggestionKind>{};
+    var candidateClauseCount = 0;
 
     for (final clause in clauses) {
       final suggestions = _buildSoftSuggestions(
         clause: clause,
         currentTitle: currentTitle,
-      );
+      ).where((suggestion) {
+        return !blockEventRecovery || suggestion.kind != AiSuggestionKind.event;
+      }).toList(growable: false);
+      if (suggestions.isNotEmpty ||
+          _directAllowedKinds(clause).isNotEmpty ||
+          _hasStrongActionCue(clause)) {
+        candidateClauseCount++;
+      }
       for (final suggestion in suggestions) {
         fallbackSuggestions.add(suggestion);
         allowedKinds.add(suggestion.kind);
@@ -172,11 +229,33 @@ class HybridSafePolicy {
       if (fallbackSuggestions.length >= _maxFallbackSuggestions) break;
     }
 
-    allowedKinds.addAll(_directAllowedKinds(normalizedText));
+    allowedKinds.addAll(_directAllowedKinds(normalizedText).where((kind) {
+      return !blockEventRecovery || kind != AiSuggestionKind.event;
+    }));
+    final actionEvidence = _buildActionEvidence(
+      text: normalizedText,
+      allowedKinds: allowedKinds,
+      fallbackSuggestions: fallbackSuggestions,
+      candidateClauseCount: candidateClauseCount,
+    );
+
+    if (_looksLikeIdeaNote(normalizedText) &&
+        !actionEvidence.hasAnyAction &&
+        !_hasStrongActionCue(normalizedText) &&
+        _directAllowedKinds(normalizedText).isEmpty) {
+      return HybridSafeAnalysis(
+        noteIntentClass: NoteIntentClass.ideaNote,
+        decisionReason: 'Refined only: idea kept as note.',
+        allowedKinds: <AiSuggestionKind>{},
+        fallbackSuggestions: <AiSuggestionDraft>[],
+        actionEvidence: actionEvidence,
+      );
+    }
 
     if (fallbackSuggestions.isNotEmpty) {
       fallbackSuggestions.sort((a, b) {
-        final byKind = _suggestionRank(a.kind).compareTo(_suggestionRank(b.kind));
+        final byKind =
+            _suggestionRank(a.kind).compareTo(_suggestionRank(b.kind));
         if (byKind != 0) {
           return byKind;
         }
@@ -191,10 +270,11 @@ class HybridSafePolicy {
           text: normalizedText,
           fallbackSuggestions: fallbackSuggestions,
         ),
+        actionEvidence: actionEvidence,
       );
     }
 
-    if (_hasStrongActionCue(normalizedText)) {
+    if (actionEvidence.hasAnyAction) {
       return HybridSafeAnalysis(
         noteIntentClass: NoteIntentClass.actionableMixed,
         decisionReason: 'AI could not safely create a suggestion.',
@@ -202,15 +282,17 @@ class HybridSafePolicy {
             ? const <AiSuggestionKind>{AiSuggestionKind.task}
             : allowedKinds,
         fallbackSuggestions: <AiSuggestionDraft>[],
+        actionEvidence: actionEvidence,
       );
     }
 
-    return const HybridSafeAnalysis(
+    return HybridSafeAnalysis(
       noteIntentClass: NoteIntentClass.passiveNote,
       decisionReason:
           'Refined only: this looked like a note, not a clear action.',
       allowedKinds: <AiSuggestionKind>{},
       fallbackSuggestions: <AiSuggestionDraft>[],
+      actionEvidence: actionEvidence,
     );
   }
 
@@ -245,32 +327,29 @@ class HybridSafePolicy {
   }
 
   bool _looksLikeIdeaNote(String text) {
-    return _ideaCuePattern.hasMatch(text);
+    return _ideaCuePattern.hasMatch(_normalizeForCueDetection(text.toLowerCase()));
   }
 
   bool _hasStrongActionCue(String text) {
-    final lower = text.toLowerCase();
+    final lower = _normalizeForCueDetection(text.toLowerCase());
     return _hasSafeTaskCue(lower) ||
         _hasRoutineCue(lower) ||
-        _dateCuePattern.hasMatch(lower) ||
-        (_eventWordPattern.hasMatch(lower) && _dateCuePattern.hasMatch(lower));
+        _hasSafeEventCue(lower) ||
+        _isStandaloneScheduledEventClause(lower);
   }
 
   Set<AiSuggestionKind> _directAllowedKinds(String text) {
-    final lower = text.toLowerCase();
+    final lower = _normalizeForCueDetection(text.toLowerCase());
     final kinds = <AiSuggestionKind>{};
     if (_hasRoutineCue(lower)) {
       kinds.add(AiSuggestionKind.routine);
     }
     if (_hasSafeTaskCue(lower) ||
-        RegExp(
-          r"\b(need to|should|have to|must|remember to|do not forget|don't forget)\b",
-          caseSensitive: false,
-        ).hasMatch(lower)) {
+        _embeddedTaskCuePattern.hasMatch(lower) ||
+        _contextualTaskCuePattern.hasMatch(lower)) {
       kinds.add(AiSuggestionKind.task);
     }
-    if ((_eventWordPattern.hasMatch(lower) && _dateCuePattern.hasMatch(lower)) ||
-        _isStandaloneScheduledEventClause(lower)) {
+    if (_hasSafeEventCue(lower) || _isStandaloneScheduledEventClause(lower)) {
       kinds.add(AiSuggestionKind.event);
     }
     return kinds;
@@ -296,9 +375,8 @@ class HybridSafePolicy {
             final lower = segment.toLowerCase();
             return _hasSafeTaskCue(lower) ||
                 _hasRoutineCue(lower) ||
-                ((_eventWordPattern.hasMatch(lower) &&
-                        _dateCuePattern.hasMatch(lower)) ||
-                    _isStandaloneScheduledEventClause(lower));
+                _hasSafeEventCue(lower) ||
+                _isStandaloneScheduledEventClause(lower);
           });
       if (shouldExpandCommaSegments) {
         clauses.addAll(commaSegments);
@@ -356,11 +434,9 @@ class HybridSafePolicy {
     final normalizedClause = clause.replaceAll(_bulletPrefix, '').trim();
     if (normalizedClause.isEmpty) return const <AiSuggestionDraft>[];
 
-    final lowerClause = normalizedClause.toLowerCase();
+    final lowerClause = _normalizeForCueDetection(normalizedClause.toLowerCase());
     final hasRoutineCue = _hasRoutineCue(lowerClause);
-    final hasEventCue =
-        (_eventWordPattern.hasMatch(lowerClause) &&
-            _dateCuePattern.hasMatch(lowerClause)) ||
+    final hasEventCue = _hasSafeEventCue(lowerClause) ||
         _isStandaloneScheduledEventClause(lowerClause);
     final hasTaskCue = _hasSafeTaskCue(lowerClause);
 
@@ -418,7 +494,75 @@ class HybridSafePolicy {
     return suggestions;
   }
 
+  HybridActionEvidence _buildActionEvidence({
+    required String text,
+    required Set<AiSuggestionKind> allowedKinds,
+    required List<AiSuggestionDraft> fallbackSuggestions,
+    required int candidateClauseCount,
+  }) {
+    final normalized = _normalizeForCueDetection(text.toLowerCase());
+    final fallbackDraftCount = fallbackSuggestions
+        .where((item) => item.kind != AiSuggestionKind.label)
+        .length;
+    final kinds = <AiSuggestionKind>{
+      ...allowedKinds.where((item) => item != AiSuggestionKind.label),
+      ...fallbackSuggestions
+          .where((item) => item.kind != AiSuggestionKind.label)
+          .map((item) => item.kind),
+    };
+    final blockedByPassiveReflection =
+        _isPassiveEventReflection(normalized) &&
+        !_hasSafeTaskCue(normalized) &&
+        !_hasRoutineCue(normalized) &&
+        !_embeddedTaskCuePattern.hasMatch(normalized) &&
+        !_contextualTaskCuePattern.hasMatch(normalized);
+    final hasStrongCue = _hasStrongActionCue(normalized);
+    final strength = blockedByPassiveReflection && fallbackDraftCount == 0
+        ? HybridActionEvidenceStrength.none
+        : fallbackDraftCount > 0 || (kinds.isNotEmpty && candidateClauseCount > 0)
+            ? HybridActionEvidenceStrength.clear
+            : (hasStrongCue || kinds.isNotEmpty || candidateClauseCount > 0)
+                ? HybridActionEvidenceStrength.weak
+                : HybridActionEvidenceStrength.none;
+    return HybridActionEvidence(
+      kinds: kinds,
+      candidateClauseCount: blockedByPassiveReflection && fallbackDraftCount == 0
+          ? 0
+          : candidateClauseCount,
+      fallbackDraftCount: fallbackDraftCount,
+      blockedByPassiveReflection: blockedByPassiveReflection,
+      strength: strength,
+    );
+  }
+
+  String _normalizeForCueDetection(String text) {
+    var normalized = text;
+    const replacements = <String, String>{
+      'meting': 'meeting',
+      'metting': 'meeting',
+      'meetng': 'meeting',
+      'tomorow': 'tomorrow',
+      'tommorow': 'tomorrow',
+      'tmrw': 'tomorrow',
+      'tmr': 'tomorrow',
+      'cal ': 'call ',
+      'remeber': 'remember',
+      'snd ': 'send ',
+      'wensday': 'wednesday',
+      'thurday': 'thursday',
+      'frday': 'friday',
+      'teusday': 'tuesday',
+    };
+    replacements.forEach((from, to) {
+      normalized = normalized.replaceAll(from, to);
+    });
+    return normalized;
+  }
+
   bool _isStandaloneScheduledEventClause(String text) {
+    if (_isPassiveEventReflection(text)) {
+      return false;
+    }
     if (!_dateCuePattern.hasMatch(text)) {
       return false;
     }
@@ -429,7 +573,22 @@ class HybridSafePolicy {
     if (words.length < 2 || words.length > 10) {
       return false;
     }
-    return RegExp(r'\b(at|with|on|in|tomorrow|today|tonight|next)\b').hasMatch(text);
+    return RegExp(r'\b(at|with|on|in|tomorrow|today|tonight|next)\b')
+        .hasMatch(text);
+  }
+
+  bool _hasSafeEventCue(String text) {
+    if (_isPassiveEventReflection(text)) {
+      return false;
+    }
+    return _eventWordPattern.hasMatch(text) &&
+        _dateCuePattern.hasMatch(text) &&
+        !_isPassiveEventReflection(text);
+  }
+
+  bool _isPassiveEventReflection(String text) {
+    return _passiveEventReflectionPattern.hasMatch(text) ||
+        _tentativePassiveEventPattern.hasMatch(text);
   }
 
   bool _hasConcreteObject(String text) {
@@ -452,7 +611,9 @@ class HybridSafePolicy {
       return true;
     }
     final normalized = _stripLeadingTaskQualifiers(text);
-    if (!_hasTaskLeadCue(normalized)) {
+    if (!_hasTaskLeadCue(normalized) &&
+        !_embeddedTaskCuePattern.hasMatch(normalized) &&
+        !_contextualTaskCuePattern.hasMatch(normalized)) {
       return false;
     }
     if (_hasShoppingLeadCue(normalized)) {
@@ -520,15 +681,18 @@ class HybridSafePolicy {
   }
 
   TaskPriority? _taskPriorityForClause(String text) {
-    if (RegExp(r'\b(urgent|asap|critical|must do|must-do|dringend|sofort|срочно|важно)\b|(?:\bعاجل\b|\bمهم جدا\b|\bمهم جدًا\b)')
+    if (RegExp(
+            r'\b(urgent|asap|critical|must do|must-do|dringend|sofort|срочно|важно)\b|(?:\bعاجل\b|\bمهم جدا\b|\bمهم جدًا\b)')
         .hasMatch(text)) {
       return TaskPriority.mustDo;
     }
-    if (RegExp(r'\b(optional|later|low priority|someday|später|spaeter|niedrige priorität|niedrige prioritaet|когда-нибудь|позже)\b|(?:\bلاحقا\b|\bلاحقًا\b)')
+    if (RegExp(
+            r'\b(optional|later|low priority|someday|später|spaeter|niedrige priorität|niedrige prioritaet|когда-нибудь|позже)\b|(?:\bلاحقا\b|\bلاحقًا\b)')
         .hasMatch(text)) {
       return TaskPriority.lowPriority;
     }
-    if (RegExp(r'\b(want to|would like to|nice to have|möchte|moechte|würde gern|wuerde gern|хочу)\b|(?:\bأود\b|\bاريد\b|\bأريد\b)')
+    if (RegExp(
+            r'\b(want to|would like to|nice to have|möchte|moechte|würde gern|wuerde gern|хочу)\b|(?:\bأود\b|\bاريد\b|\bأريد\b)')
         .hasMatch(text)) {
       return TaskPriority.wantToDo;
     }

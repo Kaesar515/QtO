@@ -169,7 +169,8 @@ import Vision
           title: rawTitle.trimmingCharacters(in: .whitespacesAndNewlines),
           description: arguments?["description"] as? String,
           startAtMillis: (arguments?["startAtMillis"] as? NSNumber)?.doubleValue,
-          endAtMillis: (arguments?["endAtMillis"] as? NSNumber)?.doubleValue
+          endAtMillis: (arguments?["endAtMillis"] as? NSNumber)?.doubleValue,
+          isAllDay: (arguments?["isAllDay"] as? NSNumber)?.boolValue ?? false
         )
       }
     }
@@ -565,7 +566,8 @@ import Vision
     title: String,
     description: String?,
     startAtMillis: Double?,
-    endAtMillis: Double?
+    endAtMillis: Double?,
+    isAllDay: Bool
   ) {
     guard let presenter = window?.rootViewController else {
       completeCalendarHandoff(
@@ -582,14 +584,16 @@ import Vision
       : Date()
     let rawEndDate = endAtMillis != nil
       ? Date(timeIntervalSince1970: endAtMillis! / 1000.0)
-      : startDate.addingTimeInterval(3600)
-    let endDate = rawEndDate > startDate ? rawEndDate : startDate.addingTimeInterval(3600)
+      : startDate.addingTimeInterval(isAllDay ? 86400 : 3600)
+    let fallbackEndDate = startDate.addingTimeInterval(isAllDay ? 86400 : 3600)
+    let endDate = rawEndDate > startDate ? rawEndDate : fallbackEndDate
 
     let event = EKEvent(eventStore: eventStore)
     event.title = title
     event.notes = description
     event.startDate = startDate
     event.endDate = endDate
+    event.isAllDay = isAllDay
 
     let editor = EKEventEditViewController()
     editor.eventStore = eventStore

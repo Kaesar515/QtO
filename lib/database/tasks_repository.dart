@@ -163,6 +163,49 @@ class TasksRepository {
     );
   }
 
+  Future<int> carryForwardUnfinishedTodayTasks({DateTime? now}) async {
+    final referenceNow = now ?? DateTime.now();
+    final startOfToday = _normalizeDay(referenceNow);
+    final staleTodayTasks = await (db.select(db.tasks)
+          ..where(
+            (t) =>
+                t.archivedAt.isNull() &
+                t.placement.equals(TaskPlacement.today.value) &
+                t.dueAt.isSmallerThanValue(startOfToday),
+          ))
+        .get();
+
+    final tasksToCarry = staleTodayTasks
+        .where((task) => task.status.trim().toLowerCase() != 'completed')
+        .toList(growable: false);
+    if (tasksToCarry.isEmpty) {
+      return 0;
+    }
+
+    await db.transaction(() async {
+      for (final task in tasksToCarry) {
+        final currentDueAt = task.dueAt;
+        if (currentDueAt == null) {
+          continue;
+        }
+        final shiftedDueAt = _shiftDatePreservingTimeOfDay(
+          currentDueAt,
+          targetDay: startOfToday,
+        );
+        await (db.update(db.tasks)..where((t) => t.id.equals(task.id))).write(
+          TasksCompanion(
+            dueAt: Value(shiftedDueAt),
+            reminderAt: Value(
+              _rescheduledReminderAt(task: task, newDueAt: shiftedDueAt),
+            ),
+          ),
+        );
+      }
+    });
+
+    return tasksToCarry.length;
+  }
+
   Future<void> replaceManualOrder(List<int> orderedIds) async {
     await db.transaction(() async {
       for (var index = 0; index < orderedIds.length; index++) {
@@ -245,8 +288,28 @@ class TasksRepository {
     return shiftedReminderAt.isAfter(newDueAt) ? newDueAt : shiftedReminderAt;
   }
 
+  DateTime _shiftDatePreservingTimeOfDay(
+    DateTime value, {
+    required DateTime targetDay,
+  }) {
+    return DateTime(
+      targetDay.year,
+      targetDay.month,
+      targetDay.day,
+      value.hour,
+      value.minute,
+      value.second,
+      value.millisecond,
+      value.microsecond,
+    );
+  }
+
+  DateTime _normalizeDay(DateTime date) {
+    return DateTime(date.year, date.month, date.day);
+  }
+
   String _dayKey(DateTime date) {
-    final normalized = DateTime(date.year, date.month, date.day);
+    final normalized = _normalizeDay(date);
     return '${normalized.year.toString().padLeft(4, '0')}-${normalized.month.toString().padLeft(2, '0')}-${normalized.day.toString().padLeft(2, '0')}';
   }
 }

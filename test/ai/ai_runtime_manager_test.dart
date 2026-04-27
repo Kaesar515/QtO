@@ -111,6 +111,98 @@ void main() {
         AiAndroidGpuFamily.mali,
       );
     });
+
+    test('detects Adreno from an unavailable Vulkan reason string', () {
+      final family = detectAndroidGpuFamilyFromProbe(<String, dynamic>{
+        'reason':
+            'Android reports Vulkan 1.1.128 on Adreno (TM) 640, but the current llama.cpp Android Vulkan runtime requires Vulkan 1.2 or newer.',
+      });
+
+      expect(family, AiAndroidGpuFamily.adreno);
+    });
+  });
+
+  group('cpuFallbackSelectionReasonFromFailures', () {
+    test('keeps the generic message when no accelerator reason exists', () {
+      expect(
+        cpuFallbackSelectionReasonFromFailures(const <AiBackendType, String?>{
+          AiBackendType.llamaCpu: null,
+        }),
+        'CPU fallback stays active because no accelerator is ready yet.',
+      );
+    });
+
+    test('surfaces concrete accelerator failures when CPU is the only route',
+        () {
+      final reason = cpuFallbackSelectionReasonFromFailures(
+        const <AiBackendType, String?>{
+          AiBackendType.llamaVulkan:
+              'Android reports Vulkan 1.1.128 on Adreno (TM) 640, but the current llama.cpp Android Vulkan runtime requires Vulkan 1.2 or newer.',
+          AiBackendType.androidQnnNpu:
+              'No Qualcomm Hexagon / HTP device is available for this build on this phone.',
+        },
+      );
+
+      expect(
+        reason,
+        contains(
+          'GPU (Vulkan): Android reports Vulkan 1.1.128 on Adreno (TM) 640',
+        ),
+      );
+      expect(
+        reason,
+        contains(
+          'NPU (QNN): No Qualcomm Hexagon / HTP device is available for this build on this phone.',
+        ),
+      );
+    });
+  });
+
+  group('backendProbeFailureReason', () {
+    test('prefers native reason text over generic state text', () {
+      expect(
+        backendProbeFailureReason(
+          backendType: AiBackendType.llamaVulkan,
+          probe: const <String, dynamic>{
+            'available': false,
+            'compatible': false,
+            'reason':
+                'This phone exposes Vulkan 1.1, but the runtime requires Vulkan 1.2 or newer.',
+          },
+        ),
+        contains('Vulkan 1.1'),
+      );
+    });
+
+    test('uses native error text when reason is absent', () {
+      expect(
+        backendProbeFailureReason(
+          backendType: AiBackendType.androidQnnNpu,
+          probe: const <String, dynamic>{
+            'available': false,
+            'compatible': false,
+            'error': 'QNN backend library was not found.',
+          },
+        ),
+        'QNN backend library was not found.',
+      );
+    });
+
+    test('builds a concrete state reason instead of Backend probe failed', () {
+      final reason = backendProbeFailureReason(
+        backendType: AiBackendType.llamaVulkan,
+        probe: const <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'success': false,
+        },
+      );
+
+      expect(
+          reason, contains('GPU (Vulkan) probe returned no concrete reason'));
+      expect(reason, contains('available=false'));
+      expect(reason, isNot(contains('Backend probe failed')));
+    });
   });
 
   group('backgroundNoteBackendForSelection', () {
@@ -208,6 +300,23 @@ void main() {
           rankedBackends: const <AiBackendType>[
             AiBackendType.llamaVulkan,
             AiBackendType.llamaCpu,
+          ],
+          isAndroidPlatform: true,
+          androidVulkanBf16ShadersEnabled: true,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('does not promote a failing CPU note route to Vulkan automatically',
+        () {
+      expect(
+        noteRouteFallbackBackendForFailure(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          failingBackend: AiBackendType.llamaCpu,
+          rankedBackends: const <AiBackendType>[
+            AiBackendType.llamaCpu,
+            AiBackendType.llamaVulkan,
           ],
           isAndroidPlatform: true,
           androidVulkanBf16ShadersEnabled: true,
@@ -530,11 +639,12 @@ void main() {
   });
 
   group('AiRuntimeBenchmarkPlan', () {
-    test('uses the core benchmark plan for very large models', () {
+    test('uses the quick core benchmark plan for very large models', () {
       final plan = buildAiRuntimeBenchmarkPlan(
         expectedModelSizeBytes: 4 * 1024 * 1024 * 1024,
       );
 
+      expect(plan.scope, AiRuntimeBenchmarkScope.quick);
       expect(plan.kind, AiRuntimeBenchmarkPlanKind.core);
       expect(
         plan.includedCaseIds,
@@ -554,11 +664,25 @@ void main() {
       );
     });
 
-    test('keeps the full benchmark plan below the very large threshold', () {
+    test('keeps the quick full benchmark plan below the very large threshold',
+        () {
       final plan = buildAiRuntimeBenchmarkPlan(
         expectedModelSizeBytes: 2 * 1024 * 1024 * 1024,
       );
 
+      expect(plan.scope, AiRuntimeBenchmarkScope.quick);
+      expect(plan.kind, AiRuntimeBenchmarkPlanKind.full);
+      expect(plan.caseCount, 5);
+      expect(plan.skippedCaseIds, const <String>['ocr_action_extract']);
+    });
+
+    test('uses the deep benchmark plan even for very large models', () {
+      final plan = buildAiRuntimeBenchmarkPlan(
+        expectedModelSizeBytes: 4 * 1024 * 1024 * 1024,
+        scope: AiRuntimeBenchmarkScope.deep,
+      );
+
+      expect(plan.scope, AiRuntimeBenchmarkScope.deep);
       expect(plan.kind, AiRuntimeBenchmarkPlanKind.full);
       expect(plan.caseCount, 6);
       expect(plan.skippedCaseIds, isEmpty);
@@ -573,12 +697,63 @@ void main() {
           maxGenTokens: 16,
         ),
         reason:
-            'Skipped in the core speed benchmark plan for very large models.',
+            'Skipped in the quick speed benchmark plan for very large models.',
       );
 
       expect(payload['success'], isTrue);
       expect(payload['skipped'], isTrue);
       expect(benchmarkHasGeneratedTokens(payload), isFalse);
+    });
+
+    test(
+        'quick benchmark can stop early when a backend cannot beat the incumbent',
+        () {
+      expect(
+        shouldStopQuickBenchmarkEarly(
+          benchmarkScope: AiRuntimeBenchmarkScope.quick,
+          performanceMode: AiPerformanceMode.balanced,
+          incumbentScore: 500,
+          loadMs: 2200,
+          firstTokenMs: 1450,
+          decodeMsPerToken: 72,
+          memoryMb: 2600,
+        ),
+        isTrue,
+      );
+    });
+
+    test('deep benchmark never uses the quick early-stop shortcut', () {
+      expect(
+        shouldStopQuickBenchmarkEarly(
+          benchmarkScope: AiRuntimeBenchmarkScope.deep,
+          performanceMode: AiPerformanceMode.balanced,
+          incumbentScore: 820,
+          loadMs: 2200,
+          firstTokenMs: 1450,
+          decodeMsPerToken: 72,
+          memoryMb: 2600,
+        ),
+        isFalse,
+      );
+    });
+
+    test('labels and decodes benchmark scopes clearly', () {
+      expect(
+        benchmarkScopeLabel(AiRuntimeBenchmarkScope.quick),
+        'Quick benchmark',
+      );
+      expect(
+        benchmarkScopeLabel(AiRuntimeBenchmarkScope.deep),
+        'Deep benchmark',
+      );
+      expect(
+        decodeBenchmarkScope('deep'),
+        AiRuntimeBenchmarkScope.deep,
+      );
+      expect(
+        decodeBenchmarkScope('unexpected'),
+        AiRuntimeBenchmarkScope.quick,
+      );
     });
   });
 
@@ -945,7 +1120,33 @@ void main() {
       expect(plan.vulkanReady, isTrue);
       expect(plan.qnnReady, isTrue);
       expect(plan.qnnStatus, contains('available'));
+      expect(plan.qnnStatus, contains('not certified'));
+      expect(plan.headline, contains('uncertified'));
       expect(plan.details, contains('benchmark both QNN and Vulkan'));
+      expect(plan.details, contains('not certified'));
+    });
+
+    test('surfaces probe error fields in the Android acceleration plan', () {
+      final plan = buildGemma4AndroidBackendPlan(
+        vulkanProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'error': 'Vulkan loader failed before device enumeration.',
+        },
+        qnnProbe: <String, dynamic>{
+          'available': false,
+          'compatible': false,
+          'error': 'QNN backend library was not found.',
+        },
+        experimentalVulkanEnabled: false,
+        nativeVulkanBf16ShadersEnabled: true,
+        autoDisabledBackends: const <AiBackendType>{},
+      );
+
+      expect(plan.preferredBackend, AiBackendType.llamaCpu);
+      expect(
+          plan.vulkanStatus, 'Vulkan loader failed before device enumeration.');
+      expect(plan.qnnStatus, 'QNN backend library was not found.');
     });
 
     test(

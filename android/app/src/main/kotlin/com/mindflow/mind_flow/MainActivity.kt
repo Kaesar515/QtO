@@ -195,8 +195,13 @@ class MainActivity : FlutterActivity() {
         val description = arguments?.get("description")?.toString()
         val startAt = (arguments?.get("startAtMillis") as? Number)?.toLong()
         val endAt = (arguments?.get("endAtMillis") as? Number)?.toLong()
+        val isAllDay = arguments?.get("isAllDay") as? Boolean ?: false
         val resolvedStart = startAt ?: System.currentTimeMillis()
-        val resolvedEnd = endAt ?: (resolvedStart + 60 * 60 * 1000)
+        val resolvedEnd = endAt ?: if (isAllDay) {
+            resolvedStart + 24 * 60 * 60 * 1000
+        } else {
+            resolvedStart + 60 * 60 * 1000
+        }
 
         val intent = Intent(Intent.ACTION_INSERT).apply {
             data = CalendarContract.Events.CONTENT_URI
@@ -204,6 +209,7 @@ class MainActivity : FlutterActivity() {
             putExtra(CalendarContract.Events.DESCRIPTION, description)
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, resolvedStart)
             putExtra(CalendarContract.EXTRA_EVENT_END_TIME, resolvedEnd)
+            putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, isAllDay)
         }
 
         if (intent.resolveActivity(packageManager) == null) {

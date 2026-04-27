@@ -7,6 +7,7 @@ import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -36,10 +37,8 @@ class AiNoteReviewSheet extends ConsumerStatefulWidget {
 }
 
 class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
-  static const int _collapsedSuggestionCount = 3;
   final Set<int> _selectedIds = <int>{};
   bool _showOriginal = false;
-  bool _showAllSuggestions = false;
   bool _isSubmitting = false;
 
   @override
@@ -67,14 +66,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             _selectedIds.removeWhere(
               (id) => !suggestions.any((item) => item.id == id),
             );
-            final hasHiddenSuggestions =
-                suggestions.length > _collapsedSuggestionCount;
-            final visibleSuggestions =
-                _showAllSuggestions || !hasHiddenSuggestions
-                    ? suggestions
-                    : suggestions
-                        .take(_collapsedSuggestionCount)
-                        .toList(growable: false);
+            final hasSuggestions = suggestions.isNotEmpty;
+            final allSelected =
+                hasSuggestions && _selectedIds.length == suggestions.length;
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,6 +124,46 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     ),
                   ],
                 ),
+                if (hasSuggestions) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: _isSubmitting
+                            ? null
+                            : () => _selectAllSuggestions(suggestions),
+                        child: const Text('Select all'),
+                      ),
+                      TextButton(
+                        onPressed: _selectedIds.isEmpty || _isSubmitting
+                            ? null
+                            : _clearSelection,
+                        child: const Text('Clear selection'),
+                      ),
+                      if (_selectedIds.isNotEmpty)
+                        Text(
+                          '${_selectedIds.length} selected',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.72),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      else if (allSelected)
+                        Text(
+                          'All selected',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.72),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 if (widget.note.aiDecisionReason?.trim().isNotEmpty ==
                     true) ...[
                   const SizedBox(height: 10),
@@ -152,162 +186,153 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                   ),
                 ],
                 const SizedBox(height: 14),
-                if (hasHiddenSuggestions) ...[
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () {
-                        setState(() {
-                          _showAllSuggestions = !_showAllSuggestions;
-                        });
-                      },
-                      child: Text(
-                        _showAllSuggestions
-                            ? 'Show fewer'
-                            : 'Show more (${suggestions.length - _collapsedSuggestionCount})',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                ],
                 Flexible(
-                  child: suggestions.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24),
-                            child: Text(
-                              widget.note.aiDecisionReason?.trim().isNotEmpty ==
-                                      true
-                                  ? widget.note.aiDecisionReason!.trim()
-                                  : 'No active suggestions for this note.',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurface
-                                    .withValues(alpha: 0.56),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 360),
+                    child: suggestions.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Text(
+                                widget.note.aiDecisionReason?.trim().isNotEmpty ==
+                                        true
+                                    ? widget.note.aiDecisionReason!.trim()
+                                    : 'No active suggestions for this note.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurface
+                                      .withValues(alpha: 0.56),
+                                ),
                               ),
                             ),
-                          ),
-                        )
-                      : ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: visibleSuggestions.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final suggestion = visibleSuggestions[index];
-                            final isSelected =
-                                _selectedIds.contains(suggestion.id);
-                            return DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.surface,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? AppTheme.primary.withValues(alpha: 0.5)
-                                      : theme.colorScheme.outline
-                                          .withValues(alpha: 0.22),
+                          )
+                        : ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: suggestions.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final suggestion = suggestions[index];
+                              final isSelected =
+                                  _selectedIds.contains(suggestion.id);
+                              final recoveredSuggestion =
+                                  _suggestionWasRecovered(suggestion);
+                              return DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.surface,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? AppTheme.primary.withValues(alpha: 0.5)
+                                        : theme.colorScheme.outline
+                                            .withValues(alpha: 0.22),
+                                  ),
                                 ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Checkbox(
-                                          value: isSelected,
-                                          activeColor: AppTheme.primary,
-                                          onChanged: (_) {
-                                            setState(() {
-                                              if (isSelected) {
-                                                _selectedIds
-                                                    .remove(suggestion.id);
-                                              } else {
-                                                _selectedIds.add(suggestion.id);
-                                              }
-                                            });
-                                          },
-                                        ),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                suggestion.title,
-                                                style: theme
-                                                    .textTheme.titleMedium
-                                                    ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Wrap(
-                                                spacing: 8,
-                                                runSpacing: 8,
-                                                children: [
-                                                  _TagPill(
-                                                      text: suggestion.kind),
-                                                  if (suggestion.category !=
-                                                      null)
-                                                    _TagPill(
-                                                        text: suggestion
-                                                            .category!),
-                                                ],
-                                              ),
-                                              if (suggestion.details != null &&
-                                                  suggestion.details!
-                                                      .trim()
-                                                      .isNotEmpty) ...[
-                                                const SizedBox(height: 8),
-                                                Text(suggestion.details!),
-                                              ],
-                                              if (suggestion.dueAt != null ||
-                                                  suggestion.startAt != null ||
-                                                  suggestion.endAt != null) ...[
-                                                const SizedBox(height: 8),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Checkbox(
+                                            value: isSelected,
+                                            activeColor: AppTheme.primary,
+                                            onChanged: (_) {
+                                              setState(() {
+                                                if (isSelected) {
+                                                  _selectedIds
+                                                      .remove(suggestion.id);
+                                                } else {
+                                                  _selectedIds.add(suggestion.id);
+                                                }
+                                              });
+                                            },
+                                          ),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
                                                 Text(
-                                                  _formatSchedule(suggestion),
+                                                  suggestion.title,
                                                   style: theme
-                                                      .textTheme.bodySmall
+                                                      .textTheme.titleMedium
                                                       ?.copyWith(
-                                                    color: AppTheme.primary,
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight: FontWeight.w700,
                                                   ),
                                                 ),
+                                                const SizedBox(height: 4),
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 8,
+                                                  children: [
+                                                    _TagPill(
+                                                        text: suggestion.kind),
+                                                    if (suggestion.category !=
+                                                        null)
+                                                      _TagPill(
+                                                          text: suggestion
+                                                              .category!),
+                                                    if (recoveredSuggestion)
+                                                      const _TagPill(
+                                                          text: 'Recovered'),
+                                                  ],
+                                                ),
+                                                if (suggestion.details != null &&
+                                                    suggestion.details!
+                                                        .trim()
+                                                        .isNotEmpty) ...[
+                                                  const SizedBox(height: 8),
+                                                  Text(suggestion.details!),
+                                                ],
+                                                if (suggestion.dueAt != null ||
+                                                    suggestion.startAt != null ||
+                                                    suggestion.endAt != null) ...[
+                                                  const SizedBox(height: 8),
+                                                  Text(
+                                                    _formatSchedule(suggestion),
+                                                    style: theme
+                                                        .textTheme.bodySmall
+                                                        ?.copyWith(
+                                                      color: AppTheme.primary,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
-                                            ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
-                                        TextButton(
-                                          onPressed: () => _rejectSuggestions(
-                                              [suggestion.id]),
-                                          child: const Text('Dismiss'),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        TextButton(
-                                          onPressed: () =>
-                                              _showEditSuggestionSheet(
-                                                  context, suggestion),
-                                          child: const Text('Edit'),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          TextButton(
+                                            onPressed: () => _rejectSuggestions(
+                                                [suggestion.id]),
+                                            child: const Text('Dismiss'),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          TextButton(
+                                            onPressed: () =>
+                                                _showEditSuggestionSheet(
+                                                    context, suggestion),
+                                            child: const Text('Edit'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
+                              );
+                            },
+                          ),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -342,6 +367,29 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _selectedIds.isEmpty || _isSubmitting
+                        ? null
+                        : () => _confirmSelectedAndDismissRest(suggestions),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.surface,
+                      foregroundColor: AppTheme.primary,
+                      side: BorderSide(
+                        color: AppTheme.primary.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Confirm Selected and Dismiss Rest'),
+                  ),
+                ),
               ],
             );
           },
@@ -353,6 +401,13 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
         ),
       ),
     );
+  }
+
+  bool _suggestionWasRecovered(AiSuggestionEntry suggestion) {
+    final metadata = AiSuggestionDraft.decodeMetadataJson(
+      suggestion.metadataJson,
+    );
+    return metadata['recovered_action_suggestions'] == true;
   }
 
   Widget _buildAiStatusBanner(BuildContext context) {
@@ -554,11 +609,31 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     );
   }
 
+  void _selectAllSuggestions(List<AiSuggestionEntry> suggestions) {
+    setState(() {
+      _selectedIds
+        ..clear()
+        ..addAll(suggestions.map((item) => item.id));
+    });
+  }
+
+  void _clearSelection() {
+    setState(_selectedIds.clear);
+  }
+
   Future<void> _confirmSelected(
-      List<AiSuggestionEntry> visibleSuggestions) async {
-    final selectedSuggestions = visibleSuggestions
+    List<AiSuggestionEntry> suggestions, {
+    bool dismissRest = false,
+  }) async {
+    final selectedSuggestions = suggestions
         .where((suggestion) => _selectedIds.contains(suggestion.id))
         .toList(growable: false);
+    final rejectedSuggestionIds = dismissRest
+        ? suggestions
+            .where((suggestion) => !_selectedIds.contains(suggestion.id))
+            .map((suggestion) => suggestion.id)
+            .toList(growable: false)
+        : const <int>[];
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ui.ai_review',
@@ -572,6 +647,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
           'selectedKinds': selectedSuggestions
               .map((item) => item.kind)
               .toList(growable: false),
+          'dismissRest': dismissRest,
+          'dismissedSuggestionIds': rejectedSuggestionIds,
         },
       ),
     );
@@ -580,19 +657,23 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     var appliedCount = 0;
     var lastMessage = 'Suggestions updated.';
 
-    for (final suggestion in visibleSuggestions) {
+    for (final suggestion in selectedSuggestions) {
       if (!_selectedIds.contains(suggestion.id)) continue;
       final result = await executor.applySuggestion(suggestion);
       if (result.applied) appliedCount++;
       lastMessage = result.message;
     }
 
+    if (dismissRest && rejectedSuggestionIds.isNotEmpty) {
+      await ref
+          .read(aiRepositoryProvider)
+          .rejectSuggestions(rejectedSuggestionIds);
+    }
+
     if (!mounted) return;
     setState(() {
       _isSubmitting = false;
-      if (appliedCount > 0) {
-        _selectedIds.clear();
-      }
+      _selectedIds.clear();
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -601,6 +682,15 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             : lastMessage),
         behavior: SnackBarBehavior.floating,
       ),
+    );
+  }
+
+  Future<void> _confirmSelectedAndDismissRest(
+    List<AiSuggestionEntry> suggestions,
+  ) {
+    return _confirmSelected(
+      suggestions,
+      dismissRest: true,
     );
   }
 

@@ -33,7 +33,8 @@ void main() {
       expect(analysis.fallbackSuggestions, hasLength(1));
       expect(analysis.fallbackSuggestions.first.kind, AiSuggestionKind.event);
       expect(analysis.fallbackSuggestions.first.strength.value, 'soft');
-      expect(analysis.fallbackSuggestions.first.surfaceState.value, 'note_only');
+      expect(
+          analysis.fallbackSuggestions.first.surfaceState.value, 'note_only');
       expect(analysis.ruleFastPathEligible, isTrue);
     });
 
@@ -49,6 +50,22 @@ void main() {
       expect(analysis.fallbackSuggestions.first.kind, AiSuggestionKind.event);
     });
 
+    test('keeps idea-plus-action notes actionable when event wording is typoed',
+        () {
+      final analysis = policy.analyze(
+        text: 'idea maybe later but meting tomorow 10 with sara',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
+      expect(analysis.actionEvidence.strength,
+          HybridActionEvidenceStrength.clear);
+      expect(analysis.actionEvidence.kinds, contains(AiSuggestionKind.event));
+      expect(analysis.actionEvidence.candidateClauseCount, greaterThanOrEqualTo(1));
+      expect(analysis.fallbackSuggestions.first.kind, AiSuggestionKind.event);
+    });
+
     test('splits two clear call tasks conservatively', () {
       final analysis = policy.analyze(
         text: 'call Murat, call Diana',
@@ -59,7 +76,8 @@ void main() {
       expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
       expect(analysis.fallbackSuggestions, hasLength(2));
       expect(
-        analysis.fallbackSuggestions.every((item) => item.kind == AiSuggestionKind.task),
+        analysis.fallbackSuggestions
+            .every((item) => item.kind == AiSuggestionKind.task),
         isTrue,
       );
     });
@@ -74,11 +92,13 @@ void main() {
       expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
       expect(analysis.fallbackSuggestions, hasLength(3));
       expect(
-        analysis.fallbackSuggestions.every((item) => item.kind == AiSuggestionKind.task),
+        analysis.fallbackSuggestions
+            .every((item) => item.kind == AiSuggestionKind.task),
         isTrue,
       );
       expect(
-        analysis.fallbackSuggestions.every((item) => item.category?.value == 'shopping'),
+        analysis.fallbackSuggestions
+            .every((item) => item.category?.value == 'shopping'),
         isTrue,
       );
     });
@@ -98,6 +118,92 @@ void main() {
       expect(analysis.fallbackSuggestions[2].kind, AiSuggestionKind.routine);
     });
 
+    test('detects embedded meeting follow-up task wording', () {
+      final analysis = policy.analyze(
+        text:
+            'after the meeting send the summary to Mira and review the budget notes',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
+      expect(
+        analysis.fallbackSuggestions.any(
+          (item) => item.kind == AiSuggestionKind.task,
+        ),
+        isTrue,
+      );
+    });
+
+    test('treats make presentation as task evidence', () {
+      final analysis = policy.analyze(
+        text: 'make presentation for friday client review',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
+      expect(analysis.actionEvidence.strength,
+          HybridActionEvidenceStrength.clear);
+      expect(analysis.actionEvidence.kinds, contains(AiSuggestionKind.task));
+    });
+
+    test('treats prepare presentation as task evidence', () {
+      final analysis = policy.analyze(
+        text: 'prepare presentation for friday client review',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
+      expect(analysis.actionEvidence.strength,
+          HybridActionEvidenceStrength.clear);
+      expect(analysis.actionEvidence.kinds, contains(AiSuggestionKind.task));
+    });
+
+    test('treats common meeting typo with schedule as event evidence', () {
+      final analysis = policy.analyze(
+        text: 'metting tomorrow at 10 with sara',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.actionableMixed);
+      expect(analysis.actionEvidence.strength,
+          HybridActionEvidenceStrength.clear);
+      expect(analysis.actionEvidence.kinds, contains(AiSuggestionKind.event));
+    });
+
+    test('keeps passive meeting reflection from standalone event recovery', () {
+      final analysis = policy.analyze(
+        text: 'meeting thoughts were strange today',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.passiveNote);
+      expect(analysis.fallbackSuggestions, isEmpty);
+      expect(analysis.allowedKinds, isEmpty);
+      expect(analysis.actionEvidence.blockedByPassiveReflection, isTrue);
+      expect(
+        analysis.actionEvidence.strength,
+        HybridActionEvidenceStrength.none,
+      );
+    });
+
+    test('unscheduled meeting reflection stays passive', () {
+      final analysis = policy.analyze(
+        text: 'meeting with Diana felt strange and I am just thinking out loud',
+        currentTitle: 'New Note',
+        commandIntent: AiCommandIntent.none,
+      );
+
+      expect(analysis.noteIntentClass, NoteIntentClass.passiveNote);
+      expect(analysis.fallbackSuggestions, isEmpty);
+      expect(analysis.allowedKinds, isEmpty);
+      expect(analysis.actionEvidence.blockedByPassiveReflection, isTrue);
+    });
+
     test('infers task priority and bucket for urgent today work', () {
       final analysis = policy.analyze(
         text: 'urgent finish visa form today',
@@ -106,8 +212,10 @@ void main() {
       );
 
       expect(analysis.fallbackSuggestions, hasLength(1));
-      expect(analysis.fallbackSuggestions.first.taskPriority, TaskPriority.mustDo);
-      expect(analysis.fallbackSuggestions.first.taskBucket, TaskPlacement.today);
+      expect(
+          analysis.fallbackSuggestions.first.taskPriority, TaskPriority.mustDo);
+      expect(
+          analysis.fallbackSuggestions.first.taskBucket, TaskPlacement.today);
     });
 
     test('captures selected-day routine schedule from weekdays text', () {

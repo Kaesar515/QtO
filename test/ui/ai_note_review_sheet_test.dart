@@ -2,10 +2,54 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
+import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/platform/calendar_handoff_service.dart';
+import 'package:drift/native.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 
 import '../helpers/widget_test_harness.dart';
+
+class _RecordingAiRepository extends AiRepository {
+  _RecordingAiRepository(AppDatabase db) : super(db);
+
+  final List<List<int>> rejectedCalls = <List<int>>[];
+
+  @override
+  Future<void> rejectSuggestions(Iterable<int> suggestionIds) async {
+    rejectedCalls.add(List<int>.from(suggestionIds));
+  }
+}
+
+class _RecordingSuggestionExecutor extends AiSuggestionExecutor {
+  _RecordingSuggestionExecutor(AppDatabase db)
+      : appliedSuggestionIds = <int>[],
+        super(
+          aiRepository: AiRepository(db),
+          tasksRepository: TasksRepository(db),
+          routinesRepository: RoutinesRepository(db),
+          notesRepository: NotesRepository(db),
+          calendarHandoffService: const CalendarHandoffService(),
+        );
+
+  final List<int> appliedSuggestionIds;
+
+  @override
+  Future<SuggestionExecutionResult> applySuggestion(
+    AiSuggestionEntry suggestion,
+  ) async {
+    appliedSuggestionIds.add(suggestion.id);
+    return const SuggestionExecutionResult(
+      applied: true,
+      message: 'Applied.',
+    );
+  }
+}
 
 void main() {
   testWidgets('AiNoteReviewSheet shows refined text by default',
@@ -55,7 +99,7 @@ void main() {
     await cleanupWidgetTest(tester);
   });
 
-  testWidgets('AiNoteReviewSheet collapses extra suggestions behind show more',
+  testWidgets('AiNoteReviewSheet shows all suggestions in a scrollable list',
       (tester) async {
     final note = _testNote(
       id: 2,
@@ -86,13 +130,9 @@ void main() {
     );
     await pumpTestFrames(tester);
 
-    expect(find.text('Fourth suggestion'), findsNothing);
-    expect(find.text('Show more (1)'), findsOneWidget);
-
-    await tester.tap(find.text('Show more (1)'));
-    await pumpTestFrames(tester);
-
-    expect(find.text('Show fewer'), findsOneWidget);
+    expect(find.textContaining('Show more'), findsNothing);
+    expect(find.textContaining('Show fewer'), findsNothing);
+    expect(find.byType(Scrollable), findsWidgets);
     await tester.scrollUntilVisible(
       find.text('Fourth suggestion'),
       80,
@@ -101,6 +141,220 @@ void main() {
     await pumpTestFrames(tester);
 
     expect(find.text('Fourth suggestion'), findsOneWidget);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets('AiNoteReviewSheet select all enables bulk action buttons',
+      (tester) async {
+    final note = _testNote(
+      id: 22,
+      title: 'Review note',
+      originalText: 'buy milk and bread',
+      refinedText: 'Buy milk and bread.',
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(id: 1, sourceNoteId: note.id, title: 'Buy milk'),
+      _testSuggestion(id: 2, sourceNoteId: note.id, title: 'Buy bread'),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    final confirmButton = find.widgetWithText(
+      ElevatedButton,
+      'Confirm Selected',
+    );
+    final confirmDismissButton = find.widgetWithText(
+      ElevatedButton,
+      'Confirm Selected and Dismiss Rest',
+    );
+    expect(
+      tester.widget<ElevatedButton>(confirmButton).onPressed,
+      isNull,
+    );
+    expect(
+      tester.widget<ElevatedButton>(confirmDismissButton).onPressed,
+      isNull,
+    );
+
+    await tapVisible(tester, find.text('Select all'));
+    await pumpTestFrames(tester);
+
+    expect(
+      tester.widget<ElevatedButton>(confirmButton).onPressed,
+      isNotNull,
+    );
+    expect(
+      tester.widget<ElevatedButton>(confirmDismissButton).onPressed,
+      isNotNull,
+    );
+    expect(find.text('Clear selection'), findsOneWidget);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets('AiNoteReviewSheet marks recovered suggestions clearly',
+      (tester) async {
+    final note = _testNote(
+      id: 3,
+      title: 'Recovered action note',
+      originalText: 'meeting tomorrow at 10, call Diana',
+      refinedText: 'Meeting tomorrow at 10. Call Diana.',
+    );
+    final recoveredMetadata = AiSuggestionDraft.buildMetadataJson(
+      existingMetadataJson: null,
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(
+        id: 1,
+        sourceNoteId: note.id,
+        title: 'Call Diana',
+        metadataJson:
+            '{"recovered_action_suggestions":true,"action_extract_failure_stage":"timeout"}',
+      ),
+      _testSuggestion(
+        id: 2,
+        sourceNoteId: note.id,
+        title: 'Meeting tomorrow at 10',
+        metadataJson: recoveredMetadata,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    expect(find.text('Recovered'), findsOneWidget);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets('Confirm Selected applies only selected suggestions',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final aiRepository = _RecordingAiRepository(db);
+    final executor = _RecordingSuggestionExecutor(db);
+    addTearDown(db.close);
+    final note = _testNote(
+      id: 30,
+      title: 'Review note',
+      originalText: 'buy milk and bread',
+      refinedText: 'Buy milk and bread.',
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(id: 1, sourceNoteId: note.id, title: 'Buy milk'),
+      _testSuggestion(id: 2, sourceNoteId: note.id, title: 'Buy bread'),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          aiRepositoryProvider.overrideWithValue(aiRepository),
+          aiSuggestionExecutorProvider.overrideWithValue(executor),
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(body: AiNoteReviewSheet(note: note)),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    await tapVisible(tester, find.byType(Checkbox).first);
+    await pumpTestFrames(tester);
+    await tapVisible(
+        tester, find.widgetWithText(ElevatedButton, 'Confirm Selected'));
+    await pumpTestFrames(tester);
+
+    expect(executor.appliedSuggestionIds, <int>[1]);
+    expect(aiRepository.rejectedCalls, isEmpty);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets(
+      'Confirm Selected and Dismiss Rest rejects unselected suggestions',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final aiRepository = _RecordingAiRepository(db);
+    final executor = _RecordingSuggestionExecutor(db);
+    addTearDown(db.close);
+    final note = _testNote(
+      id: 31,
+      title: 'Review note',
+      originalText: 'buy milk and bread',
+      refinedText: 'Buy milk and bread.',
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(id: 1, sourceNoteId: note.id, title: 'Buy milk'),
+      _testSuggestion(id: 2, sourceNoteId: note.id, title: 'Buy bread'),
+      _testSuggestion(id: 3, sourceNoteId: note.id, title: 'Buy cheese'),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          aiRepositoryProvider.overrideWithValue(aiRepository),
+          aiSuggestionExecutorProvider.overrideWithValue(executor),
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(body: AiNoteReviewSheet(note: note)),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    await tapVisible(
+      tester,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Buy bread'),
+          matching: find.byType(DecoratedBox),
+        ),
+        matching: find.byType(Checkbox),
+      ),
+    );
+    await pumpTestFrames(tester);
+    await tapVisible(
+      tester,
+      find.widgetWithText(ElevatedButton, 'Confirm Selected and Dismiss Rest'),
+    );
+    await pumpTestFrames(tester);
+
+    expect(executor.appliedSuggestionIds, <int>[2]);
+    expect(aiRepository.rejectedCalls, hasLength(1));
+    expect(aiRepository.rejectedCalls.single, <int>[1, 3]);
 
     await cleanupWidgetTest(tester);
   });
@@ -134,6 +388,7 @@ AiSuggestionEntry _testSuggestion({
   required int sourceNoteId,
   required String title,
   String? details,
+  String? metadataJson,
 }) {
   final now = DateTime(2026, 4, 15, 12);
   return AiSuggestionEntry(
@@ -144,6 +399,7 @@ AiSuggestionEntry _testSuggestion({
     status: 'pending',
     title: title,
     details: details,
+    metadataJson: metadataJson,
     strength: 'soft',
     surfaceState: 'note_only',
     createdAt: now,

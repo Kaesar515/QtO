@@ -18,12 +18,14 @@ class _FakeCalendarHandoffService extends CalendarHandoffService {
   static String? lastDescription;
   static DateTime? lastStartAt;
   static DateTime? lastEndAt;
+  static bool? lastIsAllDay;
 
   static void reset() {
     lastTitle = null;
     lastDescription = null;
     lastStartAt = null;
     lastEndAt = null;
+    lastIsAllDay = null;
   }
 
   @override
@@ -32,11 +34,13 @@ class _FakeCalendarHandoffService extends CalendarHandoffService {
     String? description,
     DateTime? startAt,
     DateTime? endAt,
+    bool isAllDay = false,
   }) async {
     lastTitle = title;
     lastDescription = description;
     lastStartAt = startAt;
     lastEndAt = endAt;
+    lastIsAllDay = isAllDay;
     return const CalendarHandoffResult(completed: true);
   }
 }
@@ -72,7 +76,8 @@ void main() {
 
     test('applies task suggestion metadata into task priority and placement',
         () async {
-      final noteId = await notesRepository.addNote('New Note', 'urgent buy milk');
+      final noteId =
+          await notesRepository.addNote('New Note', 'urgent buy milk');
       final suggestionId = await db.into(db.aiSuggestions).insert(
             AiSuggestionsCompanion.insert(
               sourceNoteId: noteId,
@@ -100,8 +105,8 @@ void main() {
     });
 
     test('applies routine repeat days from suggestion metadata', () async {
-      final noteId =
-          await notesRepository.addNote('New Note', 'stretch every monday friday');
+      final noteId = await notesRepository.addNote(
+          'New Note', 'stretch every monday friday');
       final suggestionId = await db.into(db.aiSuggestions).insert(
             AiSuggestionsCompanion.insert(
               sourceNoteId: noteId,
@@ -127,7 +132,8 @@ void main() {
       expect(routines.single.repeatDaysCsv, '1,5');
     });
 
-    test('applies confirmed label color hint only when note has no manual color',
+    test(
+        'applies confirmed label color hint only when note has no manual color',
         () async {
       final noteId = await notesRepository.addNote('New Note', 'study notes');
       final suggestionId = await db.into(db.aiSuggestions).insert(
@@ -153,7 +159,8 @@ void main() {
       expect(notesRepository.labelsForNote(note), contains('Study'));
     });
 
-    test('repairs missing event time from note text and passes note body to calendar',
+    test(
+        'repairs missing event time from note text and passes note body to calendar',
         () async {
       final noteId = await notesRepository.addNote(
         'New Note',
@@ -190,6 +197,41 @@ void main() {
         _FakeCalendarHandoffService.lastEndAt,
         _FakeCalendarHandoffService.lastStartAt!.add(const Duration(hours: 1)),
       );
+      expect(_FakeCalendarHandoffService.lastIsAllDay, isFalse);
+    });
+
+    test('passes all-day event payload when only a calendar date is available',
+        () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'company offsite on 30/12/2026',
+      );
+      await notesRepository.updateNote(
+        (await notesRepository.getNoteById(noteId))!.copyWith(
+          refinedText: const Value('Company offsite on 30/12/2026'),
+        ),
+      );
+
+      final suggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'event',
+              title: 'Company offsite',
+              dueAt: Value(DateTime(2026, 12, 30)),
+              metadataJson: Value(
+                AiSuggestionDraft.buildMetadataJson(allDay: true),
+              ),
+            ),
+          );
+
+      final suggestion = await aiRepository.getSuggestionById(suggestionId);
+      final result = await executor.applySuggestion(suggestion!);
+
+      expect(result.applied, isTrue);
+      expect(_FakeCalendarHandoffService.lastStartAt, DateTime(2026, 12, 30));
+      expect(_FakeCalendarHandoffService.lastEndAt, DateTime(2026, 12, 31));
+      expect(_FakeCalendarHandoffService.lastIsAllDay, isTrue);
     });
   });
 }

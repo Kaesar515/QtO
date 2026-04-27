@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
+  static const String headingFontFamily = 'SpaceGrotesk';
+  static const String bodyFontFamily = 'Inter';
+
   static const Color primary = Color(0xFFFFB100);
   static const Color secondary = Color(0xFFFF8A00);
 
@@ -115,54 +117,10 @@ class AppTheme {
       primaryColor: primary,
       colorScheme: scheme,
       dividerColor: border,
-      textTheme: GoogleFonts.spaceGroteskTextTheme().copyWith(
-        displayLarge: GoogleFonts.spaceGrotesk(
-          color: textMain,
-          fontWeight: FontWeight.bold,
-          fontSize: 32,
-        ),
-        titleLarge: GoogleFonts.spaceGrotesk(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 24,
-        ),
-        titleMedium: GoogleFonts.spaceGrotesk(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 18,
-        ),
-        titleSmall: GoogleFonts.spaceGrotesk(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 15,
-        ),
-        bodyLarge: GoogleFonts.inter(
-          color: textDim,
-          fontSize: 16,
-        ),
-        bodyMedium: GoogleFonts.inter(
-          color: textDim,
-          fontSize: 14,
-        ),
-        bodySmall: GoogleFonts.inter(
-          color: textDim,
-          fontSize: 12,
-        ),
-        labelLarge: GoogleFonts.inter(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 14,
-        ),
-        labelMedium: GoogleFonts.inter(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 12,
-        ),
-        labelSmall: GoogleFonts.inter(
-          color: textMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 11,
-        ),
+      textTheme: _buildTextTheme(
+        headingColor: textMain,
+        bodyColor: textDim,
+        labelColor: textMain,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: panel,
@@ -202,54 +160,10 @@ class AppTheme {
       primaryColor: primary,
       colorScheme: scheme,
       dividerColor: lightBorder,
-      textTheme: GoogleFonts.spaceGroteskTextTheme().copyWith(
-        displayLarge: GoogleFonts.spaceGrotesk(
-          color: lightTextMain,
-          fontWeight: FontWeight.bold,
-          fontSize: 32,
-        ),
-        titleLarge: GoogleFonts.spaceGrotesk(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 24,
-        ),
-        titleMedium: GoogleFonts.spaceGrotesk(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 18,
-        ),
-        titleSmall: GoogleFonts.spaceGrotesk(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 15,
-        ),
-        bodyLarge: GoogleFonts.inter(
-          color: lightTextDim,
-          fontSize: 16,
-        ),
-        bodyMedium: GoogleFonts.inter(
-          color: lightTextDim,
-          fontSize: 14,
-        ),
-        bodySmall: GoogleFonts.inter(
-          color: lightTextDim,
-          fontSize: 12,
-        ),
-        labelLarge: GoogleFonts.inter(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 14,
-        ),
-        labelMedium: GoogleFonts.inter(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 12,
-        ),
-        labelSmall: GoogleFonts.inter(
-          color: lightTextMain,
-          fontWeight: FontWeight.w700,
-          fontSize: 11,
-        ),
+      textTheme: _buildTextTheme(
+        headingColor: lightTextMain,
+        bodyColor: lightTextDim,
+        labelColor: lightTextMain,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: lightSurface,
@@ -266,6 +180,72 @@ class AppTheme {
         backgroundColor: primary,
         foregroundColor: Colors.black,
         elevation: 10,
+      ),
+    );
+  }
+
+  static TextTheme _buildTextTheme({
+    required Color headingColor,
+    required Color bodyColor,
+    required Color labelColor,
+  }) {
+    return TextTheme(
+      displayLarge: TextStyle(
+        fontFamily: headingFontFamily,
+        color: headingColor,
+        fontWeight: FontWeight.bold,
+        fontSize: 32,
+      ),
+      titleLarge: TextStyle(
+        fontFamily: headingFontFamily,
+        color: headingColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 24,
+      ),
+      titleMedium: TextStyle(
+        fontFamily: headingFontFamily,
+        color: headingColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 18,
+      ),
+      titleSmall: TextStyle(
+        fontFamily: headingFontFamily,
+        color: headingColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 15,
+      ),
+      bodyLarge: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: bodyColor,
+        fontSize: 16,
+      ),
+      bodyMedium: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: bodyColor,
+        fontSize: 14,
+      ),
+      bodySmall: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: bodyColor,
+        fontSize: 12,
+      ),
+      labelLarge: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: labelColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 14,
+      ),
+      labelMedium: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: labelColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 12,
+      ),
+      labelSmall: TextStyle(
+        fontFamily: bodyFontFamily,
+        color: labelColor,
+        fontWeight: FontWeight.w700,
+        fontSize: 11,
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
@@ -26,6 +27,8 @@ class SettingsScreen extends ConsumerWidget {
     final showPersonalScore = ref.watch(showPersonalScoreProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
     final runtimeSelection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
+    final aiQualityReviewEligibility =
+        ref.watch(aiQualityReviewEligibilityProvider).valueOrNull;
     final selectedBackendLabel = runtimeSelection == null
         ? 'CPU (llama.cpp)'
         : AiBackendType.fromValue(runtimeSelection.selectedBackend).label;
@@ -85,7 +88,7 @@ class SettingsScreen extends ConsumerWidget {
           _SettingsTile(
             icon: Icons.memory_outlined,
             title: 'AI Settings',
-            subtitle: '$currentAiModelLabel • $selectedBackendLabel',
+            subtitle: '$currentAiModelLabel â€¢ $selectedBackendLabel',
             theme: theme,
             onTap: () => context.push('/settings/ai'),
           ),
@@ -122,6 +125,27 @@ class SettingsScreen extends ConsumerWidget {
           ),
           if (!kReleaseMode) ...[
             _SettingsTile(
+              icon: Icons.rate_review_outlined,
+              title: 'Export AI Quality Review',
+              subtitle: _aiQualityReviewSubtitle(aiQualityReviewEligibility),
+              theme: theme,
+              onTap: () =>
+                  unawaited(_confirmAndExportAiQualityReview(context, ref)),
+            ),
+            _SettingsTile(
+              icon: Icons.playlist_add_check_circle_outlined,
+              title: AiScenarioRunMode.actionRecallSmoke.settingsTitle,
+              subtitle: AiScenarioRunMode.actionRecallSmoke.settingsSubtitle,
+              theme: theme,
+              onTap: () => unawaited(
+                _runAiScenarioTest(
+                  context,
+                  ref,
+                  mode: AiScenarioRunMode.actionRecallSmoke,
+                ),
+              ),
+            ),
+            _SettingsTile(
               icon: Icons.science_outlined,
               title: AiScenarioRunMode.smokeSequential.settingsTitle,
               subtitle: AiScenarioRunMode.smokeSequential.settingsSubtitle,
@@ -144,6 +168,19 @@ class SettingsScreen extends ConsumerWidget {
                   context,
                   ref,
                   mode: AiScenarioRunMode.coverageSequential,
+                ),
+              ),
+            ),
+            _SettingsTile(
+              icon: Icons.fact_check_outlined,
+              title: AiScenarioRunMode.coverageRepeated.settingsTitle,
+              subtitle: AiScenarioRunMode.coverageRepeated.settingsSubtitle,
+              theme: theme,
+              onTap: () => unawaited(
+                _runAiScenarioTest(
+                  context,
+                  ref,
+                  mode: AiScenarioRunMode.coverageRepeated,
                 ),
               ),
             ),
@@ -405,13 +442,205 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _confirmAndExportAiQualityReview(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final eligibility =
+        await ref.read(aiQualityReviewEligibilityProvider.future);
+    if (!context.mounted) {
+      return;
+    }
+    if (!eligibility.canExport) {
+      await _showAiQualityReviewUnavailableDialog(
+        context,
+        eligibility: eligibility,
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Export AI Quality Review?'),
+            content: Text(
+              eligibility.scenarioOnlyExportAvailable
+                  ? 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nNo reviewed real notes are available yet, so this export will include reviewed scenario-test notes for certification/debugging.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}\nScenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}'
+                  : 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}'
+                      '${eligibility.excludedScenarioNoteCount > 0 ? '\nScenario-reviewed notes excluded from this export mode: ${eligibility.excludedScenarioNoteCount}' : ''}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Export'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !context.mounted) {
+      return;
+    }
+    await _exportAiQualityReview(context, ref);
+  }
+
+  Future<void> _exportAiQualityReview(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Preparing AI quality review export...'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    try {
+      final export =
+          await ref.read(aiQualityReviewReportServiceProvider).exportReport();
+      final shared = await ref.read(platformShareServiceProvider).shareFile(
+            filePath: export.markdownPath,
+            mimeType: 'text/markdown',
+            subject: 'MindFlow AI quality review',
+            text:
+                'Local-only AI quality review export with raw note input/output for manual evaluation.',
+            chooserTitle: 'Export AI quality review',
+          );
+
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            shared
+                ? 'AI quality review export is ready for ${export.noteCount} note(s) and the share sheet is open.'
+                : 'AI quality review export saved to:\n${export.markdownPath}',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } on StateError {
+      final eligibility =
+          await ref.read(aiQualityReviewEligibilityProvider.future);
+      if (!context.mounted) {
+        return;
+      }
+      await _showAiQualityReviewUnavailableDialog(
+        context,
+        eligibility: eligibility,
+      );
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Failed to export AI quality review: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showAiQualityReviewUnavailableDialog(
+    BuildContext context, {
+    required AiQualityReviewEligibility eligibility,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI quality review unavailable'),
+        content: Text(
+          'There are no reviewed notes to export yet.\n\n'
+          'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}\n'
+          'Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}\n\n'
+          'Create or review at least one AI-processed note, or run a scenario test that completes AI review output.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _runAiScenarioTest(
     BuildContext context,
     WidgetRef ref, {
     required AiScenarioRunMode mode,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
+    final shouldWarnForGpuRun = mode.isCoverage || mode.isLoad;
+    final backendUsage = shouldWarnForGpuRun
+        ? await ref.read(aiRuntimeBackendUsageSnapshotProvider.future)
+        : null;
+    if (!context.mounted) {
+      return;
+    }
+    if (shouldWarnForGpuRun &&
+        backendUsage != null &&
+        backendUsage.shouldWarnForLongScenario) {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(
+            mode.isLoad ? 'Run Load Test On GPU?' : 'Run Coverage On GPU?',
+          ),
+          content: Text(
+            'This run can stress the device if GPU note work stays active for the full scenario.\n\n'
+            'Selected backend: ${backendUsage.selectedBackend.label}\n'
+            'Manual override: ${backendUsage.manualOverrideBackend?.label ?? 'None'}\n'
+            'Effective note backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
+            'CPU is safer for long certification or load runs on some devices.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('cancel'),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('switch_cpu'),
+              child: const Text('Switch To CPU'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop('continue'),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (action == null || action == 'cancel' || !context.mounted) {
+        return;
+      }
+      await ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'ai.scenario',
+        event: 'backend_user_choice',
+        data: <String, Object?>{
+          'mode': mode.analyticsValue,
+          'choice': action,
+          'selectedBackend': backendUsage.selectedBackend.value,
+          'manualOverrideBackend': backendUsage.manualOverrideBackend?.value,
+          'effectiveNoteBackend': backendUsage.effectiveNoteBackend.value,
+        },
+      );
+      if (action == 'switch_cpu') {
+        await ref.read(aiRuntimeManagerProvider).setManualOverride(
+              AiBackendType.llamaCpu,
+            );
+      }
+      if (!context.mounted) {
+        return;
+      }
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(mode.pendingMessage),
         behavior: SnackBarBehavior.floating,
@@ -427,7 +656,7 @@ class SettingsScreen extends ConsumerWidget {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Scenario report ready: ${export.passed}/${export.scenarioCount} passed in ${export.mode}.\nReport: ${export.markdownPath}\nDiagnostics: $diagnosticsPath',
@@ -440,7 +669,7 @@ class SettingsScreen extends ConsumerWidget {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('AI scenario test failed: $error'),
           behavior: SnackBarBehavior.floating,
@@ -517,6 +746,21 @@ class SettingsScreen extends ConsumerWidget {
       case ThemeMode.system:
         return 'System Default';
     }
+  }
+
+  String _aiQualityReviewSubtitle(AiQualityReviewEligibility? eligibility) {
+    if (eligibility == null) {
+      return 'Checking reviewed-note eligibility...';
+    }
+    if (!eligibility.canExport) {
+      return 'No reviewed notes available yet';
+    }
+    if (eligibility.scenarioOnlyExportAvailable) {
+      return 'Scenario-reviewed notes available: ';
+    }
+    return eligibility.excludedScenarioNoteCount > 0
+        ? 'Eligible reviewed notes:  - Scenario-reviewed notes: '
+        : 'Eligible reviewed notes: ';
   }
 }
 

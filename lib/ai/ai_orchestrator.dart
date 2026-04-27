@@ -657,6 +657,7 @@ class AiOrchestrator implements AiRuntimeEngine {
           '[DEBUG] Raw AI response chars: ${result is String ? result.length : 0}');
 
       if (result is String) {
+        final requestOperationMode = _extractOperationModeFromPayload(text);
         unawaited(
           AppDiagnosticsService.instance.logEvent(
             scope: 'ai.orchestrator',
@@ -669,10 +670,15 @@ class AiOrchestrator implements AiRuntimeEngine {
             },
           ),
         );
-        final aiResult = AiProcessResult.fromRawResponse(
-          result,
-          fallbackCommandIntent: fallbackCommandIntent,
-        );
+        final aiResult = requestOperationMode == 'extract_actions'
+            ? AiProcessResult.fromActionExtractionResponse(
+                result,
+                fallbackCommandIntent: fallbackCommandIntent,
+              )
+            : AiProcessResult.fromRawResponse(
+                result,
+                fallbackCommandIntent: fallbackCommandIntent,
+              );
         debugPrint(
           '[DEBUG] AI Parsed Result: stage=${aiResult.stage}, '
           'success=${aiResult.isSuccess}, error=${aiResult.error}',
@@ -738,6 +744,21 @@ class AiOrchestrator implements AiRuntimeEngine {
       _isBusy = false;
       _resetIdleTimer();
     }
+  }
+
+  static String? _extractOperationModeFromPayload(String requestPayload) {
+    try {
+      final decoded = jsonDecode(requestPayload);
+      if (decoded is Map<String, dynamic>) {
+        return decoded['operation_mode']?.toString();
+      }
+      if (decoded is Map) {
+        return decoded['operation_mode']?.toString();
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
   }
 
   @override

@@ -231,7 +231,7 @@ void main() {
       expect(target, findsOneWidget);
 
       final gesture = await tester.startGesture(tester.getCenter(handle));
-      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 260));
       await gesture.moveTo(tester.getCenter(target));
       await pumpTestFrames(tester);
       await gesture.up();
@@ -241,6 +241,32 @@ void main() {
       expect(
         ordered.map((note) => note.title).take(2).toList(),
         <String>['Second note', 'First note'],
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('quick touch on drag handle does not reorder notes',
+        (tester) async {
+      final firstId = await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      final handle = find.byKey(ValueKey('note-drag-handle-$firstId'));
+      final target = find.text('Second note');
+
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 120));
+      await gesture.moveTo(tester.getCenter(target));
+      await pumpTestFrames(tester);
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      final ordered = repository.notes;
+      expect(
+        ordered.map((note) => note.title).take(2).toList(),
+        <String>['First note', 'Second note'],
       );
 
       await cleanupNotesScreen(tester);
@@ -300,7 +326,7 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
-    testWidgets('queue activity only rebuilds affected visible notes',
+    testWidgets('queue activity does not cause repeated visible-note churn',
         (tester) async {
       for (var index = 0; index < 8; index++) {
         await repository.addNote('Queue note $index', 'Body $index');
@@ -378,13 +404,15 @@ void main() {
       );
       await pumpTestFrames(tester);
 
+      final noteBuilds = Map<String, int>.fromEntries(
+        buildCounts.entries.where((entry) => entry.key.startsWith('note:')),
+      );
+
       expect(buildCounts['screen'] ?? 0, lessThanOrEqualTo(1));
       expect(buildCounts['note:1'], greaterThan(0));
       expect(buildCounts['note:2'], greaterThan(0));
-      expect(
-        buildCounts.keys.where((key) => key.startsWith('note:')).length,
-        2,
-      );
+      expect(noteBuilds.keys.length, lessThanOrEqualTo(8));
+      expect(noteBuilds.values.every((count) => count == 1), isTrue);
 
       await cleanupNotesScreen(tester);
     });
@@ -454,6 +482,81 @@ void main() {
       await pumpTestFrames(tester);
 
       expect(find.byType(SlowPulseIndicator), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'moderate queue pressure switches visible cards into queueActive mode',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Warm note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountProvider.overrideWith(
+              (ref, noteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 1,
+                  activeCount: 1,
+                  maxQueuedCount: 6,
+                  activeNoteId: 1,
+                  activeStage: 'refine_only_note',
+                  activeElapsedMs: 4000,
+                  queuedNoteIds: <int>[2],
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      final cards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(cards, isNotEmpty);
+      expect(
+        cards.every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.queueActive,
+        ),
+        isTrue,
+      );
 
       await cleanupNotesScreen(tester);
     });

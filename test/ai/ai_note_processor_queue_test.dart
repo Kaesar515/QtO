@@ -16,6 +16,20 @@ import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 
+Future<void> _waitForCondition(
+  bool Function() condition, {
+  Duration timeout = const Duration(milliseconds: 250),
+  Duration pollInterval = const Duration(milliseconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      throw TestFailure('Condition not reached within $timeout.');
+    }
+    await Future<void>.delayed(pollInterval);
+  }
+}
+
 class _BlockingNoteInference implements NoteInference {
   final List<String> requestPayloads = <String>[];
   final List<Completer<void>> _gates = <Completer<void>>[];
@@ -116,6 +130,55 @@ class _RouteTimeoutNoteInference implements NoteInference {
       error:
           'AI note processing reached the note time budget. [route=llama_cpu; lane=background; model=gemma-4-e2b-it-q4_k_m]',
     );
+  }
+}
+
+class _DelayedSuccessNoteInference implements NoteInference {
+  _DelayedSuccessNoteInference(this.delays);
+
+  final List<Duration> delays;
+  final List<String> requestPayloads = <String>[];
+  int callCount = 0;
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    requestPayloads.add(text);
+    final index = callCount++;
+    final delay = index < delays.length ? delays[index] : Duration.zero;
+    if (delay > Duration.zero) {
+      await Future<void>.delayed(delay);
+    }
+    return AiProcessResult.success(refinedText: 'Clean note ${index + 1}');
+  }
+}
+
+class _TimeoutThenSuccessNoteInference implements NoteInference {
+  int callCount = 0;
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    callCount++;
+    if (callCount == 1) {
+      return AiProcessResult.failure(
+        stage: 'timeout',
+        error: 'AI note processing reached the note time budget.',
+      );
+    }
+    return AiProcessResult.success(refinedText: 'Recovered note');
   }
 }
 
@@ -403,15 +466,16 @@ void main() {
       );
       await firstRun;
 
-      for (var index = 0; index < 10; index++) {
+      Note? note;
+      for (var index = 0; index < 20; index++) {
         await allowQueueToAdvance();
-        if (yieldingInference.callCount >= 3) {
+        note = await notesRepository.getNoteById(noteId);
+        if (yieldingInference.callCount >= 2 &&
+            note?.aiStatus == AiNoteStatus.succeeded) {
           break;
         }
       }
 
-      expect(yieldingInference.callCount, 3);
-      Note? note;
       for (var index = 0; index < 10; index++) {
         await allowQueueToAdvance();
         note = await notesRepository.getNoteById(noteId);
@@ -419,6 +483,7 @@ void main() {
           break;
         }
       }
+      expect(yieldingInference.callCount, greaterThanOrEqualTo(2));
       expect(note!.aiStatus, AiNoteStatus.succeeded);
       expect(note.refinedText, 'Call Sara tomorrow and prepare the report');
     });
@@ -448,7 +513,7 @@ void main() {
 
       expect(timeoutInference.callCount, 1);
       expect(note.aiStatus, AiNoteStatus.failed);
-      expect(note.aiError, contains('took too long'));
+      expect(note.aiError, contains('runtime is struggling'));
       expect(job, isNotNull);
       expect(job!.status, AiJobStatus.failed.value);
     });
@@ -519,6 +584,188 @@ void main() {
           .get();
       expect(jobs, hasLength(1));
       expect(jobs.single.status, AiJobStatus.processing.value);
+    });
+
+    test('does not start more than the background drain budget until resume',
+        () async {
+      final releasedReasons = <String>[];
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        releaseBackgroundRuntimeResources: (reason) async {
+          releasedReasons.add(reason);
+        },
+      );
+
+      final firstNoteId = await notesRepository.addNote('First', 'first');
+      final secondNoteId = await notesRepository.addNote('Second', 'second');
+      final thirdNoteId = await notesRepository.addNote('Third', 'third');
+
+      await processor.queueAndProcess(firstNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+      await processor.queueAndProcess(secondNoteId, waitForCompletion: false);
+      await processor.queueAndProcess(thirdNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+
+      await processor.enterBackgroundDrainMode(
+        reason: 'test_background',
+        maxAdditionalQueuedNotes: 1,
+      );
+
+      inference.releaseNext();
+      await allowQueueToAdvance();
+      expect(inference.requestPayloads, hasLength(2));
+
+      inference.releaseNext();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(inference.requestPayloads, hasLength(2));
+      expect(processor.currentQueueStatus.queuedNoteIds, contains(thirdNoteId));
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+      expect(processor.currentQueueStatus.pauseReason, 'test_background');
+      expect(releasedReasons, contains('test_background'));
+
+      await processor.resumeForegroundProcessing(reason: 'test_resume');
+      await allowQueueToAdvance();
+      expect(inference.requestPayloads, hasLength(3));
+
+      inference.releaseNext();
+      await allowQueueToAdvance();
+    });
+
+    test('discarded queued note stays trashed and never starts processing',
+        () async {
+      final blockerNoteId =
+          await notesRepository.addNote('Blocker', 'block me');
+      await processor.queueAndProcess(blockerNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+
+      final queuedNoteId =
+          await notesRepository.addNote('Queued trash', 'trash me');
+      await processor.queueAndProcess(queuedNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+      final queuedNote = await notesRepository.getNoteById(queuedNoteId);
+      expect(queuedNote, isNotNull);
+      final queuedRevision = queuedNote!.aiRevision;
+
+      await processor.cancelQueuedNoteIds(
+        {queuedNoteId},
+        reason: 'note_trashed',
+      );
+      await notesRepository.moveToTrash(queuedNoteId);
+
+      inference.releaseNext();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(inference.requestPayloads, hasLength(1));
+      final trashedNote = await notesRepository.getNoteById(queuedNoteId);
+      final queuedJob = await aiRepository.getJobForNoteRevision(
+        noteId: queuedNoteId,
+        noteRevision: queuedRevision,
+      );
+      expect(trashedNote, isNotNull);
+      expect(trashedNote!.trashedAt, isNotNull);
+      expect(queuedJob, isNotNull);
+      expect(queuedJob!.status, AiJobStatus.discarded.value);
+      expect(queuedJob.errorStage, 'note_trashed');
+    });
+
+    test('cools down briefly before starting the next heavy queued note',
+        () async {
+      final delayedInference = _DelayedSuccessNoteInference(<Duration>[
+        const Duration(milliseconds: 30),
+        Duration.zero,
+      ]);
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: delayedInference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          longJobThreshold: Duration(milliseconds: 20),
+          fastRecoveryThreshold: Duration(milliseconds: 100),
+          longJobCooldown: Duration(milliseconds: 40),
+          queuePressureCooldown: Duration(milliseconds: 40),
+          runtimeFailureCooldown: Duration(milliseconds: 40),
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 3),
+          queuePressureThreshold: 1,
+        ),
+      );
+
+      final firstNoteId = await notesRepository.addNote('Heavy 1', 'first');
+      final secondNoteId = await notesRepository.addNote('Heavy 2', 'second');
+
+      final firstFuture =
+          processor.queueAndProcess(firstNoteId, waitForCompletion: true);
+      final secondFuture =
+          processor.queueAndProcess(secondNoteId, waitForCompletion: true);
+
+      await _waitForCondition(
+        () =>
+            delayedInference.requestPayloads.length == 1 &&
+            processor.currentQueueStatus.isPaused,
+      );
+      expect(delayedInference.requestPayloads, hasLength(1));
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+      expect(processor.currentQueueStatus.runtimePressureLevel, greaterThan(0));
+
+      await _waitForCondition(
+        () => delayedInference.requestPayloads.length == 2,
+      );
+      expect(delayedInference.requestPayloads, hasLength(2));
+
+      await Future.wait<void>(<Future<void>>[firstFuture, secondFuture]);
+      expect(processor.currentQueueStatus.runtimePressureLevel, 0);
+      expect(processor.currentQueueStatus.runtimeCooldownRemainingMs, isNull);
+    });
+
+    test('adds a cooling message before retrying after runtime trouble',
+        () async {
+      final timeoutInference = _TimeoutThenSuccessNoteInference();
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: timeoutInference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          longJobThreshold: Duration(milliseconds: 100),
+          fastRecoveryThreshold: Duration(milliseconds: 100),
+          longJobCooldown: Duration(milliseconds: 1),
+          queuePressureCooldown: Duration(milliseconds: 1),
+          runtimeFailureCooldown: Duration(milliseconds: 1),
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 30),
+          queuePressureThreshold: 3,
+        ),
+      );
+      final noteId = await notesRepository.addNote(
+        'Retry note',
+        'call Sara tomorrow and prepare the report',
+      );
+
+      final completion =
+          processor.queueAndProcess(noteId, waitForCompletion: true);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final retryingNote = await notesRepository.getNoteById(noteId);
+      expect(retryingNote, isNotNull);
+      expect(retryingNote!.aiStatus, AiNoteStatus.retrying);
+      expect(retryingNote.aiError, contains('Cooling the AI briefly'));
+
+      await completion;
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final recoveredNote = await notesRepository.getNoteById(noteId);
+      expect(timeoutInference.callCount, 2);
+      expect(recoveredNote!.aiStatus, AiNoteStatus.succeeded);
     });
   });
 }

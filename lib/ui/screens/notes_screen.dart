@@ -143,6 +143,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   static const Duration _rebuildDiagnosticsWindow = Duration(seconds: 3);
   static const int _hotQueueDepthThreshold = 3;
   static const int _hotActiveElapsedThresholdMs = 12000;
+  static const Duration _noteDragHandleDelay = Duration(milliseconds: 220);
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -285,6 +286,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     _flushRebuildDiagnostics(reason: 'build_pressure');
   }
 
+  Future<void> _moveNoteToTrash(Note note) async {
+    await ref
+        .read(aiNoteProcessorProvider)
+        .cancelQueuedNoteIds(<int>{note.id}, reason: 'note_trashed');
+    await ref.read(notesRepositoryProvider).moveToTrash(note.id);
+  }
+
   void _ensureRebuildWindow(AiNoteQueueStatus? status) {
     _rebuildWindowStartedAt ??= DateTime.now();
     final queueDepth = _queueDepth(status);
@@ -360,7 +368,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         (status?.isPaused ?? false)) {
       return _NotesRenderMode.queueHot;
     }
-    return _NotesRenderMode.normal;
+    return _NotesRenderMode.queueActive;
   }
 
   double _cacheExtentForRenderMode() {
@@ -787,7 +795,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       onPin: () => ref.read(notesRepositoryProvider).togglePin(note.id),
       onCopy: () => _copyNote(note),
       onSend: () => _showExportNoteDialog(note),
-      onDelete: () => ref.read(notesRepositoryProvider).moveToTrash(note.id),
+      onDelete: () => _moveNoteToTrash(note),
       onReviewAi: () => _showAiReviewSheet(context, note),
       onAiStatusTap: () => _showAiReviewSheet(context, note),
       dragHandle: includeDragHandle
@@ -815,8 +823,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required _NotesRenderMode renderMode,
     required double width,
   }) {
-    return Draggable<int>(
+    return LongPressDraggable<int>(
       data: note.id,
+      delay: _noteDragHandleDelay,
       maxSimultaneousDrags: 1,
       onDragStarted: () => setState(() => _draggingNoteId = note.id),
       onDragCompleted: () => setState(() => _draggingNoteId = null),
@@ -1284,9 +1293,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                     label: 'Move to trash',
                                     destructive: true,
                                     onTap: () => runAction(() async {
-                                      await ref
-                                          .read(notesRepositoryProvider)
-                                          .moveToTrash(note.id);
+                                      await _moveNoteToTrash(note);
                                       _showSnack('Note moved to trash.');
                                     }),
                                   ),

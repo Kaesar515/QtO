@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ui/screens/notes_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:drift/native.dart';
@@ -13,11 +15,6 @@ import 'helpers/widget_test_harness.dart';
 void main() {
   testWidgets('App smoke test loads notes shell', (WidgetTester tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
-
-    addTearDown(() async {
-      await cleanupWidgetTest(tester, dispose: db.close);
-    });
-
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -40,6 +37,21 @@ void main() {
           noteBackendLabelProvider.overrideWith(
             (ref) => 'CPU (llama.cpp)',
           ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(null),
+          ),
+          aiNoteRoutePolicyProvider.overrideWith(
+            (ref) => Stream.value(null),
+          ),
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 0,
+                activeCount: 0,
+                maxQueuedCount: 6,
+              ),
+            ),
+          ),
         ],
         child: MaterialApp(
           theme: AppTheme.darkTheme,
@@ -53,5 +65,12 @@ void main() {
 
     expect(find.text('Search MindFlow'), findsOneWidget);
     expect(find.text('No notes yet'), findsOneWidget);
+
+    await cleanupWidgetTest(
+      tester,
+      dispose: () async {
+        await db.close();
+      },
+    );
   });
 }

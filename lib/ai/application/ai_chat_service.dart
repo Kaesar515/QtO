@@ -57,6 +57,7 @@ final aiChatServiceProvider = Provider<AiChatService>((ref) {
     orchestrator: orchestrator,
     actionHandler: actionHandler,
     promptLoader: () => rootBundle.loadString(_chatPromptAsset),
+    diagnostics: AppDiagnosticsService.instance,
     attachmentTextLoader: (attachmentPath) async {
       final extracted = await photoTextExtractor.extractTextFromImages(
         <String>[attachmentPath],
@@ -87,6 +88,7 @@ class AiChatService {
     required this.orchestrator,
     required this.actionHandler,
     required this.promptLoader,
+    required this.diagnostics,
     this.attachmentTextLoader,
   }) : _attachmentTextCache = <String, Future<String?>>{};
 
@@ -94,6 +96,7 @@ class AiChatService {
   final ChatInference orchestrator;
   final ChatActionHandler actionHandler;
   final ChatPromptLoader promptLoader;
+  final AppDiagnosticsService diagnostics;
   final ChatAttachmentTextLoader? attachmentTextLoader;
   final Map<String, Future<String?>> _attachmentTextCache;
 
@@ -129,7 +132,7 @@ class AiChatService {
       status: AiChatMessageStatus.pending,
     );
     unawaited(
-      AppDiagnosticsService.instance.logEvent(
+      diagnostics.logEvent(
         scope: 'ai.chat',
         event: 'message_started',
         data: <String, Object?>{
@@ -150,7 +153,7 @@ class AiChatService {
           text: actionResult.message,
         );
         unawaited(
-          AppDiagnosticsService.instance.logEvent(
+          diagnostics.logEvent(
             scope: 'ai.chat',
             event: 'message_done',
             data: <String, Object?>{
@@ -158,6 +161,10 @@ class AiChatService {
               'assistantMessageId': assistantMessageId,
               'elapsedMs': totalWatch.elapsedMilliseconds,
               'handledByActionService': true,
+              'chatOutcome': _chatOutcomeForActionStatus(actionResult.status),
+              'actionKind': actionResult.actionKind,
+              'actionStatus': actionResult.status.name,
+              'appliedCount': actionResult.appliedCount,
               'visibleResponseChars': actionResult.message.length,
             },
           ),
@@ -202,13 +209,14 @@ class AiChatService {
         text: normalized.text,
       );
       unawaited(
-        AppDiagnosticsService.instance.logEvent(
+        diagnostics.logEvent(
           scope: 'ai.chat',
           event: 'message_done',
           data: <String, Object?>{
             'conversationId': conversationId,
             'assistantMessageId': assistantMessageId,
             'elapsedMs': totalWatch.elapsedMilliseconds,
+            'chatOutcome': 'assistant_reply',
             'promptChars': prompt.length,
             'rawResponseChars': response.length,
             'visibleResponseChars': normalized.text.length,
@@ -222,7 +230,7 @@ class AiChatService {
         error: '$error',
       );
       unawaited(
-        AppDiagnosticsService.instance.logEvent(
+        diagnostics.logEvent(
           scope: 'ai.chat',
           event: 'message_failed',
           data: <String, Object?>{
@@ -233,6 +241,17 @@ class AiChatService {
           },
         ),
       );
+    }
+  }
+
+  String _chatOutcomeForActionStatus(AiChatActionStatus status) {
+    switch (status) {
+      case AiChatActionStatus.executed:
+        return 'action_executed';
+      case AiChatActionStatus.rejected:
+        return 'action_rejected';
+      case AiChatActionStatus.parseFailure:
+        return 'action_parse_failure';
     }
   }
 
