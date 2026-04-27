@@ -8,6 +8,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
@@ -169,10 +170,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             selectedNorm,
                             taskDayKeys,
                           ),
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
                         ),
                         const SizedBox(width: 12),
                         PopupMenuButton<_TaskSortMode>(
-                          initialValue: sortMode,
                           tooltip: 'Sort tasks',
                           onSelected: (mode) => ref
                               .read(selectedTaskSortProvider.notifier)
@@ -188,6 +192,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             ])
                               PopupMenuItem<_TaskSortMode>(
                                 value: mode,
+                                padding: EdgeInsets.zero,
                                 child: AppMenuOptionRow(
                                   icon: _sortIcon(mode),
                                   label: _sortLabel(mode),
@@ -198,6 +203,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           child: const AppIconActionButton(
                             icon: Icons.sort_rounded,
                             onTap: null,
+                            surface: false,
+                            size: 44,
+                            iconSize: 24,
+                            borderRadius: 14,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -206,6 +215,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           onTap: () => _showArchivedTasksSheet(
                             context,
                             archivedTasksAsync.asData?.value ?? const <Task>[],
+                          ),
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
+                        ),
+                        const SizedBox(width: 12),
+                        Builder(
+                          builder: (context) => AppIconActionButton(
+                            icon: Icons.menu_rounded,
+                            onTap: () => Scaffold.of(context).openEndDrawer(),
+                            surface: false,
+                            size: 44,
+                            iconSize: 24,
+                            borderRadius: 14,
                           ),
                         ),
                       ],
@@ -1514,6 +1538,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  const _TaskMenuSectionLabel(label: 'TASK'),
                                   _TaskActionTile(
                                     icon: Icons.open_in_full_rounded,
                                     label: 'Open details',
@@ -1536,30 +1561,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                       ),
                                     ),
                                   ),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      10,
-                                      10,
-                                      10,
-                                      4,
-                                    ),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        'Move to',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelLarge
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w700,
-                                              color: AppTheme.mutedTextColor(
-                                                context,
-                                                opacity: 0.72,
-                                              ),
-                                            ),
-                                      ),
-                                    ),
-                                  ),
+                                  const SizedBox(height: 10),
+                                  const _TaskMenuSectionLabel(label: 'Move to'),
                                   _TaskActionTile(
                                     icon: Icons.history_toggle_off_rounded,
                                     label: 'Yesterday',
@@ -1632,6 +1635,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                       ),
                                     ),
                                   ],
+                                  const SizedBox(height: 10),
+                                  const _TaskMenuSectionLabel(label: 'MANAGE'),
                                   _TaskActionTile(
                                     icon: Icons.archive_outlined,
                                     label: 'Archive',
@@ -1824,72 +1829,59 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     BuildContext context,
     List<Task> archivedTasks,
   ) async {
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Archived tasks',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const SizedBox(height: 14),
-              if (archivedTasks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 18),
+      builder: (dialogContext) => AppDialogShell(
+        title: 'Archived Tasks',
+        icon: Icons.archive_outlined,
+        maxWidth: 560,
+        maxHeight: 560,
+        bodyPadding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: archivedTasks.isEmpty
+            ? const Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 4),
                   child: Text('No archived tasks yet.'),
-                )
-              else
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: archivedTasks.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      final task = archivedTasks[index];
-                      final priorityColor =
-                          _priorityColor(TaskPriority.fromValue(task.priority));
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: AppTheme.softSurfaceColor(context),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: priorityColor.withValues(alpha: 0.22),
-                          ),
-                        ),
-                        child: ListTile(
-                          title: Text(task.title),
-                          subtitle: task.archivedAt == null
-                              ? null
-                              : Text(
-                                  'Archived ${_formatChipDate(task.archivedAt!)}',
-                                ),
-                          trailing: TextButton(
-                            onPressed: () async {
-                              await ref
-                                  .read(tasksRepositoryProvider)
-                                  .restoreTask(task.id);
-                              if (!context.mounted) return;
-                              Navigator.of(context).pop();
-                            },
-                            child: const Text('Restore'),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
                 ),
-            ],
-          ),
-        ),
+              )
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: archivedTasks.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final task = archivedTasks[index];
+                  final priorityColor =
+                      _priorityColor(TaskPriority.fromValue(task.priority));
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: AppTheme.softSurfaceColor(context),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: priorityColor.withValues(alpha: 0.22),
+                      ),
+                    ),
+                    child: ListTile(
+                      title: Text(task.title),
+                      subtitle: task.archivedAt == null
+                          ? null
+                          : Text(
+                              'Archived ${_formatChipDate(task.archivedAt!)}',
+                            ),
+                      trailing: TextButton(
+                        onPressed: () async {
+                          await ref.read(tasksRepositoryProvider).restoreTask(
+                                task.id,
+                              );
+                          if (!dialogContext.mounted) return;
+                          Navigator.of(dialogContext).pop();
+                        },
+                        child: const Text('Restore'),
+                      ),
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }
@@ -2221,16 +2213,44 @@ class _TaskActionTile extends StatelessWidget {
             children: [
               Icon(icon, size: 20, color: color),
               const SizedBox(width: 12),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: color,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskMenuSectionLabel extends StatelessWidget {
+  const _TaskMenuSectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: AppTheme.mutedTextColor(context, opacity: 0.7),
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.6,
+              ),
         ),
       ),
     );

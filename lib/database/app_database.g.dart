@@ -1939,6 +1939,12 @@ class $RoutineItemsTable extends RoutineItems
   late final GeneratedColumn<String> repeatDaysCsv = GeneratedColumn<String>(
       'repeat_days_csv', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _scheduledMinutesMeta =
+      const VerificationMeta('scheduledMinutes');
+  @override
+  late final GeneratedColumn<int> scheduledMinutes = GeneratedColumn<int>(
+      'scheduled_minutes', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _reminderMinutesMeta =
       const VerificationMeta('reminderMinutes');
   @override
@@ -1979,6 +1985,7 @@ class $RoutineItemsTable extends RoutineItems
         details,
         repeatPattern,
         repeatDaysCsv,
+        scheduledMinutes,
         reminderMinutes,
         createdAt,
         manualOrder,
@@ -2025,6 +2032,12 @@ class $RoutineItemsTable extends RoutineItems
           repeatDaysCsv.isAcceptableOrUnknown(
               data['repeat_days_csv']!, _repeatDaysCsvMeta));
     }
+    if (data.containsKey('scheduled_minutes')) {
+      context.handle(
+          _scheduledMinutesMeta,
+          scheduledMinutes.isAcceptableOrUnknown(
+              data['scheduled_minutes']!, _scheduledMinutesMeta));
+    }
     if (data.containsKey('reminder_minutes')) {
       context.handle(
           _reminderMinutesMeta,
@@ -2066,6 +2079,8 @@ class $RoutineItemsTable extends RoutineItems
           .read(DriftSqlType.string, data['${effectivePrefix}repeat_pattern'])!,
       repeatDaysCsv: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}repeat_days_csv']),
+      scheduledMinutes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}scheduled_minutes']),
       reminderMinutes: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}reminder_minutes']),
       createdAt: attachedDatabase.typeMapping
@@ -2090,6 +2105,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
   final String? details;
   final String repeatPattern;
   final String? repeatDaysCsv;
+  final int? scheduledMinutes;
   final int? reminderMinutes;
   final DateTime createdAt;
   final int manualOrder;
@@ -2101,6 +2117,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       this.details,
       required this.repeatPattern,
       this.repeatDaysCsv,
+      this.scheduledMinutes,
       this.reminderMinutes,
       required this.createdAt,
       required this.manualOrder,
@@ -2119,6 +2136,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
     map['repeat_pattern'] = Variable<String>(repeatPattern);
     if (!nullToAbsent || repeatDaysCsv != null) {
       map['repeat_days_csv'] = Variable<String>(repeatDaysCsv);
+    }
+    if (!nullToAbsent || scheduledMinutes != null) {
+      map['scheduled_minutes'] = Variable<int>(scheduledMinutes);
     }
     if (!nullToAbsent || reminderMinutes != null) {
       map['reminder_minutes'] = Variable<int>(reminderMinutes);
@@ -2143,6 +2163,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       repeatDaysCsv: repeatDaysCsv == null && nullToAbsent
           ? const Value.absent()
           : Value(repeatDaysCsv),
+      scheduledMinutes: scheduledMinutes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(scheduledMinutes),
       reminderMinutes: reminderMinutes == null && nullToAbsent
           ? const Value.absent()
           : Value(reminderMinutes),
@@ -2162,6 +2185,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       details: serializer.fromJson<String?>(json['details']),
       repeatPattern: serializer.fromJson<String>(json['repeatPattern']),
       repeatDaysCsv: serializer.fromJson<String?>(json['repeatDaysCsv']),
+      scheduledMinutes: serializer.fromJson<int?>(json['scheduledMinutes']),
       reminderMinutes: serializer.fromJson<int?>(json['reminderMinutes']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       manualOrder: serializer.fromJson<int>(json['manualOrder']),
@@ -2178,6 +2202,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       'details': serializer.toJson<String?>(details),
       'repeatPattern': serializer.toJson<String>(repeatPattern),
       'repeatDaysCsv': serializer.toJson<String?>(repeatDaysCsv),
+      'scheduledMinutes': serializer.toJson<int?>(scheduledMinutes),
       'reminderMinutes': serializer.toJson<int?>(reminderMinutes),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'manualOrder': serializer.toJson<int>(manualOrder),
@@ -2192,6 +2217,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           Value<String?> details = const Value.absent(),
           String? repeatPattern,
           Value<String?> repeatDaysCsv = const Value.absent(),
+          Value<int?> scheduledMinutes = const Value.absent(),
           Value<int?> reminderMinutes = const Value.absent(),
           DateTime? createdAt,
           int? manualOrder,
@@ -2205,6 +2231,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
         repeatPattern: repeatPattern ?? this.repeatPattern,
         repeatDaysCsv:
             repeatDaysCsv.present ? repeatDaysCsv.value : this.repeatDaysCsv,
+        scheduledMinutes: scheduledMinutes.present
+            ? scheduledMinutes.value
+            : this.scheduledMinutes,
         reminderMinutes: reminderMinutes.present
             ? reminderMinutes.value
             : this.reminderMinutes,
@@ -2226,6 +2255,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       repeatDaysCsv: data.repeatDaysCsv.present
           ? data.repeatDaysCsv.value
           : this.repeatDaysCsv,
+      scheduledMinutes: data.scheduledMinutes.present
+          ? data.scheduledMinutes.value
+          : this.scheduledMinutes,
       reminderMinutes: data.reminderMinutes.present
           ? data.reminderMinutes.value
           : this.reminderMinutes,
@@ -2245,6 +2277,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           ..write('details: $details, ')
           ..write('repeatPattern: $repeatPattern, ')
           ..write('repeatDaysCsv: $repeatDaysCsv, ')
+          ..write('scheduledMinutes: $scheduledMinutes, ')
           ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('manualOrder: $manualOrder, ')
@@ -2261,6 +2294,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       details,
       repeatPattern,
       repeatDaysCsv,
+      scheduledMinutes,
       reminderMinutes,
       createdAt,
       manualOrder,
@@ -2275,6 +2309,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           other.details == this.details &&
           other.repeatPattern == this.repeatPattern &&
           other.repeatDaysCsv == this.repeatDaysCsv &&
+          other.scheduledMinutes == this.scheduledMinutes &&
           other.reminderMinutes == this.reminderMinutes &&
           other.createdAt == this.createdAt &&
           other.manualOrder == this.manualOrder &&
@@ -2288,6 +2323,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
   final Value<String?> details;
   final Value<String> repeatPattern;
   final Value<String?> repeatDaysCsv;
+  final Value<int?> scheduledMinutes;
   final Value<int?> reminderMinutes;
   final Value<DateTime> createdAt;
   final Value<int> manualOrder;
@@ -2299,6 +2335,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     this.details = const Value.absent(),
     this.repeatPattern = const Value.absent(),
     this.repeatDaysCsv = const Value.absent(),
+    this.scheduledMinutes = const Value.absent(),
     this.reminderMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
@@ -2311,6 +2348,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     this.details = const Value.absent(),
     this.repeatPattern = const Value.absent(),
     this.repeatDaysCsv = const Value.absent(),
+    this.scheduledMinutes = const Value.absent(),
     this.reminderMinutes = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
@@ -2323,6 +2361,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     Expression<String>? details,
     Expression<String>? repeatPattern,
     Expression<String>? repeatDaysCsv,
+    Expression<int>? scheduledMinutes,
     Expression<int>? reminderMinutes,
     Expression<DateTime>? createdAt,
     Expression<int>? manualOrder,
@@ -2335,6 +2374,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       if (details != null) 'details': details,
       if (repeatPattern != null) 'repeat_pattern': repeatPattern,
       if (repeatDaysCsv != null) 'repeat_days_csv': repeatDaysCsv,
+      if (scheduledMinutes != null) 'scheduled_minutes': scheduledMinutes,
       if (reminderMinutes != null) 'reminder_minutes': reminderMinutes,
       if (createdAt != null) 'created_at': createdAt,
       if (manualOrder != null) 'manual_order': manualOrder,
@@ -2349,6 +2389,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       Value<String?>? details,
       Value<String>? repeatPattern,
       Value<String?>? repeatDaysCsv,
+      Value<int?>? scheduledMinutes,
       Value<int?>? reminderMinutes,
       Value<DateTime>? createdAt,
       Value<int>? manualOrder,
@@ -2360,6 +2401,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       details: details ?? this.details,
       repeatPattern: repeatPattern ?? this.repeatPattern,
       repeatDaysCsv: repeatDaysCsv ?? this.repeatDaysCsv,
+      scheduledMinutes: scheduledMinutes ?? this.scheduledMinutes,
       reminderMinutes: reminderMinutes ?? this.reminderMinutes,
       createdAt: createdAt ?? this.createdAt,
       manualOrder: manualOrder ?? this.manualOrder,
@@ -2388,6 +2430,9 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     if (repeatDaysCsv.present) {
       map['repeat_days_csv'] = Variable<String>(repeatDaysCsv.value);
     }
+    if (scheduledMinutes.present) {
+      map['scheduled_minutes'] = Variable<int>(scheduledMinutes.value);
+    }
     if (reminderMinutes.present) {
       map['reminder_minutes'] = Variable<int>(reminderMinutes.value);
     }
@@ -2412,6 +2457,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
           ..write('details: $details, ')
           ..write('repeatPattern: $repeatPattern, ')
           ..write('repeatDaysCsv: $repeatDaysCsv, ')
+          ..write('scheduledMinutes: $scheduledMinutes, ')
           ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('manualOrder: $manualOrder, ')
@@ -10174,6 +10220,7 @@ typedef $$RoutineItemsTableCreateCompanionBuilder = RoutineItemsCompanion
   Value<String?> details,
   Value<String> repeatPattern,
   Value<String?> repeatDaysCsv,
+  Value<int?> scheduledMinutes,
   Value<int?> reminderMinutes,
   Value<DateTime> createdAt,
   Value<int> manualOrder,
@@ -10187,6 +10234,7 @@ typedef $$RoutineItemsTableUpdateCompanionBuilder = RoutineItemsCompanion
   Value<String?> details,
   Value<String> repeatPattern,
   Value<String?> repeatDaysCsv,
+  Value<int?> scheduledMinutes,
   Value<int?> reminderMinutes,
   Value<DateTime> createdAt,
   Value<int> manualOrder,
@@ -10239,6 +10287,10 @@ class $$RoutineItemsTableFilterComposer
 
   ColumnFilters<String> get repeatDaysCsv => $composableBuilder(
       column: $table.repeatDaysCsv, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get scheduledMinutes => $composableBuilder(
+      column: $table.scheduledMinutes,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get reminderMinutes => $composableBuilder(
       column: $table.reminderMinutes,
@@ -10305,6 +10357,10 @@ class $$RoutineItemsTableOrderingComposer
       column: $table.repeatDaysCsv,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get scheduledMinutes => $composableBuilder(
+      column: $table.scheduledMinutes,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get reminderMinutes => $composableBuilder(
       column: $table.reminderMinutes,
       builder: (column) => ColumnOrderings(column));
@@ -10345,6 +10401,9 @@ class $$RoutineItemsTableAnnotationComposer
 
   GeneratedColumn<String> get repeatDaysCsv => $composableBuilder(
       column: $table.repeatDaysCsv, builder: (column) => column);
+
+  GeneratedColumn<int> get scheduledMinutes => $composableBuilder(
+      column: $table.scheduledMinutes, builder: (column) => column);
 
   GeneratedColumn<int> get reminderMinutes => $composableBuilder(
       column: $table.reminderMinutes, builder: (column) => column);
@@ -10409,6 +10468,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             Value<String?> details = const Value.absent(),
             Value<String> repeatPattern = const Value.absent(),
             Value<String?> repeatDaysCsv = const Value.absent(),
+            Value<int?> scheduledMinutes = const Value.absent(),
             Value<int?> reminderMinutes = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
@@ -10421,6 +10481,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             details: details,
             repeatPattern: repeatPattern,
             repeatDaysCsv: repeatDaysCsv,
+            scheduledMinutes: scheduledMinutes,
             reminderMinutes: reminderMinutes,
             createdAt: createdAt,
             manualOrder: manualOrder,
@@ -10433,6 +10494,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             Value<String?> details = const Value.absent(),
             Value<String> repeatPattern = const Value.absent(),
             Value<String?> repeatDaysCsv = const Value.absent(),
+            Value<int?> scheduledMinutes = const Value.absent(),
             Value<int?> reminderMinutes = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
@@ -10445,6 +10507,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             details: details,
             repeatPattern: repeatPattern,
             repeatDaysCsv: repeatDaysCsv,
+            scheduledMinutes: scheduledMinutes,
             reminderMinutes: reminderMinutes,
             createdAt: createdAt,
             manualOrder: manualOrder,

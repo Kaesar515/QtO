@@ -81,5 +81,62 @@ void main() {
 
       await cleanupRoutineScreen(tester);
     });
+
+    testWidgets('routine header exposes a sort control', (tester) async {
+      await pumpRoutineScreen(tester);
+
+      expect(find.byIcon(Icons.sort_rounded), findsOneWidget);
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('routine sort menu can order routines by scheduled time',
+        (tester) async {
+      routines = <RoutineItem>[
+        RoutineItem(
+          id: 1,
+          title: 'Late stretch',
+          details: null,
+          repeatPattern: 'daily',
+          repeatDaysCsv: null,
+          scheduledMinutes: 11 * 60,
+          reminderMinutes: null,
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 0,
+          archived: false,
+        ),
+        RoutineItem(
+          id: 2,
+          title: 'Early journal',
+          details: null,
+          repeatPattern: 'daily',
+          repeatDaysCsv: null,
+          scheduledMinutes: 8 * 60,
+          reminderMinutes: null,
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 1,
+          archived: false,
+        ),
+      ];
+
+      await pumpRoutineScreen(tester);
+
+      expect(
+        tester.getTopLeft(find.text('Late stretch')).dy,
+        lessThan(tester.getTopLeft(find.text('Early journal')).dy),
+      );
+
+      await tester.tap(find.byIcon(Icons.sort_rounded));
+      await pumpTestFrames(tester);
+      await tester.tap(find.text('Time'));
+      await pumpTestFrames(tester);
+
+      expect(
+        tester.getTopLeft(find.text('Early journal')).dy,
+        lessThan(tester.getTopLeft(find.text('Late stretch')).dy),
+      );
+
+      await cleanupRoutineScreen(tester);
+    });
   });
 }

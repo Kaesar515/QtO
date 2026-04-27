@@ -15,34 +15,52 @@ class AppMenuOptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: active ? AppTheme.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTheme.spaceSm,
-        vertical: 11,
-      ),
-      child: Row(
-        children: [
-          Icon(
-            icon,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      child: Container(
+        decoration: BoxDecoration(
+          color: active
+              ? AppTheme.primary.withValues(alpha: 0.16)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          border: Border.all(
             color: active
-                ? Colors.black
-                : AppTheme.mutedTextColor(context, opacity: 0.88),
+                ? AppTheme.primary.withValues(alpha: 0.32)
+                : Colors.transparent,
+            width: active ? 1.2 : 1,
           ),
-          const SizedBox(width: AppTheme.spaceSm),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: active
-                      ? Colors.black
-                      : Theme.of(context).colorScheme.onSurface,
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-        ],
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTheme.spaceSm,
+          vertical: 11,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: active
+                  ? AppTheme.primary
+                  : AppTheme.mutedTextColor(context, opacity: 0.88),
+            ),
+            const SizedBox(width: AppTheme.spaceSm),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: active
+                        ? AppTheme.primary
+                        : Theme.of(context).colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const Spacer(),
+            if (active)
+              const Icon(
+                Icons.check_rounded,
+                size: 18,
+                color: AppTheme.primary,
+              ),
+          ],
+        ),
       ),
     );
   }

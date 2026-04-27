@@ -45,6 +45,7 @@ class RoutinesRepository {
     String? details,
     String repeatPattern = 'daily',
     String? repeatDaysCsv,
+    int? scheduledMinutes,
     int? reminderMinutes,
   }) async {
     final resolvedOrder = await _nextManualOrder();
@@ -54,6 +55,7 @@ class RoutinesRepository {
           details: Value(details),
           repeatPattern: Value(repeatPattern),
           repeatDaysCsv: Value(repeatDaysCsv),
+          scheduledMinutes: Value(scheduledMinutes),
           reminderMinutes: Value(reminderMinutes),
           manualOrder: Value(resolvedOrder),
         ));
@@ -65,6 +67,7 @@ class RoutinesRepository {
     String? details,
     required String repeatPattern,
     String? repeatDaysCsv,
+    int? scheduledMinutes,
     int? reminderMinutes,
   }) {
     return (db.update(db.routineItems)..where((t) => t.id.equals(routineId)))
@@ -74,6 +77,7 @@ class RoutinesRepository {
         details: Value(details),
         repeatPattern: Value(repeatPattern),
         repeatDaysCsv: Value(repeatDaysCsv),
+        scheduledMinutes: Value(scheduledMinutes),
         reminderMinutes: Value(reminderMinutes),
       ),
     );

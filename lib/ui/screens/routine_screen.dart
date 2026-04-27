@@ -4,7 +4,9 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
+import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/widgets/routine_editor_dialog.dart';
@@ -13,6 +15,11 @@ final selectedRoutineDateProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();
   return DateTime(now.year, now.month, now.day);
 });
+
+enum _RoutineSortMode { manual, time }
+
+final selectedRoutineSortProvider =
+    StateProvider<_RoutineSortMode>((ref) => _RoutineSortMode.manual);
 
 final activeRoutinesProvider =
     StreamProvider.autoDispose<List<RoutineItem>>((ref) {
@@ -38,6 +45,7 @@ class RoutineScreen extends ConsumerWidget {
     final routinesAsync = ref.watch(activeRoutinesProvider);
     final archivedAsync = ref.watch(archivedRoutinesProvider);
     final logsAsync = ref.watch(selectedRoutineLogsProvider);
+    final sortMode = ref.watch(selectedRoutineSortProvider);
     final selectedDate =
         normalizeRoutineDate(ref.watch(selectedRoutineDateProvider));
     final today = normalizeRoutineDate(DateTime.now());
@@ -86,6 +94,40 @@ class RoutineScreen extends ConsumerWidget {
                           selectedDate: selectedDate,
                         ),
                         const SizedBox(width: 12),
+                        PopupMenuButton<_RoutineSortMode>(
+                          tooltip: 'Sort routines',
+                          onSelected: (mode) => ref
+                              .read(selectedRoutineSortProvider.notifier)
+                              .state = mode,
+                          color: AppTheme.menuSurfaceColor(context),
+                          offset: const Offset(0, 54),
+                          shape: AppTheme.popupMenuShape(context),
+                          itemBuilder: (context) => [
+                            for (final mode in _RoutineSortMode.values)
+                              PopupMenuItem<_RoutineSortMode>(
+                                value: mode,
+                                padding: EdgeInsets.zero,
+                                child: AppMenuOptionRow(
+                                  icon: mode == _RoutineSortMode.time
+                                      ? Icons.schedule_rounded
+                                      : Icons.drag_indicator_rounded,
+                                  label: mode == _RoutineSortMode.time
+                                      ? 'Time'
+                                      : 'Custom order',
+                                  active: mode == sortMode,
+                                ),
+                              ),
+                          ],
+                          child: const AppIconActionButton(
+                            icon: Icons.sort_rounded,
+                            onTap: null,
+                            surface: false,
+                            size: 44,
+                            iconSize: 24,
+                            borderRadius: 14,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         AppIconActionButton(
                           icon: Icons.archive_outlined,
                           onTap: () => _showArchivedRoutinesSheet(
@@ -94,11 +136,19 @@ class RoutineScreen extends ConsumerWidget {
                             archivedAsync.asData?.value ??
                                 const <RoutineItem>[],
                           ),
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
                         ),
                         const SizedBox(width: 12),
                         AppIconActionButton(
                           icon: Icons.menu,
                           onTap: () => Scaffold.of(context).openEndDrawer(),
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
                         ),
                       ],
                     ),
@@ -185,57 +235,51 @@ class RoutineScreen extends ConsumerWidget {
                         ),
                       )
                       .toList(growable: false);
+                  final orderedEntries = _sortRoutineEntries(
+                    entries,
+                    sortMode: sortMode,
+                  );
+                  final dragEnabled = sortMode == _RoutineSortMode.manual;
 
                   return SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
-                    sliver: SliverReorderableList(
-                      itemCount: entries.length,
-                      onReorder: (oldIndex, newIndex) => _reorderRoutines(
-                        ref,
-                        entries,
-                        oldIndex,
-                        newIndex,
-                      ),
-                      proxyDecorator: (child, _, __) => Material(
-                        color: Colors.transparent,
-                        child: child,
-                      ),
-                      itemBuilder: (context, index) {
-                        final entry = entries[index];
-                        return Padding(
-                          key: ValueKey(
-                              'routine-reorder-item-${entry.routine.id}'),
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _RoutineCard(
-                            entry: entry,
-                            onToggle: entry.isScheduledOnSelectedDate
-                                ? (value) => ref
-                                    .read(routinesRepositoryProvider)
-                                    .toggleRoutineCompletion(
-                                      entry.routine.id,
-                                      selectedDate,
-                                      value,
-                                    )
-                                : null,
-                            onEdit: () => _showRoutineEditor(context,
-                                routine: entry.routine),
-                            onLongPress: (position) => _showRoutineActionsSheet(
-                              context,
+                    sliver: dragEnabled
+                        ? SliverReorderableList(
+                            itemCount: orderedEntries.length,
+                            onReorder: (oldIndex, newIndex) => _reorderRoutines(
                               ref,
-                              routine: entry.routine,
-                              globalPosition: position,
+                              orderedEntries,
+                              oldIndex,
+                              newIndex,
                             ),
-                            dragHandle: ReorderableDelayedDragStartListener(
-                              index: index,
-                              child: _buildRoutineDragHandleVisual(
+                            proxyDecorator: (child, _, __) => Material(
+                              color: Colors.transparent,
+                              child: child,
+                            ),
+                            itemBuilder: (context, index) {
+                              return _buildRoutineRow(
                                 context,
-                                entry.routine.id,
-                              ),
-                            ),
+                                ref,
+                                entry: orderedEntries[index],
+                                selectedDate: selectedDate,
+                                index: index,
+                                dragEnabled: true,
+                              );
+                            },
+                          )
+                        : SliverList.builder(
+                            itemCount: orderedEntries.length,
+                            itemBuilder: (context, index) {
+                              return _buildRoutineRow(
+                                context,
+                                ref,
+                                entry: orderedEntries[index],
+                                selectedDate: selectedDate,
+                                index: index,
+                                dragEnabled: false,
+                              );
+                            },
                           ),
-                        );
-                      },
-                    ),
                   );
                 },
                 loading: () => const SliverFillRemaining(
@@ -300,7 +344,7 @@ class RoutineScreen extends ConsumerWidget {
       context: context,
       barrierLabel: 'Routine actions',
       barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.2),
+      barrierColor: Colors.transparent,
       pageBuilder: (_, __, ___) {
         Future<void> runAction(Future<void> Function() action) async {
           Navigator.of(context, rootNavigator: true).pop();
@@ -323,13 +367,7 @@ class RoutineScreen extends ConsumerWidget {
                     border: Border.all(
                       color: AppTheme.borderColorFor(context, opacity: 0.92),
                     ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x33000000),
-                        blurRadius: 18,
-                        offset: Offset(0, 10),
-                      ),
-                    ],
+                    boxShadow: AppTheme.panelShadow(context),
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -390,89 +428,78 @@ class RoutineScreen extends ConsumerWidget {
     WidgetRef ref,
     List<RoutineItem> archived,
   ) async {
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Archived routines',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const SizedBox(height: 14),
-              if (archived.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 18),
+      builder: (dialogContext) => AppDialogShell(
+        title: 'Archived Routines',
+        icon: Icons.archive_outlined,
+        maxWidth: 560,
+        maxHeight: 560,
+        bodyPadding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: archived.isEmpty
+            ? const Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 4),
                   child: Text('No archived routines yet.'),
-                )
-              else
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: archived.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      final routine = archived[index];
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: AppTheme.softSurfaceColor(context),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color:
-                                AppTheme.borderColorFor(context, opacity: 0.6),
-                          ),
-                        ),
-                        child: ListTile(
-                          title: Text(routine.title),
-                          subtitle: Text(formatRoutineScheduleSummary(routine)),
-                          trailing: Wrap(
-                            spacing: 8,
-                            children: [
-                              TextButton(
-                                onPressed: () async {
-                                  await ref
-                                      .read(routinesRepositoryProvider)
-                                      .restoreRoutine(routine.id);
-                                  if (!context.mounted) {
-                                    return;
-                                  }
-                                  Navigator.of(context).pop();
-                                },
-                                child: const Text('Restore'),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  await ref
-                                      .read(routinesRepositoryProvider)
-                                      .deleteRoutine(routine.id);
-                                  if (!context.mounted) {
-                                    return;
-                                  }
-                                  Navigator.of(context).pop();
-                                },
-                                child: const Text(
-                                  'Delete',
-                                  style: TextStyle(color: Colors.redAccent),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
                 ),
-            ],
-          ),
-        ),
+              )
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: archived.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final routine = archived[index];
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: AppTheme.softSurfaceColor(context),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: AppTheme.borderColorFor(context, opacity: 0.6),
+                      ),
+                    ),
+                    child: ListTile(
+                      title: Text(routine.title),
+                      subtitle: Text(
+                        _formatRoutineMetaLabel(context, routine) ??
+                            formatRoutineScheduleSummary(routine),
+                      ),
+                      trailing: Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(routinesRepositoryProvider)
+                                  .restoreRoutine(routine.id);
+                              if (!dialogContext.mounted) {
+                                return;
+                              }
+                              Navigator.of(dialogContext).pop();
+                            },
+                            child: const Text('Restore'),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(routinesRepositoryProvider)
+                                  .deleteRoutine(routine.id);
+                              if (!dialogContext.mounted) {
+                                return;
+                              }
+                              Navigator.of(dialogContext).pop();
+                            },
+                            child: const Text(
+                              'Delete',
+                              style: TextStyle(color: Colors.redAccent),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }
@@ -517,6 +544,82 @@ class RoutineScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  Widget _buildRoutineRow(
+    BuildContext context,
+    WidgetRef ref, {
+    required _RoutineListEntry entry,
+    required DateTime selectedDate,
+    required int index,
+    required bool dragEnabled,
+  }) {
+    return Padding(
+      key: ValueKey('routine-reorder-item-${entry.routine.id}'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: _RoutineCard(
+        entry: entry,
+        onToggle: entry.isScheduledOnSelectedDate
+            ? (value) => ref.read(routinesRepositoryProvider).toggleRoutineCompletion(
+                  entry.routine.id,
+                  selectedDate,
+                  value,
+                )
+            : null,
+        onEdit: () => _showRoutineEditor(context, routine: entry.routine),
+        onLongPress: (position) => _showRoutineActionsSheet(
+          context,
+          ref,
+          routine: entry.routine,
+          globalPosition: position,
+        ),
+        dragHandle: dragEnabled
+            ? ReorderableDelayedDragStartListener(
+                index: index,
+                child: _buildRoutineDragHandleVisual(
+                  context,
+                  entry.routine.id,
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+
+  List<_RoutineListEntry> _sortRoutineEntries(
+    List<_RoutineListEntry> entries, {
+    required _RoutineSortMode sortMode,
+  }) {
+    if (sortMode == _RoutineSortMode.manual) {
+      return entries;
+    }
+
+    final sorted = List<_RoutineListEntry>.from(entries);
+    sorted.sort((a, b) {
+      final aMinutes = a.routine.scheduledMinutes;
+      final bMinutes = b.routine.scheduledMinutes;
+      if (aMinutes != null && bMinutes != null) {
+        final compare = aMinutes.compareTo(bMinutes);
+        if (compare != 0) {
+          return compare;
+        }
+      } else if (aMinutes != null || bMinutes != null) {
+        return aMinutes == null ? 1 : -1;
+      }
+
+      final manualCompare =
+          a.routine.manualOrder.compareTo(b.routine.manualOrder);
+      if (manualCompare != 0) {
+        return manualCompare;
+      }
+      final createdCompare =
+          a.routine.createdAt.compareTo(b.routine.createdAt);
+      if (createdCompare != 0) {
+        return createdCompare;
+      }
+      return a.routine.id.compareTo(b.routine.id);
+    });
+    return sorted;
   }
 }
 
@@ -589,6 +692,7 @@ class _RoutineCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final isDisabled = !entry.isScheduledOnSelectedDate;
+    final metaLabel = _formatRoutineMetaLabel(context, entry.routine);
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -615,22 +719,43 @@ class _RoutineCard extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(
-                entry.routine.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: isDisabled
-                      ? onSurface.withValues(alpha: 0.5)
-                      : entry.completedOnSelectedDate
-                          ? onSurface.withValues(alpha: 0.35)
-                          : onSurface,
-                  decoration: entry.completedOnSelectedDate
-                      ? TextDecoration.lineThrough
-                      : null,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    entry.routine.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: isDisabled
+                          ? onSurface.withValues(alpha: 0.5)
+                          : entry.completedOnSelectedDate
+                              ? onSurface.withValues(alpha: 0.35)
+                              : onSurface,
+                      decoration: entry.completedOnSelectedDate
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
+                  ),
+                  if (metaLabel != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      metaLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDisabled
+                            ? onSurface.withValues(alpha: 0.34)
+                            : AppTheme.mutedTextColor(context, opacity: 0.82),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (dragHandle != null) ...[
@@ -671,12 +796,16 @@ class _RoutineActionTile extends StatelessWidget {
             children: [
               Icon(icon, size: 20, color: color),
               const SizedBox(width: 12),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: color,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
                 ),
               ),
             ],
@@ -773,6 +902,26 @@ class _RoutineListEntry {
   final RoutineItem routine;
   final bool isScheduledOnSelectedDate;
   final bool completedOnSelectedDate;
+}
+
+String? _formatRoutineMetaLabel(BuildContext context, RoutineItem routine) {
+  final parts = <String>[];
+  if (routine.scheduledMinutes != null) {
+    parts.add(_formatRoutineMinutes(context, routine.scheduledMinutes!));
+  }
+  final scheduleLabel = formatRoutineScheduleSummary(routine);
+  if (scheduleLabel != 'Daily' || parts.isNotEmpty) {
+    parts.add(scheduleLabel);
+  }
+  if (parts.isEmpty) {
+    return null;
+  }
+  return parts.join(' · ');
+}
+
+String _formatRoutineMinutes(BuildContext context, int minutes) {
+  final value = DateTime(2026, 1, 1, minutes ~/ 60, minutes % 60);
+  return TimeOfDay.fromDateTime(value).format(context);
 }
 
 String _weekdayName(int weekday) {

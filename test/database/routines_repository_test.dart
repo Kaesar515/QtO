@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:drift/drift.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
@@ -42,6 +43,22 @@ void main() {
 
       final routine = await routinesRepository.getRoutineById(routineId);
       expect(routine?.reminderMinutes, 9 * 60 + 30);
+    });
+
+    test('routine items persist a dedicated scheduled time column', () async {
+      final routineId = await routinesRepository.addRoutine(title: 'Stretch');
+
+      await db.customStatement(
+        'UPDATE routine_items SET scheduled_minutes = ? WHERE id = ?',
+        <Object>[10 * 60, routineId],
+      );
+
+      final row = await db.customSelect(
+        'SELECT scheduled_minutes FROM routine_items WHERE id = ?',
+        variables: <Variable<Object>>[Variable<int>(routineId)],
+      ).getSingle();
+
+      expect(row.read<int?>('scheduled_minutes'), 10 * 60);
     });
   });
 }

@@ -15,6 +15,7 @@ import 'package:mind_flow/database/note_editor_state.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
 
@@ -1253,37 +1254,34 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   }
 
   Future<void> _showAttachmentSourceSelector(BuildContext context) async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await showDialog<ImageSource>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppTheme.borderColorFor(context, opacity: 0.72),
-                  borderRadius: BorderRadius.circular(999),
-                ),
+      builder: (dialogContext) => AppDialogShell(
+        title: 'Add Attachment',
+        icon: Icons.add_photo_alternate_outlined,
+        maxWidth: 420,
+        maxHeight: 280,
+        bodyPadding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Choose from gallery'),
-                onTap: () => Navigator.pop(context, ImageSource.gallery),
+              onTap: () => Navigator.pop(dialogContext, ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-              ListTile(
-                leading: const Icon(Icons.photo_camera_outlined),
-                title: const Text('Take photo'),
-                onTap: () => Navigator.pop(context, ImageSource.camera),
-              ),
-            ],
-          ),
+              onTap: () => Navigator.pop(dialogContext, ImageSource.camera),
+            ),
+          ],
         ),
       ),
     );

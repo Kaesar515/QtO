@@ -13,6 +13,7 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_import_dialog.dart';
@@ -240,35 +241,25 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     ThemeMode current,
   ) {
-    final theme = Theme.of(context);
-
-    showModalBottomSheet(
+    showDialog<void>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(24),
+      builder: (dialogContext) {
+        return AppDialogShell(
+          title: 'Choose Theme',
+          icon: Icons.palette_outlined,
+          maxWidth: 420,
+          maxHeight: 360,
+          bodyPadding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Choose Theme',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 20),
               _ThemeOption(
                 icon: Icons.dark_mode,
                 label: 'Dark Mode',
                 isSelected: current == ThemeMode.dark,
                 onTap: () {
                   ref.read(themeModeProvider.notifier).state = ThemeMode.dark;
-                  Navigator.pop(context);
+                  Navigator.pop(dialogContext);
                 },
               ),
               _ThemeOption(
@@ -277,7 +268,7 @@ class SettingsScreen extends ConsumerWidget {
                 isSelected: current == ThemeMode.light,
                 onTap: () {
                   ref.read(themeModeProvider.notifier).state = ThemeMode.light;
-                  Navigator.pop(context);
+                  Navigator.pop(dialogContext);
                 },
               ),
               _ThemeOption(
@@ -286,10 +277,9 @@ class SettingsScreen extends ConsumerWidget {
                 isSelected: current == ThemeMode.system,
                 onTap: () {
                   ref.read(themeModeProvider.notifier).state = ThemeMode.system;
-                  Navigator.pop(context);
+                  Navigator.pop(dialogContext);
                 },
               ),
-              const SizedBox(height: 16),
             ],
           ),
         );

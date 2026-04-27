@@ -59,6 +59,7 @@ class StatsScreen extends ConsumerWidget {
                     AppIconActionButton(
                       icon: Icons.menu,
                       onTap: () => Scaffold.of(context).openEndDrawer(),
+                      surface: false,
                     ),
                   ],
                 ),

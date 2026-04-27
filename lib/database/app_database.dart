@@ -74,6 +74,7 @@ class RoutineItems extends Table {
   TextColumn get details => text().nullable()();
   TextColumn get repeatPattern => text().withDefault(const Constant('daily'))();
   TextColumn get repeatDaysCsv => text().nullable()();
+  IntColumn get scheduledMinutes => integer().nullable()();
   IntColumn get reminderMinutes => integer().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   IntColumn get manualOrder => integer().withDefault(const Constant(0))();
@@ -275,7 +276,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -645,6 +646,11 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 23) {
             await _createCustomTablesIfNeeded();
+          }
+          if (from < 24) {
+            if (!await _hasColumn('routine_items', 'scheduled_minutes')) {
+              await m.addColumn(routineItems, routineItems.scheduledMinutes);
+            }
           }
         },
       );

@@ -16,6 +16,7 @@ import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 
 class AiSettingsSection extends ConsumerWidget {
   const AiSettingsSection({super.key});
@@ -507,21 +508,29 @@ class AiSettingsSection extends ConsumerWidget {
     AiRuntimeSelectionRecord? selection,
     String? activeModelId,
   ) {
-    showModalBottomSheet<void>(
+    showDialog<void>(
       context: parentContext,
-      builder: (context) {
-        return SafeArea(
+      builder: (dialogContext) {
+        return AppDialogShell(
+          title: 'Select Backend',
+          icon: Icons.tune_rounded,
+          maxWidth: 560,
+          maxHeight: 560,
+          bodyPadding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           child: ListView(
             shrinkWrap: true,
             children: [
               ListTile(
                 title: const Text('Auto'),
                 subtitle: const Text('Use the ranked backend winner'),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
                 trailing: selection?.manualOverrideBackend == null
                     ? const Icon(Icons.check)
                     : null,
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(dialogContext);
                   _runAction(
                     parentContext,
                     () => ref.read(aiRuntimeManagerProvider).resetToAuto(),
@@ -546,7 +555,7 @@ class AiSettingsSection extends ConsumerWidget {
                           )
                       ? null
                       : () {
-                          Navigator.pop(context);
+                          Navigator.pop(dialogContext);
                           _runAction(
                             parentContext,
                             () => ref
@@ -1232,7 +1241,8 @@ class _BenchmarkTile extends StatelessWidget {
     final benchmarkNote =
         record == null ? null : aiRuntimeProfileBenchmarkNote(record!);
     final subtitle = switch (record) {
-      null => 'Run backend check to see whether this phone exposes this backend.',
+      null =>
+        'Run backend check to see whether this phone exposes this backend.',
       _ when _isCompatibleWithoutBenchmark(record!) =>
         'Compatible on this device. AI can use it now. Run speed benchmark to measure timing here.',
       _ when !record!.available => record!.failureReason ?? 'Unavailable',
@@ -1243,9 +1253,8 @@ class _BenchmarkTile extends StatelessWidget {
       _ =>
         'Backend score ${record!.score.toStringAsFixed(1)} | refine ${record!.promptMs} ms | chat starts ${record!.firstTokenMs} ms | short chat ~$estimatedShortChatMs ms | action extract ${record!.realisticCaseMs} ms',
     };
-    final displaySubtitle = benchmarkNote == null
-        ? subtitle
-        : '$subtitle\n$benchmarkNote';
+    final displaySubtitle =
+        benchmarkNote == null ? subtitle : '$subtitle\n$benchmarkNote';
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),

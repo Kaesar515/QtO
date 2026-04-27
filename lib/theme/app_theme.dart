@@ -384,6 +384,9 @@ class AppTheme {
   }) {
     return PopupMenuThemeData(
       color: backgroundColor,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
       textStyle: TextStyle(
         fontFamily: bodyFontFamily,
         color: foregroundColor,
@@ -394,6 +397,7 @@ class AppTheme {
         borderRadius: BorderRadius.circular(radiusXl),
         side: BorderSide(color: borderColor),
       ),
+      menuPadding: const EdgeInsets.all(spaceXs),
     );
   }
 

@@ -23,6 +23,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
   late final TextEditingController _detailsController;
   late String _repeatPattern;
   late Set<int> _selectedDays;
+  late int? _scheduledMinutes;
   late int? _reminderMinutes;
 
   bool get _isEditing => widget.routine != null;
@@ -37,6 +38,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
     _selectedDays = routine == null
         ? <int>{DateTime.now().weekday}
         : routineScheduledWeekdays(routine);
+    _scheduledMinutes = routine?.scheduledMinutes;
     _reminderMinutes = routine?.reminderMinutes;
   }
 
@@ -186,6 +188,33 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                 ],
                 const SizedBox(height: 18),
                 Text(
+                  'Routine time',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.mutedTextColor(context, opacity: 0.74),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _PatternChip(
+                      label: 'None',
+                      active: _scheduledMinutes == null,
+                      onTap: () => setState(() => _scheduledMinutes = null),
+                    ),
+                    _PatternChip(
+                      label: _scheduledMinutes == null
+                          ? 'Set time'
+                          : _formatMinutesLabel(_scheduledMinutes!),
+                      active: _scheduledMinutes != null,
+                      onTap: () => _pickScheduledTime(context),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text(
                   'Reminder',
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
@@ -205,7 +234,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                     _PatternChip(
                       label: _reminderMinutes == null
                           ? 'Set time'
-                          : _formatReminderLabel(_reminderMinutes!),
+                          : _formatMinutesLabel(_reminderMinutes!),
                       active: _reminderMinutes != null,
                       onTap: () => _pickReminderTime(context),
                     ),
@@ -273,6 +302,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
         details: details.isEmpty ? null : details,
         repeatPattern: _repeatPattern,
         repeatDaysCsv: repeatDaysCsv,
+        scheduledMinutes: _scheduledMinutes,
         reminderMinutes: _reminderMinutes,
       );
     } else {
@@ -282,6 +312,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
         details: details.isEmpty ? null : details,
         repeatPattern: _repeatPattern,
         repeatDaysCsv: repeatDaysCsv,
+        scheduledMinutes: _scheduledMinutes,
         reminderMinutes: _reminderMinutes,
       );
     }
@@ -309,14 +340,31 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
     });
   }
 
-  String _formatReminderLabel(int reminderMinutes) {
+  Future<void> _pickScheduledTime(BuildContext dialogContext) async {
+    final initialMinutes = _scheduledMinutes ?? (9 * 60);
+    final picked = await showTimePicker(
+      context: dialogContext,
+      initialTime: TimeOfDay(
+        hour: initialMinutes ~/ 60,
+        minute: initialMinutes % 60,
+      ),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    setState(() {
+      _scheduledMinutes = (picked.hour * 60) + picked.minute;
+    });
+  }
+
+  String _formatMinutesLabel(int minutes) {
     final now = DateTime.now();
     final value = DateTime(
       now.year,
       now.month,
       now.day,
-      reminderMinutes ~/ 60,
-      reminderMinutes % 60,
+      minutes ~/ 60,
+      minutes % 60,
     );
     return TimeOfDay.fromDateTime(value).format(context);
   }

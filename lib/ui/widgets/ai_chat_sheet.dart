@@ -15,6 +15,7 @@ import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -329,11 +330,16 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _openHistory() async {
-    final selectedConversationId = await showModalBottomSheet<int>(
+    final selectedConversationId = await showDialog<int>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) => const _ConversationHistorySheet(),
+      builder: (dialogContext) => const AppDialogShell(
+        title: 'Chat History',
+        icon: Icons.history_rounded,
+        maxWidth: 560,
+        maxHeight: 620,
+        bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: _ConversationHistorySheet(),
+      ),
     );
 
     if (selectedConversationId == null || !mounted) return;
@@ -810,11 +816,16 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
     final attachmentPath = _normalizedMessageAttachmentPath(widget.message);
     if (noteText.isEmpty && attachmentPath == null) return;
 
-    final noteId = await showModalBottomSheet<int>(
+    final noteId = await showDialog<int>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (context) => const _NoteTargetPickerSheet(),
+      builder: (dialogContext) => const AppDialogShell(
+        title: 'Add To Note',
+        icon: Icons.note_add_outlined,
+        maxWidth: 560,
+        maxHeight: 620,
+        bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: _NoteTargetPickerSheet(),
+      ),
     );
 
     if (noteId == null) return;
@@ -924,109 +935,83 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notesAsync = ref.watch(_chatNoteTargetsProvider);
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 44,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurface
-                    .withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Add to note',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Choose which note should receive this chat content.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurface
-                    .withValues(alpha: 0.62),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 360,
-              child: notesAsync.when(
-                data: (notes) {
-                  if (notes.isEmpty) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 24),
-                        child: Text(
-                          'No notes available yet. Use "Save note" first.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.62),
-                          ),
-                        ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Choose which note should receive this chat content.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 360,
+          child: notesAsync.when(
+            data: (notes) {
+              if (notes.isEmpty) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      'No notes available yet. Use "Save note" first.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.62),
                       ),
-                    );
-                  }
+                    ),
+                  ),
+                );
+              }
 
-                  return ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: notes.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final note = notes[index];
-                      final preview =
-                          (note.refinedText ?? note.originalText).trim();
-                      return Material(
-                        color: AppTheme.softSurfaceColor(context),
+              return ListView.separated(
+                shrinkWrap: true,
+                itemCount: notes.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final note = notes[index];
+                  final preview =
+                      (note.refinedText ?? note.originalText).trim();
+                  return Material(
+                    color: AppTheme.softSurfaceColor(context),
+                    borderRadius: BorderRadius.circular(18),
+                    child: ListTile(
+                      onTap: () => Navigator.of(context).pop(note.id),
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
-                        child: ListTile(
-                          onTap: () => Navigator.of(context).pop(note.id),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          title: Text(
-                            note.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: preview.isEmpty
-                              ? null
-                              : Text(
-                                  preview,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                        ),
-                      );
-                    },
+                      ),
+                      title: Text(
+                        note.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: preview.isEmpty
+                          ? null
+                          : Text(
+                              preview,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                    ),
                   );
                 },
-                loading: () => const Center(
-                  child: CircularProgressIndicator(color: AppTheme.primary),
-                ),
-                error: (error, _) => Center(
-                  child: Text('Failed to load notes: $error'),
-                ),
-              ),
+              );
+            },
+            loading: () => const Center(
+              child: CircularProgressIndicator(color: AppTheme.primary),
             ),
-          ],
+            error: (error, _) => Center(
+              child: Text('Failed to load notes: $error'),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -1309,91 +1294,67 @@ class _ConversationHistorySheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final conversationsAsync = ref.watch(chatConversationsProvider);
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
-        child: conversationsAsync.when(
-          data: (conversations) {
-            if (conversations.isEmpty) {
-              return const SizedBox(
-                height: 180,
-                child: Center(child: Text('No saved chats yet.')),
-              );
-            }
+    return conversationsAsync.when(
+      data: (conversations) {
+        if (conversations.isEmpty) {
+          return const SizedBox(
+            height: 180,
+            child: Center(child: Text('No saved chats yet.')),
+          );
+        }
 
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  tileColor: AppTheme.softSurfaceColor(context),
-                  leading: const Icon(
-                    Icons.add_comment_outlined,
-                    color: AppTheme.primary,
-                  ),
-                  title: const Text('Start new chat'),
-                  onTap: () => Navigator.pop(context, 0),
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  width: 44,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .onSurface
-                        .withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Chat History',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: conversations.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final conversation = conversations[index];
-                      return ListTile(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        tileColor: AppTheme.softSurfaceColor(context),
-                        title: Text(
-                          conversation.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(_formatDate(conversation.updatedAt)),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.pop(context, conversation.id),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          },
-          loading: () => const SizedBox(
-            height: 180,
-            child: Center(
-              child: CircularProgressIndicator(color: AppTheme.primary),
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              tileColor: AppTheme.softSurfaceColor(context),
+              leading: const Icon(
+                Icons.add_comment_outlined,
+                color: AppTheme.primary,
+              ),
+              title: const Text('Start new chat'),
+              onTap: () => Navigator.pop(context, 0),
             ),
-          ),
-          error: (error, _) => SizedBox(
-            height: 180,
-            child: Center(child: Text('Error: $error')),
-          ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: conversations.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final conversation = conversations[index];
+                  return ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    tileColor: AppTheme.softSurfaceColor(context),
+                    title: Text(
+                      conversation.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(_formatDate(conversation.updatedAt)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.pop(context, conversation.id),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+      loading: () => const SizedBox(
+        height: 180,
+        child: Center(
+          child: CircularProgressIndicator(color: AppTheme.primary),
         ),
+      ),
+      error: (error, _) => SizedBox(
+        height: 180,
+        child: Center(child: Text('Error: $error')),
       ),
     );
   }

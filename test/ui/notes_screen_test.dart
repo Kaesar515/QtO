@@ -208,7 +208,7 @@ void main() {
       await tester.longPress(find.text('First note'));
       await pumpTestFrames(tester);
 
-      expect(find.text('Open note'), findsOneWidget);
+      expect(find.text('Open note'), findsNothing);
       expect(find.text('Convert to task'), findsOneWidget);
       expect(find.text('Convert to calendar event'), findsOneWidget);
       expect(find.text('Apply labels'), findsOneWidget);

@@ -16,6 +16,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
@@ -504,13 +505,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     return Row(
       children: [
         SizedBox(
-          width: 86,
+          width: 72,
           height: 54,
-          child: Align(
-            alignment: Alignment.centerLeft,
+          child: Center(
             child: SizedBox(
-              width: 77,
-              height: 49,
+              width: 52,
+              height: 52,
               child: Image.asset(
                 _notesHeaderLogoAsset,
                 fit: BoxFit.contain,
@@ -538,12 +538,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         : _NotesViewMode.grid;
                   });
                 },
+                surface: false,
                 size: 36,
                 iconSize: 19,
                 borderRadius: 14,
               ),
               PopupMenuButton<_NotesSortMode>(
-                initialValue: _sortMode,
                 tooltip: 'Sort notes',
                 onSelected: (mode) => setState(() => _sortMode = mode),
                 color: AppTheme.menuSurfaceColor(context),
@@ -553,6 +553,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                   for (final mode in _NotesSortMode.values)
                     PopupMenuItem<_NotesSortMode>(
                       value: mode,
+                      padding: EdgeInsets.zero,
                       child: AppMenuOptionRow(
                         icon: _sortIcon(mode),
                         label: mode.label,
@@ -564,6 +565,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                   icon: Icons.sort_rounded,
                   active: false,
                   onTap: null,
+                  surface: false,
                   size: 36,
                   iconSize: 19,
                   borderRadius: 14,
@@ -789,8 +791,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         context: context,
         globalPosition: details.globalPosition,
         note: note,
-        allNotes: allNotes,
-        sectionNotes: sectionNotes,
         attachments: attachments,
         pendingSuggestionCount: pendingSuggestionCount,
       ),
@@ -981,38 +981,35 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final text = _noteExportText(note);
     if (text.isEmpty) return;
 
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      backgroundColor: AppTheme.sheetSurfaceColor(context),
-      shape: AppTheme.bottomSheetShape(),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.ios_share_rounded),
-                  title: const Text('Export as text file'),
-                  subtitle:
-                      const Text('Save this note into the app export folder.'),
-                  onTap: () async {
-                    Navigator.of(sheetContext).pop();
-                    await _exportNoteAsTextFile(note);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.copy_outlined),
-                  title: const Text('Copy note text'),
-                  subtitle: const Text('Keep copy as a separate action.'),
-                  onTap: () async {
-                    Navigator.of(sheetContext).pop();
-                    await _copyNote(note);
-                  },
-                ),
-              ],
-            ),
+      builder: (dialogContext) {
+        return AppDialogShell(
+          title: 'Export Note',
+          icon: Icons.ios_share_rounded,
+          maxWidth: 420,
+          maxHeight: 280,
+          bodyPadding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _NoteActionTile(
+                icon: Icons.ios_share_rounded,
+                label: 'Export as text file',
+                onTap: () async {
+                  Navigator.of(dialogContext).pop();
+                  await _exportNoteAsTextFile(note);
+                },
+              ),
+              _NoteActionTile(
+                icon: Icons.copy_outlined,
+                label: 'Copy note text',
+                onTap: () async {
+                  Navigator.of(dialogContext).pop();
+                  await _copyNote(note);
+                },
+              ),
+            ],
           ),
         );
       },
@@ -1083,8 +1080,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required BuildContext context,
     required Offset globalPosition,
     required Note note,
-    required List<Note> allNotes,
-    required List<Note> sectionNotes,
     required List<NoteAttachment> attachments,
     required int pendingSuggestionCount,
   }) async {
@@ -1096,9 +1091,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
     final localPosition = overlayBox.globalToLocal(globalPosition);
     const menuWidth = 304.0;
-    final actionCount = 10 + (_sortMode == _NotesSortMode.manual ? 2 : 0);
+    const actionCount = 10;
     final estimatedHeight =
-        (92.0 + (actionCount * 52.0)).clamp(220.0, 404.0).toDouble();
+        (160.0 + (actionCount * 48.0)).clamp(260.0, 500.0).toDouble();
     final maxLeft = overlayBox.size.width - menuWidth - 12;
     final left =
         (localPosition.dx - (menuWidth / 2)).clamp(12.0, maxLeft).toDouble();
@@ -1179,17 +1174,36 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   _NoteActionTile(
-                                    icon: Icons.edit_outlined,
-                                    label: 'Open note',
+                                    icon: Icons.task_alt_rounded,
+                                    label: 'Convert to task',
+                                    onTap: () => runAction(
+                                      () => _convertNoteToTask(note),
+                                    ),
+                                  ),
+                                  _NoteActionTile(
+                                    icon: Icons.event_outlined,
+                                    label: 'Convert to calendar event',
+                                    onTap: () => runAction(
+                                      () => _convertNoteToEvent(note),
+                                    ),
+                                  ),
+                                  const _MenuDivider(),
+                                  _NoteActionTile(
+                                    icon: Icons.auto_awesome_rounded,
+                                    label: pendingSuggestionCount > 0
+                                        ? 'Review AI suggestions'
+                                        : 'Review AI state',
                                     onTap: () {
                                       Navigator.of(dialogContext).pop();
-                                      _showEditNoteDialog(
-                                        context,
-                                        note,
-                                        attachments,
-                                        showOriginal: _isShowingOriginal(note),
-                                      );
+                                      _showAiReviewSheet(context, note);
                                     },
+                                  ),
+                                  _NoteActionTile(
+                                    icon: Icons.label_outline_rounded,
+                                    label: 'Apply labels',
+                                    onTap: () => runAction(
+                                      () => _applyLabelsFromNoteSurface(note),
+                                    ),
                                   ),
                                   _NoteActionTile(
                                     icon: note.isPinned
@@ -1214,37 +1228,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                       _showSnack('Note duplicated.');
                                     }),
                                   ),
-                                  _NoteActionTile(
-                                    icon: Icons.task_alt_rounded,
-                                    label: 'Convert to task',
-                                    onTap: () => runAction(
-                                      () => _convertNoteToTask(note),
-                                    ),
-                                  ),
-                                  _NoteActionTile(
-                                    icon: Icons.event_outlined,
-                                    label: 'Convert to calendar event',
-                                    onTap: () => runAction(
-                                      () => _convertNoteToEvent(note),
-                                    ),
-                                  ),
-                                  _NoteActionTile(
-                                    icon: Icons.label_outline_rounded,
-                                    label: 'Apply labels',
-                                    onTap: () => runAction(
-                                      () => _applyLabelsFromNoteSurface(note),
-                                    ),
-                                  ),
-                                  _NoteActionTile(
-                                    icon: Icons.auto_awesome_rounded,
-                                    label: pendingSuggestionCount > 0
-                                        ? 'Review AI suggestions'
-                                        : 'Review AI state',
-                                    onTap: () {
-                                      Navigator.of(dialogContext).pop();
-                                      _showAiReviewSheet(context, note);
-                                    },
-                                  ),
+                                  const _MenuDivider(),
                                   _NoteActionTile(
                                     icon: Icons.ios_share_rounded,
                                     label: 'Export note',
@@ -1262,32 +1246,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                       _showSnack('Note archived.');
                                     }),
                                   ),
-                                  if (_sortMode == _NotesSortMode.manual) ...[
-                                    _NoteActionTile(
-                                      icon: Icons.vertical_align_top_rounded,
-                                      label: 'Move to top',
-                                      onTap: () => runAction(() async {
-                                        await _moveNoteInManualOrder(
-                                          note: note,
-                                          allNotes: allNotes,
-                                          sectionNotes: sectionNotes,
-                                          moveToTop: true,
-                                        );
-                                      }),
-                                    ),
-                                    _NoteActionTile(
-                                      icon: Icons.vertical_align_bottom_rounded,
-                                      label: 'Move to bottom',
-                                      onTap: () => runAction(() async {
-                                        await _moveNoteInManualOrder(
-                                          note: note,
-                                          allNotes: allNotes,
-                                          sectionNotes: sectionNotes,
-                                          moveToTop: false,
-                                        );
-                                      }),
-                                    ),
-                                  ],
                                   _NoteActionTile(
                                     icon: Icons.delete_outline_rounded,
                                     label: 'Move to trash',
@@ -1311,47 +1269,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           ),
         );
       },
-    );
-  }
-
-  Future<void> _moveNoteInManualOrder({
-    required Note note,
-    required List<Note> allNotes,
-    required List<Note> sectionNotes,
-    required bool moveToTop,
-  }) async {
-    final visibleIds = sectionNotes.map((item) => item.id).toSet();
-    final updatedSection = sectionNotes.map((item) => item.id).toList();
-
-    updatedSection.remove(note.id);
-    if (moveToTop) {
-      updatedSection.insert(0, note.id);
-    } else {
-      updatedSection.add(note.id);
-    }
-
-    final currentOrder = allNotes.map((item) => item.id).toList();
-    final rebuiltOrder = <int>[];
-    var inserted = false;
-
-    for (final id in currentOrder) {
-      if (visibleIds.contains(id)) {
-        if (!inserted) {
-          rebuiltOrder.addAll(updatedSection);
-          inserted = true;
-        }
-      } else {
-        rebuiltOrder.add(id);
-      }
-    }
-
-    if (!inserted) {
-      rebuiltOrder.addAll(updatedSection);
-    }
-
-    await ref.read(notesRepositoryProvider).replaceManualOrder(rebuiltOrder);
-    _showSnack(
-      moveToTop ? 'Note moved to the top.' : 'Note moved to the bottom.',
     );
   }
 
@@ -1654,25 +1571,49 @@ class _NoteActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = destructive
-        ? Colors.redAccent
-        : Theme.of(context).colorScheme.onSurface;
-
-    return ListTile(
-      leading: Icon(icon, color: color),
-      minLeadingWidth: 24,
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      title: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontWeight: FontWeight.w600,
+    final color = destructive ? Colors.redAccent : null;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      onTap: onTap,
+    );
+  }
+}
+
+class _MenuDivider extends StatelessWidget {
+  const _MenuDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Divider(
+        height: 1,
+        color: AppTheme.borderColorFor(context, opacity: 0.72),
+      ),
     );
   }
 }
