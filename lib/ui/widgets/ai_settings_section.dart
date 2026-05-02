@@ -16,7 +16,10 @@ import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 
 class AiSettingsSection extends ConsumerWidget {
   const AiSettingsSection({super.key});
@@ -24,6 +27,7 @@ class AiSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final l10n = appL10n(context);
     final modelsAsync = ref.watch(aiRuntimeModelsProvider);
     final activeModelAsync = ref.watch(aiRuntimeActiveModelProvider);
     final selectionAsync = ref.watch(aiRuntimeSelectionProvider);
@@ -101,7 +105,13 @@ class AiSettingsSection extends ConsumerWidget {
             if (androidBackendPlan != null) ...[
               const SizedBox(height: 12),
               _SectionCard(
-                title: 'Device Acceleration',
+                title: localizedText(
+                  context,
+                  en: 'Device Acceleration',
+                  ar: 'تسريع الجهاز',
+                  de: 'Gerätebeschleunigung',
+                  ru: 'Ускорение устройства',
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -109,35 +119,94 @@ class AiSettingsSection extends ConsumerWidget {
                       androidBackendPlan.headline,
                       style: theme.textTheme.bodyMedium,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Detected GPU family: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Recommended backend: ${androidBackendPlan.preferredBackend.label}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Driver / API: ${androidBackendPlan.driverApiLabel}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      androidBackendPlan.details,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'GPU path: ${androidBackendPlan.vulkanStatus}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'NPU path: ${androidBackendPlan.qnnStatus}',
-                      style: theme.textTheme.bodySmall,
+                    const SizedBox(height: 10),
+                    Theme(
+                      data: Theme.of(context).copyWith(
+                        dividerColor: Colors.transparent,
+                      ),
+                      child: ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        title: Text(
+                          localizedText(
+                            context,
+                            en: 'View acceleration details',
+                            ar: 'عرض تفاصيل التسريع',
+                            de: 'Beschleunigungsdetails anzeigen',
+                            ru: 'Показать детали ускорения',
+                          ),
+                        ),
+                        children: [
+                          const SizedBox(height: 4),
+                          Text(
+                            localizedText(
+                              context,
+                              en:
+                                  'Detected GPU family: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                              ar:
+                                  'فئة المعالج الرسومي المكتشفة: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                              de:
+                                  'Erkannte GPU-Familie: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                              ru:
+                                  'Обнаруженное семейство GPU: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            localizedText(
+                              context,
+                              en:
+                                  'Recommended backend: ${androidBackendPlan.preferredBackend.label}',
+                              ar:
+                                  'الواجهة الموصى بها: ${androidBackendPlan.preferredBackend.label}',
+                              de:
+                                  'Empfohlenes Backend: ${androidBackendPlan.preferredBackend.label}',
+                              ru:
+                                  'Рекомендуемый бэкенд: ${androidBackendPlan.preferredBackend.label}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            localizedText(
+                              context,
+                              en: 'Driver / API: ${androidBackendPlan.driverApiLabel}',
+                              ar: 'برنامج التشغيل / الواجهة: ${androidBackendPlan.driverApiLabel}',
+                              de: 'Treiber / API: ${androidBackendPlan.driverApiLabel}',
+                              ru: 'Драйвер / API: ${androidBackendPlan.driverApiLabel}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            androidBackendPlan.details,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            localizedText(
+                              context,
+                              en: 'GPU path: ${androidBackendPlan.vulkanStatus}',
+                              ar: 'مسار المعالج الرسومي: ${androidBackendPlan.vulkanStatus}',
+                              de: 'GPU-Pfad: ${androidBackendPlan.vulkanStatus}',
+                              ru: 'Путь GPU: ${androidBackendPlan.vulkanStatus}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            localizedText(
+                              context,
+                              en: 'NPU path: ${androidBackendPlan.qnnStatus}',
+                              ar: 'مسار وحدة المعالجة العصبية: ${androidBackendPlan.qnnStatus}',
+                              de: 'NPU-Pfad: ${androidBackendPlan.qnnStatus}',
+                              ru: 'Путь NPU: ${androidBackendPlan.qnnStatus}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -145,12 +214,28 @@ class AiSettingsSection extends ConsumerWidget {
             ],
             const SizedBox(height: 12),
             _SectionCard(
-              title: 'Models',
+              title: localizedText(
+                context,
+                en: 'Models',
+                ar: 'النماذج',
+                de: 'Modelle',
+                ru: 'Модели',
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Gemma 4 E2B is the only active AI core. CPU is a valid baseline, and GPU or Android NPU is used only when this build and this phone verify the backend safely.',
+                    localizedText(
+                      context,
+                      en:
+                          'Gemma 4 E2B is the only active AI core. CPU is a valid baseline, and GPU or Android NPU is used only when this build and this phone verify the backend safely.',
+                      ar:
+                          'Gemma 4 E2B هو نواة الذكاء النشطة الوحيدة. المعالج المركزي هو الأساس الآمن، ويُستخدم المعالج الرسومي أو Android NPU فقط عندما يتحقق هذا الإصدار وهذا الهاتف من الواجهة بأمان.',
+                      de:
+                          'Gemma 4 E2B ist der einzige aktive KI-Kern. Die CPU ist eine gültige Basis, und GPU oder Android NPU werden nur genutzt, wenn dieser Build und dieses Gerät das Backend sicher verifizieren.',
+                      ru:
+                          'Gemma 4 E2B — единственное активное ядро ИИ. CPU остаётся надёжной базой, а GPU или Android NPU используются только тогда, когда эта сборка и это устройство безопасно подтверждают бэкенд.',
+                    ),
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
@@ -229,14 +314,20 @@ class AiSettingsSection extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             _SectionCard(
-              title: 'Performance Mode',
+              title: localizedText(
+                context,
+                en: 'Performance Mode',
+                ar: 'وضع الأداء',
+                de: 'Leistungsmodus',
+                ru: 'Режим производительности',
+              ),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: AiPerformanceMode.values
                     .map(
                       (mode) => ChoiceChip(
-                        label: Text(mode.label),
+                        label: Text(_performanceModeLabel(context, mode)),
                         selected: performanceMode == mode,
                         onSelected: (_) => _runAction(
                           context,
@@ -244,8 +335,24 @@ class AiSettingsSection extends ConsumerWidget {
                               .read(aiRuntimeManagerProvider)
                               .setPerformanceMode(mode),
                           pendingMessage:
-                              'Applying ${mode.label.toLowerCase()} mode...',
-                          successMessage: '${mode.label} selected.',
+                              localizedText(
+                                context,
+                                en:
+                                    'Applying ${_performanceModeLabel(context, mode).toLowerCase()} mode...',
+                                ar:
+                                    'جارٍ تطبيق وضع ${_performanceModeLabel(context, mode)}...',
+                                de:
+                                    'Modus ${_performanceModeLabel(context, mode)} wird angewendet...',
+                                ru:
+                                    'Применяется режим ${_performanceModeLabel(context, mode)}...',
+                              ),
+                          successMessage: localizedText(
+                            context,
+                            en: '${_performanceModeLabel(context, mode)} selected.',
+                            ar: 'تم اختيار ${_performanceModeLabel(context, mode)}.',
+                            de: '${_performanceModeLabel(context, mode)} ausgewählt.',
+                            ru: 'Выбран режим ${_performanceModeLabel(context, mode)}.',
+                          ),
                         ),
                       ),
                     )
@@ -404,7 +511,7 @@ class AiSettingsSection extends ConsumerWidget {
                         onPressed: events.isEmpty
                             ? null
                             : () => _showFallbackHistory(context, events),
-                        child: const Text('View fallback history'),
+                        child: const Text('Runtime history'),
                       ),
                       if (Platform.isAndroid)
                         OutlinedButton(
@@ -442,42 +549,56 @@ class AiSettingsSection extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Each row below is one local backend. Compare CPU, GPU, and NPU status row-by-row, then use Choose backend if you want to override Auto.',
+                    'Check CPU, GPU, and NPU compatibility only when you need to compare local backends directly.',
                     style: theme.textTheme.bodySmall,
                   ),
-                  if (bestBenchmarkProfile != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Current winner for ${performanceMode.label.toLowerCase()}: ${AiBackendType.fromValue(bestBenchmarkProfile.backendType).label}',
-                      style: theme.textTheme.bodySmall,
+                  const SizedBox(height: 10),
+                  Theme(
+                    data: Theme.of(context).copyWith(
+                      dividerColor: Colors.transparent,
                     ),
-                  ],
-                  if (androidBackendPlan?.vulkanReady == true &&
-                      (vulkanProfile == null ||
-                          _isCompatibleWithoutBenchmark(vulkanProfile))) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'GPU (Vulkan) is compatible on this device and can already be used. Run the backend check to refresh saved status here.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  if (androidBackendPlan?.qnnReady == true &&
-                      (qnnProfile == null ||
-                          _isCompatibleWithoutBenchmark(qnnProfile))) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Android NPU is compatible on this device and can already be used. Run the backend check to refresh saved status here.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  ...visibleBackends.map(
-                    (backend) => _BenchmarkTile(
-                      backend: backend,
-                      record: profileByBackend[backend],
-                      isSelected: selectedBackend == backend,
-                      isBest:
-                          bestBenchmarkProfile?.backendType == backend.value,
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: EdgeInsets.zero,
+                      title: const Text('View backend details'),
+                      children: [
+                        if (bestBenchmarkProfile != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Current winner for ${performanceMode.label.toLowerCase()}: ${AiBackendType.fromValue(bestBenchmarkProfile.backendType).label}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                        if (androidBackendPlan?.vulkanReady == true &&
+                            (vulkanProfile == null ||
+                                _isCompatibleWithoutBenchmark(
+                                    vulkanProfile))) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'GPU (Vulkan) is compatible on this device and can already be used. Run the backend check to refresh saved status here.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                        if (androidBackendPlan?.qnnReady == true &&
+                            (qnnProfile == null ||
+                                _isCompatibleWithoutBenchmark(qnnProfile))) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Android NPU is compatible on this device and can already be used. Run the backend check to refresh saved status here.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        ...visibleBackends.map(
+                          (backend) => _BenchmarkTile(
+                            backend: backend,
+                            record: profileByBackend[backend],
+                            isSelected: selectedBackend == backend,
+                            isBest: bestBenchmarkProfile?.backendType ==
+                                backend.value,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -486,16 +607,28 @@ class AiSettingsSection extends ConsumerWidget {
           ],
         );
       },
-      loading: () => const _SectionCard(
-        title: 'AI',
+      loading: () => _SectionCard(
+        title: l10n.aiSettingsTitle,
         child: Padding(
-          padding: EdgeInsets.all(12),
-          child: LinearProgressIndicator(),
+          padding: const EdgeInsets.all(12),
+          child: const LinearProgressIndicator(),
         ),
       ),
       error: (error, _) => _SectionCard(
-        title: 'AI',
-        child: Text('Failed to load AI settings: $error'),
+        title: l10n.aiSettingsTitle,
+        child: Text(
+          localizedText(
+            context,
+            en:
+                'AI settings are still preparing. Open this page again in a moment if the runtime is still starting.\n\n$error',
+            ar:
+                'إعدادات الذكاء ما زالت قيد التجهيز. افتح هذه الصفحة مرة أخرى بعد لحظة إذا كان المحرك ما يزال يبدأ.\n\n$error',
+            de:
+                'Die KI-Einstellungen werden noch vorbereitet. Öffne diese Seite in einem Moment erneut, falls die Laufzeit noch startet.\n\n$error',
+            ru:
+                'Настройки ИИ ещё подготавливаются. Откройте эту страницу чуть позже, если среда выполнения всё ещё запускается.\n\n$error',
+          ),
+        ),
       ),
     );
   }
@@ -580,31 +713,46 @@ class AiSettingsSection extends ConsumerWidget {
   ) {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('AI Runtime History'),
-        content: SizedBox(
-          width: 420,
-          child: ListView(
-            shrinkWrap: true,
-            children: events
-                .map(
-                  (event) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_historyTitle(event)),
-                    subtitle: Text(
-                      '${DateFormat('yyyy-MM-dd HH:mm').format(event.createdAt)}\n${_historyDetails(event)}',
-                    ),
-                  ),
-                )
-                .toList(growable: false),
-          ),
+      builder: (dialogContext) => AppDialogShell(
+        title: 'AI Runtime History',
+        icon: Icons.history_rounded,
+        maxWidth: 520,
+        maxHeight: 620,
+        bodyPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: events
+                    .map(
+                      (event) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(_historyTitle(event)),
+                        subtitle: Text(
+                          '${DateFormat('yyyy-MM-dd HH:mm').format(event.createdAt)}\n${_historySummary(event)}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => _showHistoryEventDetails(
+                          dialogContext,
+                          event,
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
       ),
     );
   }
@@ -658,6 +806,58 @@ class AiSettingsSection extends ConsumerWidget {
     }
   }
 
+  String _historySummary(AiRuntimeEventRecord event) {
+    if (event.eventType == 'benchmark_cases') {
+      return _benchmarkLabelForEvent(event);
+    }
+    final details = event.details.trim();
+    if (details.isEmpty) {
+      return event.eventType;
+    }
+    final firstLine = details.split('\n').first.trim();
+    return firstLine.isEmpty ? event.eventType : firstLine;
+  }
+
+  void _showHistoryEventDetails(
+    BuildContext context,
+    AiRuntimeEventRecord event,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AppDialogShell(
+        title: _historyTitle(event),
+        icon: Icons.description_outlined,
+        maxWidth: 520,
+        maxHeight: 520,
+        bodyPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              DateFormat('yyyy-MM-dd HH:mm').format(event.createdAt),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Text(_historyDetails(event)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Close'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _runAction(
     BuildContext context,
     Future<void> Function() action, {
@@ -665,7 +865,6 @@ class AiSettingsSection extends ConsumerWidget {
     String? pendingMessage,
     bool allowDismissWhileRunning = false,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
     var loadingShown = false;
     var dialogStillOpen = false;
     if (pendingMessage != null && context.mounted) {
@@ -677,8 +876,13 @@ class AiSettingsSection extends ConsumerWidget {
           barrierDismissible: allowDismissWhileRunning,
           builder: (dialogContext) => PopScope(
             canPop: allowDismissWhileRunning,
-            child: AlertDialog(
-              content: Row(
+            child: AppDialogShell(
+              title: 'Working',
+              icon: Icons.hourglass_top_rounded,
+              maxWidth: 360,
+              maxHeight: 180,
+              bodyPadding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              child: Row(
                 children: [
                   const SizedBox(
                     width: 20,
@@ -704,14 +908,22 @@ class AiSettingsSection extends ConsumerWidget {
         Navigator.of(context, rootNavigator: true).pop();
       }
       if (context.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(successMessage)));
+        AppTopNotification.show(
+          context,
+          message: successMessage,
+          tone: AppTopNotificationTone.success,
+        );
       }
     } catch (error) {
       if (loadingShown && dialogStillOpen && context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
       }
       if (context.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('$error')));
+        AppTopNotification.show(
+          context,
+          message: '$error',
+          tone: AppTopNotificationTone.error,
+        );
       }
     }
   }
@@ -750,13 +962,26 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.panelSurfaceColor(context),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: AppTheme.borderColorFor(context, opacity: 0.88),
+        ),
+        boxShadow: AppTheme.panelShadow(context),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
             const SizedBox(height: 12),
             child,
           ],
@@ -800,6 +1025,9 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isPreparingRuntime = selection == null ||
+        activeModelId == null ||
+        calibrationState == AiCalibrationState.running;
     final backendLabel = selection == null
         ? 'CPU (llama.cpp)'
         : AiBackendType.fromValue(selection!.selectedBackend).label;
@@ -813,11 +1041,30 @@ class _StatusCard extends StatelessWidget {
                 nativeAndroidVulkanBf16ShadersEnabled(nativeRuntimeInfo),
           );
     final lastBenchText = selection?.lastBenchAt == null
-        ? 'No calibration yet'
+        ? localizedText(
+            context,
+            en: 'No calibration yet',
+            ar: 'لا توجد معايرة بعد',
+            de: 'Noch keine Kalibrierung',
+            ru: 'Калибровка ещё не выполнялась',
+          )
         : DateFormat('yyyy-MM-dd HH:mm').format(selection!.lastBenchAt!);
-    final laneLabel =
-        workStatus?.parallelSupported == true ? 'Parallel lane' : 'Single lane';
-    final activeWorkLabel = _buildActiveWorkLabel(workStatus);
+    final laneLabel = workStatus?.parallelSupported == true
+        ? localizedText(
+            context,
+            en: 'Parallel lane',
+            ar: 'مسار متوازٍ',
+            de: 'Parallele Spur',
+            ru: 'Параллельная линия',
+          )
+        : localizedText(
+            context,
+            en: 'Single lane',
+            ar: 'مسار واحد',
+            de: 'Einzelspur',
+            ru: 'Одиночная линия',
+          );
+    final activeWorkLabel = _buildActiveWorkLabel(context, workStatus);
     final benchmarkWinner = benchmarkSummary.benchmarkWinner;
     final benchmarkWinnerBackend = benchmarkSummary.benchmarkWinnerBackend;
     final benchmarkedBackendLabels = benchmarkSummary.benchmarkedBackends
@@ -840,172 +1087,194 @@ class _StatusCard extends StatelessWidget {
     final nativeAbiVersion = nativeRuntimeInfo['nativeAbiVersion'];
     final androidBf16Shaders =
         nativeRuntimeInfo['androidVulkanBf16ShadersEnabled'];
+    final latestBenchmark = latestBenchmarkLabel;
+    final runtimeHeadline = isPreparingRuntime
+        ? localizedText(
+            context,
+            en: 'Preparing local AI',
+            ar: 'جارٍ تجهيز الذكاء المحلي',
+            de: 'Lokale KI wird vorbereitet',
+            ru: 'Подготавливается локальный ИИ',
+          )
+        : localizedText(
+            context,
+            en: 'Local AI is ready',
+            ar: 'الذكاء المحلي جاهز',
+            de: 'Lokale KI ist bereit',
+            ru: 'Локальный ИИ готов',
+          );
+    final runtimeSummary = isPreparingRuntime
+        ? localizedText(
+            context,
+            en:
+                'QtO is still checking the local model and the safest backend for this device.',
+            ar:
+                'ما يزال QtO يتحقق من النموذج المحلي ومن أكثر الواجهات أمانًا لهذا الجهاز.',
+            de:
+                'QtO prüft noch das lokale Modell und das sicherste Backend für dieses Gerät.',
+            ru:
+                'QtO всё ещё проверяет локальную модель и самый безопасный бэкенд для этого устройства.',
+          )
+        : selectedBackend == noteBackend || noteBackend == null
+            ? localizedText(
+                context,
+                en: 'Chat and notes are using the same local AI route.',
+                ar: 'تستخدم الدردشة والملاحظات نفس مسار الذكاء المحلي.',
+                de: 'Chat und Notizen verwenden denselben lokalen KI-Pfad.',
+                ru:
+                    'Чат и заметки используют один и тот же локальный путь ИИ.',
+              )
+            : localizedText(
+                context,
+                en:
+                    'Chat stays on $backendLabel while notes use ${noteBackend.label} for safer background work.',
+                ar:
+                    'تبقى الدردشة على $backendLabel بينما تستخدم الملاحظات ${noteBackend.label} لعمل الخلفية بشكل أكثر أمانًا.',
+                de:
+                    'Der Chat bleibt auf $backendLabel, während Notizen ${noteBackend.label} für sicherere Hintergrundarbeit verwenden.',
+                ru:
+                    'Чат остаётся на $backendLabel, а заметки используют ${noteBackend.label} для более безопасной фоновой работы.',
+              );
 
     return _SectionCard(
-      title: 'AI Runtime',
+      title: localizedText(
+        context,
+        en: 'AI Runtime',
+        ar: 'محرك الذكاء',
+        de: 'KI-Laufzeit',
+        ru: 'Среда ИИ',
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Selected backend: $backendLabel'),
-          if (chatBackend != null) ...[
-            const SizedBox(height: 4),
-            Text('Chat backend: ${chatBackend.label}'),
-          ],
-          if (noteBackend != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              noteBackend == chatBackend
-                  ? 'Note refinement backend: ${noteBackend.label}'
-                  : 'Note refinement backend: ${noteBackend.label} for safer background processing',
-            ),
-          ],
-          const SizedBox(height: 4),
-          Text('Mode: ${performanceMode.label}'),
-          const SizedBox(height: 4),
-          Text('Execution: $laneLabel'),
-          const SizedBox(height: 4),
-          Text('Last calibration: $lastBenchText'),
-          if (latestBenchmarkLabel != null) ...[
-            const SizedBox(height: 4),
-            Text('Latest timing run: $latestBenchmarkLabel'),
-          ],
-          const SizedBox(height: 4),
-          const Text('App build: $mindFlowAppVersion ($mindFlowBuildStamp)'),
-          const SizedBox(height: 4),
-          Text('Runtime check: $currentRuntimeVersion'),
-          const SizedBox(height: 4),
-          const Text('Prompt contract: $aiPromptVersion'),
-          const SizedBox(height: 4),
           Text(
-            nativeBuildStamp == null || nativeBuildStamp.isEmpty
-                ? 'Native build: missing ai_runtime_info proof'
-                : 'Native build: $nativeBuildStamp',
+            runtimeHeadline,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
-          if (nativeAbiVersion != null) ...[
-            const SizedBox(height: 4),
-            Text('Native ABI: $nativeAbiVersion'),
-          ],
-          const SizedBox(height: 4),
-          Text(
-            'Gemma renderer: ${gemmaRenderer ? 'turn renderer present' : 'not proven'}; thought prefix: ${gemmaThoughtPrefix ? 'enabled' : 'off'}',
-            style: theme.textTheme.bodySmall,
+          const SizedBox(height: 6),
+          Text(runtimeSummary, style: theme.textTheme.bodySmall),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _RuntimeChip(
+                label: localizedText(
+                  context,
+                  en: 'Backend: $backendLabel',
+                  ar: 'الواجهة: $backendLabel',
+                  de: 'Backend: $backendLabel',
+                  ru: 'Бэкенд: $backendLabel',
+                ),
+              ),
+              _RuntimeChip(
+                label: localizedText(
+                  context,
+                  en: 'Mode: ${_performanceModeLabel(context, performanceMode)}',
+                  ar:
+                      'الوضع: ${_performanceModeLabel(context, performanceMode)}',
+                  de:
+                      'Modus: ${_performanceModeLabel(context, performanceMode)}',
+                  ru:
+                      'Режим: ${_performanceModeLabel(context, performanceMode)}',
+                ),
+              ),
+              _RuntimeChip(
+                label: localizedText(
+                  context,
+                  en: 'Last check: $lastBenchText',
+                  ar: 'آخر فحص: $lastBenchText',
+                  de: 'Letzte Prüfung: $lastBenchText',
+                  ru: 'Последняя проверка: $lastBenchText',
+                ),
+              ),
+              if (latestBenchmark != null) _RuntimeChip(label: latestBenchmark),
+            ],
           ),
-          if (androidBf16Shaders != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Android Vulkan BF16 shaders: ${androidBf16Shaders == true ? 'enabled' : 'off'}',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          if (!nativeInfoAvailable && nativeInfoError != null) ...[
-            const SizedBox(height: 4),
-            Text(nativeInfoError, style: theme.textTheme.bodySmall),
-          ],
-          const SizedBox(height: 4),
-          Text('Device key: $deviceKey', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Text('OS: $osVersion', style: theme.textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Text(
-            'Scenario load cap: $aiScenarioLoadQueueCap; load wave size: $aiScenarioLoadWaveSize; bundled fonts: on',
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Device profile rows: ${benchmarkSummary.visibleProfileRows}/${benchmarkSummary.totalProfileRows}',
-          ),
-          const SizedBox(height: 4),
-          Text('Selected timing row: $selectedTimingStatus'),
-          if (selectedCompatibleWithoutBenchmark) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Selected from a compatibility probe. CPU-vs-GPU timing numbers are not saved yet; run speed benchmark to measure them.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          if (benchmarkSummary.staleProfileRows > 0) ...[
-            const SizedBox(height: 4),
-            Text(
-              '${benchmarkSummary.staleProfileRows} older backend row${benchmarkSummary.staleProfileRows == 1 ? '' : 's'} are stored but hidden from current ranking.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          if (benchmarkSummary.missingRowReason != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              benchmarkSummary.missingRowReason!,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          if (benchmarkedBackendLabels.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Benchmarked backends: ${benchmarkedBackendLabels.join(', ')}',
-            ),
-          ],
-          if (compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Compatible but not benchmarked yet: ${compatibleWithoutBenchmarkLabels.join(', ')}',
-            ),
-          ],
-          if (Platform.isAndroid) ...[
+          if (activeWorkLabel != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Android acceleration depends on what this build and this phone actually support. CPU, Vulkan, and Android NPU results are shown below with the exact availability reason for each backend.',
-              style: theme.textTheme.bodySmall,
-            ),
-            if ((androidBackendPlan?.vulkanReady == true ||
-                    androidBackendPlan?.qnnReady == true) &&
-                compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Compatibility has already been verified for those backends. Auto mode and Choose backend can use them now; run speed benchmark for CPU-vs-GPU timing numbers.',
-                style: theme.textTheme.bodySmall,
+              localizedText(
+                context,
+                en: 'Active work: $activeWorkLabel',
+                ar: 'العمل النشط: $activeWorkLabel',
+                de: 'Aktive Arbeit: $activeWorkLabel',
+                ru: 'Активная работа: $activeWorkLabel',
               ),
-            ],
-          ],
-          if (benchmarkSummary.selectedProfile != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              workStatus?.parallelSupported == true
-                  ? 'Parallel AI is enabled for this model on this device.'
-                  : 'Parallel AI stays limited until this model/device combination has enough headroom.',
               style: theme.textTheme.bodySmall,
             ),
           ],
-          if (activeWorkLabel != null) ...[
-            const SizedBox(height: 4),
-            Text('Active work: $activeWorkLabel'),
-          ],
-          if (benchmarkWinner != null && benchmarkWinnerBackend != null) ...[
+          if (!isPreparingRuntime &&
+              benchmarkWinner != null &&
+              benchmarkWinnerBackend != null) ...[
             const SizedBox(height: 8),
             Text(
               selectedBackend == benchmarkWinnerBackend
-                  ? 'Benchmark winner: ${benchmarkWinnerBackend.label}'
-                  : 'Benchmark winner: ${benchmarkWinnerBackend.label} (current backend: $backendLabel)',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _buildBenchmarkSummary(
-                benchmarkWinner,
-                backend: benchmarkWinnerBackend,
-              ),
+                  ? localizedText(
+                      context,
+                      en: 'Benchmark winner: ${benchmarkWinnerBackend.label}',
+                      ar: 'الفائز بالقياس: ${benchmarkWinnerBackend.label}',
+                      de: 'Benchmark-Sieger: ${benchmarkWinnerBackend.label}',
+                      ru:
+                          'Победитель измерения: ${benchmarkWinnerBackend.label}',
+                    )
+                  : localizedText(
+                      context,
+                      en:
+                          'Benchmark winner: ${benchmarkWinnerBackend.label} (current backend: $backendLabel)',
+                      ar:
+                          'الفائز بالقياس: ${benchmarkWinnerBackend.label} (الواجهة الحالية: $backendLabel)',
+                      de:
+                          'Benchmark-Sieger: ${benchmarkWinnerBackend.label} (aktuelles Backend: $backendLabel)',
+                      ru:
+                          'Победитель измерения: ${benchmarkWinnerBackend.label} (текущий бэкенд: $backendLabel)',
+                    ),
               style: theme.textTheme.bodySmall,
             ),
           ] else if (benchmarkSummary.hasVisibleProfiles) ...[
             const SizedBox(height: 8),
             Text(
               compatibleWithoutBenchmarkLabels.isNotEmpty
-                  ? 'Compatibility is verified for some backends. Auto mode can use them now, and speed benchmark saves timing results.'
-                  : 'Benchmark data is available, but no backend finished successfully yet. Check the backend rows below for the exact reason on each backend.',
+                  ? localizedText(
+                      context,
+                      en:
+                          'Compatibility is verified for some backends. Auto mode can use them now, and speed benchmark saves timing results.',
+                      ar:
+                          'تم التحقق من التوافق لبعض الواجهات. يمكن للوضع التلقائي استخدامها الآن، ويحفظ قياس السرعة نتائج التوقيت.',
+                      de:
+                          'Die Kompatibilität ist für einige Backends bestätigt. Der Automatikmodus kann sie jetzt verwenden, und der Geschwindigkeitsbenchmark speichert Zeitwerte.',
+                      ru:
+                          'Для некоторых бэкендов совместимость подтверждена. Авто-режим уже может их использовать, а скоростной бенчмарк сохраняет результаты времени.',
+                    )
+                  : localizedText(
+                      context,
+                      en:
+                          'Benchmark data is available, but no backend finished successfully yet. Check the backend rows below for the exact reason on each backend.',
+                      ar:
+                          'بيانات القياس متاحة، لكن لم يكتمل أي بُعد واجهة بنجاح بعد. راجع صفوف الواجهات أدناه لمعرفة السبب الدقيق لكل واجهة.',
+                      de:
+                          'Benchmark-Daten sind verfügbar, aber noch kein Backend wurde erfolgreich abgeschlossen. Prüfe die Backend-Zeilen unten für den genauen Grund je Backend.',
+                      ru:
+                          'Данные измерений доступны, но ни один бэкенд ещё не завершился успешно. Проверьте строки бэкендов ниже, чтобы увидеть точную причину для каждого.',
+                    ),
               style: theme.textTheme.bodySmall,
             ),
           ] else if (selection?.lastBenchAt != null) ...[
             const SizedBox(height: 8),
             Text(
-              'A backend-check timestamp exists, but no backend rows are visible for the current runtime profile yet. Run the backend check again to refresh the details here.',
+              localizedText(
+                context,
+                en:
+                    'A backend-check timestamp exists, but no backend rows are visible for the current runtime profile yet. Run the backend check again to refresh the details here.',
+                ar:
+                    'يوجد طابع زمني لفحص الواجهة، لكن لا توجد صفوف واجهات ظاهرة بعد لملف التشغيل الحالي. شغّل فحص الواجهة مرة أخرى لتحديث التفاصيل هنا.',
+                de:
+                    'Es gibt einen Zeitstempel für die Backend-Prüfung, aber noch keine sichtbaren Backend-Zeilen für das aktuelle Laufzeitprofil. Führe die Backend-Prüfung erneut aus, um die Details hier zu aktualisieren.',
+                ru:
+                    'Есть отметка времени проверки бэкенда, но строки бэкендов для текущего профиля выполнения ещё не видны. Запустите проверку бэкенда снова, чтобы обновить детали здесь.',
+              ),
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -1014,6 +1283,129 @@ class _StatusCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(selection!.selectionReason, style: theme.textTheme.bodySmall),
           ],
+          const SizedBox(height: 10),
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              title: Text(
+                localizedText(
+                  context,
+                  en: 'Runtime details',
+                  ar: 'تفاصيل المحرك',
+                  de: 'Laufzeitdetails',
+                  ru: 'Детали среды',
+                ),
+              ),
+              children: [
+                if (chatBackend != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Chat backend: ${chatBackend.label}'),
+                ],
+                const SizedBox(height: 4),
+                Text('Execution: $laneLabel'),
+                const SizedBox(height: 4),
+                const Text(
+                    'App build: $mindFlowAppVersion ($mindFlowBuildStamp)'),
+                const SizedBox(height: 4),
+                Text('Runtime check: $currentRuntimeVersion'),
+                const SizedBox(height: 4),
+                const Text('Prompt contract: $aiPromptVersion'),
+                const SizedBox(height: 4),
+                Text(
+                  nativeBuildStamp == null || nativeBuildStamp.isEmpty
+                      ? 'Native build proof is unavailable in this build.'
+                      : 'Native build: $nativeBuildStamp',
+                ),
+                if (nativeAbiVersion != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Native ABI: $nativeAbiVersion'),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  'Gemma renderer: ${gemmaRenderer ? 'turn renderer present' : 'not proven'}; thought prefix: ${gemmaThoughtPrefix ? 'enabled' : 'off'}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (androidBf16Shaders != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Android Vulkan BF16 shaders: ${androidBf16Shaders == true ? 'enabled' : 'off'}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                if (!nativeInfoAvailable && nativeInfoError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(nativeInfoError, style: theme.textTheme.bodySmall),
+                ],
+                const SizedBox(height: 4),
+                Text('Device key: $deviceKey',
+                    style: theme.textTheme.bodySmall),
+                const SizedBox(height: 4),
+                Text('OS: $osVersion', style: theme.textTheme.bodySmall),
+                const SizedBox(height: 4),
+                Text(
+                  'Scenario load cap: $aiScenarioLoadQueueCap; load wave size: $aiScenarioLoadWaveSize; bundled fonts: on',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Device profile rows: ${benchmarkSummary.visibleProfileRows}/${benchmarkSummary.totalProfileRows}',
+                ),
+                const SizedBox(height: 4),
+                Text('Selected timing row: $selectedTimingStatus'),
+                if (selectedCompatibleWithoutBenchmark) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Selected from a compatibility probe. CPU-vs-GPU timing numbers are not saved yet; run speed benchmark to measure them.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                if (benchmarkSummary.staleProfileRows > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${benchmarkSummary.staleProfileRows} older backend row${benchmarkSummary.staleProfileRows == 1 ? '' : 's'} are stored but hidden from current ranking.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                if (benchmarkSummary.missingRowReason != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    benchmarkSummary.missingRowReason!,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+                if (benchmarkedBackendLabels.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Benchmarked backends: ${benchmarkedBackendLabels.join(', ')}',
+                  ),
+                ],
+                if (compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Compatible but not benchmarked yet: ${compatibleWithoutBenchmarkLabels.join(', ')}',
+                  ),
+                ],
+                if (Platform.isAndroid) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Android acceleration depends on what this build and this phone actually support. CPU, Vulkan, and Android NPU results are shown below with the exact availability reason for each backend.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  if ((androidBackendPlan?.vulkanReady == true ||
+                          androidBackendPlan?.qnnReady == true) &&
+                      compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Compatibility has already been verified for those backends. Auto mode and Choose backend can use them now; run speed benchmark for CPU-vs-GPU timing numbers.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
           if (calibrationState == AiCalibrationState.running) ...[
             const SizedBox(height: 10),
             Container(
@@ -1023,7 +1415,7 @@ class _StatusCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                'AI optimizing in background',
+                'Background optimization is running',
                 style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
               ),
             ),
@@ -1037,7 +1429,7 @@ class _StatusCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                'Background AI is paused for chat',
+                'Background note work is paused for chat',
                 style: TextStyle(color: theme.colorScheme.onSecondaryContainer),
               ),
             ),
@@ -1047,61 +1439,62 @@ class _StatusCard extends StatelessWidget {
     );
   }
 
-  String? _buildActiveWorkLabel(AiWorkSchedulerStatus? status) {
+  String? _buildActiveWorkLabel(
+    BuildContext context,
+    AiWorkSchedulerStatus? status,
+  ) {
     final activeTypes = status?.activeWorkTypes;
     if (activeTypes == null || activeTypes.isEmpty) {
       return null;
     }
-    return activeTypes.map(_labelForWorkType).join(', ');
+    return activeTypes.map((workType) => _labelForWorkType(context, workType)).join(', ');
   }
 
-  String _labelForWorkType(AiWorkType workType) {
+  String _labelForWorkType(BuildContext context, AiWorkType workType) {
     switch (workType) {
       case AiWorkType.chatInteractive:
-        return 'Chat';
+        return localizedText(
+          context,
+          en: 'Chat',
+          ar: 'دردشة',
+          de: 'Chat',
+          ru: 'Чат',
+        );
       case AiWorkType.noteRefine:
-        return 'Note refine';
+        return localizedText(
+          context,
+          en: 'Note refine',
+          ar: 'تنقيح ملاحظة',
+          de: 'Notiz verfeinern',
+          ru: 'Уточнение заметки',
+        );
       case AiWorkType.noteRetry:
-        return 'Note retry';
+        return localizedText(
+          context,
+          en: 'Note retry',
+          ar: 'إعادة محاولة الملاحظة',
+          de: 'Notiz erneut versuchen',
+          ru: 'Повтор заметки',
+        );
       case AiWorkType.benchmark:
-        return 'Benchmark';
+        return localizedText(
+          context,
+          en: 'Benchmark',
+          ar: 'قياس',
+          de: 'Benchmark',
+          ru: 'Измерение',
+        );
       case AiWorkType.warmup:
-        return 'Warmup';
+        return localizedText(
+          context,
+          en: 'Warmup',
+          ar: 'تهيئة',
+          de: 'Aufwärmen',
+          ru: 'Прогрев',
+        );
     }
   }
 
-  String _buildBenchmarkSummary(
-    AiRuntimeProfileRecord record, {
-    AiBackendType? backend,
-  }) {
-    final benchmarkNote = aiRuntimeProfileBenchmarkNote(record);
-    if (_isCompatibleWithoutBenchmark(record)) {
-      final backendLabel = backend?.label ?? 'This backend';
-      return '$backendLabel is compatible on this device, but no saved timing result exists yet. Run speed benchmark to measure it.';
-    }
-    if (!record.available) {
-      return 'Latest result: ${record.failureReason ?? 'Backend unavailable'}';
-    }
-    if (!record.compatible) {
-      return 'Latest result: ${record.failureReason ?? 'Backend incompatible'}';
-    }
-    if (!record.successful) {
-      return 'Latest result: ${record.failureReason ?? 'Benchmark failed'}';
-    }
-    if (!_hasTokenTiming(record)) {
-      final backendLabel = backend?.label ?? 'this backend';
-      return 'Latest result for $backendLabel: timing incomplete. The benchmark finished without generated timing tokens, so chat-start and decode numbers are not valid. Refine ${record.promptMs} ms | action extract ${record.realisticCaseMs} ms';
-    }
-    final estimatedShortChatMs =
-        record.firstTokenMs + (record.decodeMsPerToken * 10).round();
-    final backendLabel = backend?.label ?? 'this backend';
-    final summary =
-        'Latest result for $backendLabel: backend score ${record.score.toStringAsFixed(1)} | refine ${record.promptMs} ms | chat starts in ${record.firstTokenMs} ms | estimated short chat ~$estimatedShortChatMs ms | action extract ${record.realisticCaseMs} ms';
-    if (benchmarkNote == null) {
-      return summary;
-    }
-    return '$summary | $benchmarkNote';
-  }
 }
 
 class _ModelTile extends StatelessWidget {
@@ -1128,11 +1521,43 @@ class _ModelTile extends StatelessWidget {
     final subtitleParts = <String>[
       model.quantization,
       _formatBytes(model.expectedSizeBytes),
-      _installLabel(model.installState, installSource: model.installSource),
-      if (isActive) 'Active',
-      if (unsupportedReason != null) 'Unsupported in current engine',
-      if (model.installSource == 'bundled_asset') 'Bundled local package',
-      if (model.installSource == 'manual_local_file') 'Managed local model',
+      _installLabel(
+        context,
+        model.installState,
+        installSource: model.installSource,
+      ),
+      if (isActive)
+        localizedText(
+          context,
+          en: 'Active',
+          ar: 'نشط',
+          de: 'Aktiv',
+          ru: 'Активно',
+        ),
+      if (unsupportedReason != null)
+        localizedText(
+          context,
+          en: 'Unsupported in current engine',
+          ar: 'غير مدعوم في المحرك الحالي',
+          de: 'In der aktuellen Engine nicht unterstützt',
+          ru: 'Не поддерживается текущим движком',
+        ),
+      if (model.installSource == 'bundled_asset')
+        localizedText(
+          context,
+          en: 'Bundled local package',
+          ar: 'حزمة محلية مضمّنة',
+          de: 'Gebündeltes lokales Paket',
+          ru: 'Встроенный локальный пакет',
+        ),
+      if (model.installSource == 'manual_local_file')
+        localizedText(
+          context,
+          en: 'Managed local model',
+          ar: 'نموذج محلي مُدار',
+          de: 'Verwaltetes lokales Modell',
+          ru: 'Управляемая локальная модель',
+        ),
     ];
 
     return Column(
@@ -1149,21 +1574,60 @@ class _ModelTile extends StatelessWidget {
                   onPressed: onInstall,
                   child: Text(
                     model.installSource == 'manual_local_file'
-                        ? 'Verify'
-                        : 'Install',
+                        ? localizedText(
+                            context,
+                            en: 'Verify',
+                            ar: 'تحقق',
+                            de: 'Prüfen',
+                            ru: 'Проверить',
+                          )
+                        : localizedText(
+                            context,
+                            en: 'Install',
+                            ar: 'تثبيت',
+                            de: 'Installieren',
+                            ru: 'Установить',
+                          ),
                   ),
                 ),
               if (isActive)
-                const FilledButton.tonal(onPressed: null, child: Text('In use'))
+                FilledButton.tonal(
+                  onPressed: null,
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'In use',
+                      ar: 'قيد الاستخدام',
+                      de: 'In Verwendung',
+                      ru: 'Используется',
+                    ),
+                  ),
+                )
               else if (unsupportedReason != null)
                 FilledButton.tonal(
                   onPressed: onUnsupportedTap,
-                  child: const Text('Use'),
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'Use',
+                      ar: 'استخدام',
+                      de: 'Verwenden',
+                      ru: 'Использовать',
+                    ),
+                  ),
                 )
               else if (onActivate != null)
                 FilledButton.tonal(
                   onPressed: onActivate,
-                  child: const Text('Use'),
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'Use',
+                      ar: 'استخدام',
+                      de: 'Verwenden',
+                      ru: 'Использовать',
+                    ),
+                  ),
                 ),
               if (onRemove != null)
                 IconButton(
@@ -1181,8 +1645,28 @@ class _ModelTile extends StatelessWidget {
               child: Text(
                 unsupportedReason ??
                     (AiModelInstallState.isReady(model.installState)
-                        ? 'Gemma is ready in app storage. You can switch to it now like the main AI model.'
-                        : 'Gemma is not bundled in this build. Copy it into app storage, then tap Verify.'),
+                        ? localizedText(
+                            context,
+                            en:
+                                'Gemma is ready in app storage. You can switch to it now like the main AI model.',
+                            ar:
+                                'Gemma جاهز في مساحة تخزين التطبيق. يمكنك التبديل إليه الآن مثل نموذج الذكاء الرئيسي.',
+                            de:
+                                'Gemma ist im App-Speicher bereit. Du kannst jetzt wie beim Haupt-KI-Modell zu ihm wechseln.',
+                            ru:
+                                'Gemma готов в хранилище приложения. Вы можете переключиться на него так же, как на основную модель ИИ.',
+                          )
+                        : localizedText(
+                            context,
+                            en:
+                                'Gemma is not bundled in this build. Copy it into app storage, then tap Verify.',
+                            ar:
+                                'Gemma غير مضمّن في هذا الإصدار. انسخه إلى مساحة تخزين التطبيق ثم اضغط تحقق.',
+                            de:
+                                'Gemma ist in diesem Build nicht enthalten. Kopiere es in den App-Speicher und tippe dann auf Prüfen.',
+                            ru:
+                                'Gemma не включён в эту сборку. Скопируйте его в хранилище приложения, затем нажмите «Проверить».',
+                          )),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -1205,15 +1689,27 @@ void _showUnsupportedModelDialog(
   showDialog<void>(
     context: context,
     builder: (context) {
-      return AlertDialog(
-        title: Text('$modelDisplayName is not usable here'),
-        content: Text(reason),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
-          ),
-        ],
+      return AppDialogShell(
+        title: '$modelDisplayName is not usable here',
+        icon: Icons.info_outline_rounded,
+        maxWidth: 460,
+        maxHeight: 280,
+        bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(reason),
+            const SizedBox(height: 18),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Close'),
+              ),
+            ),
+          ],
+        ),
       );
     },
   );
@@ -1322,6 +1818,32 @@ class _BenchmarkBadge extends StatelessWidget {
   }
 }
 
+class _RuntimeChip extends StatelessWidget {
+  const _RuntimeChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppTheme.softSurfaceColor(context),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: AppTheme.borderColorFor(context, opacity: 0.78),
+        ),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+}
+
 class _BackendOverrideTile extends StatelessWidget {
   const _BackendOverrideTile({
     required this.backend,
@@ -1360,27 +1882,130 @@ class _BackendOverrideTile extends StatelessWidget {
   }
 }
 
-String _installLabel(String installState, {String? installSource}) {
+String _installLabel(
+  BuildContext context,
+  String installState, {
+  String? installSource,
+}) {
   switch (installState) {
     case AiModelInstallState.ready:
-      return 'Ready';
+      return localizedText(
+        context,
+        en: 'Ready',
+        ar: 'جاهز',
+        de: 'Bereit',
+        ru: 'Готово',
+      );
     case AiModelInstallState.downloading:
-      return 'Downloading';
+      return localizedText(
+        context,
+        en: 'Downloading',
+        ar: 'جارٍ التنزيل',
+        de: 'Wird heruntergeladen',
+        ru: 'Загрузка',
+      );
     case AiModelInstallState.downloaded:
-      return 'Downloaded';
+      return localizedText(
+        context,
+        en: 'Downloaded',
+        ar: 'تم التنزيل',
+        de: 'Heruntergeladen',
+        ru: 'Загружено',
+      );
     case AiModelInstallState.verifying:
-      return installSource == 'manual_local_file' ? 'Verifying' : 'Installing';
+      return installSource == 'manual_local_file'
+          ? localizedText(
+              context,
+              en: 'Verifying',
+              ar: 'جارٍ التحقق',
+              de: 'Wird geprüft',
+              ru: 'Проверка',
+            )
+          : localizedText(
+              context,
+              en: 'Installing',
+              ar: 'جارٍ التثبيت',
+              de: 'Wird installiert',
+              ru: 'Установка',
+            );
     case AiModelInstallState.failed:
       return installSource == 'manual_local_file'
-          ? 'Local file missing'
-          : 'Install failed';
+          ? localizedText(
+              context,
+              en: 'Local file missing',
+              ar: 'الملف المحلي مفقود',
+              de: 'Lokale Datei fehlt',
+              ru: 'Локальный файл отсутствует',
+            )
+          : localizedText(
+              context,
+              en: 'Install failed',
+              ar: 'فشل التثبيت',
+              de: 'Installation fehlgeschlagen',
+              ru: 'Установка не удалась',
+            );
     case AiModelInstallState.updateAvailable:
-      return 'Update available';
+      return localizedText(
+        context,
+        en: 'Update available',
+        ar: 'يوجد تحديث متاح',
+        de: 'Update verfügbar',
+        ru: 'Доступно обновление',
+      );
     case AiModelInstallState.notDownloaded:
     default:
       return installSource == 'manual_local_file'
-          ? 'Waiting for local file'
-          : 'Not installed';
+          ? localizedText(
+              context,
+              en: 'Waiting for local file',
+              ar: 'بانتظار الملف المحلي',
+              de: 'Warte auf lokale Datei',
+              ru: 'Ожидание локального файла',
+            )
+          : localizedText(
+              context,
+              en: 'Not installed',
+              ar: 'غير مثبت',
+              de: 'Nicht installiert',
+              ru: 'Не установлено',
+            );
+  }
+}
+
+String _performanceModeLabel(BuildContext context, AiPerformanceMode mode) {
+  switch (mode) {
+    case AiPerformanceMode.balanced:
+      return localizedText(
+        context,
+        en: 'Balanced',
+        ar: 'متوازن',
+        de: 'Ausgewogen',
+        ru: 'Сбалансированный',
+      );
+    case AiPerformanceMode.fastestResponse:
+      return localizedText(
+        context,
+        en: 'Fastest response',
+        ar: 'أسرع استجابة',
+        de: 'Schnellste Antwort',
+        ru: 'Самый быстрый отклик',
+      );
+    case AiPerformanceMode.batterySaver:
+      return localizedText(
+        context,
+        en: 'Battery saver',
+        ar: 'توفير البطارية',
+        de: 'Batteriesparen',
+        ru: 'Экономия батареи',
+      );
+    case AiPerformanceMode.stable:
+      return localizedText(
+        context,
+        en: 'Stable',
+        ar: 'مستقر',
+        de: 'Stabil',
+        ru: 'Стабильный',
+      );
   }
 }
 

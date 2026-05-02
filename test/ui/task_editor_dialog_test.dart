@@ -37,10 +37,17 @@ void main() {
     Future<void> pumpDialog(
       WidgetTester tester, {
       TaskEditorDialog dialog = const TaskEditorDialog(),
+      Size size = const Size(800, 1280),
     }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
       if (!cleanupRegistered) {
         cleanupRegistered = true;
-        addTearDown(() => cleanupDialog(tester));
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          await cleanupDialog(tester);
+        });
       }
       await tester.pumpWidget(
         ProviderScope(
@@ -129,6 +136,21 @@ void main() {
       final task = await tasksRepository.getTaskById(1);
       expect(task, isNotNull);
       expect(task!.reminderAt, dueAt);
+
+      await cleanupDialog(tester);
+    });
+
+    testWidgets('uses paired columns on large tablets', (tester) async {
+      await pumpDialog(
+        tester,
+        size: const Size(1366, 1024),
+      );
+
+      final labels = tester.getTopLeft(find.text('Labels'));
+      final priority = tester.getTopLeft(find.text('Priority'));
+
+      expect((labels.dy - priority.dy).abs(), lessThan(24));
+      expect(priority.dx, greaterThan(labels.dx + 220));
 
       await cleanupDialog(tester);
     });

@@ -20,6 +20,7 @@ void main() {
     late Directory tempRoot;
     late Directory backupsDirectory;
     late Directory attachmentsDirectory;
+    late Directory exportsDirectory;
 
     setUp(() async {
       db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -27,6 +28,9 @@ void main() {
       backupsDirectory = Directory('${tempRoot.path}${Platform.pathSeparator}backups');
       attachmentsDirectory = Directory(
         '${tempRoot.path}${Platform.pathSeparator}attachments',
+      );
+      exportsDirectory = Directory(
+        '${tempRoot.path}${Platform.pathSeparator}exports',
       );
       notesRepository = NotesRepository(
         db,
@@ -39,6 +43,7 @@ void main() {
         notesRepository: notesRepository,
         backupsDirectoryResolver: () async => backupsDirectory,
         attachmentsDirectoryResolver: () async => attachmentsDirectory,
+        exportsDirectoryResolver: () async => exportsDirectory,
       );
     });
 
@@ -163,6 +168,51 @@ void main() {
       expect(notes.last.title, 'JSON import');
       expect(notes.last.originalText, 'Structured body');
       expect(labels.map((item) => item.name), contains('Work'));
+    });
+
+    test('lists and imports local exported note files', () async {
+      await exportsDirectory.create(recursive: true);
+      final textFile = File(
+        '${exportsDirectory.path}${Platform.pathSeparator}meeting.txt',
+      );
+      final jsonFile = File(
+        '${exportsDirectory.path}${Platform.pathSeparator}shopping.json',
+      );
+      final ignoredFile = File(
+        '${exportsDirectory.path}${Platform.pathSeparator}photo.png',
+      );
+
+      await textFile.writeAsString('Meeting at 10, call Diana.');
+      await jsonFile.writeAsString(
+        '{"title":"Shopping","text":"Buy milk","labels":["Home"]}',
+      );
+      await ignoredFile.writeAsBytes(<int>[1, 2, 3]);
+
+      final exports = await backupService.listExportedNotes();
+
+      expect(exports.map((item) => item.fileName), containsAll(<String>[
+        'meeting.txt',
+        'shopping.json',
+      ]));
+      expect(exports.map((item) => item.fileName), isNot(contains('photo.png')));
+
+      final importedText = await backupService.importNotesFromExportFile(
+        textFile.path,
+      );
+      final importedJson = await backupService.importNotesFromExportFile(
+        jsonFile.path,
+      );
+
+      final notes = await db.select(db.notes).get();
+      final labels = await db.select(db.labels).get();
+
+      expect(importedText.importedCount, 1);
+      expect(importedJson.importedCount, 1);
+      expect(notes, hasLength(2));
+      expect(notes.first.originalText, 'Meeting at 10, call Diana.');
+      expect(notes.last.title, 'Shopping');
+      expect(notes.last.originalText, 'Buy milk');
+      expect(labels.map((item) => item.name), contains('Home'));
     });
 
     test('tracks pending suggestion counts and notification timestamps', () async {

@@ -40,39 +40,21 @@ String? aiNoteFlowLabel({
   required AiNoteQueueStatus? queueStatus,
   required String? noteBackendLabel,
 }) {
-  final backend = noteBackendLabel?.trim();
   final activeNoteId = queueStatus?.activeNoteId;
   if (activeNoteId == noteId) {
-    final parts = <String>[
-      _stageLabel(queueStatus?.activeStage, fallbackStatus: aiStatus),
-      if ((queueStatus?.activeAttempt ?? 1) > 1)
-        'attempt ${queueStatus!.activeAttempt}',
-      if ((queueStatus?.activeElapsedMs ?? 0) > 0)
-        '${((queueStatus!.activeElapsedMs!) / 1000).round()}s',
-      if (backend != null && backend.isNotEmpty) backend,
-    ];
-    return parts.join(' | ');
+    return _stageLabel(queueStatus?.activeStage, fallbackStatus: aiStatus);
   }
 
   final queuedIds = queueStatus?.queuedNoteIds ?? const <int>[];
-  final queuedIndex = queuedIds.indexOf(noteId);
-  if (queuedIndex >= 0) {
-    final parts = <String>[
-      'Queued #${queuedIndex + 1}',
-      if (backend != null && backend.isNotEmpty) backend,
-    ];
-    return parts.join(' | ');
+  if (queuedIds.contains(noteId)) {
+    return 'Queued';
   }
 
   if (aiStatus == AiNoteStatus.queued ||
       aiStatus == AiNoteStatus.processing ||
       aiStatus == AiNoteStatus.retrying ||
       aiStatus == AiNoteStatus.failed) {
-    final parts = <String>[
-      _stageLabel(null, fallbackStatus: aiStatus),
-      if (backend != null && backend.isNotEmpty) backend,
-    ];
-    return parts.join(' | ');
+    return _stageLabel(null, fallbackStatus: aiStatus);
   }
 
   return null;
@@ -84,14 +66,16 @@ String _stageLabel(String? stage, {required String fallbackStatus}) {
     return switch (normalizedStage) {
       'queued' => 'Queued',
       'processing' => 'Preparing',
-      'refine_only' => 'Refining note',
-      'persisting_partial' => 'Saving refinement',
-      'inference' => 'Running model',
-      'action_extract' => 'Extracting actions',
-      'persisting_success' => 'Saving result',
-      'persisting_failure' => 'Saving failure',
-      'retry_wait' => 'Waiting to retry',
-      'cancelled' => 'Cancelling',
+      'refine_only' => 'Refining',
+      'refine_only_note' => 'Refining',
+      'persisting_partial' => 'Saving',
+      'inference' => 'Refining',
+      'action_extract' => 'Finding actions',
+      'extract_actions' => 'Finding actions',
+      'persisting_success' => 'Saving',
+      'persisting_failure' => 'Saving',
+      'retry_wait' => 'Retrying soon',
+      'cancelled' => 'Stopping',
       'timeout' => 'Timed out',
       _ => normalizedStage
           .replaceAll('_', ' ')
@@ -104,10 +88,10 @@ String _stageLabel(String? stage, {required String fallbackStatus}) {
 
   return switch (fallbackStatus) {
     AiNoteStatus.queued => 'Queued',
-    AiNoteStatus.processing => 'Processing',
-    AiNoteStatus.retrying => 'Waiting to retry',
-    AiNoteStatus.failed => 'Failed',
-    AiNoteStatus.succeeded => 'Done',
+    AiNoteStatus.processing => 'Refining',
+    AiNoteStatus.retrying => 'Retrying soon',
+    AiNoteStatus.failed => 'Needs retry',
+    AiNoteStatus.succeeded => 'Ready',
     _ => 'AI status',
   };
 }

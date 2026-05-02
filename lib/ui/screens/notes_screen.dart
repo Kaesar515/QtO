@@ -1,9 +1,13 @@
-import 'dart:async';
+﻿import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -15,11 +19,15 @@ import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
+import 'package:mind_flow/platform/platform_file_picker_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
@@ -122,14 +130,32 @@ enum _NotesSortMode { modified, created, manual }
 enum _NotesRenderMode { normal, queueActive, queueHot }
 
 extension _NotesSortModeLabel on _NotesSortMode {
-  String get label {
+  String label(BuildContext context) {
     switch (this) {
       case _NotesSortMode.created:
-        return 'Date created';
+        return localizedText(
+          context,
+          en: 'Date created',
+          ar: 'تاريخ الإنشاء',
+          de: 'Erstellungsdatum',
+          ru: 'Дата создания',
+        );
       case _NotesSortMode.modified:
-        return 'Date modified';
+        return localizedText(
+          context,
+          en: 'Date modified',
+          ar: 'تاريخ التعديل',
+          de: 'Änderungsdatum',
+          ru: 'Дата изменения',
+        );
       case _NotesSortMode.manual:
-        return 'Custom order';
+        return localizedText(
+          context,
+          en: 'Custom order',
+          ar: 'ترتيب مخصص',
+          de: 'Benutzerdefinierte Reihenfolge',
+          ru: 'Пользовательский порядок',
+        );
     }
   }
 }
@@ -383,6 +409,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = appL10n(context);
     ref.listen<AsyncValue<AiNoteQueueStatus>>(aiNoteQueueStatusProvider, (
       previous,
       next,
@@ -417,7 +444,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 16, 6),
+                  padding: EdgeInsets.fromLTRB(
+                    responsiveScreenPadding(MediaQuery.sizeOf(context).width).left,
+                    8,
+                    responsiveScreenPadding(MediaQuery.sizeOf(context).width)
+                        .right,
+                    6,
+                  ),
                   child: _buildTopBar(context),
                 ),
                 _buildPinnedLabelsBar(context),
@@ -436,6 +469,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       if (visibleNotes.isEmpty) {
                         return _EmptyNotesState(
                           query: query,
+                          l10n: l10n,
                           onCreate: () => _showAddNoteDialog(context),
                         );
                       }
@@ -453,9 +487,18 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                               renderMode: renderMode,
                             ),
                           if (pinnedNotes.isNotEmpty && regularNotes.isNotEmpty)
-                            const SliverPadding(
-                              padding: EdgeInsets.fromLTRB(16, 20, 16, 20),
-                              sliver: SliverToBoxAdapter(
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                responsiveScreenPadding(
+                                  MediaQuery.sizeOf(context).width,
+                                ).left,
+                                20,
+                                responsiveScreenPadding(
+                                  MediaQuery.sizeOf(context).width,
+                                ).right,
+                                20,
+                              ),
+                              sliver: const SliverToBoxAdapter(
                                 child: _PinnedDivider(),
                               ),
                             ),
@@ -502,6 +545,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
+    final l10n = appL10n(context);
     return Row(
       children: [
         SizedBox(
@@ -522,7 +566,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         Expanded(
           child: AppSearchBar(
             controller: _searchController,
-            hintText: 'Search QtO',
+            hintText: l10n.notesSearchHint,
             onChanged: (value) =>
                 ref.read(searchQueryProvider.notifier).state = value,
             trailing: [
@@ -544,7 +588,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 borderRadius: 14,
               ),
               PopupMenuButton<_NotesSortMode>(
-                tooltip: 'Sort notes',
+                tooltip: localizedText(
+                  context,
+                  en: 'Sort notes',
+                  ar: 'فرز الملاحظات',
+                  de: 'Notizen sortieren',
+                  ru: 'Сортировать заметки',
+                ),
                 onSelected: (mode) => setState(() => _sortMode = mode),
                 color: AppTheme.menuSurfaceColor(context),
                 offset: const Offset(0, 54),
@@ -556,7 +606,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       padding: EdgeInsets.zero,
                       child: AppMenuOptionRow(
                         icon: _sortIcon(mode),
-                        label: mode.label,
+                        label: mode.label(context),
                         active: mode == _sortMode,
                       ),
                     ),
@@ -575,12 +625,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           ),
         ),
         const SizedBox(width: 10),
-        Builder(
-          builder: (context) => IconButton(
-            onPressed: () => Scaffold.of(context).openEndDrawer(),
-            icon: const Icon(Icons.menu_rounded, size: 30),
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
+        const AppIconActionButton(
+          icon: Icons.menu_rounded,
+          onTap: openAppShellSettingsPanel,
+          surface: false,
+          size: 36,
+          iconSize: 30,
+          borderRadius: 14,
         ),
       ],
     );
@@ -589,6 +640,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Widget _buildPinnedLabelsBar(BuildContext context) {
     final selected = ref.watch(selectedLabelProvider);
     final pinnedAsync = ref.watch(pinnedLabelsProvider);
+    final screenPadding = responsiveScreenPadding(MediaQuery.sizeOf(context).width);
 
     return SizedBox(
       height: 52,
@@ -596,10 +648,21 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         data: (labels) {
           return ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: EdgeInsets.fromLTRB(
+              screenPadding.left,
+              6,
+              screenPadding.right,
+              6,
+            ),
             children: [
               _LabelChip(
-                label: 'All',
+                label: localizedText(
+                  context,
+                  en: 'All',
+                  ar: 'الكل',
+                  de: 'Alle',
+                  ru: 'Все',
+                ),
                 selected: selected == null,
                 onTap: () =>
                     ref.read(selectedLabelProvider.notifier).state = null,
@@ -641,7 +704,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (_viewMode == _NotesViewMode.list) {
       return <Widget>[
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            responsiveScreenPadding(MediaQuery.sizeOf(context).width).left,
+            8,
+            responsiveScreenPadding(MediaQuery.sizeOf(context).width).right,
+            0,
+          ),
           sliver: SliverList(
             delegate: SliverChildBuilderDelegate(
               (context, index) {
@@ -669,13 +737,32 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       ];
     }
 
-    final gridWidth = MediaQuery.sizeOf(context).width - 44;
-    final columnCount = gridWidth >= 780 ? 3 : 2;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final screenPadding = responsiveScreenPadding(viewportWidth);
+    final gridWidth = viewportWidth - screenPadding.horizontal;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final maxCrossAxisExtent = isCompactLayout(viewportWidth) ? 220.0 : 240.0;
+    final estimatedColumnCount =
+        ((gridWidth + 12) / (maxCrossAxisExtent + 12)).floor();
+    final columnCount = estimatedColumnCount < 1 ? 1 : estimatedColumnCount;
     final itemWidth = (gridWidth - ((columnCount - 1) * 12)) / columnCount;
+    final compactBaseExtent =
+        isCompactLayout(viewportWidth) ? 230.0 : _notesGridCardExtent;
+    final singleColumnBonus = columnCount == 1 ? 110.0 : 0.0;
+    final textScaleBonus = textScale > 1
+        ? ((textScale - 1) * (columnCount == 1 ? 120 : 70))
+        : 0.0;
+    final mainAxisExtent =
+        compactBaseExtent + singleColumnBonus + textScaleBonus;
 
     return <Widget>[
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        padding: EdgeInsets.fromLTRB(
+          screenPadding.left,
+          8,
+          screenPadding.right,
+          0,
+        ),
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
             (context, index) {
@@ -693,9 +780,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             },
             childCount: sectionNotes.length,
           ),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 240,
-            mainAxisExtent: _notesGridCardExtent,
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: maxCrossAxisExtent,
+            mainAxisExtent: mainAxisExtent,
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
           ),
@@ -946,17 +1033,23 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
   }
 
-  Future<void> _copyNote(Note note, {String message = 'Note copied.'}) async {
+  Future<void> _copyNote(Note note, {String? message}) async {
     final text = _noteExportText(note);
     if (text.isEmpty) return;
 
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: message ??
+          localizedText(
+            context,
+            en: 'Note copied.',
+            ar: 'تم نسخ الملاحظة.',
+            de: 'Notiz kopiert.',
+            ru: 'Заметка скопирована.',
+          ),
+      tone: AppTopNotificationTone.success,
     );
   }
 
@@ -985,7 +1078,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       context: context,
       builder: (dialogContext) {
         return AppDialogShell(
-          title: 'Export Note',
+          title: localizedText(
+            context,
+            en: 'Export Note',
+            ar: 'تصدير الملاحظة',
+            de: 'Notiz exportieren',
+            ru: 'Экспорт заметки',
+          ),
           icon: Icons.ios_share_rounded,
           maxWidth: 420,
           maxHeight: 280,
@@ -994,8 +1093,14 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _NoteActionTile(
-                icon: Icons.ios_share_rounded,
-                label: 'Export as text file',
+                icon: Icons.download_rounded,
+                label: localizedText(
+                  context,
+                  en: 'Save text file',
+                  ar: 'حفظ ملف نصي',
+                  de: 'Textdatei speichern',
+                  ru: 'Сохранить текстовый файл',
+                ),
                 onTap: () async {
                   Navigator.of(dialogContext).pop();
                   await _exportNoteAsTextFile(note);
@@ -1003,7 +1108,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               ),
               _NoteActionTile(
                 icon: Icons.copy_outlined,
-                label: 'Copy note text',
+                label: localizedText(
+                  context,
+                  en: 'Copy note text',
+                  ar: 'نسخ نص الملاحظة',
+                  de: 'Notiztext kopieren',
+                  ru: 'Копировать текст заметки',
+                ),
                 onTap: () async {
                   Navigator.of(dialogContext).pop();
                   await _copyNote(note);
@@ -1020,22 +1131,60 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final text = _noteExportText(note);
     if (text.isEmpty) return;
 
+    final fileName = _buildNoteExportFileName(note);
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    final savedPath =
+        await ref.read(platformFilePickerServiceProvider).saveFileCopy(
+              dialogTitle: localizedText(
+                context,
+                en: 'Save exported note',
+                ar: 'حفظ الملاحظة المصدّرة',
+                de: 'Exportierte Notiz speichern',
+                ru: 'Сохранить экспортированную заметку',
+              ),
+              fileName: fileName,
+              allowedExtensions: const ['txt'],
+              bytes: bytes,
+            );
+    if (savedPath == null) {
+      _showSnack(
+        localizedText(
+          context,
+          en: 'Note export cancelled.',
+          ar: 'تم إلغاء تصدير الملاحظة.',
+          de: 'Notizexport abgebrochen.',
+          ru: 'Экспорт заметки отменен.',
+        ),
+      );
+      return;
+    }
+
     final folder = await getApplicationDocumentsDirectory();
     final exportDir = Directory(p.join(folder.path, 'exports'));
     if (!await exportDir.exists()) {
       await exportDir.create(recursive: true);
     }
 
+    final file = File(p.join(exportDir.path, fileName));
+    await file.writeAsString(text);
+
+    _showSnack(
+      localizedText(
+        context,
+        en: 'Note saved to your device.',
+        ar: 'تم حفظ الملاحظة على جهازك.',
+        de: 'Notiz auf deinem Gerät gespeichert.',
+        ru: 'Заметка сохранена на устройстве.',
+      ),
+    );
+  }
+
+  String _buildNoteExportFileName(Note note) {
     final sanitizedTitle = note.title
         .replaceAll(RegExp(r'[^\w\s-]'), '')
         .trim()
         .replaceAll(RegExp(r'\s+'), '_');
-    final fileName =
-        '${sanitizedTitle.isEmpty ? 'note' : sanitizedTitle}_${DateTime.now().millisecondsSinceEpoch}.txt';
-    final file = File(p.join(exportDir.path, fileName));
-    await file.writeAsString(text);
-
-    _showSnack('Note exported to ${file.path}');
+    return '${sanitizedTitle.isEmpty ? 'note' : sanitizedTitle}_${DateTime.now().millisecondsSinceEpoch}.txt';
   }
 
   Future<void> _applyLabelsFromNoteSurface(Note note) async {
@@ -1047,7 +1196,15 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     );
     if (selection == null) return;
     await ref.read(notesRepositoryProvider).setLabelsOnNote(note.id, selection);
-    _showSnack('Labels updated.');
+    _showSnack(
+      localizedText(
+        context,
+        en: 'Labels updated.',
+        ar: 'تم تحديث التصنيفات.',
+        de: 'Labels aktualisiert.',
+        ru: 'Метки обновлены.',
+      ),
+    );
   }
 
   Future<void> _convertNoteToTask(Note note) async {
@@ -1071,8 +1228,20 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (!mounted) return;
     _showSnack(
       handoff.completed
-          ? 'Calendar handoff opened.'
-          : 'Calendar handoff did not complete.',
+          ? localizedText(
+              context,
+              en: 'Calendar handoff opened.',
+              ar: 'تم فتح التسليم إلى التقويم.',
+              de: 'Kalender-Übergabe geöffnet.',
+              ru: 'Открыта передача в календарь.',
+            )
+          : localizedText(
+              context,
+              en: 'Calendar handoff did not complete.',
+              ar: 'لم يكتمل التسليم إلى التقويم.',
+              de: 'Kalender-Übergabe wurde nicht abgeschlossen.',
+              ru: 'Передача в календарь не завершилась.',
+            ),
     );
   }
 
@@ -1090,23 +1259,44 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (overlayBox == null) return;
 
     final localPosition = overlayBox.globalToLocal(globalPosition);
-    const menuWidth = 304.0;
+    const horizontalMargin = 12.0;
+    const verticalMargin = 12.0;
+    const preferredMenuWidth = 304.0;
     const actionCount = 10;
+    final menuWidth = math.min(
+      preferredMenuWidth,
+      math.max(overlayBox.size.width - (horizontalMargin * 2), 0.0),
+    ).toDouble();
     final estimatedHeight =
         (160.0 + (actionCount * 48.0)).clamp(260.0, 500.0).toDouble();
-    final maxLeft = overlayBox.size.width - menuWidth - 12;
-    final left =
-        (localPosition.dx - (menuWidth / 2)).clamp(12.0, maxLeft).toDouble();
-    final spaceBelow = overlayBox.size.height - localPosition.dy - 12;
+    final maxLeft = math.max(
+      horizontalMargin,
+      overlayBox.size.width - menuWidth - horizontalMargin,
+    );
+    final left = (localPosition.dx - (menuWidth / 2))
+        .clamp(horizontalMargin, maxLeft)
+        .toDouble();
+    final maxTop = math.max(
+      verticalMargin,
+      overlayBox.size.height - estimatedHeight - verticalMargin,
+    );
+    final spaceBelow =
+        overlayBox.size.height - localPosition.dy - verticalMargin;
     final top = spaceBelow >= estimatedHeight
-        ? (localPosition.dy + 12)
-        : (localPosition.dy - estimatedHeight - 12)
-            .clamp(12.0, overlayBox.size.height - estimatedHeight - 12)
+        ? (localPosition.dy + verticalMargin).clamp(verticalMargin, maxTop)
+        : (localPosition.dy - estimatedHeight - verticalMargin)
+            .clamp(verticalMargin, maxTop)
             .toDouble();
 
     await showGeneralDialog<void>(
       context: context,
-      barrierLabel: 'Note actions',
+      barrierLabel: localizedText(
+        context,
+        en: 'Note actions',
+        ar: 'إجراءات الملاحظة',
+        de: 'Notizaktionen',
+        ru: 'Действия заметки',
+      ),
       barrierDismissible: true,
       barrierColor: Colors.transparent,
       pageBuilder: (dialogContext, _, __) {
@@ -1131,7 +1321,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: menuWidth,
-                    maxHeight: overlayBox.size.height - 24,
+                    maxHeight: overlayBox.size.height - (verticalMargin * 2),
                   ),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -1175,14 +1365,26 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 children: [
                                   _NoteActionTile(
                                     icon: Icons.task_alt_rounded,
-                                    label: 'Convert to task',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Convert to task',
+                                      ar: 'تحويل إلى مهمة',
+                                      de: 'In Aufgabe umwandeln',
+                                      ru: 'Преобразовать в задачу',
+                                    ),
                                     onTap: () => runAction(
                                       () => _convertNoteToTask(note),
                                     ),
                                   ),
                                   _NoteActionTile(
                                     icon: Icons.event_outlined,
-                                    label: 'Convert to calendar event',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Convert to calendar event',
+                                      ar: 'تحويل إلى حدث تقويم',
+                                      de: 'In Kalenderereignis umwandeln',
+                                      ru: 'Преобразовать в событие календаря',
+                                    ),
                                     onTap: () => runAction(
                                       () => _convertNoteToEvent(note),
                                     ),
@@ -1191,8 +1393,20 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   _NoteActionTile(
                                     icon: Icons.auto_awesome_rounded,
                                     label: pendingSuggestionCount > 0
-                                        ? 'Review AI suggestions'
-                                        : 'Review AI state',
+                                        ? localizedText(
+                                            context,
+                                            en: 'Review AI suggestions',
+                                            ar: 'مراجعة اقتراحات الذكاء',
+                                            de: 'KI-Vorschläge prüfen',
+                                            ru: 'Проверить предложения ИИ',
+                                          )
+                                        : localizedText(
+                                            context,
+                                            en: 'Review AI state',
+                                            ar: 'مراجعة حالة الذكاء',
+                                            de: 'KI-Status prüfen',
+                                            ru: 'Проверить состояние ИИ',
+                                          ),
                                     onTap: () {
                                       Navigator.of(dialogContext).pop();
                                       _showAiReviewSheet(context, note);
@@ -1200,7 +1414,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   ),
                                   _NoteActionTile(
                                     icon: Icons.label_outline_rounded,
-                                    label: 'Apply labels',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Apply labels',
+                                      ar: 'تطبيق الوسوم',
+                                      de: 'Labels anwenden',
+                                      ru: 'Применить метки',
+                                    ),
                                     onTap: () => runAction(
                                       () => _applyLabelsFromNoteSurface(note),
                                     ),
@@ -1210,8 +1430,20 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                         ? Icons.push_pin
                                         : Icons.push_pin_outlined,
                                     label: note.isPinned
-                                        ? 'Unpin note'
-                                        : 'Pin note',
+                                        ? localizedText(
+                                            context,
+                                            en: 'Unpin note',
+                                            ar: 'إلغاء تثبيت الملاحظة',
+                                            de: 'Notiz lösen',
+                                            ru: 'Открепить заметку',
+                                          )
+                                        : localizedText(
+                                            context,
+                                            en: 'Pin note',
+                                            ar: 'تثبيت الملاحظة',
+                                            de: 'Notiz anheften',
+                                            ru: 'Закрепить заметку',
+                                          ),
                                     onTap: () => runAction(() async {
                                       await ref
                                           .read(notesRepositoryProvider)
@@ -1220,39 +1452,87 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   ),
                                   _NoteActionTile(
                                     icon: Icons.copy_outlined,
-                                    label: 'Duplicate note',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Duplicate note',
+                                      ar: 'نسخ الملاحظة',
+                                      de: 'Notiz duplizieren',
+                                      ru: 'Дублировать заметку',
+                                    ),
                                     onTap: () => runAction(() async {
                                       await ref
                                           .read(notesRepositoryProvider)
                                           .duplicateNote(note.id);
-                                      _showSnack('Note duplicated.');
+                                      _showSnack(
+                                        localizedText(
+                                          context,
+                                          en: 'Note duplicated.',
+                                          ar: 'تم نسخ الملاحظة.',
+                                          de: 'Notiz dupliziert.',
+                                          ru: 'Заметка продублирована.',
+                                        ),
+                                      );
                                     }),
                                   ),
                                   const _MenuDivider(),
                                   _NoteActionTile(
                                     icon: Icons.ios_share_rounded,
-                                    label: 'Export note',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Export note',
+                                      ar: 'تصدير الملاحظة',
+                                      de: 'Notiz exportieren',
+                                      ru: 'Экспорт заметки',
+                                    ),
                                     onTap: () => runAction(
                                       () => _showExportNoteDialog(note),
                                     ),
                                   ),
                                   _NoteActionTile(
                                     icon: Icons.archive_outlined,
-                                    label: 'Archive note',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Archive note',
+                                      ar: 'أرشفة الملاحظة',
+                                      de: 'Notiz archivieren',
+                                      ru: 'Архивировать заметку',
+                                    ),
                                     onTap: () => runAction(() async {
                                       await ref
                                           .read(notesRepositoryProvider)
                                           .archiveNote(note.id);
-                                      _showSnack('Note archived.');
+                                      _showSnack(
+                                        localizedText(
+                                          context,
+                                          en: 'Note archived.',
+                                          ar: 'تمت أرشفة الملاحظة.',
+                                          de: 'Notiz archiviert.',
+                                          ru: 'Заметка архивирована.',
+                                        ),
+                                      );
                                     }),
                                   ),
                                   _NoteActionTile(
                                     icon: Icons.delete_outline_rounded,
-                                    label: 'Move to trash',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Move to trash',
+                                      ar: 'نقل إلى المهملات',
+                                      de: 'In den Papierkorb verschieben',
+                                      ru: 'Переместить в корзину',
+                                    ),
                                     destructive: true,
                                     onTap: () => runAction(() async {
                                       await _moveNoteToTrash(note);
-                                      _showSnack('Note moved to trash.');
+                                      _showSnack(
+                                        localizedText(
+                                          context,
+                                          en: 'Note moved to trash.',
+                                          ar: 'تم نقل الملاحظة إلى المهملات.',
+                                          de: 'Notiz in den Papierkorb verschoben.',
+                                          ru: 'Заметка перемещена в корзину.',
+                                        ),
+                                      );
                                     }),
                                   ),
                                 ],
@@ -1327,11 +1607,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: message,
     );
   }
 }
@@ -1621,10 +1899,12 @@ class _MenuDivider extends StatelessWidget {
 class _EmptyNotesState extends StatelessWidget {
   const _EmptyNotesState({
     required this.query,
+    required this.l10n,
     required this.onCreate,
   });
 
   final String query;
+  final AppLocalizations l10n;
   final VoidCallback onCreate;
 
   @override
@@ -1646,7 +1926,7 @@ class _EmptyNotesState extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Text(
-              hasQuery ? 'No notes match this search' : 'No notes yet',
+              hasQuery ? l10n.notesSearchEmptyTitle : l10n.notesEmptyTitle,
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -1654,8 +1934,8 @@ class _EmptyNotesState extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               hasQuery
-                  ? 'Try a different title or keyword.'
-                  : 'Tap + to capture your first note.',
+                  ? l10n.notesSearchEmptySubtitle
+                  : l10n.notesEmptySubtitle,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                     color: AppTheme.mutedTextColor(context, opacity: 0.92),

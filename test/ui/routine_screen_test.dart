@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/routine_screen.dart';
 
 import '../helpers/widget_test_harness.dart';
@@ -25,7 +27,10 @@ void main() {
       await cleanupWidgetTest(tester);
     }
 
-    Future<void> pumpRoutineScreen(WidgetTester tester) async {
+    Future<void> pumpRoutineScreen(
+      WidgetTester tester, {
+      Locale? locale,
+    }) async {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         addTearDown(() => cleanupRoutineScreen(tester));
@@ -44,6 +49,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             theme: AppTheme.darkTheme,
             home: const RoutineScreen(),
           ),
@@ -135,6 +143,47 @@ void main() {
         tester.getTopLeft(find.text('Early journal')).dy,
         lessThan(tester.getTopLeft(find.text('Late stretch')).dy),
       );
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('routine header menu icon uses the shared notes sizing',
+        (tester) async {
+      await pumpRoutineScreen(tester);
+
+      final menuButton = tester
+          .widgetList<AppIconActionButton>(find.byType(AppIconActionButton))
+          .firstWhere((widget) => widget.icon == Icons.menu_rounded);
+
+      expect(menuButton.size, 44);
+      expect(menuButton.iconSize, 24);
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('arabic locale localizes routine actions menu', (tester) async {
+      const routineId = 1;
+      routines = <RoutineItem>[
+        RoutineItem(
+          id: routineId,
+          title: 'Morning stretch',
+          details: null,
+          repeatPattern: 'daily',
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 0,
+          archived: false,
+        ),
+      ];
+
+      await pumpRoutineScreen(tester, locale: const Locale('ar'));
+
+      await tester.longPress(find.text('Morning stretch'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('تعديل الروتين'), findsOneWidget);
+      expect(find.text('أرشفة الروتين'), findsOneWidget);
+      expect(find.text('حذف الروتين'), findsOneWidget);
+      expect(find.text('Edit routine'), findsNothing);
 
       await cleanupRoutineScreen(tester);
     });

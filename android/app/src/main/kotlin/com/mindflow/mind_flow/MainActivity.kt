@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -535,29 +536,89 @@ class MainActivity : FlutterActivity() {
         val chooserTitle = arguments?.get("chooserTitle")?.toString()
             ?: "Share"
 
-        val contentUri = FileProvider.getUriForFile(
-            this,
-            "$packageName.fileprovider",
-            file
-        )
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            if (!subject.isNullOrBlank()) {
-                putExtra(Intent.EXTRA_SUBJECT, subject)
-            }
-            if (!text.isNullOrBlank()) {
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
         try {
+            val shareableFile = copyFileToShareCache(file)
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                shareableFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                clipData = ClipData.newUri(contentResolver, shareableFile.name, contentUri)
+                if (!subject.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                }
+                if (!text.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val resolvedActivities = packageManager.queryIntentActivities(
+                shareIntent,
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            if (resolvedActivities.isEmpty()) {
+                result.success(
+                    mapOf(
+                        "shared" to false,
+                        "reason" to "no_share_targets"
+                    )
+                )
+                return
+            }
+            for (activityInfo in resolvedActivities) {
+                grantUriPermission(
+                    activityInfo.activityInfo.packageName,
+                    contentUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             startActivity(Intent.createChooser(shareIntent, chooserTitle))
-            result.success(true)
+            result.success(
+                mapOf(
+                    "shared" to true,
+                    "reason" to "chooser_opened"
+                )
+            )
         } catch (error: ActivityNotFoundException) {
-            result.success(false)
+            result.success(
+                mapOf(
+                    "shared" to false,
+                    "reason" to "activity_not_found",
+                    "detail" to (error.localizedMessage ?: "No share activity found.")
+                )
+            )
+        } catch (error: SecurityException) {
+            result.success(
+                mapOf(
+                    "shared" to false,
+                    "reason" to "security_exception",
+                    "detail" to (error.localizedMessage ?: "URI permission grant failed.")
+                )
+            )
+        } catch (error: IOException) {
+            result.success(
+                mapOf(
+                    "shared" to false,
+                    "reason" to "io_exception",
+                    "detail" to (error.localizedMessage ?: "Share copy failed.")
+                )
+            )
         }
+    }
+
+    @Throws(IOException::class)
+    private fun copyFileToShareCache(sourceFile: File): File {
+        val sharedDirectory = File(cacheDir, "shared_exports")
+        if (!sharedDirectory.exists()) {
+            sharedDirectory.mkdirs()
+        }
+        val targetFile = File(sharedDirectory, sourceFile.name)
+        sourceFile.copyTo(targetFile, overwrite = true)
+        return targetFile
     }
 
     private fun extractTextFromImages(

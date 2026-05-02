@@ -135,9 +135,9 @@ class AppTheme {
 
     return const <BoxShadow>[
       BoxShadow(
-        color: Color(0x180E1218),
-        blurRadius: 22,
-        offset: Offset(0, 10),
+        color: Color(0x120E1218),
+        blurRadius: 18,
+        offset: Offset(0, 6),
       ),
     ];
   }

@@ -15,6 +15,7 @@ import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 
@@ -172,6 +173,33 @@ Note _testNote({
   );
 }
 
+AiSuggestionEntry _testSuggestion({
+  required int id,
+  required int sourceNoteId,
+  required String title,
+  String kind = 'task',
+  String? category,
+  DateTime? dueAt,
+  DateTime? startAt,
+}) {
+  final now = DateTime(2026, 4, 15, 12);
+  return AiSuggestionEntry(
+    id: id,
+    sourceNoteId: sourceNoteId,
+    noteRevision: 1,
+    kind: kind,
+    status: 'pending',
+    title: title,
+    category: category,
+    dueAt: dueAt,
+    startAt: startAt,
+    strength: 'soft',
+    surfaceState: 'note_only',
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
 AiChatConversation _testConversation({
   required int id,
   required String title,
@@ -222,6 +250,47 @@ class _FakeChatSheetForInboxTest extends StatelessWidget {
 }
 
 void main() {
+  testWidgets('chat sheet localizes empty state in German', (tester) async {
+    const conversationId = 404;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value(const <AiChatConversation>[]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(const <AiChatMessage>[]),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          locale: Locale('de'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('KI-Chat'), findsOneWidget);
+    expect(find.text('Neue KI-Unterhaltung starten'), findsOneWidget);
+    expect(find.text('AI Chat'), findsNothing);
+    expect(find.text('Start a new AI chat'), findsNothing);
+
+    await cleanup();
+  });
+
   testWidgets('inbox shows active AI notes before suggestions exist',
       (tester) async {
     final note = _testNote(
@@ -254,6 +323,10 @@ void main() {
     expect(find.text('AI Activity'), findsOneWidget);
     expect(find.text('Processing note'), findsOneWidget);
     expect(find.text('AI is working on this note'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('inbox-activity-review-1')),
+      findsOneWidget,
+    );
     expect(find.text('All clear!'), findsNothing);
 
     await cleanup();
@@ -296,9 +369,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Failed note'), findsOneWidget);
-    expect(find.text('Retry AI'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('inbox-activity-retry-2')), findsOneWidget);
 
-    await tester.tap(find.text('Retry AI'));
+    await tester.tap(find.byKey(const ValueKey('inbox-activity-retry-2')));
     await tester.pump();
 
     expect(queuedNoteIds, [note.id]);
@@ -353,9 +427,12 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Dismiss'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('inbox-activity-dismiss-3')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('Dismiss').first);
+    await tester.tap(find.byKey(const ValueKey('inbox-activity-dismiss-3')));
     await tester.pump();
 
     expect(find.textContaining('Dismissed AI activity for "Dismiss me"'),
@@ -366,6 +443,188 @@ void main() {
 
     await cleanup();
   });
+
+  testWidgets('pending suggestions use confirm action instead of add', (
+    tester,
+  ) async {
+    final note = _testNote(
+      id: 4,
+      title: 'Meeting reminder',
+      originalText: 'Call Diana tomorrow.',
+      aiStatus: AiNoteStatus.succeeded,
+    );
+    final suggestion = _testSuggestion(
+      id: 11,
+      sourceNoteId: note.id,
+      title: 'Call Diana tomorrow',
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(notes: [note], suggestions: [suggestion]),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.byKey(const ValueKey('inbox-suggestion-confirm-11')),
+      findsOneWidget,
+    );
+    expect(find.text('Confirm'), findsOneWidget);
+    expect(find.text('Add'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('inbox-suggestion-reject-11')),
+      findsOneWidget,
+    );
+
+    await cleanup();
+  });
+
+  testWidgets('pending suggestions localize chips and keep delete left of confirm',
+      (tester) async {
+    final note = _testNote(
+      id: 5,
+      title: 'Meeting reminder',
+      originalText: 'Call Diana tomorrow.',
+      aiStatus: AiNoteStatus.succeeded,
+    );
+    final suggestion = _testSuggestion(
+      id: 12,
+      sourceNoteId: note.id,
+      title: 'Call Diana tomorrow',
+      kind: 'event',
+      category: 'work',
+      dueAt: DateTime(2026, 4, 16, 9),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(notes: [note], suggestions: [suggestion]),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('ru'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('1 предложений в ожидании'), findsOneWidget);
+    expect(find.text('Событие'), findsOneWidget);
+    expect(find.text('Работа'), findsOneWidget);
+    expect(find.text('Срок'), findsOneWidget);
+    expect(find.text('Подтвердить'), findsOneWidget);
+    expect(find.text('Confirm'), findsNothing);
+
+    final rejectRect = tester.getRect(
+      find.byKey(const ValueKey('inbox-suggestion-reject-12')),
+    );
+    final confirmRect = tester.getRect(
+      find.byKey(const ValueKey('inbox-suggestion-confirm-12')),
+    );
+    expect(rejectRect.left, lessThan(confirmRect.left));
+    expect(
+      (rejectRect.center.dy - confirmRect.center.dy).abs(),
+      lessThan(12),
+    );
+
+    await cleanup();
+  });
+
+  testWidgets(
+    'pending suggestions stay horizontal on compact German width with larger text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final note = _testNote(
+        id: 6,
+        title: 'Meeting reminder',
+        originalText: 'Call Diana tomorrow.',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      final suggestion = _testSuggestion(
+        id: 13,
+        sourceNoteId: note.id,
+        title: 'Call Diana tomorrow',
+        kind: 'event',
+        category: 'work',
+        dueAt: DateTime(2026, 4, 16, 9),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+          ..._inboxContentOverrides(notes: [note], suggestions: [suggestion]),
+          ..._aiStatusOverrides(),
+        ],
+      );
+      final cleanup = _registerWidgetCleanup(tester, container);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('de'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            builder: (context, child) {
+              final mediaQuery = MediaQuery.of(context);
+              return MediaQuery(
+                data: mediaQuery.copyWith(
+                  textScaler: const TextScaler.linear(1.6),
+                ),
+                child: child!,
+              );
+            },
+            home: const InboxScreen(),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final rejectRect = tester.getRect(
+        find.byKey(const ValueKey('inbox-suggestion-reject-13')),
+      );
+      final confirmRect = tester.getRect(
+        find.byKey(const ValueKey('inbox-suggestion-confirm-13')),
+      );
+      expect(rejectRect.left, lessThan(confirmRect.left));
+      expect(
+        (rejectRect.center.dy - confirmRect.center.dy).abs(),
+        lessThan(12),
+      );
+      expect(tester.takeException(), isNull);
+
+      await cleanup();
+    },
+  );
 
   testWidgets('inbox shows chat FAB and opens chat sheet with history button',
       (tester) async {
@@ -489,6 +748,75 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('chat reply can save as a task and routine', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 10;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Action chat',
+    );
+    final messages = <AiChatMessage>[
+      _testChatMessage(
+        id: 1,
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text:
+            'Call Diana about the project timeline.\nBring the revised notes.',
+      ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(messages),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester
+        .tap(find.byKey(const ValueKey('ai-chat-action-add-task')).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(
+      find.byKey(const ValueKey('ai-chat-action-add-routine')).last,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final tasks = await db.select(db.tasks).get();
+    final routines = await db.select(db.routineItems).get();
+
+    expect(tasks, hasLength(1));
+    expect(tasks.single.title, 'Call Diana about the project timeline.');
+    expect(tasks.single.details, contains('Bring the revised notes.'));
+
+    expect(routines, hasLength(1));
+    expect(routines.single.title, 'Call Diana about the project timeline.');
+    expect(routines.single.details, contains('Bring the revised notes.'));
+
+    await cleanup();
+  });
+
   testWidgets('pending assistant message shows streamed text immediately',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -536,6 +864,58 @@ void main() {
 
     expect(find.textContaining('Hello there'), findsOneWidget);
     expect(find.text('AI is replying...'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('chat status strip is compact and does not show view flow',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 9;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Active chat',
+    );
+    const activeQueue = AiNoteQueueStatus(
+      queuedCount: 2,
+      activeCount: 1,
+      maxQueuedCount: 32,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(const <AiChatMessage>[]),
+        ),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(activeQueue),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(_idleWorkStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining('AI notes'), findsOneWidget);
+    expect(find.text('View flow'), findsNothing);
 
     await cleanup();
   });

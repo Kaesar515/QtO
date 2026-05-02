@@ -142,6 +142,25 @@ class AiChatRepository {
     }
   }
 
+  Future<void> markPendingAssistantMessagesFailed({
+    required int conversationId,
+    required String error,
+  }) async {
+    await (db.update(db.aiChatMessages)
+          ..where(
+            (t) => t.conversationId.equals(conversationId) &
+                t.role.equals(AiChatMessageRole.assistant.value) &
+                t.status.equals(AiChatMessageStatus.pending.value),
+          ))
+        .write(
+      AiChatMessagesCompanion(
+        status: Value(AiChatMessageStatus.failed.value),
+        error: Value(error),
+      ),
+    );
+    await _touchConversation(conversationId);
+  }
+
   Future<void> _ensureDerivedTitle(
       int conversationId, String firstUserMessage) async {
     final conversation = await (db.select(db.aiChatConversations)

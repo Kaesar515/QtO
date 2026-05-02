@@ -27,16 +27,6 @@ class PlaceholderScreen extends StatelessWidget {
 }
 
 final rootNavigatorKey = GlobalKey<NavigatorState>();
-final shellNavigatorKeyInbox =
-    GlobalKey<NavigatorState>(debugLabel: 'shellInbox');
-final shellNavigatorKeyTasks =
-    GlobalKey<NavigatorState>(debugLabel: 'shellTasks');
-final shellNavigatorKeyNotes =
-    GlobalKey<NavigatorState>(debugLabel: 'shellNotes');
-final shellNavigatorKeyRoutine =
-    GlobalKey<NavigatorState>(debugLabel: 'shellRoutine');
-final shellNavigatorKeyStats =
-    GlobalKey<NavigatorState>(debugLabel: 'shellStats');
 
 final appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
@@ -58,64 +48,47 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const TrashScreen(),
     ),
-    StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) {
-        return MainNavigation(navigationShell: navigationShell);
-      },
-      branches: [
-        StatefulShellBranch(
-          navigatorKey: shellNavigatorKeyInbox,
-          routes: [
-            GoRoute(
-              path: '/inbox',
-              builder: (context, state) => InboxScreen(
-                initialNoteId: int.tryParse(
-                  state.uri.queryParameters['noteId'] ?? '',
-                ),
-                initialNoteRevision: int.tryParse(
-                  state.uri.queryParameters['noteRevision'] ?? '',
-                ),
-              ),
+    GoRoute(
+      path: '/inbox',
+      builder: (context, state) => MainNavigation(
+          currentIndex: 0,
+          body: InboxScreen(
+            initialNoteId: int.tryParse(
+              state.uri.queryParameters['noteId'] ?? '',
             ),
-          ],
-        ),
-        StatefulShellBranch(
-          navigatorKey: shellNavigatorKeyTasks,
-          routes: [
-            GoRoute(
-              path: '/tasks',
-              builder: (context, state) => const TasksScreen(),
+            initialNoteRevision: int.tryParse(
+              state.uri.queryParameters['noteRevision'] ?? '',
             ),
-          ],
+          ),
         ),
-        StatefulShellBranch(
-          navigatorKey: shellNavigatorKeyNotes,
-          routes: [
-            GoRoute(
-              path: '/notes',
-              builder: (context, state) => const NotesScreen(),
-            ),
-          ],
+    ),
+    GoRoute(
+      path: '/tasks',
+      builder: (context, state) => const MainNavigation(
+          currentIndex: 1,
+          body: TasksScreen(),
         ),
-        StatefulShellBranch(
-          navigatorKey: shellNavigatorKeyRoutine,
-          routes: [
-            GoRoute(
-              path: '/routine',
-              builder: (context, state) => const RoutineScreen(),
-            ),
-          ],
+    ),
+    GoRoute(
+      path: '/notes',
+      builder: (context, state) => const MainNavigation(
+          currentIndex: 2,
+          body: NotesScreen(),
         ),
-        StatefulShellBranch(
-          navigatorKey: shellNavigatorKeyStats,
-          routes: [
-            GoRoute(
-              path: '/stats',
-              builder: (context, state) => const StatsScreen(),
-            ),
-          ],
+    ),
+    GoRoute(
+      path: '/routine',
+      builder: (context, state) => const MainNavigation(
+          currentIndex: 3,
+          body: RoutineScreen(),
         ),
-      ],
+    ),
+    GoRoute(
+      path: '/stats',
+      builder: (context, state) => const MainNavigation(
+          currentIndex: 4,
+          body: StatsScreen(),
+        ),
     ),
   ],
 );

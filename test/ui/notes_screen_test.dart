@@ -9,8 +9,10 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/screens/notes_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
@@ -150,11 +152,22 @@ void main() {
       await cleanupWidgetTest(tester, dispose: repository.close);
     }
 
-    Future<void> pumpNotesScreen(WidgetTester tester) async {
+    Future<void> pumpNotesScreen(
+      WidgetTester tester, {
+      Locale? locale,
+      double textScale = 1,
+      Size size = const Size(800, 1280),
+    }) async {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         addTearDown(() => cleanupNotesScreen(tester));
       }
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -188,7 +201,19 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             theme: AppTheme.darkTheme,
+            builder: (context, child) {
+              final mediaQuery = MediaQuery.of(context);
+              return MediaQuery(
+                data: mediaQuery.copyWith(
+                  textScaler: TextScaler.linear(textScale),
+                ),
+                child: child!,
+              );
+            },
             home: const Scaffold(
               endDrawer: Drawer(),
               body: NotesScreen(),
@@ -214,6 +239,105 @@ void main() {
       expect(find.text('Apply labels'), findsOneWidget);
       expect(find.text('Export note'), findsOneWidget);
       expect(find.text('Move to trash'), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('arabic locale localizes note actions and sort menu', (
+      tester,
+    ) async {
+      await repository.addNote('First note', 'Alpha');
+
+      await pumpNotesScreen(tester, locale: const Locale('ar'));
+
+      await tester.longPress(find.text('First note'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('تحويل إلى مهمة'), findsOneWidget);
+      expect(find.text('تحويل إلى حدث تقويم'), findsOneWidget);
+      expect(find.text('تطبيق الوسوم'), findsOneWidget);
+      expect(find.text('نقل إلى المهملات'), findsOneWidget);
+      expect(find.text('Convert to task'), findsNothing);
+
+      await tester.tapAt(const Offset(20, 20));
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.byTooltip('فرز الملاحظات'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('تاريخ التعديل'), findsOneWidget);
+      expect(find.text('تاريخ الإنشاء'), findsOneWidget);
+      expect(find.text('ترتيب مخصص'), findsOneWidget);
+      expect(find.text('Date modified'), findsNothing);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('german note actions survive compact width with larger text', (
+      tester,
+    ) async {
+      await repository.addNote(
+        'Sehr langer Besprechungsnotiztitel für kompakten Menüdruck',
+        'Alpha',
+      );
+
+      await pumpNotesScreen(
+        tester,
+        locale: const Locale('de'),
+        textScale: 1.6,
+        size: const Size(320, 640),
+      );
+
+      await tester.longPress(find.textContaining('Sehr langer'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('In Aufgabe umwandeln'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('german notes top bar survives compact width with larger text',
+        (tester) async {
+      await repository.addNote('Erste Notiz', 'Alpha');
+
+      await pumpNotesScreen(
+        tester,
+        locale: const Locale('de'),
+        textScale: 1.6,
+        size: const Size(320, 640),
+      );
+
+      await tester.tap(find.byTooltip('Notizen sortieren'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('Änderungsdatum'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('notes top bar and grid are inset on large tablet widths',
+        (tester) async {
+      await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+      await repository.addNote('Third note', 'Gamma');
+      await repository.addNote('Fourth note', 'Delta');
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(1366, 1024),
+      );
+
+      expect(
+        tester.getTopLeft(find.byType(AppSearchBar)).dx,
+        greaterThan(100),
+      );
+      expect(
+        tester.getTopLeft(find.byType(NoteCard).first).dx,
+        greaterThan(100),
+      );
+      expect(tester.takeException(), isNull);
 
       await cleanupNotesScreen(tester);
     });

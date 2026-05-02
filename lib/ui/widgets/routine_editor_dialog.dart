@@ -4,6 +4,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 
 class RoutineEditorDialog extends ConsumerStatefulWidget {
   const RoutineEditorDialog({
@@ -54,192 +55,215 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
     final theme = Theme.of(context);
     final dimColor = theme.colorScheme.onSurface.withValues(alpha: 0.3);
 
-    return Dialog(
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 48),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(28),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-          child: SingleChildScrollView(
+    return AppDialogShell(
+      title: _isEditing ? 'Edit Routine' : 'New Routine',
+      icon: Icons.repeat_rounded,
+      maxWidth: 760,
+      maxHeight: 760,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1);
+          final useWideLayout = constraints.maxWidth >= 680 && textScale <= 1.15;
+          final introFields = <Widget>[
+            TextField(
+              controller: _titleController,
+              autofocus: !_isEditing,
+              decoration: InputDecoration(
+                hintText: 'What routine do you want to track?',
+                hintStyle: TextStyle(color: dimColor),
+                border: InputBorder.none,
+              ),
+              style: const TextStyle(fontSize: 18),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _detailsController,
+              decoration: InputDecoration(
+                hintText: 'Details (optional)',
+                hintStyle: TextStyle(color: dimColor),
+                border: InputBorder.none,
+                icon: Icon(
+                  Icons.short_text_rounded,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+          ];
+          final leftColumn = <Widget>[
+            Text(
+              'Schedule',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.mutedTextColor(context, opacity: 0.78),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _PatternChip(
+                  label: 'Daily',
+                  active: _repeatPattern == 'daily',
+                  onTap: () => setState(() => _repeatPattern = 'daily'),
+                ),
+                _PatternChip(
+                  label: 'Weekly',
+                  active: _repeatPattern == 'weekly',
+                  onTap: () => setState(() {
+                    _repeatPattern = 'weekly';
+                    final orderedDays = _selectedDays.toList()..sort();
+                    _selectedDays = <int>{
+                      orderedDays.isEmpty
+                          ? DateTime.now().weekday
+                          : orderedDays.first,
+                    };
+                  }),
+                ),
+                _PatternChip(
+                  label: 'Weekdays',
+                  active: _repeatPattern == 'weekdays',
+                  onTap: () => setState(() => _repeatPattern = 'weekdays'),
+                ),
+                _PatternChip(
+                  label: 'Selected days',
+                  active: _repeatPattern == 'selected_days',
+                  onTap: () => setState(() {
+                    _repeatPattern = 'selected_days';
+                    _selectedDays = _selectedDays.isEmpty
+                        ? <int>{DateTime.now().weekday}
+                        : _selectedDays;
+                  }),
+                ),
+              ],
+            ),
+            if (_repeatPattern == 'weekly' ||
+                _repeatPattern == 'selected_days') ...[
+              const SizedBox(height: 18),
+              Text(
+                _repeatPattern == 'weekly' ? 'Repeat on' : 'Repeat days',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.mutedTextColor(context, opacity: 0.74),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var weekday = 1; weekday <= 7; weekday++)
+                    _PatternChip(
+                      label: weekdayShortLabel(weekday),
+                      active: _selectedDays.contains(weekday),
+                      onTap: () => setState(() {
+                        if (_repeatPattern == 'weekly') {
+                          _selectedDays = <int>{weekday};
+                          return;
+                        }
+                        if (_selectedDays.contains(weekday)) {
+                          if (_selectedDays.length == 1) {
+                            return;
+                          }
+                          _selectedDays.remove(weekday);
+                        } else {
+                          _selectedDays.add(weekday);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ],
+          ];
+          final rightColumn = <Widget>[
+            Text(
+              'Routine time',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.mutedTextColor(context, opacity: 0.74),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _PatternChip(
+                  label: 'None',
+                  active: _scheduledMinutes == null,
+                  onTap: () => setState(() => _scheduledMinutes = null),
+                ),
+                _PatternChip(
+                  label: _scheduledMinutes == null
+                      ? 'Set time'
+                      : _formatMinutesLabel(_scheduledMinutes!),
+                  active: _scheduledMinutes != null,
+                  onTap: () => _pickScheduledTime(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Reminder',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.mutedTextColor(context, opacity: 0.74),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _PatternChip(
+                  label: 'None',
+                  active: _reminderMinutes == null,
+                  onTap: () => setState(() => _reminderMinutes = null),
+                ),
+                _PatternChip(
+                  label: _reminderMinutes == null
+                      ? 'Set time'
+                      : _formatMinutesLabel(_reminderMinutes!),
+                  active: _reminderMinutes != null,
+                  onTap: () => _pickReminderTime(context),
+                ),
+              ],
+            ),
+          ];
+
+          return SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _isEditing ? 'Edit Routine' : 'New Routine',
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                TextField(
-                  controller: _titleController,
-                  autofocus: !_isEditing,
-                  decoration: InputDecoration(
-                    hintText: 'What routine do you want to track?',
-                    hintStyle: TextStyle(color: dimColor),
-                    border: InputBorder.none,
-                  ),
-                  style: const TextStyle(fontSize: 18),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _detailsController,
-                  decoration: InputDecoration(
-                    hintText: 'Details (optional)',
-                    hintStyle: TextStyle(color: dimColor),
-                    border: InputBorder.none,
-                    icon: Icon(
-                      Icons.short_text_rounded,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Schedule',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.mutedTextColor(context, opacity: 0.78),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _PatternChip(
-                      label: 'Daily',
-                      active: _repeatPattern == 'daily',
-                      onTap: () => setState(() => _repeatPattern = 'daily'),
-                    ),
-                    _PatternChip(
-                      label: 'Weekly',
-                      active: _repeatPattern == 'weekly',
-                      onTap: () => setState(() {
-                        _repeatPattern = 'weekly';
-                        final orderedDays = _selectedDays.toList()..sort();
-                        _selectedDays = <int>{
-                          orderedDays.isEmpty ? DateTime.now().weekday : orderedDays.first,
-                        };
-                      }),
-                    ),
-                    _PatternChip(
-                      label: 'Weekdays',
-                      active: _repeatPattern == 'weekdays',
-                      onTap: () => setState(() => _repeatPattern = 'weekdays'),
-                    ),
-                    _PatternChip(
-                      label: 'Selected days',
-                      active: _repeatPattern == 'selected_days',
-                      onTap: () => setState(() {
-                        _repeatPattern = 'selected_days';
-                        _selectedDays = _selectedDays.isEmpty
-                            ? <int>{DateTime.now().weekday}
-                            : _selectedDays;
-                      }),
-                    ),
-                  ],
-                ),
-                if (_repeatPattern == 'weekly' ||
-                    _repeatPattern == 'selected_days') ...[
+                ...introFields,
+                if (useWideLayout) ...[
+                  const Divider(),
                   const SizedBox(height: 18),
-                  Text(
-                    _repeatPattern == 'weekly'
-                        ? 'Repeat on'
-                        : 'Repeat days',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.mutedTextColor(context, opacity: 0.74),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (var weekday = 1; weekday <= 7; weekday++)
-                        _PatternChip(
-                          label: weekdayShortLabel(weekday),
-                          active: _selectedDays.contains(weekday),
-                          onTap: () => setState(() {
-                            if (_repeatPattern == 'weekly') {
-                              _selectedDays = <int>{weekday};
-                              return;
-                            }
-                            if (_selectedDays.contains(weekday)) {
-                              if (_selectedDays.length == 1) {
-                                return;
-                              }
-                              _selectedDays.remove(weekday);
-                            } else {
-                              _selectedDays.add(weekday);
-                            }
-                          }),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: leftColumn,
                         ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: rightColumn,
+                        ),
+                      ),
                     ],
                   ),
+                ] else ...[
+                  ...leftColumn,
+                  const SizedBox(height: 18),
+                  ...rightColumn,
                 ],
-                const SizedBox(height: 18),
-                Text(
-                  'Routine time',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.mutedTextColor(context, opacity: 0.74),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _PatternChip(
-                      label: 'None',
-                      active: _scheduledMinutes == null,
-                      onTap: () => setState(() => _scheduledMinutes = null),
-                    ),
-                    _PatternChip(
-                      label: _scheduledMinutes == null
-                          ? 'Set time'
-                          : _formatMinutesLabel(_scheduledMinutes!),
-                      active: _scheduledMinutes != null,
-                      onTap: () => _pickScheduledTime(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'Reminder',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.mutedTextColor(context, opacity: 0.74),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _PatternChip(
-                      label: 'None',
-                      active: _reminderMinutes == null,
-                      onTap: () => setState(() => _reminderMinutes = null),
-                    ),
-                    _PatternChip(
-                      label: _reminderMinutes == null
-                          ? 'Set time'
-                          : _formatMinutesLabel(_reminderMinutes!),
-                      active: _reminderMinutes != null,
-                      onTap: () => _pickReminderTime(context),
-                    ),
-                  ],
-                ),
                 const SizedBox(height: 26),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -249,7 +273,8 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                       child: Text(
                         'Cancel',
                         style: TextStyle(
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                          color:
+                              theme.colorScheme.onSurface.withValues(alpha: 0.5),
                         ),
                       ),
                     ),
@@ -269,8 +294,8 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                 ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

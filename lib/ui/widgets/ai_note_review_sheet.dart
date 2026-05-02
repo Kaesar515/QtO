@@ -3,15 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
-import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
-import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
 final noteSuggestionsProvider = StreamProvider.autoDispose
@@ -52,6 +54,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       ),
     );
     final theme = Theme.of(context);
+    final l10n = appL10n(context);
 
     return SafeArea(
       child: Padding(
@@ -98,16 +101,24 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                 ],
                 _buildNoteBlock(
                   context,
-                  label: _showOriginal ? 'Original note' : 'Refined note',
+                  label: _showOriginal
+                      ? l10n.aiReviewOriginalNote
+                      : l10n.aiReviewRefinedNote,
                   content: _showOriginal || widget.note.refinedText == null
                       ? widget.note.originalText
                       : widget.note.refinedText!,
-                  trailing: TextButton(
+                  trailing: IconButton(
                     onPressed: widget.note.refinedText == null
                         ? null
                         : () => setState(() => _showOriginal = !_showOriginal),
-                    child:
-                        Text(_showOriginal ? 'Show refined' : 'Show original'),
+                    tooltip: _showOriginal
+                        ? l10n.aiReviewShowRefinedNote
+                        : l10n.aiReviewShowOriginalNote,
+                    icon: Icon(
+                      _showOriginal
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -118,47 +129,75 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     const Spacer(),
                     Text(
                       suggestions.isEmpty
-                          ? 'No suggestions'
-                          : '${suggestions.length} suggestion${suggestions.length == 1 ? '' : 's'} to review',
+                          ? l10n.aiReviewNoSuggestions
+                          : l10n.aiReviewSuggestionCount(suggestions.length),
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),
                 if (hasSuggestions) ...[
                   const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.end,
+                  Row(
                     children: [
-                      TextButton(
-                        onPressed: _isSubmitting
+                      InkWell(
+                        key: const ValueKey('review-select-all-checkbox'),
+                        onTap: _isSubmitting
                             ? null
-                            : () => _selectAllSuggestions(suggestions),
-                        child: const Text('Select all'),
+                            : () => _toggleAllSuggestions(suggestions),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
+                              value: allSelected,
+                              onChanged: _isSubmitting
+                                  ? null
+                                  : (_) => _toggleAllSuggestions(suggestions),
+                              activeColor: AppTheme.primary,
+                            ),
+                            Text(
+                              l10n.aiReviewReviewAll,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      TextButton(
+                      const SizedBox(width: 8),
+                      IconButton(
+                        key: const ValueKey('review-clear-selection-button'),
+                        tooltip: l10n.aiReviewClearSelection,
                         onPressed: _selectedIds.isEmpty || _isSubmitting
                             ? null
                             : _clearSelection,
-                        child: const Text('Clear selection'),
+                        icon: const Icon(Icons.deselect_rounded),
                       ),
-                      if (_selectedIds.isNotEmpty)
-                        Text(
-                          '${_selectedIds.length} selected',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.72),
-                            fontWeight: FontWeight.w600,
+                      const Spacer(),
+                      if (_selectedIds.isNotEmpty || allSelected)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
                           ),
-                        )
-                      else if (allSelected)
-                        Text(
-                          'All selected',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.72),
-                            fontWeight: FontWeight.w600,
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppTheme.primary.withValues(alpha: 0.18),
+                            ),
+                          ),
+                          child: Text(
+                            allSelected
+                                ? l10n.aiReviewAllSelected
+                                : l10n.aiReviewSelectedCount(
+                                    _selectedIds.length,
+                                  ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.72),
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                     ],
@@ -197,7 +236,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                 widget.note.aiDecisionReason?.trim().isNotEmpty ==
                                         true
                                     ? widget.note.aiDecisionReason!.trim()
-                                    : 'No active suggestions for this note.',
+                                    : l10n.aiReviewNoActiveSuggestions,
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: theme.colorScheme.onSurface
@@ -277,8 +316,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                                           text: suggestion
                                                               .category!),
                                                     if (recoveredSuggestion)
-                                                      const _TagPill(
-                                                          text: 'Recovered'),
+                                                      _TagPill(
+                                                        text:
+                                                            l10n.aiReviewRecovered,
+                                                      ),
                                                   ],
                                                 ),
                                                 if (suggestion.details != null &&
@@ -293,7 +334,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                                     suggestion.endAt != null) ...[
                                                   const SizedBox(height: 8),
                                                   Text(
-                                                    _formatSchedule(suggestion),
+                                                    _formatSchedule(
+                                                      l10n,
+                                                      suggestion,
+                                                    ),
                                                     style: theme
                                                         .textTheme.bodySmall
                                                         ?.copyWith(
@@ -312,17 +356,34 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                         mainAxisAlignment:
                                             MainAxisAlignment.end,
                                         children: [
-                                          TextButton(
+                                          IconButton(
+                                            key: ValueKey(
+                                              'review-dismiss-${suggestion.id}',
+                                            ),
+                                            tooltip:
+                                                l10n.aiReviewDismissSuggestion,
                                             onPressed: () => _rejectSuggestions(
-                                                [suggestion.id]),
-                                            child: const Text('Dismiss'),
+                                              [suggestion.id],
+                                            ),
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                            ),
                                           ),
-                                          const SizedBox(width: 8),
-                                          TextButton(
+                                          const SizedBox(width: 4),
+                                          IconButton(
+                                            key: ValueKey(
+                                              'review-edit-${suggestion.id}',
+                                            ),
+                                            tooltip:
+                                                l10n.aiReviewEditSuggestion,
                                             onPressed: () =>
                                                 _showEditSuggestionSheet(
-                                                    context, suggestion),
-                                            child: const Text('Edit'),
+                                              context,
+                                              suggestion,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -335,60 +396,76 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 10,
+                  runSpacing: 10,
                   children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _selectedIds.isEmpty || _isSubmitting
-                            ? null
-                            : () => _rejectSuggestions(_selectedIds.toList()),
-                        child: const Text('Dismiss Selected'),
+                    OutlinedButton(
+                      onPressed: _selectedIds.isEmpty || _isSubmitting
+                          ? null
+                          : () => _rejectSuggestions(_selectedIds.toList()),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(Icons.delete_outline_rounded, size: 18),
+                          SizedBox(width: 8),
+                          Text(l10n.commonDelete),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: _selectedIds.isEmpty || _isSubmitting
-                            ? null
-                            : () => _confirmSelected(suggestions),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.black,
-                        ),
-                        child: _isSubmitting
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Text('Confirm Selected'),
+                    FilledButton(
+                      onPressed: _selectedIds.isEmpty || _isSubmitting
+                          ? null
+                          : () => _confirmSelected(suggestions),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.black,
                       ),
+                      child: _isSubmitting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(Icons.playlist_add_rounded, size: 18),
+                                SizedBox(width: 8),
+                                Text(l10n.aiReviewAddSelected),
+                              ],
+                            ),
+                    ),
+                    OutlinedButton(
+                      onPressed: _selectedIds.isEmpty || _isSubmitting
+                          ? null
+                          : () => _confirmSelectedAndDismissRest(suggestions),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        side: BorderSide(
+                          color: AppTheme.primary.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: _isSubmitting
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.playlist_add_check_circle_outlined,
+                                  size: 18,
+                                ),
+                                SizedBox(width: 8),
+                                Text(l10n.aiReviewAddAndClearRest),
+                              ],
+                            ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _selectedIds.isEmpty || _isSubmitting
-                        ? null
-                        : () => _confirmSelectedAndDismissRest(suggestions),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: theme.colorScheme.surface,
-                      foregroundColor: AppTheme.primary,
-                      side: BorderSide(
-                        color: AppTheme.primary.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Confirm Selected and Dismiss Rest'),
-                  ),
                 ),
               ],
             );
@@ -396,8 +473,11 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppTheme.primary),
           ),
-          error: (error, _) =>
-              Center(child: Text('Error loading suggestions: $error')),
+          error: (error, _) => Center(
+            child: Text(
+              l10n.aiReviewErrorLoadingSuggestions(error.toString()),
+            ),
+          ),
         ),
       ),
     );
@@ -412,21 +492,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
 
   Widget _buildAiStatusBanner(BuildContext context) {
     final theme = Theme.of(context);
-    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
-    final activeModel = ref.watch(aiRuntimeActiveModelProvider).valueOrNull;
-    final selection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
-    final nativeRuntimeInfo =
-        ref.watch(aiRuntimeManagerProvider).nativeRuntimeInfo();
-    final flowLabel = aiNoteFlowLabelForNote(
-      note: widget.note,
-      queueStatus: queueStatus,
-      noteBackendLabel: aiNoteBackendLabel(
-        activeModelId: activeModel?.modelId,
-        selectedBackendValue: selection?.selectedBackend,
-        androidVulkanBf16ShadersEnabled:
-            nativeAndroidVulkanBf16ShadersEnabled(nativeRuntimeInfo),
-      ),
-    );
+    final l10n = appL10n(context);
     final status = widget.note.aiStatus;
     final isFailure = status == AiNoteStatus.failed;
     final isWorking = status == AiNoteStatus.processing ||
@@ -438,17 +504,17 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             ? AppTheme.primary
             : theme.colorScheme.onSurface;
     final title = switch (status) {
-      AiNoteStatus.failed => 'AI needs another try',
-      AiNoteStatus.retrying => 'AI is retrying once',
-      AiNoteStatus.processing => 'AI is working on this note',
-      AiNoteStatus.queued => 'AI is queued',
-      _ => 'AI status',
+      AiNoteStatus.failed => l10n.aiReviewStatusNeedsAnotherTry,
+      AiNoteStatus.retrying => l10n.aiReviewStatusRetryingOnce,
+      AiNoteStatus.processing => l10n.aiReviewStatusWorking,
+      AiNoteStatus.queued => l10n.aiReviewStatusQueued,
+      _ => l10n.aiReviewStatusLabel,
     };
     final message = widget.note.aiError?.trim().isNotEmpty == true
         ? widget.note.aiError!.trim()
         : isFailure
-            ? 'AI could not finish this note.'
-            : 'This note is still being processed.';
+            ? l10n.aiReviewStatusFailedMessage
+            : l10n.aiReviewStatusProcessingMessage;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -488,16 +554,6 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
               message,
               style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
             ),
-            if (flowLabel != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'AI flow: $flowLabel',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.74),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
             if (isFailure) ...[
               const SizedBox(height: 12),
               Row(
@@ -523,7 +579,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                       if (!mounted) return;
                       Navigator.of(this.context).pop();
                     },
-                    child: const Text('Dismiss'),
+                    child: Text(l10n.aiReviewDismiss),
                   ),
                   const SizedBox(width: 8),
                   ElevatedButton(
@@ -543,11 +599,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                           .read(aiNoteProcessorProvider)
                           .queueAndProcess(widget.note.id);
                       if (!mounted) return;
-                      ScaffoldMessenger.of(this.context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Retrying AI for this note.'),
-                          behavior: SnackBarBehavior.floating,
-                        ),
+                      AppTopNotification.show(
+                        this.context,
+                        message: l10n.aiReviewRetryingNote,
+                        tone: AppTopNotificationTone.info,
                       );
                       Navigator.of(this.context).pop();
                     },
@@ -555,7 +610,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.black,
                     ),
-                    child: const Text('Retry AI'),
+                    child: Text(l10n.aiReviewRetryAi),
                   ),
                 ],
               ),
@@ -600,7 +655,9 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             ),
             const SizedBox(height: 8),
             Text(
-              content.trim().isEmpty ? 'No text available.' : content.trim(),
+              content.trim().isEmpty
+                  ? appL10n(context).aiReviewNoTextAvailable
+                  : content.trim(),
               style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
             ),
           ],
@@ -615,6 +672,16 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
         ..clear()
         ..addAll(suggestions.map((item) => item.id));
     });
+  }
+
+  void _toggleAllSuggestions(List<AiSuggestionEntry> suggestions) {
+    final allSelected =
+        suggestions.isNotEmpty && _selectedIds.length == suggestions.length;
+    if (allSelected) {
+      _clearSelection();
+      return;
+    }
+    _selectAllSuggestions(suggestions);
   }
 
   void _clearSelection() {
@@ -655,7 +722,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     setState(() => _isSubmitting = true);
     final executor = ref.read(aiSuggestionExecutorProvider);
     var appliedCount = 0;
-    var lastMessage = 'Suggestions updated.';
+    final l10n = appL10n(context);
+    var lastMessage = l10n.aiReviewSuggestionsUpdated;
 
     for (final suggestion in selectedSuggestions) {
       if (!_selectedIds.contains(suggestion.id)) continue;
@@ -675,13 +743,15 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       _isSubmitting = false;
       _selectedIds.clear();
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(appliedCount > 0
-            ? '$appliedCount applied. $lastMessage'
-            : lastMessage),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: appliedCount > 0
+          ? l10n.aiReviewAppliedMessage(
+              appliedCount,
+              lastMessage,
+            )
+          : lastMessage,
+      tone: AppTopNotificationTone.success,
     );
   }
 
@@ -711,11 +781,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     setState(() {
       _selectedIds.removeAll(ids);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Suggestions rejected.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiReviewSuggestionsRejected,
+      tone: AppTopNotificationTone.info,
     );
   }
 
@@ -746,132 +815,138 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     var startAt = suggestion.startAt;
     var endAt = suggestion.endAt;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                16,
-                16,
-                MediaQuery.of(context).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Edit Suggestion',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AppDialogShell(
+                title: appL10n(context).aiReviewEditSuggestionTitle,
+                icon: Icons.edit_outlined,
+                maxWidth: 560,
+                maxHeight: 680,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(context).bottom,
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: titleController,
-                    decoration: const InputDecoration(labelText: 'Title'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: detailsController,
-                    decoration: const InputDecoration(labelText: 'Details'),
-                    maxLines: 2,
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: categoryController,
-                    decoration: const InputDecoration(labelText: 'Category'),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _DateChip(
-                        label: dueAt == null
-                            ? 'Set due date'
-                            : _formatDateTime(dueAt),
-                        onTap: () async {
-                          final picked = await _pickDateTime(context, dueAt);
-                          if (picked != null) {
-                            setSheetState(() => dueAt = picked);
-                          }
-                        },
+                      TextField(
+                        controller: titleController,
+                        decoration: InputDecoration(
+                          labelText: appL10n(context).aiReviewFieldTitle,
+                        ),
                       ),
-                      _DateChip(
-                        label: startAt == null
-                            ? 'Set start'
-                            : _formatDateTime(startAt),
-                        onTap: () async {
-                          final picked = await _pickDateTime(context, startAt);
-                          if (picked != null) {
-                            setSheetState(() => startAt = picked);
-                          }
-                        },
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: detailsController,
+                        decoration: InputDecoration(
+                          labelText: appL10n(context).aiReviewFieldDetails,
+                        ),
+                        maxLines: 2,
                       ),
-                      _DateChip(
-                        label:
-                            endAt == null ? 'Set end' : _formatDateTime(endAt),
-                        onTap: () async {
-                          final picked = await _pickDateTime(context, endAt);
-                          if (picked != null) {
-                            setSheetState(() => endAt = picked);
-                          }
-                        },
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: categoryController,
+                        decoration: InputDecoration(
+                          labelText: appL10n(context).aiReviewFieldCategory,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _DateChip(
+                            label: dueAt == null
+                                ? appL10n(context).aiReviewSetDueDate
+                                : _formatDateTime(dueAt),
+                            onTap: () async {
+                              final picked = await _pickDateTime(context, dueAt);
+                              if (picked != null) {
+                                setDialogState(() => dueAt = picked);
+                              }
+                            },
+                          ),
+                          _DateChip(
+                            label: startAt == null
+                                ? appL10n(context).aiReviewSetStart
+                                : _formatDateTime(startAt),
+                            onTap: () async {
+                              final picked =
+                                  await _pickDateTime(context, startAt);
+                              if (picked != null) {
+                                setDialogState(() => startAt = picked);
+                              }
+                            },
+                          ),
+                          _DateChip(
+                            label: endAt == null
+                                ? appL10n(context).aiReviewSetEnd
+                                : _formatDateTime(endAt),
+                            onTap: () async {
+                              final picked = await _pickDateTime(context, endAt);
+                              if (picked != null) {
+                                setDialogState(() => endAt = picked);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: Text(appL10n(context).commonCancel),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(aiRepositoryProvider)
+                                  .updateSuggestionDraft(
+                                    suggestionId: suggestion.id,
+                                    title: titleController.text.trim(),
+                                    details:
+                                        detailsController.text.trim().isEmpty
+                                            ? null
+                                            : detailsController.text.trim(),
+                                    category:
+                                        categoryController.text.trim().isEmpty
+                                            ? null
+                                            : categoryController.text.trim(),
+                                    dueAt: dueAt,
+                                    startAt: startAt,
+                                    endAt: endAt,
+                                  );
+                              if (!dialogContext.mounted) return;
+                              Navigator.of(dialogContext).pop();
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.primary,
+                              foregroundColor: Colors.black,
+                            ),
+                            child: Text(appL10n(context).commonSave),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel'),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: () async {
-                          await ref
-                              .read(aiRepositoryProvider)
-                              .updateSuggestionDraft(
-                                suggestionId: suggestion.id,
-                                title: titleController.text.trim(),
-                                details: detailsController.text.trim().isEmpty
-                                    ? null
-                                    : detailsController.text.trim(),
-                                category: categoryController.text.trim().isEmpty
-                                    ? null
-                                    : categoryController.text.trim(),
-                                dueAt: dueAt,
-                                startAt: startAt,
-                                endAt: endAt,
-                              );
-                          if (!mounted) return;
-                          Navigator.of(this.context).pop();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.black,
-                        ),
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
+                ),
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      titleController.dispose();
+      detailsController.dispose();
+      categoryController.dispose();
+    }
   }
 
   Future<DateTime?> _pickDateTime(
@@ -902,15 +977,21 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     );
   }
 
-  static String _formatSchedule(AiSuggestionEntry suggestion) {
+  String _formatSchedule(
+    AppLocalizations l10n,
+    AiSuggestionEntry suggestion,
+  ) {
     if (suggestion.startAt != null && suggestion.endAt != null) {
-      return '${_formatDateTime(suggestion.startAt)} - ${_formatDateTime(suggestion.endAt)}';
+      return l10n.aiReviewDateRange(
+        _formatDateTime(suggestion.startAt),
+        _formatDateTime(suggestion.endAt),
+      );
     }
     if (suggestion.startAt != null) {
-      return 'Starts ${_formatDateTime(suggestion.startAt)}';
+      return l10n.aiReviewStartsAt(_formatDateTime(suggestion.startAt));
     }
     if (suggestion.dueAt != null) {
-      return 'Due ${_formatDateTime(suggestion.dueAt)}';
+      return l10n.aiReviewDueAt(_formatDateTime(suggestion.dueAt));
     }
     return '';
   }

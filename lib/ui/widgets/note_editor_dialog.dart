@@ -16,6 +16,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
 
@@ -1303,15 +1304,12 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       });
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            source == ImageSource.camera
-                ? 'Camera capture is unavailable on this device.'
-                : 'Photo selection is unavailable on this device.',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppTopNotification.show(
+        context,
+        message: source == ImageSource.camera
+            ? 'Camera capture is unavailable on this device.'
+            : 'Photo selection is unavailable on this device.',
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -2258,11 +2256,10 @@ class _NoteDraftAttachmentPreviewState
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text('Extracted text copied.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: 'Extracted text copied.',
+      tone: AppTopNotificationTone.success,
     );
   }
 

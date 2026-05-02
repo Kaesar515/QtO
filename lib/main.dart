@@ -4,17 +4,22 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_diagnostics_context.dart';
 import 'package:mind_flow/platform/reminder_notification_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
 import 'package:mind_flow/services/task_day_rollover_service.dart';
+import 'package:mind_flow/ui/state/locale_preferences.dart';
+import 'package:mind_flow/ui/state/stats_preferences.dart';
 
 const _seedMockDataInDebug = bool.fromEnvironment(
   'SEED_MOCK_DATA',
@@ -25,9 +30,38 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final db = AppDatabase();
+  final prefs = await SharedPreferences.getInstance();
+  final initialThemeMode = themeModeFromPreference(
+    prefs.getString(themePreferenceKey),
+  );
+  final initialLocale = localeFromPreference(
+    prefs.getString(appLocalePreferenceKey),
+  );
+  final initialShowPersonalScore =
+      prefs.getBool(showPersonalScorePreferenceKey) ?? false;
   final container = ProviderContainer(
     overrides: [
       databaseProvider.overrideWithValue(db),
+      initialThemeModeProvider.overrideWithValue(initialThemeMode),
+      persistThemeModeProvider.overrideWithValue(
+        (mode) => prefs.setString(
+          themePreferenceKey,
+          themeModeToPreference(mode),
+        ),
+      ),
+      initialAppLocaleProvider.overrideWithValue(initialLocale),
+      persistAppLocaleProvider.overrideWithValue(
+        (locale) => prefs.setString(
+          appLocalePreferenceKey,
+          localeToPreference(locale),
+        ),
+      ),
+      initialShowPersonalScoreProvider.overrideWithValue(
+        initialShowPersonalScore,
+      ),
+      persistShowPersonalScoreProvider.overrideWithValue(
+        (value) => prefs.setBool(showPersonalScorePreferenceKey, value),
+      ),
     ],
   );
   final diagnostics = container.read(appDiagnosticsServiceProvider);
@@ -44,16 +78,26 @@ void main() async {
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
+    final view = PlatformDispatcher.instance.views.isEmpty
+        ? null
+        : PlatformDispatcher.instance.views.first;
+    final uiContext = diagnostics.uiContextSnapshot(
+      fallbackData: view == null ? null : buildViewDiagnosticsContext(view),
+    );
+    final errorText = details.exceptionAsString();
     unawaited(
       diagnostics.logError(
         scope: 'flutter',
         event: 'framework_error',
-        error: details.exceptionAsString(),
+        error: errorText,
         stackTrace: details.stack,
         data: <String, Object?>{
           if (details.library != null) 'library': details.library!,
           if (details.context != null)
             'context': details.context!.toDescription(),
+          if (uiContext.isNotEmpty) 'uiContext': uiContext,
+          if (errorText.contains('A RenderFlex overflowed'))
+            'layoutIssue': 'render_flex_overflow',
         },
       ),
     );
@@ -94,6 +138,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     with WidgetsBindingObserver {
   StreamSubscription<Object?>? _reminderTapSubscription;
   String? _lastLoggedRoute;
+  bool _uiContextCaptureScheduled = false;
 
   @override
   void initState() {
@@ -168,6 +213,21 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   }
 
   @override
+  void didChangeMetrics() {
+    _scheduleUiContextCapture();
+  }
+
+  @override
+  void didChangeTextScaleFactor() {
+    _scheduleUiContextCapture();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    _scheduleUiContextCapture();
+  }
+
+  @override
   void dispose() {
     appRouter.routerDelegate.removeListener(_logCurrentRoute);
     WidgetsBinding.instance.removeObserver(this);
@@ -176,15 +236,8 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   }
 
   void _logCurrentRoute() {
-    String? location;
-    try {
-      final dynamic delegate = appRouter.routerDelegate;
-      final dynamic configuration = delegate.currentConfiguration;
-      final dynamic uri = configuration.uri;
-      location = uri?.toString();
-    } catch (_) {
-      location = null;
-    }
+    final location = _resolveCurrentRoute();
+    _scheduleUiContextCapture();
     if (location == null || location == _lastLoggedRoute) {
       return;
     }
@@ -200,10 +253,58 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     );
   }
 
+  String? _resolveCurrentRoute() {
+    String? location;
+    try {
+      final dynamic delegate = appRouter.routerDelegate;
+      final dynamic configuration = delegate.currentConfiguration;
+      final dynamic uri = configuration.uri;
+      location = uri?.toString();
+    } catch (_) {
+      location = null;
+    }
+    return location;
+  }
+
+  void _scheduleUiContextCapture() {
+    if (_uiContextCaptureScheduled || !mounted) {
+      return;
+    }
+    _uiContextCaptureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _uiContextCaptureScheduled = false;
+      if (!mounted) {
+        return;
+      }
+      _captureUiContext();
+    });
+  }
+
+  void _captureUiContext() {
+    final mediaQuery = MediaQuery.maybeOf(context);
+    if (mediaQuery == null) {
+      return;
+    }
+    ref.read(appDiagnosticsServiceProvider).setUiContext(
+          buildUiDiagnosticsContext(
+            route: _resolveCurrentRoute() ?? _lastLoggedRoute,
+            viewportSize: mediaQuery.size,
+            devicePixelRatio: mediaQuery.devicePixelRatio,
+            locale: Localizations.maybeLocaleOf(context),
+            textScaleFactor: mediaQuery.textScaler.scale(1),
+            viewInsets: mediaQuery.viewInsets,
+            viewPadding: mediaQuery.viewPadding,
+            shellDirection: Directionality.maybeOf(context),
+          ),
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ref = this.ref;
     final themeMode = ref.watch(themeModeProvider);
+    final locale = ref.watch(appLocaleProvider);
+    _scheduleUiContextCapture();
 
     return MaterialApp.router(
       title: 'QtO',
@@ -211,7 +312,18 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
+      locale: locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      builder: buildFixedAppShellDirection,
       routerConfig: appRouter,
     );
   }
+}
+
+Widget buildFixedAppShellDirection(BuildContext context, Widget? child) {
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: child ?? const SizedBox.shrink(),
+  );
 }

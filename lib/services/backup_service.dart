@@ -28,6 +28,14 @@ final localBackupsProvider =
   },
 );
 
+final localExportedNotesProvider =
+    FutureProvider.autoDispose<List<LocalExportedNoteSummary>>(
+  (ref) async {
+    ref.watch(backupRefreshTickProvider);
+    return ref.watch(backupServiceProvider).listExportedNotes();
+  },
+);
+
 class LocalBackupSummary {
   const LocalBackupSummary({
     required this.fileName,
@@ -39,6 +47,20 @@ class LocalBackupSummary {
   final String fileName;
   final String filePath;
   final DateTime createdAt;
+  final int sizeBytes;
+}
+
+class LocalExportedNoteSummary {
+  const LocalExportedNoteSummary({
+    required this.fileName,
+    required this.filePath,
+    required this.modifiedAt,
+    required this.sizeBytes,
+  });
+
+  final String fileName;
+  final String filePath;
+  final DateTime modifiedAt;
   final int sizeBytes;
 }
 
@@ -72,12 +94,15 @@ class BackupService {
     required NotesRepository notesRepository,
     Future<Directory> Function()? backupsDirectoryResolver,
     Future<Directory> Function()? attachmentsDirectoryResolver,
+    Future<Directory> Function()? exportsDirectoryResolver,
   })  : _db = db,
         _notesRepository = notesRepository,
         _backupsDirectoryResolver =
             backupsDirectoryResolver ?? _defaultBackupsDirectory,
         _attachmentsDirectoryResolver =
-            attachmentsDirectoryResolver ?? _defaultAttachmentsDirectory;
+            attachmentsDirectoryResolver ?? _defaultAttachmentsDirectory,
+        _exportsDirectoryResolver =
+            exportsDirectoryResolver ?? _defaultExportsDirectory;
 
   static const backupFormat = 'mindflow-backup-v1';
 
@@ -85,6 +110,7 @@ class BackupService {
   final NotesRepository _notesRepository;
   final Future<Directory> Function() _backupsDirectoryResolver;
   final Future<Directory> Function() _attachmentsDirectoryResolver;
+  final Future<Directory> Function() _exportsDirectoryResolver;
 
   Future<List<LocalBackupSummary>> listBackups() async {
     final directory = await _backupsDirectory();
@@ -104,6 +130,35 @@ class BackupService {
       summaries.add(await _summaryForFile(file));
     }
     summaries.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return summaries;
+  }
+
+  Future<List<LocalExportedNoteSummary>> listExportedNotes() async {
+    final directory = await _exportsDirectory();
+    if (!await directory.exists()) {
+      return const <LocalExportedNoteSummary>[];
+    }
+
+    final files = await directory
+        .list()
+        .where((entity) =>
+            entity is File && _isSupportedExportedNotePath(entity.path))
+        .cast<File>()
+        .toList();
+
+    final summaries = <LocalExportedNoteSummary>[];
+    for (final file in files) {
+      final stat = await file.stat();
+      summaries.add(
+        LocalExportedNoteSummary(
+          fileName: p.basename(file.path),
+          filePath: file.path,
+          modifiedAt: stat.modified,
+          sizeBytes: stat.size,
+        ),
+      );
+    }
+    summaries.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
     return summaries;
   }
 
@@ -320,12 +375,28 @@ class BackupService {
     return NoteImportSummary(importedCount: importedNotes.length);
   }
 
+  Future<NoteImportSummary> importNotesFromExportFile(String filePath) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw ArgumentError.value(filePath, 'filePath', 'Import file not found.');
+    }
+    if (!_isSupportedExportedNotePath(file.path)) {
+      throw const FormatException('Unsupported exported note file.');
+    }
+    final content = await file.readAsString();
+    return importNotesFromTextOrJson(content);
+  }
+
   Future<Directory> _backupsDirectory() async {
     return _backupsDirectoryResolver();
   }
 
   Future<Directory> _attachmentsDirectory() async {
     return _attachmentsDirectoryResolver();
+  }
+
+  Future<Directory> _exportsDirectory() async {
+    return _exportsDirectoryResolver();
   }
 
   Future<LocalBackupSummary> _summaryForFile(File file) async {
@@ -1022,6 +1093,11 @@ class BackupService {
     }
     return DateTime.tryParse(value);
   }
+
+  bool _isSupportedExportedNotePath(String filePath) {
+    final extension = p.extension(filePath).toLowerCase();
+    return extension == '.txt' || extension == '.md' || extension == '.json';
+  }
 }
 
 Future<Directory> _defaultBackupsDirectory() async {
@@ -1032,6 +1108,11 @@ Future<Directory> _defaultBackupsDirectory() async {
 Future<Directory> _defaultAttachmentsDirectory() async {
   final documentsDirectory = await getApplicationDocumentsDirectory();
   return Directory(p.join(documentsDirectory.path, 'note_attachments'));
+}
+
+Future<Directory> _defaultExportsDirectory() async {
+  final documentsDirectory = await getApplicationDocumentsDirectory();
+  return Directory(p.join(documentsDirectory.path, 'exports'));
 }
 
 class _ImportedNoteDraft {

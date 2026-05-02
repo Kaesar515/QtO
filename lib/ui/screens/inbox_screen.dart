@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
@@ -11,7 +13,11 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
@@ -54,6 +60,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   @override
   Widget build(BuildContext context) {
     final ref = this.ref;
+    final l10n = appL10n(context);
     final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
     final notesAsync = ref.watch(inboxNotesProvider);
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
@@ -62,8 +69,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       body: SafeArea(
         child: suggestionsAsync.when(
           data: (suggestions) => notesAsync.when(
-            data: (notes) =>
-                _buildContent(context, ref, suggestions, notes, queueStatus),
+            data: (notes) => _buildContent(
+              context,
+              ref,
+              suggestions,
+              notes,
+              queueStatus,
+              l10n,
+            ),
             loading: () => const Center(
               child: CircularProgressIndicator(color: AppTheme.primary),
             ),
@@ -90,7 +103,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     List<AiSuggestionEntry> suggestions,
     List<Note> notes,
     AiNoteQueueStatus? queueStatus,
+    AppLocalizations l10n,
   ) {
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalInset = responsiveHorizontalInset(width);
+    final useCompactHeroHeader =
+        useCompactHeaderLayout(width) || MediaQuery.textScalerOf(context).scale(1) > 1.3;
     final notesById = {for (final note in notes) note.id: note};
     final grouped = <int, List<AiSuggestionEntry>>{};
     for (final suggestion in suggestions) {
@@ -111,71 +129,93 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               note.aiStatus == AiNoteStatus.retrying,
         )
         .length;
+    final heroSummary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.aiInboxTitle,
+          style: const TextStyle(
+            fontSize: 30,
+            fontWeight: FontWeight.bold,
+            letterSpacing: -0.5,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _HeaderBadge(
+              icon: Icons.auto_awesome,
+              label: '${suggestions.length} ${l10n.aiInboxPendingLabel}',
+              color: AppTheme.primary,
+            ),
+            if (activeAiNotes.isNotEmpty)
+              _HeaderBadge(
+                icon: Icons.hourglass_top_rounded,
+                label: l10n.aiInboxActiveLabel,
+                color: Colors.cyanAccent,
+              ),
+            if ((queueStatus?.queuedCount ?? 0) > 0 ||
+                (queueStatus?.activeCount ?? 0) > 0)
+              _HeaderBadge(
+                icon: Icons.queue_rounded,
+                label: _queueHeaderLabel(queueStatus),
+                color: Colors.cyanAccent,
+              ),
+            if (retryableAiNotes > 0)
+              _HeaderBadge(
+                icon: Icons.error_outline_rounded,
+                label: '$retryableAiNotes ${l10n.aiInboxRetryableLabel}',
+                color: Colors.redAccent,
+              ),
+          ],
+        ),
+      ],
+    );
     _maybeOpenInitialReview(context, notesById);
 
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'AI Inbox',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _HeaderBadge(
-                      icon: Icons.auto_awesome,
-                      label: '${suggestions.length} Pending',
-                      color: AppTheme.primary,
+            padding: EdgeInsets.all(horizontalInset),
+            child: GlassCard(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+              child: useCompactHeroHeader
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        heroSummary,
+                        const SizedBox(height: 12),
+                        const Align(
+                          alignment: Alignment.centerRight,
+                          child: AppIconActionButton(
+                            icon: Icons.menu_rounded,
+                            onTap: openAppShellSettingsPanel,
+                            surface: false,
+                            size: 36,
+                            iconSize: 30,
+                            borderRadius: 14,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: heroSummary),
+                        const SizedBox(width: 12),
+                        const AppIconActionButton(
+                          icon: Icons.menu_rounded,
+                          onTap: openAppShellSettingsPanel,
+                          surface: false,
+                          size: 36,
+                          iconSize: 30,
+                          borderRadius: 14,
+                        ),
+                      ],
                     ),
-                    if (activeAiNotes.isNotEmpty)
-                      const _HeaderBadge(
-                        icon: Icons.hourglass_top_rounded,
-                        label: 'AI Active',
-                        color: Colors.cyanAccent,
-                      ),
-                    if ((queueStatus?.queuedCount ?? 0) > 0 ||
-                        (queueStatus?.activeCount ?? 0) > 0)
-                      _HeaderBadge(
-                        icon: Icons.queue_rounded,
-                        label: _queueHeaderLabel(queueStatus),
-                        color: Colors.cyanAccent,
-                      ),
-                    if (retryableAiNotes > 0)
-                      _HeaderBadge(
-                        icon: Icons.error_outline_rounded,
-                        label: '$retryableAiNotes retryable',
-                        color: Colors.redAccent,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              'Review AI-detected tasks, routines, labels, and calendar handoffs before they change your workflow. Live note processing appears here too.',
-              style: TextStyle(
-                fontSize: 15,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.56),
-                height: 1.5,
-              ),
             ),
           ),
         ),
@@ -184,7 +224,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
             retryableAiNotes > 0)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+              padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 0),
               child: _AiQueueStatusPanel(
                 queueStatus: queueStatus,
                 failedCount: retryableAiNotes,
@@ -209,7 +249,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'All clear!',
+                      l10n.aiInboxAllClearTitle,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             color: Theme.of(
                               context,
@@ -218,7 +258,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Write a note and the AI will queue live progress and suggestions here for review.',
+                      l10n.aiInboxAllClearSubtitle,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Theme.of(
@@ -233,20 +273,18 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
           )
         else ...[
           if (activeAiNotes.isNotEmpty)
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(24, 22, 24, 0),
+                padding: EdgeInsets.fromLTRB(horizontalInset, 22, horizontalInset, 0),
                 child: _InboxSectionHeader(
                   icon: Icons.hourglass_top_rounded,
-                  title: 'AI Activity',
-                  subtitle:
-                      'Queued, processing, retrying, and failed notes appear here directly.',
+                  title: l10n.aiInboxSectionActivityTitle,
                 ),
               ),
             ),
           if (activeAiNotes.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+              padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 8),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final note = activeAiNotes[index];
@@ -269,20 +307,18 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               ),
             ),
           if (grouped.isNotEmpty)
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(24, 10, 24, 0),
+                padding: EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
                 child: _InboxSectionHeader(
                   icon: Icons.pending_actions_rounded,
-                  title: 'Pending Suggestions',
-                  subtitle:
-                      'Review AI-detected actions before they change your workflow.',
+                  title: l10n.aiInboxSectionPendingTitle,
                 ),
               ),
             ),
           if (grouped.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.all(24),
+              padding: EdgeInsets.all(horizontalInset),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final noteId = grouped.keys.elementAt(index);
@@ -292,7 +328,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 16),
                     child: GlassCard(
-                      padding: const EdgeInsets.all(18),
+                      padding: const EdgeInsets.all(14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -304,15 +340,23 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                                   children: [
                                     Text(
                                       note?.title ?? 'Note #$noteId',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 18,
+                                        fontSize: 16,
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '${noteSuggestions.length} pending suggestion${noteSuggestions.length == 1 ? '' : 's'}',
+                                      _pendingSuggestionCountLabel(
+                                        context,
+                                        noteSuggestions.length,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
+                                        fontSize: 13,
                                         color: Theme.of(context)
                                             .colorScheme
                                             .onSurface
@@ -323,10 +367,20 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                                 ),
                               ),
                               if (note != null)
-                                TextButton(
+                                IconButton(
+                                  key: ValueKey('inbox-review-note-$noteId'),
+                                  tooltip: localizedText(
+                                    context,
+                                    en: 'Review note',
+                                    ar: 'مراجعة الملاحظة',
+                                    de: 'Notiz prüfen',
+                                    ru: 'Проверить заметку',
+                                  ),
                                   onPressed: () =>
                                       _openReviewSheet(context, ref, note),
-                                  child: const Text('Review note'),
+                                  icon: const Icon(
+                                    Icons.rate_review_outlined,
+                                  ),
                                 ),
                             ],
                           ),
@@ -369,11 +423,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         .read(aiSuggestionExecutorProvider)
         .applySuggestion(suggestion);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(result.message),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: result.message,
+      tone: AppTopNotificationTone.success,
     );
   }
 
@@ -402,11 +455,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     );
     await ref.read(queueNoteAiProvider)(note.id);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('AI retry queued for "${note.title}"'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: 'AI retry queued for "${note.title}"',
+      tone: AppTopNotificationTone.info,
     );
   }
 
@@ -431,11 +483,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       expectedRevision: note.aiRevision,
     );
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Dismissed AI activity for "${note.title}"'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: 'Dismissed AI activity for "${note.title}"',
+      tone: AppTopNotificationTone.info,
     );
   }
 
@@ -553,19 +604,6 @@ String _queueStageLabel(String? stage) {
       .join(' ');
 }
 
-String _queueElapsedLabel(int? elapsedMs) {
-  if (elapsedMs == null || elapsedMs < 0) {
-    return '';
-  }
-  final seconds = elapsedMs ~/ 1000;
-  if (seconds < 60) {
-    return '${seconds}s';
-  }
-  final minutes = seconds ~/ 60;
-  final remainingSeconds = seconds % 60;
-  return '${minutes}m ${remainingSeconds}s';
-}
-
 class _AiQueueStatusPanel extends StatelessWidget {
   const _AiQueueStatusPanel({
     required this.queueStatus,
@@ -581,36 +619,31 @@ class _AiQueueStatusPanel extends StatelessWidget {
     final processing = queueStatus?.activeCount ?? 0;
     final queued = queueStatus?.queuedCount ?? 0;
     final maxQueued = queueStatus?.maxQueuedCount ?? 0;
-    final pauseReason = queueStatus?.pauseReason?.trim();
     final activeNoteId = queueStatus?.activeNoteId;
     final activeStage = _queueStageLabel(queueStatus?.activeStage);
-    final elapsed = _queueElapsedLabel(queueStatus?.activeElapsedMs);
-    final activeAttempt = queueStatus?.activeAttempt;
-    final activeModel =
-        queueStatus?.activeModelDisplayName?.trim().isNotEmpty == true
-            ? queueStatus!.activeModelDisplayName!.trim()
-            : queueStatus?.activeModelFileName?.trim();
-    final queuedIds = queueStatus?.queuedNoteIds ?? const <int>[];
-    final nextIds = queuedIds.take(4).map((id) => '#$id').join(', ');
     final statusText = [
-      'Processing $processing',
-      'queued $queued${maxQueued > 0 ? '/$maxQueued' : ''}',
+      '$processing active',
+      '$queued queued${maxQueued > 0 ? '/$maxQueued' : ''}',
       if (failedCount > 0) '$failedCount retryable',
-    ].join(' | ');
+    ].join(' • ');
 
     return GlassCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.memory_rounded, color: AppTheme.primary, size: 20),
-          const SizedBox(width: 10),
+          const Icon(
+            Icons.auto_awesome_rounded,
+            color: AppTheme.primary,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'AI note queue',
+                  'AI notes',
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -631,46 +664,9 @@ class _AiQueueStatusPanel extends StatelessWidget {
                     children: [
                       _QueueDetailChip(
                         label:
-                            'Active #$activeNoteId${activeStage.isNotEmpty ? ' - $activeStage' : ''}',
+                            'Now #$activeNoteId${activeStage.isNotEmpty ? ' • $activeStage' : ''}',
                       ),
-                      if (activeAttempt != null)
-                        _QueueDetailChip(label: 'Attempt ${activeAttempt + 1}'),
-                      if (elapsed.isNotEmpty)
-                        _QueueDetailChip(label: 'Elapsed $elapsed'),
                     ],
-                  ),
-                ],
-                if (activeModel != null && activeModel.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Model: $activeModel',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(
-                        alpha: 0.58,
-                      ),
-                    ),
-                  ),
-                ],
-                if (nextIds.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Next: $nextIds${queuedIds.length > 4 ? '...' : ''}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(
-                        alpha: 0.58,
-                      ),
-                    ),
-                  ),
-                ],
-                if (pauseReason != null && pauseReason.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Paused for: $pauseReason',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(
-                        alpha: 0.58,
-                      ),
-                    ),
                   ),
                 ],
               ],
@@ -733,12 +729,16 @@ class _HeaderBadge extends StatelessWidget {
         children: [
           Icon(icon, color: color, size: 14),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],
@@ -751,36 +751,23 @@ class _InboxSectionHeader extends StatelessWidget {
   const _InboxSectionHeader({
     required this.icon,
     required this.title,
-    required this.subtitle,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        Row(
-          children: [
-            Icon(icon, size: 18, color: AppTheme.primary),
-            const SizedBox(width: 10),
-            Text(
-              title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          subtitle,
-          style: TextStyle(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.6),
-            height: 1.45,
+        Icon(icon, size: 18, color: AppTheme.primary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
       ],
@@ -825,48 +812,48 @@ class _AiActivityCard extends StatelessWidget {
         : isFailure
             ? 'AI could not finish this note.'
             : 'This note is still being processed in the background.';
-    final preview = _previewText(note);
-
     return GlassCard(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 28,
+                height: 28,
                 decoration: BoxDecoration(
                   color: accent.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
                 child: isWorking
-                    ? SlowPulseIndicator(color: accent, size: 8, haloSize: 18)
+                    ? SlowPulseIndicator(color: accent, size: 6, haloSize: 14)
                     : Icon(
                         Icons.error_outline_rounded,
                         color: accent,
-                        size: 20,
+                        size: 15,
                       ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       note.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       statusTitle,
-                      style: theme.textTheme.bodyMedium?.copyWith(
+                      style: theme.textTheme.bodySmall?.copyWith(
                         color: accent,
                         fontWeight: FontWeight.w700,
                       ),
@@ -874,62 +861,42 @@ class _AiActivityCard extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
+              IconButton(
+                key: ValueKey('inbox-activity-review-${note.id}'),
+                tooltip: 'Review AI note',
+                onPressed: onOpenStatus,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.rate_review_outlined),
+              ),
+              if (onDismiss != null)
+                IconButton(
+                  key: ValueKey('inbox-activity-dismiss-${note.id}'),
+                  tooltip: 'Dismiss AI activity',
+                  onPressed: onDismiss,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+              if (onRetry != null)
+                IconButton(
+                  key: ValueKey('inbox-activity-retry-${note.id}'),
+                  tooltip: 'Retry AI',
+                  onPressed: onRetry,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           Text(
             message,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
-          ),
-          if (preview != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              preview,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.66),
-                height: 1.5,
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(onPressed: onOpenStatus, child: const Text('Review')),
-              if (onDismiss != null) ...[
-                const SizedBox(width: 8),
-                TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
-              ],
-              if (onRetry != null) ...[
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: onRetry,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.redAccent,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Retry AI'),
-                ),
-              ],
-            ],
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
           ),
         ],
       ),
     );
-  }
-
-  String? _previewText(Note note) {
-    final candidate = (note.refinedText?.trim().isNotEmpty == true
-            ? note.refinedText!.trim()
-            : note.originalText.trim())
-        .replaceAll('\n', ' ')
-        .trim();
-    if (candidate.isEmpty) {
-      return null;
-    }
-    return candidate;
   }
 }
 
@@ -946,26 +913,29 @@ class _SuggestionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final isEvent = suggestion.kind == 'event';
+    final accent = isEvent ? Colors.blueAccent : AppTheme.primary;
+    final scheduleLabel = _suggestionScheduleLabel(context, suggestion);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
-                color: (isEvent ? Colors.blueAccent : AppTheme.primary)
-                    .withValues(alpha: 0.1),
+                color: accent.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                isEvent ? Icons.event_outlined : Icons.check_circle_outline,
-                size: 18,
-                color: isEvent ? Colors.blueAccent : AppTheme.primary,
+                isEvent ? Icons.event_outlined : Icons.task_alt_rounded,
+                size: 16,
+                color: accent,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -979,47 +949,208 @@ class _SuggestionRow extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      _KindChip(text: suggestion.kind),
+                      _KindChip(
+                        text: _localizedSuggestionChipText(
+                          context,
+                          suggestion.kind,
+                        ),
+                      ),
                       if (suggestion.category != null)
-                        _KindChip(text: suggestion.category!),
+                        _KindChip(
+                          text: _localizedSuggestionChipText(
+                            context,
+                            suggestion.category!,
+                          ),
+                        ),
+                      if (scheduleLabel.isNotEmpty)
+                        _KindChip(text: scheduleLabel),
                     ],
                   ),
+                  if (suggestion.details != null &&
+                      suggestion.details!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      suggestion.details!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.7,
+                        ),
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ],
         ),
-        if (suggestion.details != null &&
-            suggestion.details!.trim().isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text(
-            suggestion.details!,
-            style: TextStyle(
-              color: Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: 0.7),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                IconButton(
+                  key: ValueKey('inbox-suggestion-reject-${suggestion.id}'),
+                  tooltip: localizedText(
+                    context,
+                    en: 'Delete suggestion',
+                    ar: 'حذف الاقتراح',
+                    de: 'Vorschlag löschen',
+                    ru: 'Удалить предложение',
+                  ),
+                  onPressed: onReject,
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                    minimumSize: const Size(32, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                ),
+                const SizedBox(width: 6),
+                FilledButton(
+                  key: ValueKey('inbox-suggestion-confirm-${suggestion.id}'),
+                  onPressed: onConfirm,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 0,
+                    ),
+                    minimumSize: const Size(0, 34),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'Confirm',
+                      ar: 'تأكيد',
+                      de: 'Bestätigen',
+                      ru: 'Подтвердить',
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-        const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            TextButton(onPressed: onReject, child: const Text('Reject')),
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: onConfirm,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.black,
-              ),
-              child: const Text('Confirm'),
-            ),
-          ],
         ),
       ],
     );
   }
+}
+
+String _suggestionScheduleLabel(
+  BuildContext context,
+  AiSuggestionEntry suggestion,
+) {
+  if (suggestion.startAt != null) {
+    return localizedText(
+      context,
+      en: 'Scheduled',
+      ar: 'مجدول',
+      de: 'Geplant',
+      ru: 'Запланировано',
+    );
+  }
+  if (suggestion.dueAt != null) {
+    return localizedText(
+      context,
+      en: 'Due',
+      ar: 'موعد',
+      de: 'Fällig',
+      ru: 'Срок',
+    );
+  }
+  return '';
+}
+
+String _localizedSuggestionChipText(BuildContext context, String raw) {
+  final normalized = raw.trim().toLowerCase();
+  switch (normalized) {
+    case 'task':
+      return localizedText(
+        context,
+        en: 'Task',
+        ar: 'مهمة',
+        de: 'Aufgabe',
+        ru: 'Задача',
+      );
+    case 'event':
+      return localizedText(
+        context,
+        en: 'Event',
+        ar: 'حدث',
+        de: 'Termin',
+        ru: 'Событие',
+      );
+    case 'label':
+      return localizedText(
+        context,
+        en: 'Label',
+        ar: 'وسم',
+        de: 'Label',
+        ru: 'Метка',
+      );
+    case 'routine':
+      return localizedText(
+        context,
+        en: 'Routine',
+        ar: 'روتين',
+        de: 'Routine',
+        ru: 'Рутина',
+      );
+    case 'work':
+      return localizedText(
+        context,
+        en: 'Work',
+        ar: 'عمل',
+        de: 'Arbeit',
+        ru: 'Работа',
+      );
+    case 'personal':
+      return localizedText(
+        context,
+        en: 'Personal',
+        ar: 'شخصي',
+        de: 'Persönlich',
+        ru: 'Личное',
+      );
+    case 'shopping':
+      return localizedText(
+        context,
+        en: 'Shopping',
+        ar: 'تسوق',
+        de: 'Einkaufen',
+        ru: 'Покупки',
+      );
+    case 'study':
+      return localizedText(
+        context,
+        en: 'Study',
+        ar: 'دراسة',
+        de: 'Lernen',
+        ru: 'Учёба',
+      );
+    default:
+      return raw;
+  }
+}
+
+String _pendingSuggestionCountLabel(BuildContext context, int count) {
+  return localizedText(
+    context,
+    en: '$count pending suggestion${count == 1 ? '' : 's'}',
+    ar: '$count اقتراح${count == 1 ? '' : 'ات'} قيد الانتظار',
+    de: '$count ausstehende Vorschläge',
+    ru: '$count предложений в ожидании',
+  );
 }
 
 class _KindChip extends StatelessWidget {

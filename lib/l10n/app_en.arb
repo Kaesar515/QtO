@@ -1,0 +1,405 @@
+{
+  "@@locale": "en",
+  "appTitle": "QtO",
+  "navInbox": "INBOX",
+  "navTasks": "TASKS",
+  "navNotes": "NOTES",
+  "navRoutine": "ROUTINE",
+  "navStats": "STATS",
+  "settingsTitle": "Settings",
+  "aiSettingsTitle": "AI Settings",
+  "aiSettingsRuntimeTitle": "LOCAL AI RUNTIME",
+  "themeLabel": "Theme",
+  "languageLabel": "Language",
+  "appearanceSectionTitle": "APPEARANCE",
+  "appBehaviorSectionTitle": "APP BEHAVIOR",
+  "aiSectionTitle": "AI",
+  "dataManagementSectionTitle": "DATA MANAGEMENT",
+  "aboutSectionTitle": "ABOUT",
+  "themeDark": "Dark Mode",
+  "themeLight": "Light Mode",
+  "themeSystem": "System Default",
+  "chooseThemeTitle": "Choose Theme",
+  "chooseLanguageTitle": "Choose Language",
+  "languageSystemDefault": "System Default",
+  "languageEnglish": "English",
+  "languageArabic": "Arabic",
+  "languageGerman": "German",
+  "languageRussian": "Russian",
+  "settingsStatsSubtitle": "Show or hide statistics-only extras.",
+  "settingsAiSubtitle": "Model, backend, and review controls.",
+  "settingsDataSubtitle": "Backups, imports, and maintenance tools.",
+  "settingsBackupsTitle": "Manage Backups",
+  "settingsBackupsSubtitle": "Create, restore, save, or share ZIP backups.",
+  "settingsImportTitle": "Import Notes",
+  "settingsImportSubtitle": "Import note export files only. ZIP backups are restored from Manage Backups.",
+  "settingsMaintenanceTitle": "Maintenance Tools",
+  "settingsMaintenanceSubtitle": "Diagnostics, AI testing tools, and destructive actions.",
+  "settingsAboutSubtitle": "Build identity and privacy posture for this local app.",
+  "settingsPrivacyTitle": "Privacy",
+  "settingsPrivacySubtitle": "100% offline | No cloud | No telemetry",
+  "settingsExportDiagnosticsTitle": "Export Diagnostics Log",
+  "settingsExportDiagnosticsSubtitle": "Temporary debugging export with AI timings, note flow, and native logs.",
+  "settingsClearDiagnosticsTitle": "Clear Diagnostics Log",
+  "settingsClearDiagnosticsSubtitle": "Delete temporary app and native AI diagnostics only.",
+  "settingsExportAiQualityReviewTitle": "Export AI Quality Review",
+  "settingsAiScenarioToolsTitle": "AI Scenario Tools",
+  "settingsAiScenarioToolsSubtitle": "Smoke tests, coverage runs, load waves, and cleanup.",
+  "settingsClearAllDataTitle": "Clear All Data",
+  "settingsClearAllDataSubtitle": "Reset app to defaults.",
+  "taskWeekOf": "Week of {date}",
+  "@taskWeekOf": {
+    "placeholders": {
+      "date": {}
+    }
+  },
+  "taskSortTooltip": "Sort tasks",
+  "taskSortCustom": "Custom",
+  "taskSortPriority": "Priority",
+  "taskSortTime": "Time",
+  "taskSortTitle": "Title",
+  "routineSortTooltip": "Sort routines",
+  "routineSortTime": "Time",
+  "routineSortCustom": "Custom order",
+  "routineTodayLabel": "Today",
+  "routineChecklistSection": "ROUTINE CHECKLIST",
+  "statsWeekOf": "Week of {date}",
+  "@statsWeekOf": {
+    "placeholders": {
+      "date": {}
+    }
+  },
+  "tasksTitle": "Tasks",
+  "taskScopeYesterday": "Yesterday",
+  "taskScopeToday": "Today",
+  "taskScopeTomorrow": "Tomorrow",
+  "taskScopeWeek": "Week",
+  "routineTitle": "Routine",
+  "overviewTitle": "Overview",
+  "aiInboxTitle": "AI Inbox",
+  "aiInboxPendingLabel": "Pending",
+  "aiInboxActiveLabel": "AI Active",
+  "aiInboxRetryableLabel": "retryable",
+  "aiInboxSectionActivityTitle": "AI Activity",
+  "aiInboxSectionActivitySubtitle": "Queued work, retries, and failures.",
+  "aiInboxSectionPendingTitle": "Pending Suggestions",
+  "aiInboxSectionPendingSubtitle": "Suggestions waiting for approval.",
+  "aiInboxAllClearTitle": "All clear!",
+  "aiInboxAllClearSubtitle": "Write a note and the AI will queue live progress and suggestions here for review.",
+  "notesSearchHint": "Search QtO",
+  "notesEmptyTitle": "No notes yet",
+  "notesEmptySubtitle": "Tap + to capture your first note.",
+  "notesSearchEmptyTitle": "No notes match this search",
+  "notesSearchEmptySubtitle": "Try a different title or keyword.",
+  "routineEmptyTitle": "No active routines yet. Create one below.",
+  "statsRoutineSignals": "ROUTINE SIGNALS",
+  "statsTaskHealth": "TASK HEALTH",
+  "statsInsights": "INSIGHTS",
+  "statsTopRoutineStreaks": "TOP ROUTINE STREAKS",
+  "statsTotalNotes": "Total Notes",
+  "statsNotesThisWeek": "Notes This Week",
+  "statsTodayTasks": "Today Tasks",
+  "statsAllTimeDone": "All-time Done",
+  "statsPersonalScore": "Personal score",
+  "statsOptIn": "Opt-in",
+  "statsWeeklyTaskProductivity": "Weekly task productivity",
+  "statsCompleted": "Completed",
+  "statsOverdue": "Overdue",
+  "statsWeeklyRoutineProgress": "Weekly routine progress",
+  "statsWeeklyRoutineProgressSubtitle": "{completed}/{expected} routine checkoffs completed this week.",
+  "@statsWeeklyRoutineProgressSubtitle": {
+    "placeholders": {
+      "completed": {},
+      "expected": {}
+    }
+  },
+  "statsRoutineHeatmap": "Routine heatmap",
+  "statsRoutineHeatmapSubtitle": "The last four weeks of routine consistency.",
+  "statsScheduledRoutinesDone": "{completed}/{expected} scheduled routines done",
+  "@statsScheduledRoutinesDone": {
+    "placeholders": {
+      "completed": {},
+      "expected": {}
+    }
+  },
+  "statsPersonalScoreSummary": "Routine {routineRate}% | Task {taskRate}% | {tasksCompletedToday} tasks done today",
+  "@statsPersonalScoreSummary": {
+    "placeholders": {
+      "routineRate": {},
+      "taskRate": {},
+      "tasksCompletedToday": {}
+    }
+  },
+  "statsStreakLast30Days": "{scheduleSummary} | {completionRate}% last 30d",
+  "@statsStreakLast30Days": {
+    "placeholders": {
+      "scheduleSummary": {},
+      "completionRate": {}
+    }
+  },
+  "statsStreakDays": "{days} day",
+  "@statsStreakDays": {
+    "placeholders": {
+      "days": {}
+    }
+  },
+  "statsNoStreaks": "No active streaks yet. Start completing routines consistently.",
+  "showPersonalScoreLabel": "Show Personal Score",
+  "commonOk": "OK",
+  "commonCancel": "Cancel",
+  "commonContinue": "Continue",
+  "genericErrorMessage": "Error: {error}",
+  "@genericErrorMessage": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "settingsAppearanceSubtitle": "Theme and display preferences for the app shell.",
+  "settingsBehaviorSubtitle": "Optional extras for the Statistics page.",
+  "settingsShowScoreCardTitle": "Show score card in Statistics",
+  "settingsShowScoreCardSubtitle": "Adds the personal score card to the Statistics page.",
+  "settingsVersionLabel": "v1.0.0",
+  "panelLabelsTitle": "Labels",
+  "panelLabelsSubtitle": "Manage labels and filters",
+  "panelTrashTitle": "Trash",
+  "panelTrashSubtitle": "Deleted notes",
+  "panelArchiveTitle": "Archive",
+  "panelArchiveSubtitle": "Archived notes",
+  "panelSecurityTitle": "Security & Privacy",
+  "panelSecuritySubtitle": "Offline protection and planned controls",
+  "panelDataTitle": "Data & Export",
+  "panelDataSubtitle": "Backups, imports, and restore tools",
+  "settingsPrivacyPlannedSubtitle": "Offline by default. More privacy controls will be added later.",
+  "settingsPrivacyPlannedMessage": "The app already stays offline by default. Extra privacy and security controls will be added in a later settings pass.",
+  "settingsClearAllDataConfirmTitle": "Clear All Data?",
+  "settingsClearAllDataConfirmMessage": "This will permanently delete all notes, tasks, routines, AI suggestions, and temporary diagnostics logs. Local model files are kept. This action cannot be undone.",
+  "settingsClearAllDataSuccess": "All data cleared.",
+  "settingsScenarioCleanupTitle": "Clean AI Scenario Notes",
+  "settingsScenarioCleanupSubtitle": "Remove synthetic diagnostic notes from this device.",
+  "settingsFinalConfirmationTitle": "Final Confirmation",
+  "settingsFinalConfirmationMessage": "To confirm deleting everything, answer this check.",
+  "settingsFinalConfirmationQuestion": "What is 2 + 2?",
+  "settingsFinalConfirmationHint": "Type the answer",
+  "settingsDeleteEverythingAction": "Delete everything",
+  "noteImportTitle": "Import Notes",
+  "noteImportDescription": "Choose a note export file from QtO, or use one of the recent local note exports below. This screen imports note files only like .txt, .md, or .json. ZIP backups are restored from Manage Backups and replace the current app data.",
+  "noteImportLocalFilesTitle": "Recent local note export files",
+  "noteImportLocalFilesEmpty": "No locally exported note files were found yet. Use Export note first or choose a file from storage.",
+  "noteImportLocalFileAction": "Import file",
+  "noteImportPasteSectionTitle": "Paste note text or JSON",
+  "noteImportHint": "Write or paste note text here...\n\nYou can also paste exported note JSON if you have it.",
+  "noteImportAction": "Import",
+  "noteImportSuccessMessage": "{count} note(s) imported.",
+  "@noteImportSuccessMessage": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "backupManagerTitle": "Local Backups",
+  "backupManagerDescription": "Create a full app backup, save a copy to your device, restore a local ZIP, restore a ZIP from device storage, or share a backup through the system share sheet.",
+  "backupManagerCreateButton": "Create backup",
+  "backupManagerRestoreFromFileButton": "Restore from file",
+  "backupManagerEmptyState": "No backups yet. Create one from this dialog.",
+  "backupManagerRestoreButton": "Restore",
+  "backupManagerSaveCopyButton": "Save copy",
+  "backupManagerShareButton": "Share backup",
+  "backupManagerDeleteButton": "Delete",
+  "backupManagerCreatedMessage": "Backup created: {fileName}. Use Save copy to store it on your device.",
+  "@backupManagerCreatedMessage": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "backupManagerRestoreConfirmTitle": "Restore backup?",
+  "backupManagerRestoreConfirmMessage": "This replaces the current app data with {fileName}.",
+  "@backupManagerRestoreConfirmMessage": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "backupManagerRestoredMessage": "Restored {notes} notes, {tasks} tasks, and {routines} routines.",
+  "@backupManagerRestoredMessage": {
+    "placeholders": {
+      "notes": {},
+      "tasks": {},
+      "routines": {}
+    }
+  },
+  "backupManagerShareExportText": "QtO backup export",
+  "backupManagerSaveCopyChooserTitle": "Save backup copy",
+  "backupManagerSavedToDeviceMessage": "{fileName} saved to your device.",
+  "@backupManagerSavedToDeviceMessage": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "backupManagerSaveUnavailableMessage": "Could not save a copy to your device.",
+  "backupManagerShareChooserTitle": "Share backup",
+  "backupManagerShareOpenedMessage": "Share sheet opened. Choose the target app you want.",
+  "backupManagerShareUnavailableMessage": "Share is unavailable on this platform.",
+  "backupManagerDeleteConfirmTitle": "Delete backup?",
+  "backupManagerDeleteConfirmMessage": "Remove {fileName} from local storage?",
+  "@backupManagerDeleteConfirmMessage": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "backupManagerDeletedMessage": "{fileName} deleted.",
+  "@backupManagerDeletedMessage": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "commonSave": "Save",
+  "commonDelete": "Delete",
+  "aiReviewOriginalNote": "Original note",
+  "aiReviewRefinedNote": "Refined note",
+  "aiReviewShowOriginalNote": "Show original note",
+  "aiReviewShowRefinedNote": "Show refined note",
+  "aiReviewNoSuggestions": "No suggestions",
+  "aiReviewSuggestionCount": "{count} suggestions to review",
+  "@aiReviewSuggestionCount": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "aiReviewReviewAll": "Review all",
+  "aiReviewClearSelection": "Clear selection",
+  "aiReviewAllSelected": "All selected",
+  "aiReviewSelectedCount": "{count} selected",
+  "@aiReviewSelectedCount": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "aiReviewNoActiveSuggestions": "No active suggestions for this note.",
+  "aiReviewRecovered": "Recovered",
+  "aiReviewDismissSuggestion": "Dismiss suggestion",
+  "aiReviewEditSuggestion": "Edit suggestion",
+  "aiReviewAddSelected": "Add selected",
+  "aiReviewAddAndClearRest": "Add and clear rest",
+  "aiReviewErrorLoadingSuggestions": "Error loading suggestions: {error}",
+  "@aiReviewErrorLoadingSuggestions": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "aiReviewStatusNeedsAnotherTry": "AI needs another try",
+  "aiReviewStatusRetryingOnce": "AI is retrying once",
+  "aiReviewStatusWorking": "AI is working on this note",
+  "aiReviewStatusQueued": "AI is queued",
+  "aiReviewStatusLabel": "AI status",
+  "aiReviewStatusFailedMessage": "AI could not finish this note.",
+  "aiReviewStatusProcessingMessage": "This note is still being processed.",
+  "aiReviewDismiss": "Dismiss",
+  "aiReviewRetryingNote": "Retrying AI for this note.",
+  "aiReviewRetryAi": "Retry AI",
+  "aiReviewNoTextAvailable": "No text available.",
+  "aiReviewSuggestionsUpdated": "Suggestions updated.",
+  "aiReviewSuggestionsRejected": "Suggestions rejected.",
+  "aiReviewAppliedMessage": "{count} applied. {message}",
+  "@aiReviewAppliedMessage": {
+    "placeholders": {
+      "count": {},
+      "message": {}
+    }
+  },
+  "aiReviewEditSuggestionTitle": "Edit Suggestion",
+  "aiReviewFieldTitle": "Title",
+  "aiReviewFieldDetails": "Details",
+  "aiReviewFieldCategory": "Category",
+  "aiReviewSetDueDate": "Set due date",
+  "aiReviewSetStart": "Set start",
+  "aiReviewSetEnd": "Set end",
+  "aiReviewStartsAt": "Starts {date}",
+  "@aiReviewStartsAt": {
+    "placeholders": {
+      "date": {}
+    }
+  },
+  "aiReviewDueAt": "Due {date}",
+  "@aiReviewDueAt": {
+    "placeholders": {
+      "date": {}
+    }
+  },
+  "aiReviewDateRange": "{start} - {end}",
+  "@aiReviewDateRange": {
+    "placeholders": {
+      "start": {},
+      "end": {}
+    }
+  },
+  "aiChatDefaultTitle": "AI Chat",
+  "aiChatErrorLoadingNotes": "Failed to load notes: {error}",
+  "@aiChatErrorLoadingNotes": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "aiChatCameraUnavailable": "Camera capture is unavailable on this device.",
+  "aiChatPhotoSelectionUnavailable": "Photo selection is unavailable on this device.",
+  "aiChatAttachedPhotoTitle": "Attached Photo",
+  "aiChatVoiceUnavailable": "Voice input is unavailable on this device.",
+  "aiChatVoicePermissionUnavailable": "Voice input is unavailable or permission was denied.",
+  "aiChatHistoryTitle": "Chat History",
+  "aiChatHistoryTooltip": "Chat history",
+  "aiChatNewChatTooltip": "New chat",
+  "aiChatPromptTestLocal": "Help me test this local AI chat.",
+  "aiChatPromptThreeIdeas": "Give me 3 ideas for today.",
+  "aiChatPromptRewrite": "Rewrite this message more clearly.",
+  "aiChatEmptyTitle": "Start a new AI chat",
+  "aiChatEmptySubtitle": "Type or speak first, then send when you are ready.",
+  "aiChatReplyFailed": "Reply failed",
+  "aiChatReplyFailedMessage": "The AI reply could not be generated.",
+  "aiChatPhotoAttached": "Photo attached",
+  "aiChatCopy": "Copy",
+  "aiChatSaveNote": "Save note",
+  "aiChatAddTask": "Add task",
+  "aiChatAddRoutine": "Add routine",
+  "aiChatAddToNote": "Add to note",
+  "aiChatCopiedToClipboard": "Copied to clipboard.",
+  "aiChatNewNoteTitle": "New Note",
+  "aiChatImageOnlyDecisionReason": "AI refinement is skipped for image-only notes.",
+  "aiChatSavedFromChatDecisionReason": "Saved from AI chat.",
+  "aiChatSavedAsNewNote": "Saved as a new note.",
+  "aiChatAddToNoteTitle": "Add To Note",
+  "aiChatAddedToNote": "Added to {title}.",
+  "@aiChatAddedToNote": {
+    "placeholders": {
+      "title": {}
+    }
+  },
+  "aiChatSavedAsTask": "Saved as a task.",
+  "aiChatSavedAsRoutine": "Saved as a routine.",
+  "aiChatWaitingForFirstWords": "Waiting for first words",
+  "aiChatChooseNoteTarget": "Choose which note should receive this chat content.",
+  "aiChatNoNotesAvailable": "No notes available yet. Use \"Save note\" first.",
+  "aiChatClipboardImageLabel": "[Image from AI chat: {fileName}]",
+  "@aiChatClipboardImageLabel": {
+    "placeholders": {
+      "fileName": {}
+    }
+  },
+  "aiChatChoosePhoto": "Choose photo",
+  "aiChatTakePhoto": "Take photo",
+  "aiChatAskAnything": "Ask the AI anything",
+  "aiChatListening": "Listening...",
+  "aiChatVoiceInput": "Voice input",
+  "aiChatStatusPaused": "AI notes paused while you chat. Active {active}, queued {queued}.",
+  "@aiChatStatusPaused": {
+    "placeholders": {
+      "active": {},
+      "queued": {}
+    }
+  },
+  "aiChatStatusActive": "AI notes: active {active}, queued {queued}.",
+  "@aiChatStatusActive": {
+    "placeholders": {
+      "active": {},
+      "queued": {}
+    }
+  },
+  "aiChatNoSavedChats": "No saved chats yet.",
+  "aiChatStartNewChatAction": "Start new chat"
+}

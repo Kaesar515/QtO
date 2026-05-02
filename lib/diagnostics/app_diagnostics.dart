@@ -368,3 +368,27 @@ class AppDiagnosticsService {
     return '${value.substring(0, _maxStringLength)}\n...[truncated ${value.length - _maxStringLength} chars]';
   }
 }
+
+final Expando<Map<String, Object?>> _uiContextExpando =
+    Expando<Map<String, Object?>>('app_diagnostics_ui_context');
+
+extension AppDiagnosticsUiContextSnapshot on AppDiagnosticsService {
+  void setUiContext(Map<String, Object?> data) {
+    _uiContextExpando[this] = Map<String, Object?>.unmodifiable(
+      _sanitizeMap(data),
+    );
+  }
+
+  Map<String, Object?> uiContextSnapshot({
+    Map<String, Object?>? fallbackData,
+  }) {
+    final stored = _uiContextExpando[this] ?? const <String, Object?>{};
+    final fallback = fallbackData == null
+        ? const <String, Object?>{}
+        : _sanitizeMap(fallbackData);
+    return Map<String, Object?>.unmodifiable(<String, Object?>{
+      ...fallback,
+      ...stored,
+    });
+  }
+}

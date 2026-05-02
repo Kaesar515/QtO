@@ -9,6 +9,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:drift/native.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
@@ -16,7 +17,7 @@ import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import '../helpers/widget_test_harness.dart';
 
 class _RecordingAiRepository extends AiRepository {
-  _RecordingAiRepository(AppDatabase db) : super(db);
+  _RecordingAiRepository(super.db);
 
   final List<List<int>> rejectedCalls = <List<int>>[];
 
@@ -52,6 +53,45 @@ class _RecordingSuggestionExecutor extends AiSuggestionExecutor {
 }
 
 void main() {
+  testWidgets('AiNoteReviewSheet localizes review strings in Arabic',
+      (tester) async {
+    final note = _testNote(
+      id: 90,
+      title: 'Arabic review note',
+      originalText: 'messy note text',
+      refinedText: 'Clean note text.',
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(id: 1, sourceNoteId: note.id, title: 'Buy milk'),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    expect(find.text('مراجعة الكل'), findsOneWidget);
+    expect(find.text('نص منقح'), findsOneWidget);
+    expect(find.text('Review all'), findsNothing);
+    expect(find.byTooltip('عرض النص الأصلي'), findsOneWidget);
+
+    await cleanupWidgetTest(tester);
+  });
+
   testWidgets('AiNoteReviewSheet shows refined text by default',
       (tester) async {
     final note = _testNote(
@@ -88,9 +128,9 @@ void main() {
     expect(find.text('Refined note'), findsOneWidget);
     expect(find.text('Meet the professor on Tuesday.'), findsOneWidget);
     expect(find.text('meet prof maybe tuesday'), findsNothing);
-    expect(find.text('Show original'), findsOneWidget);
+    expect(find.byTooltip('Show original note'), findsOneWidget);
 
-    await tester.tap(find.text('Show original'));
+    await tester.tap(find.byTooltip('Show original note'));
     await pumpTestFrames(tester);
 
     expect(find.text('Original note'), findsOneWidget);
@@ -175,34 +215,39 @@ void main() {
     await pumpTestFrames(tester);
 
     final confirmButton = find.widgetWithText(
-      ElevatedButton,
-      'Confirm Selected',
+      FilledButton,
+      'Add selected',
     );
     final confirmDismissButton = find.widgetWithText(
-      ElevatedButton,
-      'Confirm Selected and Dismiss Rest',
+      OutlinedButton,
+      'Add and clear rest',
     );
     expect(
-      tester.widget<ElevatedButton>(confirmButton).onPressed,
+      tester.widget<FilledButton>(confirmButton).onPressed,
       isNull,
     );
     expect(
-      tester.widget<ElevatedButton>(confirmDismissButton).onPressed,
+      tester.widget<OutlinedButton>(confirmDismissButton).onPressed,
       isNull,
     );
 
-    await tapVisible(tester, find.text('Select all'));
+    expect(find.text('Select all'), findsNothing);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('review-select-all-checkbox')),
+    );
     await pumpTestFrames(tester);
 
     expect(
-      tester.widget<ElevatedButton>(confirmButton).onPressed,
+      tester.widget<FilledButton>(confirmButton).onPressed,
       isNotNull,
     );
     expect(
-      tester.widget<ElevatedButton>(confirmDismissButton).onPressed,
+      tester.widget<OutlinedButton>(confirmDismissButton).onPressed,
       isNotNull,
     );
-    expect(find.text('Clear selection'), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-clear-selection-button')),
+        findsOneWidget);
 
     await cleanupWidgetTest(tester);
   });
@@ -288,10 +333,19 @@ void main() {
     );
     await pumpTestFrames(tester);
 
-    await tapVisible(tester, find.byType(Checkbox).first);
+    await tapVisible(
+      tester,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Buy milk'),
+          matching: find.byType(DecoratedBox),
+        ),
+        matching: find.byType(Checkbox),
+      ),
+    );
     await pumpTestFrames(tester);
     await tapVisible(
-        tester, find.widgetWithText(ElevatedButton, 'Confirm Selected'));
+        tester, find.widgetWithText(FilledButton, 'Add selected'));
     await pumpTestFrames(tester);
 
     expect(executor.appliedSuggestionIds, <int>[1]);
@@ -348,7 +402,7 @@ void main() {
     await pumpTestFrames(tester);
     await tapVisible(
       tester,
-      find.widgetWithText(ElevatedButton, 'Confirm Selected and Dismiss Rest'),
+      find.widgetWithText(OutlinedButton, 'Add and clear rest'),
     );
     await pumpTestFrames(tester);
 

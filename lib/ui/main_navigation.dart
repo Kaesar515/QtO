@@ -3,48 +3,110 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/quick_theme_toggle.dart';
+import 'package:mind_flow/ui/components/theme_mode_selector.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
+import 'package:mind_flow/ui/widgets/data_export_dialog.dart';
 
-const _panelLogoAsset = 'assets/logo/qto_logo_icon_square.png';
+const _panelLogoAsset = 'assets/logo/qto_logo_icon_transparent.png';
 
-class MainNavigation extends ConsumerWidget {
+class MainNavigation extends ConsumerStatefulWidget {
   const MainNavigation({
     super.key,
-    required this.navigationShell,
+    required this.currentIndex,
+    required this.body,
   });
 
-  final StatefulNavigationShell navigationShell;
+  final int currentIndex;
+  final Widget body;
 
-  Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
-    if (index != navigationShell.currentIndex &&
-        ref.read(aiChatSheetOpenProvider)) {
-      await Navigator.of(context, rootNavigator: true).maybePop();
-      ref.read(aiChatSheetOpenProvider.notifier).state = false;
+  static const List<String> _tabRoutes = <String>[
+    '/inbox',
+    '/tasks',
+    '/notes',
+    '/routine',
+    '/stats',
+  ];
+
+  @override
+  ConsumerState<MainNavigation> createState() => _MainNavigationState();
+}
+
+class _MainNavigationState extends ConsumerState<MainNavigation> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  void _openDrawer() {
+    final state = _scaffoldKey.currentState;
+    if (state != null && state.hasEndDrawer) {
+      state.openEndDrawer();
     }
-    navigationShell.goBranch(
-      index,
-      initialLocation: index == navigationShell.currentIndex,
+  }
+
+  void _closeDrawer() {
+    final state = _scaffoldKey.currentState;
+    if (state != null && state.isEndDrawerOpen) {
+      state.closeEndDrawer();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    registerAppShellCallbacks(
+      open: _openDrawer,
+      close: _closeDrawer,
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void dispose() {
+    unregisterAppShellCallbacks(
+      open: _openDrawer,
+      close: _closeDrawer,
+    );
+    super.dispose();
+  }
+
+  Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
+    if (index != widget.currentIndex && ref.read(aiChatSheetOpenProvider)) {
+      await Navigator.of(context, rootNavigator: true).maybePop();
+      ref.read(aiChatSheetOpenProvider.notifier).state = false;
+    }
+    if (index == widget.currentIndex) {
+      return;
+    }
+    context.go(MainNavigation._tabRoutes[index]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final l10n = appL10n(context);
     final pendingCount = ref.watch(pendingSuggestionsProvider).maybeWhen(
           data: (items) => items.length,
           orElse: () => 0,
         );
 
     return Scaffold(
-      endDrawer: const _SettingsPanel(),
-      body: navigationShell,
+      key: _scaffoldKey,
+      endDrawer: _SettingsPanel(
+        drawerWidth: responsiveDrawerWidth(width),
+      ),
+      body: SizedBox.expand(
+        child: widget.body,
+      ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: theme.bottomNavigationBarTheme.backgroundColor,
@@ -54,51 +116,60 @@ class MainNavigation extends ConsumerWidget {
             ),
           ),
         ),
-        child: BottomNavigationBar(
-          currentIndex: navigationShell.currentIndex,
-          onTap: (index) => _onTap(context, ref, index),
-          items: [
-            BottomNavigationBarItem(
-              icon: _InboxNavIcon(
-                active: false,
-                pendingCount: pendingCount,
+        child: Align(
+          alignment: Alignment.center,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: largeScreenContentMaxWidth,
+            ),
+            child: BottomNavigationBar(
+              currentIndex: widget.currentIndex,
+              onTap: (index) => _onTap(context, ref, index),
+              items: [
+                BottomNavigationBarItem(
+                  icon: _InboxNavIcon(
+                    active: false,
+                    pendingCount: pendingCount,
+                  ),
+                  activeIcon: _InboxNavIcon(
+                    active: true,
+                    pendingCount: pendingCount,
+                  ),
+                  label: l10n.navInbox,
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.check_circle_outline),
+                  activeIcon: Icon(Icons.check_circle),
+                  label: l10n.navTasks,
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.note_alt_outlined),
+                  activeIcon: Icon(Icons.note_alt),
+                  label: l10n.navNotes,
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.schedule_outlined),
+                  activeIcon: Icon(Icons.schedule),
+                  label: l10n.navRoutine,
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.insights_outlined),
+                  activeIcon: Icon(Icons.insights),
+                  label: l10n.navStats,
+                ),
+              ],
+              selectedLabelStyle: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
               ),
-              activeIcon: _InboxNavIcon(
-                active: true,
-                pendingCount: pendingCount,
+              unselectedLabelStyle: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
               ),
-              label: 'INBOX',
             ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.check_circle_outline),
-              activeIcon: Icon(Icons.check_circle),
-              label: 'TASKS',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.note_alt_outlined),
-              activeIcon: Icon(Icons.note_alt),
-              label: 'NOTES',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.schedule_outlined),
-              activeIcon: Icon(Icons.schedule),
-              label: 'ROUTINE',
-            ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.insights_outlined),
-              activeIcon: Icon(Icons.insights),
-              label: 'STATS',
-            ),
-          ],
-          selectedLabelStyle: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 1.2,
-          ),
-          unselectedLabelStyle: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 1.2,
           ),
         ),
       ),
@@ -147,16 +218,19 @@ class _InboxNavIcon extends StatelessWidget {
 }
 
 class _SettingsPanel extends ConsumerWidget {
-  const _SettingsPanel();
+  const _SettingsPanel({required this.drawerWidth});
+
+  final double drawerWidth;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final themeMode = ref.watch(themeModeProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
+    final l10n = appL10n(context);
 
     return Drawer(
-      width: 320,
+      width: drawerWidth,
       backgroundColor: AppTheme.panelSurfaceColor(context),
       child: SafeArea(
         child: ListView(
@@ -186,7 +260,7 @@ class _SettingsPanel extends ConsumerWidget {
                           ),
                         ),
                         Text(
-                          'App panel',
+                          l10n.settingsTitle,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: AppTheme.mutedTextColor(
                               context,
@@ -198,9 +272,13 @@ class _SettingsPanel extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  AppIconActionButton(
-                    onTap: () => Navigator.pop(context),
-                    icon: Icons.close_rounded,
+                  const AppIconActionButton(
+                    icon: Icons.menu_rounded,
+                    onTap: closeAppShellSettingsPanel,
+                    surface: false,
+                    size: 36,
+                    iconSize: 30,
+                    borderRadius: 14,
                   ),
                 ],
               ),
@@ -211,23 +289,20 @@ class _SettingsPanel extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(
                 children: [
-                  _PanelTile(
-                    icon: isDark ? Icons.dark_mode : Icons.light_mode,
-                    title: 'Appearance',
-                    subtitle: isDark ? 'Dark mode' : 'Light mode',
-                    trailing: Switch(
-                      value: isDark,
-                      onChanged: (value) {
-                        ref.read(themeModeProvider.notifier).state =
-                            value ? ThemeMode.dark : ThemeMode.light;
-                      },
-                      activeThumbColor: AppTheme.primary,
+                  _ThemePanelTile(
+                    title: l10n.themeLabel,
+                    subtitle: themeModeLabel(context, themeMode),
+                    selector: QuickThemeToggle(
+                      mode: themeMode,
+                      onChanged: (mode) => ref
+                          .read(themeModeProvider.notifier)
+                          .setThemeMode(mode),
                     ),
                   ),
                   _PanelTile(
                     icon: Icons.label_outline_rounded,
-                    title: 'Labels',
-                    subtitle: 'Manage & filter',
+                    title: l10n.panelLabelsTitle,
+                    subtitle: l10n.panelLabelsSubtitle,
                     onTap: () => _showDialogFromPanel(
                       context,
                       const LabelManagementDialog.manage(),
@@ -235,8 +310,8 @@ class _SettingsPanel extends ConsumerWidget {
                   ),
                   _PanelTile(
                     icon: Icons.delete_outline_rounded,
-                    title: 'Trash',
-                    subtitle: 'Deleted notes',
+                    title: l10n.panelTrashTitle,
+                    subtitle: l10n.panelTrashSubtitle,
                     onTap: () => _showDialogFromPanel(
                       context,
                       const TrashNotesDialog(),
@@ -244,22 +319,31 @@ class _SettingsPanel extends ConsumerWidget {
                   ),
                   _PanelTile(
                     icon: Icons.archive_outlined,
-                    title: 'Archive',
-                    subtitle: 'Archived notes',
+                    title: l10n.panelArchiveTitle,
+                    subtitle: l10n.panelArchiveSubtitle,
                     onTap: () => _showDialogFromPanel(
                       context,
                       const ArchiveNotesDialog(),
                     ),
                   ),
-                  const _PanelTile(
+                  _PanelTile(
                     icon: Icons.security_outlined,
-                    title: 'Security & Privacy',
-                    subtitle: 'Protected on-device',
+                    title: l10n.panelSecurityTitle,
+                    subtitle: l10n.panelSecuritySubtitle,
+                    onTap: () => _showPlannedPanelDialog(
+                      context,
+                      title: l10n.panelSecurityTitle,
+                      message: l10n.settingsPrivacyPlannedMessage,
+                    ),
                   ),
-                  const _PanelTile(
+                  _PanelTile(
                     icon: Icons.storage_outlined,
-                    title: 'Data & Export',
-                    subtitle: 'Backups and cleanup',
+                    title: l10n.panelDataTitle,
+                    subtitle: l10n.panelDataSubtitle,
+                    onTap: () => _showDialogFromPanel(
+                      context,
+                      const DataExportDialog(),
+                    ),
                   ),
                 ],
               ),
@@ -270,7 +354,7 @@ class _SettingsPanel extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: _PanelTile(
                 icon: Icons.settings_outlined,
-                title: 'All Settings',
+                title: l10n.settingsTitle,
                 onTap: () {
                   Navigator.pop(context);
                   context.push('/settings');
@@ -303,6 +387,102 @@ class _SettingsPanel extends ConsumerWidget {
       ),
     );
   }
+
+  void _showPlannedPanelDialog(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) {
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    Navigator.pop(context);
+    unawaited(
+      showDialog<void>(
+        context: rootNavigator.context,
+        builder: (_) => AppDialogShell(
+          title: title,
+          icon: Icons.info_outline_rounded,
+          maxWidth: 420,
+          bodyPadding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+          child: Text(message),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemePanelTile extends StatelessWidget {
+  const _ThemePanelTile({
+    required this.title,
+    required this.subtitle,
+    required this.selector,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget selector;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(AppTheme.spaceSm),
+      decoration: BoxDecoration(
+        color: AppTheme.softSurfaceColor(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(
+          color: AppTheme.borderColorFor(context, opacity: 0.9),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppTheme.cardSurfaceColor(context),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                child: Icon(
+                  Icons.dark_mode_outlined,
+                  color: AppTheme.mutedTextColor(context, opacity: 0.94),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: AppTheme.mutedTextColor(context, opacity: 0.86),
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          selector,
+        ],
+      ),
+    );
+  }
 }
 
 class _PanelTile extends StatelessWidget {
@@ -311,14 +491,12 @@ class _PanelTile extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.onTap,
-    this.trailing,
   });
 
   final IconData icon;
   final String title;
   final String? subtitle;
   final VoidCallback? onTap;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -379,11 +557,10 @@ class _PanelTile extends StatelessWidget {
                   ],
                 ),
               ),
-              trailing ??
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppTheme.mutedTextColor(context, opacity: 0.8),
-                  ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppTheme.mutedTextColor(context, opacity: 0.8),
+              ),
             ],
           ),
         ),

@@ -60,8 +60,7 @@ class Tasks extends Table {
   TextColumn get status => text().withDefault(const Constant('pending'))();
   TextColumn get category => text().nullable()();
   TextColumn get placement => text().withDefault(const Constant('backlog'))();
-  TextColumn get priority =>
-      text().withDefault(const Constant('important'))();
+  TextColumn get priority => text().withDefault(const Constant('important'))();
   DateTimeColumn get archivedAt => dateTime().nullable()();
   IntColumn get manualOrder => integer().withDefault(const Constant(0))();
 }
@@ -185,7 +184,8 @@ class AiModelLibrary extends Table {
   TextColumn get installState =>
       text().withDefault(const Constant('not_installed'))();
   BoolColumn get isActive => boolean().withDefault(const Constant(false))();
-  BoolColumn get isPreinstalled => boolean().withDefault(const Constant(false))();
+  BoolColumn get isPreinstalled =>
+      boolean().withDefault(const Constant(false))();
   TextColumn get installedPath => text().nullable()();
   DateTimeColumn get installedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
@@ -216,7 +216,8 @@ class AiRuntimeProfiles extends Table {
   RealColumn get thermalPenalty => real().withDefault(const Constant(0))();
   RealColumn get score => real().withDefault(const Constant(0))();
   TextColumn get failureReason => text().nullable()();
-  DateTimeColumn get lastBenchAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get lastBenchAt =>
+      dateTime().withDefault(currentDateAndTime)();
 }
 
 @DataClassName('AiRuntimeSelectionRecord')

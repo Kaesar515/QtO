@@ -1,8 +1,9 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:go_router/go_router.dart';
@@ -10,10 +11,15 @@ import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/theme_mode_selector.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_import_dialog.dart';
@@ -24,7 +30,9 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final l10n = appL10n(context);
     final themeMode = ref.watch(themeModeProvider);
+    final locale = ref.watch(appLocaleProvider);
     final showPersonalScore = ref.watch(showPersonalScoreProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
     final runtimeSelection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
@@ -36,250 +44,577 @@ class SettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Settings'),
+        title: Text(l10n.settingsTitle),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          _SectionHeader(title: 'APPEARANCE', theme: theme),
-          _SettingsTile(
-            icon: Icons.dark_mode_outlined,
-            title: 'Theme',
-            subtitle: _themeModeLabel(themeMode),
-            theme: theme,
-            onTap: () => _showThemePicker(context, ref, themeMode),
-          ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'APP BEHAVIOR', theme: theme),
-          _SettingsTile(
-            icon: Icons.edit_note,
-            title: 'Default Note Style',
-            subtitle: 'Plain text',
-            theme: theme,
-            onTap: () {},
-          ),
-          _SettingsTile(
-            icon: Icons.save_outlined,
-            title: 'Auto-Save Notes',
-            subtitle: 'Enabled',
-            theme: theme,
-            trailing: Switch(
-              value: true,
-              onChanged: (_) {},
-              activeThumbColor: AppTheme.primary,
-            ),
-          ),
-          _SettingsTile(
-            icon: Icons.insights_outlined,
-            title: 'Show Personal Score',
-            subtitle: 'Off by default on Statistics',
-            theme: theme,
-            trailing: Switch(
-              value: showPersonalScore,
-              onChanged: (value) {
-                ref.read(showPersonalScoreProvider.notifier).state = value;
-              },
-              activeThumbColor: AppTheme.primary,
-            ),
-          ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'AI', theme: theme),
-          _SettingsTile(
-            icon: Icons.memory_outlined,
-            title: 'AI Settings',
-            subtitle: '$currentAiModelLabel - $selectedBackendLabel',
-            theme: theme,
-            onTap: () => context.push('/settings/ai'),
-          ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'DATA MANAGEMENT', theme: theme),
-          _SettingsTile(
-            icon: Icons.backup_outlined,
-            title: 'Manage Backups',
-            subtitle: 'Create, restore, delete, or share zip backups',
-            theme: theme,
-            onTap: () => _openBackupManager(context),
-          ),
-          _SettingsTile(
-            icon: Icons.file_upload_outlined,
-            title: 'Import Note Text / JSON',
-            subtitle: 'Paste outside notes into QtO without full restore',
-            theme: theme,
-            onTap: () => _openNoteImport(context),
-          ),
-          _SettingsTile(
-            icon: Icons.bug_report_outlined,
-            title: 'Export Diagnostics Log',
-            subtitle:
-                'Temporary debugging export with AI timings, note flow, and native logs',
-            theme: theme,
-            onTap: () => unawaited(_exportDiagnosticsLog(context, ref)),
-          ),
-          _SettingsTile(
-            icon: Icons.cleaning_services_outlined,
-            title: 'Clear Diagnostics Log',
-            subtitle: 'Delete temporary app and native AI diagnostics only',
-            theme: theme,
-            onTap: () => unawaited(_clearDiagnostics(context, ref)),
-          ),
-          if (!kReleaseMode) ...[
-            _SettingsTile(
-              icon: Icons.rate_review_outlined,
-              title: 'Export AI Quality Review',
-              subtitle: _aiQualityReviewSubtitle(aiQualityReviewEligibility),
-              theme: theme,
-              onTap: () =>
-                  unawaited(_confirmAndExportAiQualityReview(context, ref)),
-            ),
-            _SettingsTile(
-              icon: Icons.playlist_add_check_circle_outlined,
-              title: AiScenarioRunMode.actionRecallSmoke.settingsTitle,
-              subtitle: AiScenarioRunMode.actionRecallSmoke.settingsSubtitle,
-              theme: theme,
-              onTap: () => unawaited(
-                _runAiScenarioTest(
-                  context,
-                  ref,
-                  mode: AiScenarioRunMode.actionRecallSmoke,
-                ),
+      body: Material(
+        color: AppTheme.pageBackgroundColor(context),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final padding = responsiveScreenPadding(constraints.maxWidth);
+            final textScale = MediaQuery.textScalerOf(context).scale(1);
+            final useTwoColumnSections =
+                constraints.maxWidth >= 980 && textScale <= 1.2;
+            final sectionCards = <Widget>[
+              _SettingsSectionCard(
+                title: l10n.appearanceSectionTitle,
+                subtitle: l10n.settingsAppearanceSubtitle,
+                children: [
+                  _ThemeSettingsTile(
+                    title: l10n.themeLabel,
+                    subtitle: themeModeLabel(context, themeMode),
+                    theme: theme,
+                    selector: ThemeModeSelector(
+                      mode: themeMode,
+                      onChanged: (mode) => ref
+                          .read(themeModeProvider.notifier)
+                          .setThemeMode(mode),
+                    ),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.language_outlined,
+                    title: l10n.languageLabel,
+                    subtitle: appLocaleLabel(context, locale),
+                    theme: theme,
+                    onTap: () => _showLanguagePicker(context, ref, locale),
+                  ),
+                ],
               ),
-            ),
-            _SettingsTile(
-              icon: Icons.science_outlined,
-              title: AiScenarioRunMode.smokeSequential.settingsTitle,
-              subtitle: AiScenarioRunMode.smokeSequential.settingsSubtitle,
-              theme: theme,
-              onTap: () => unawaited(
-                _runAiScenarioTest(
-                  context,
-                  ref,
-                  mode: AiScenarioRunMode.smokeSequential,
-                ),
+              _SettingsSectionCard(
+                title: l10n.appBehaviorSectionTitle,
+                subtitle: l10n.settingsBehaviorSubtitle,
+                children: [
+                  _SettingsTile(
+                    icon: Icons.insights_outlined,
+                    title: l10n.settingsShowScoreCardTitle,
+                    subtitle: l10n.settingsShowScoreCardSubtitle,
+                    theme: theme,
+                    trailing: Switch(
+                      value: showPersonalScore,
+                      onChanged: (value) {
+                        ref
+                            .read(showPersonalScoreProvider.notifier)
+                            .setValue(value);
+                      },
+                      activeThumbColor: AppTheme.primary,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            _SettingsTile(
-              icon: Icons.speed_outlined,
-              title: AiScenarioRunMode.coverageSequential.settingsTitle,
-              subtitle: AiScenarioRunMode.coverageSequential.settingsSubtitle,
-              theme: theme,
-              onTap: () => unawaited(
-                _runAiScenarioTest(
-                  context,
-                  ref,
-                  mode: AiScenarioRunMode.coverageSequential,
-                ),
+              _SettingsSectionCard(
+                title: l10n.aiSectionTitle,
+                subtitle: l10n.settingsAiSubtitle,
+                children: [
+                  _SettingsTile(
+                    icon: Icons.memory_outlined,
+                    title: l10n.aiSettingsTitle,
+                    subtitle: '$currentAiModelLabel - $selectedBackendLabel',
+                    theme: theme,
+                    onTap: () => context.push('/settings/ai'),
+                  ),
+                ],
               ),
-            ),
-            _SettingsTile(
-              icon: Icons.fact_check_outlined,
-              title: AiScenarioRunMode.coverageRepeated.settingsTitle,
-              subtitle: AiScenarioRunMode.coverageRepeated.settingsSubtitle,
-              theme: theme,
-              onTap: () => unawaited(
-                _runAiScenarioTest(
-                  context,
-                  ref,
-                  mode: AiScenarioRunMode.coverageRepeated,
-                ),
+              _SettingsSectionCard(
+                title: l10n.dataManagementSectionTitle,
+                subtitle: l10n.settingsDataSubtitle,
+                children: [
+                  _SettingsTile(
+                    icon: Icons.backup_outlined,
+                    title: l10n.settingsBackupsTitle,
+                    subtitle: l10n.settingsBackupsSubtitle,
+                    theme: theme,
+                    onTap: () => _openBackupManager(context),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.file_upload_outlined,
+                    title: l10n.settingsImportTitle,
+                    subtitle: l10n.settingsImportSubtitle,
+                    theme: theme,
+                    onTap: () => _openNoteImport(context),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.build_circle_outlined,
+                    title: l10n.settingsMaintenanceTitle,
+                    subtitle: l10n.settingsMaintenanceSubtitle,
+                    theme: theme,
+                    iconColor: AppTheme.primary,
+                    onTap: () => _showMaintenanceToolsDialog(
+                      context,
+                      ref,
+                      aiQualityReviewEligibility: aiQualityReviewEligibility,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            _SettingsTile(
-              icon: Icons.bolt_outlined,
-              title: AiScenarioRunMode.loadWaves.settingsTitle,
-              subtitle: AiScenarioRunMode.loadWaves.settingsSubtitle,
-              theme: theme,
-              onTap: () => unawaited(
-                _runAiScenarioTest(
-                  context,
-                  ref,
-                  mode: AiScenarioRunMode.loadWaves,
-                ),
+              _SettingsSectionCard(
+                title: l10n.aboutSectionTitle,
+                subtitle: l10n.settingsAboutSubtitle,
+                children: [
+                  _SettingsTile(
+                    icon: Icons.info_outline,
+                    title: l10n.appTitle,
+                    subtitle: l10n.settingsVersionLabel,
+                    theme: theme,
+                    onTap: () => _showAboutDialog(
+                      context,
+                      currentAiModelLabel: currentAiModelLabel,
+                      selectedBackendLabel: selectedBackendLabel,
+                    ),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.privacy_tip_outlined,
+                    title: l10n.settingsPrivacyTitle,
+                    subtitle: l10n.settingsPrivacyPlannedSubtitle,
+                    theme: theme,
+                    onTap: () => _showPlannedSettingDialog(
+                      context,
+                      title: l10n.settingsPrivacyTitle,
+                      message: l10n.settingsPrivacyPlannedMessage,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            _SettingsTile(
-              icon: Icons.cleaning_services_outlined,
-              title: 'Clean AI Scenario Notes',
-              subtitle: 'Remove synthetic diagnostic notes from this device',
-              theme: theme,
-              onTap: () => unawaited(_cleanupAiScenarioNotes(context, ref)),
-            ),
-          ],
-          _SettingsTile(
-            icon: Icons.delete_forever_outlined,
-            title: 'Clear All Data',
-            subtitle: 'Reset app to defaults',
-            theme: theme,
-            iconColor: Colors.redAccent,
-            onTap: () => _showClearDataDialog(context, ref),
-          ),
-          const SizedBox(height: 24),
-          _SectionHeader(title: 'ABOUT', theme: theme),
-          _SettingsTile(
-            icon: Icons.info_outline,
-            title: 'QtO',
-            subtitle: 'v1.0.0',
-            theme: theme,
-            onTap: () {},
-          ),
-          _SettingsTile(
-            icon: Icons.privacy_tip_outlined,
-            title: 'Privacy',
-            subtitle: '100% offline | No cloud | No telemetry',
-            theme: theme,
-            onTap: () {},
-          ),
-          const SizedBox(height: 48),
-        ],
+            ];
+            return ListView(
+              padding: EdgeInsets.fromLTRB(
+                padding.left,
+                8,
+                padding.right,
+                padding.bottom,
+              ),
+              children: _buildSettingsSections(
+                sectionCards,
+                useTwoColumn: useTwoColumnSections,
+              ),
+            );
+          },
+        ),
       ),
     );
   }
 
-  void _showThemePicker(
+  List<Widget> _buildSettingsSections(
+    List<Widget> sections, {
+    required bool useTwoColumn,
+  }) {
+    if (!useTwoColumn) {
+      return _interleaveSettingsSpacing(sections);
+    }
+
+    final rows = <Widget>[];
+    for (var index = 0; index < sections.length; index += 2) {
+      final secondIndex = index + 1;
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: sections[index]),
+            const SizedBox(width: 18),
+            Expanded(
+              child: secondIndex < sections.length
+                  ? sections[secondIndex]
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+      if (secondIndex < sections.length || index < sections.length - 2) {
+        rows.add(const SizedBox(height: 18));
+      }
+    }
+    return rows;
+  }
+
+  List<Widget> _interleaveSettingsSpacing(List<Widget> sections) {
+    final children = <Widget>[];
+    for (var index = 0; index < sections.length; index += 1) {
+      if (index > 0) {
+        children.add(const SizedBox(height: 18));
+      }
+      children.add(sections[index]);
+    }
+    return children;
+  }
+
+  void _showPlannedSettingDialog(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AppDialogShell(
+        title: title,
+        icon: Icons.schedule_rounded,
+        maxWidth: 440,
+        maxHeight: 260,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(message),
+            const SizedBox(height: 18),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.black,
+                ),
+                child: Text(appL10n(context).commonOk),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAboutDialog(
+    BuildContext context, {
+    required String currentAiModelLabel,
+    required String selectedBackendLabel,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AppDialogShell(
+        title: appL10n(context).appTitle,
+        icon: Icons.info_outline_rounded,
+        maxWidth: 440,
+        maxHeight: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                localizedText(
+                  context,
+                  en:
+                      'QtO keeps notes, tasks, routines, and AI processing local on the device.',
+                  ar:
+                      'يحفظ QtO الملاحظات والمهام والروتين ومعالجة الذكاء محليًا على الجهاز.',
+                  de:
+                      'QtO speichert Notizen, Aufgaben, Routinen und die KI-Verarbeitung lokal auf dem Gerät.',
+                  ru:
+                      'QtO хранит заметки, задачи, рутины и обработку ИИ локально на устройстве.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                localizedText(
+                  context,
+                  en: 'Version: $mindFlowAppVersion ($mindFlowBuildStamp)',
+                  ar: 'الإصدار: $mindFlowAppVersion ($mindFlowBuildStamp)',
+                  de: 'Version: $mindFlowAppVersion ($mindFlowBuildStamp)',
+                  ru: 'Версия: $mindFlowAppVersion ($mindFlowBuildStamp)',
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                localizedText(
+                  context,
+                  en: 'Local AI: $currentAiModelLabel',
+                  ar: 'الذكاء المحلي: $currentAiModelLabel',
+                  de: 'Lokale KI: $currentAiModelLabel',
+                  ru: 'Локальный ИИ: $currentAiModelLabel',
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                localizedText(
+                  context,
+                  en: 'Current backend: $selectedBackendLabel',
+                  ar: 'الواجهة الحالية: $selectedBackendLabel',
+                  de: 'Aktuelles Backend: $selectedBackendLabel',
+                  ru: 'Текущий бэкенд: $selectedBackendLabel',
+                ),
+              ),
+              const SizedBox(height: 18),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  child: Text(appL10n(context).commonOk),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showClearDataDialog(BuildContext context, WidgetRef ref) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AppDialogShell(
+          title: appL10n(context).settingsClearAllDataConfirmTitle,
+          icon: Icons.delete_forever_outlined,
+          maxWidth: 480,
+          maxHeight: 320,
+          bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(appL10n(context).settingsClearAllDataConfirmMessage),
+                const SizedBox(height: 18),
+                OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  spacing: 8,
+                  overflowSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: Text(appL10n(context).commonCancel),
+                    ),
+                    FilledButton(
+                      onPressed: () async {
+                        Navigator.pop(dialogContext);
+                        final confirmed = await _showFinalClearDataConfirm(
+                          context,
+                        );
+                        if (!confirmed) {
+                          return;
+                        }
+                        final db = ref.read(databaseProvider);
+                        await db.delete(db.notes).go();
+                        await db.delete(db.tasks).go();
+                        await db.delete(db.routineItems).go();
+                        await db.delete(db.routineLogs).go();
+                        await db.delete(db.aiJobs).go();
+                        await db.delete(db.aiSuggestions).go();
+                        await db.delete(db.eventSuggestions).go();
+                        await db.delete(db.aiRuntimeEvents).go();
+                        await db.delete(db.aiRuntimeSelections).go();
+                        await db.delete(db.aiRuntimeProfiles).go();
+                        await db.delete(db.aiModelLibrary).go();
+                        await ref
+                            .read(appDiagnosticsServiceProvider)
+                            .clearTemporaryDiagnostics();
+
+                        if (context.mounted) {
+                          AppTopNotification.show(
+                            context,
+                            message:
+                                appL10n(context).settingsClearAllDataSuccess,
+                            tone: AppTopNotificationTone.success,
+                          );
+                        }
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                        foregroundColor: Colors.white,
+                      ),
+                      child: Text(appL10n(context).commonContinue),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showMaintenanceToolsDialog(
     BuildContext context,
-    WidgetRef ref,
-    ThemeMode current,
-  ) {
+    WidgetRef ref, {
+    required AiQualityReviewEligibility? aiQualityReviewEligibility,
+  }) {
+    final l10n = appL10n(context);
     showDialog<void>(
       context: context,
       builder: (dialogContext) {
         return AppDialogShell(
-          title: 'Choose Theme',
-          icon: Icons.palette_outlined,
+          title: l10n.settingsMaintenanceTitle,
+          icon: Icons.build_circle_outlined,
+          maxWidth: 560,
+          maxHeight: 760,
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                _DebugActionTile(
+                  icon: Icons.bug_report_outlined,
+                  title: l10n.settingsExportDiagnosticsTitle,
+                  subtitle: l10n.settingsExportDiagnosticsSubtitle,
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    unawaited(_exportDiagnosticsLog(context, ref));
+                  },
+                ),
+                Divider(
+                  height: 1,
+                  color: AppTheme.borderColorFor(context, opacity: 0.72),
+                ),
+                _DebugActionTile(
+                  icon: Icons.cleaning_services_outlined,
+                  title: l10n.settingsClearDiagnosticsTitle,
+                  subtitle: l10n.settingsClearDiagnosticsSubtitle,
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    unawaited(_clearDiagnostics(context, ref));
+                  },
+                ),
+                if (!kReleaseMode || aiQualityReviewEligibility != null) ...[
+                  Divider(
+                    height: 1,
+                    color: AppTheme.borderColorFor(context, opacity: 0.72),
+                  ),
+                  _DebugActionTile(
+                    icon: Icons.rate_review_outlined,
+                    title: l10n.settingsExportAiQualityReviewTitle,
+                    subtitle: _aiQualityReviewSubtitle(
+                      context,
+                      aiQualityReviewEligibility,
+                    ),
+                    onTap: () {
+                      Navigator.pop(dialogContext);
+                      unawaited(
+                        _confirmAndExportAiQualityReview(context, ref),
+                      );
+                    },
+                  ),
+                ],
+                if (!kReleaseMode) ...[
+                  Divider(
+                    height: 1,
+                    color: AppTheme.borderColorFor(context, opacity: 0.72),
+                  ),
+                  _DebugActionTile(
+                    icon: Icons.science_outlined,
+                    title: l10n.settingsAiScenarioToolsTitle,
+                    subtitle: l10n.settingsAiScenarioToolsSubtitle,
+                    onTap: () {
+                      Navigator.pop(dialogContext);
+                      _showAiScenarioToolsDialog(context, ref);
+                    },
+                  ),
+                ],
+                Divider(
+                  height: 20,
+                  color: AppTheme.borderColorFor(context, opacity: 0.72),
+                ),
+                _DebugActionTile(
+                  icon: Icons.delete_forever_outlined,
+                  title: l10n.settingsClearAllDataTitle,
+                  subtitle: l10n.settingsClearAllDataSubtitle,
+                  iconColor: Colors.redAccent,
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    _showClearDataDialog(context, ref);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showAiScenarioToolsDialog(BuildContext context, WidgetRef ref) {
+    final l10n = appL10n(context);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AppDialogShell(
+          title: l10n.settingsAiScenarioToolsTitle,
+          icon: Icons.science_outlined,
+          maxWidth: 560,
+          maxHeight: 720,
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                for (final mode in const <AiScenarioRunMode>[
+                  AiScenarioRunMode.actionRecallSmoke,
+                  AiScenarioRunMode.smokeSequential,
+                  AiScenarioRunMode.coverageSequential,
+                  AiScenarioRunMode.coverageRepeated,
+                  AiScenarioRunMode.loadWaves,
+                ]) ...[
+                  _DebugActionTile(
+                    icon: _scenarioIcon(mode),
+                    title: mode.settingsTitle,
+                    subtitle: mode.settingsSubtitle,
+                    onTap: () {
+                      Navigator.pop(dialogContext);
+                      unawaited(_runAiScenarioTest(context, ref, mode: mode));
+                    },
+                  ),
+                  if (mode != AiScenarioRunMode.loadWaves)
+                    Divider(
+                      height: 1,
+                      color: AppTheme.borderColorFor(context, opacity: 0.72),
+                    ),
+                ],
+                Divider(
+                  height: 20,
+                  color: AppTheme.borderColorFor(context, opacity: 0.72),
+                ),
+                _DebugActionTile(
+                  icon: Icons.cleaning_services_outlined,
+                  title: l10n.settingsScenarioCleanupTitle,
+                  subtitle: l10n.settingsScenarioCleanupSubtitle,
+                  iconColor: Colors.redAccent,
+                  onTap: () {
+                    Navigator.pop(dialogContext);
+                    unawaited(_cleanupAiScenarioNotes(context, ref));
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showLanguagePicker(
+    BuildContext context,
+    WidgetRef ref,
+    Locale? current,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final l10n = appL10n(dialogContext);
+        return AppDialogShell(
+          title: l10n.chooseLanguageTitle,
+          icon: Icons.language_outlined,
           maxWidth: 420,
-          maxHeight: 360,
+          maxHeight: 420,
           bodyPadding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ThemeOption(
-                icon: Icons.dark_mode,
-                label: 'Dark Mode',
-                isSelected: current == ThemeMode.dark,
+              _LanguageOption(
+                label: l10n.languageSystemDefault,
+                isSelected: current == null,
                 onTap: () {
-                  ref.read(themeModeProvider.notifier).state = ThemeMode.dark;
+                  ref.read(appLocaleProvider.notifier).setLocale(null);
                   Navigator.pop(dialogContext);
                 },
               ),
-              _ThemeOption(
-                icon: Icons.light_mode,
-                label: 'Light Mode',
-                isSelected: current == ThemeMode.light,
-                onTap: () {
-                  ref.read(themeModeProvider.notifier).state = ThemeMode.light;
-                  Navigator.pop(dialogContext);
-                },
-              ),
-              _ThemeOption(
-                icon: Icons.brightness_auto,
-                label: 'System Default',
-                isSelected: current == ThemeMode.system,
-                onTap: () {
-                  ref.read(themeModeProvider.notifier).state = ThemeMode.system;
-                  Navigator.pop(dialogContext);
-                },
-              ),
+              for (final locale in supportedAppLocales)
+                _LanguageOption(
+                  label: appLocaleLabel(dialogContext, locale),
+                  isSelected: current?.languageCode == locale.languageCode,
+                  onTap: () {
+                    ref.read(appLocaleProvider.notifier).setLocale(locale);
+                    Navigator.pop(dialogContext);
+                  },
+                ),
             ],
           ),
         );
@@ -287,58 +622,12 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  void _showClearDataDialog(BuildContext context, WidgetRef ref) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          title: const Text('Clear All Data?'),
-          content: const Text(
-            'This will permanently delete all notes, tasks, routines, AI suggestions, and temporary diagnostics logs. Local model files are kept. This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('CANCEL'),
-            ),
-            TextButton(
-              onPressed: () async {
-                final db = ref.read(databaseProvider);
-                await db.delete(db.notes).go();
-                await db.delete(db.tasks).go();
-                await db.delete(db.routineItems).go();
-                await db.delete(db.routineLogs).go();
-                await db.delete(db.aiJobs).go();
-                await db.delete(db.aiSuggestions).go();
-                await db.delete(db.eventSuggestions).go();
-                await db.delete(db.aiRuntimeEvents).go();
-                await db.delete(db.aiRuntimeSelections).go();
-                await db.delete(db.aiRuntimeProfiles).go();
-                await db.delete(db.aiModelLibrary).go();
-                await ref
-                    .read(appDiagnosticsServiceProvider)
-                    .clearTemporaryDiagnostics();
-
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('All data cleared.'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                }
-              },
-              child: const Text(
-                'DELETE ALL',
-                style: TextStyle(color: Colors.redAccent),
-              ),
-            ),
-          ],
-        );
-      },
-    );
+  Future<bool> _showFinalClearDataConfirm(BuildContext context) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (_) => const _FinalClearDataConfirmDialog(),
+        ) ??
+        false;
   }
 
   void _openBackupManager(BuildContext context) {
@@ -357,12 +646,16 @@ class SettingsScreen extends ConsumerWidget {
 
   Future<void> _exportDiagnosticsLog(
       BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Preparing temporary diagnostics export...'),
-        behavior: SnackBarBehavior.floating,
+    AppTopNotification.show(
+      context,
+      message: localizedText(
+        context,
+        en: 'Preparing temporary diagnostics export...',
+        ar: 'جارٍ تجهيز تصدير التشخيصات المؤقتة...',
+        de: 'Temporärer Diagnoseexport wird vorbereitet...',
+        ru: 'Подготавливается временный экспорт диагностики...',
       ),
+      tone: AppTopNotificationTone.info,
     );
 
     try {
@@ -397,35 +690,69 @@ class SettingsScreen extends ConsumerWidget {
       final shared = await ref.read(platformShareServiceProvider).shareFile(
             filePath: exportPath,
             mimeType: 'text/markdown',
-            subject: 'QtO diagnostics export',
-            text:
-                'Temporary diagnostics export for debugging AI/UI regressions.',
-            chooserTitle: 'Export diagnostics log',
+            subject: localizedText(
+              context,
+              en: 'QtO diagnostics export',
+              ar: 'تصدير تشخيصات QtO',
+              de: 'QtO-Diagnoseexport',
+              ru: 'Экспорт диагностики QtO',
+            ),
+            text: localizedText(
+              context,
+              en: 'Temporary diagnostics export for debugging AI/UI regressions.',
+              ar: 'تصدير تشخيصات مؤقت لتتبّع أخطاء الذكاء والواجهة.',
+              de:
+                  'Temporärer Diagnoseexport zum Prüfen von KI- und UI-Regressionen.',
+              ru:
+                  'Временный экспорт диагностики для проверки регрессий ИИ и интерфейса.',
+            ),
+            chooserTitle: localizedText(
+              context,
+              en: 'Export diagnostics log',
+              ar: 'تصدير سجل التشخيص',
+              de: 'Diagnoseprotokoll exportieren',
+              ru: 'Экспорт журнала диагностики',
+            ),
           );
 
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            shared
-                ? 'Diagnostics export is ready and the share sheet is open.'
-                : 'Diagnostics export saved to:\n$exportPath',
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
-        ),
+      AppTopNotification.show(
+        context,
+        message: shared
+            ? localizedText(
+                context,
+                en: 'Diagnostics export is ready and the share sheet is open.',
+                ar: 'تصدير التشخيص جاهز وورقة المشاركة مفتوحة.',
+                de:
+                    'Der Diagnoseexport ist bereit und das Teilen-Menü ist geöffnet.',
+                ru: 'Экспорт диагностики готов, и окно общего доступа открыто.',
+              )
+            : localizedText(
+                context,
+                en: 'Diagnostics export saved to:\n$exportPath',
+                ar: 'تم حفظ تصدير التشخيص في:\n$exportPath',
+                de: 'Diagnoseexport gespeichert unter:\n$exportPath',
+                ru: 'Экспорт диагностики сохранён в:\n$exportPath',
+              ),
+        tone: AppTopNotificationTone.success,
+        duration: const Duration(seconds: 5),
       );
     } catch (error) {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Failed to export diagnostics log: $error'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Failed to export diagnostics log: $error',
+          ar: 'تعذّر تصدير سجل التشخيص: $error',
+          de: 'Diagnoseprotokoll konnte nicht exportiert werden: $error',
+          ru: 'Не удалось экспортировать журнал диагностики: $error',
         ),
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -448,24 +775,80 @@ class SettingsScreen extends ConsumerWidget {
     }
     final confirmed = await showDialog<bool>(
           context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Export AI Quality Review?'),
-            content: Text(
-              eligibility.scenarioOnlyExportAvailable
-                  ? 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nNo reviewed real notes are available yet, so this export will include reviewed scenario-test notes for certification/debugging.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}\nScenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}'
-                  : 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}'
-                      '${eligibility.excludedScenarioNoteCount > 0 ? '\nScenario-reviewed notes excluded from this export mode: ${eligibility.excludedScenarioNoteCount}' : ''}',
+          builder: (dialogContext) => AppDialogShell(
+            title: localizedText(
+              context,
+              en: 'Export AI Quality Review?',
+              ar: 'تصدير مراجعة جودة الذكاء؟',
+              de: 'KI-Qualitätsprüfung exportieren?',
+              ru: 'Экспортировать проверку качества ИИ?',
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Export'),
-              ),
-            ],
+            icon: Icons.rate_review_outlined,
+            maxWidth: 520,
+            maxHeight: 520,
+            bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Text(
+                      eligibility.scenarioOnlyExportAvailable
+                          ? localizedText(
+                              context,
+                              en:
+                                  'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nNo reviewed real notes are available yet, so this export will include reviewed scenario-test notes for certification/debugging.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}\nScenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
+                              ar:
+                                  'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nلا توجد ملاحظات حقيقية مُراجَعة متاحة بعد، لذلك سيشمل هذا التصدير ملاحظات سيناريو اختبار تمت مراجعتها لأغراض الاعتماد والتصحيح.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}\nملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
+                              de:
+                                  'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nEs sind noch keine geprüften echten Notizen verfügbar, daher enthält dieser Export geprüfte Szenario-Testnotizen für Zertifizierung und Debugging.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}\nGeprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
+                              ru:
+                                  'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПока нет доступных проверенных реальных заметок, поэтому этот экспорт будет содержать проверенные сценарные заметки для сертификации и отладки.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}\nПроверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+                            )
+                          : localizedText(
+                              context,
+                              en:
+                                  'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}'
+                                  '${eligibility.excludedScenarioNoteCount > 0 ? '\nScenario-reviewed notes excluded from this export mode: ${eligibility.excludedScenarioNoteCount}' : ''}',
+                              ar:
+                                  'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}'
+                                  '${eligibility.excludedScenarioNoteCount > 0 ? '\nملاحظات السيناريو المُراجَعة المستبعدة من هذا التصدير: ${eligibility.excludedScenarioNoteCount}' : ''}',
+                              de:
+                                  'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}'
+                                  '${eligibility.excludedScenarioNoteCount > 0 ? '\nGeprüfte Szenario-Notizen, die in diesem Exportmodus ausgeschlossen sind: ${eligibility.excludedScenarioNoteCount}' : ''}',
+                              ru:
+                                  'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}'
+                                  '${eligibility.excludedScenarioNoteCount > 0 ? '\nПроверенные заметки сценария, исключённые из этого режима экспорта: ${eligibility.excludedScenarioNoteCount}' : ''}',
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: Text(appL10n(context).commonCancel),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      child: Text(
+                        localizedText(
+                          context,
+                          en: 'Export',
+                          ar: 'تصدير',
+                          de: 'Exportieren',
+                          ru: 'Экспорт',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ) ??
         false;
@@ -479,12 +862,16 @@ class SettingsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Preparing AI quality review export...'),
-        behavior: SnackBarBehavior.floating,
+    AppTopNotification.show(
+      context,
+      message: localizedText(
+        context,
+        en: 'Preparing AI quality review export...',
+        ar: 'جارٍ تجهيز تصدير مراجعة جودة الذكاء...',
+        de: 'Export der KI-Qualitätsprüfung wird vorbereitet...',
+        ru: 'Подготавливается экспорт проверки качества ИИ...',
       ),
+      tone: AppTopNotificationTone.info,
     );
 
     try {
@@ -493,25 +880,63 @@ class SettingsScreen extends ConsumerWidget {
       final shared = await ref.read(platformShareServiceProvider).shareFile(
             filePath: export.markdownPath,
             mimeType: 'text/markdown',
-            subject: 'QtO AI quality review',
-            text:
-                'Local-only AI quality review export with raw note input/output for manual evaluation.',
-            chooserTitle: 'Export AI quality review',
+            subject: localizedText(
+              context,
+              en: 'QtO AI quality review',
+              ar: 'مراجعة جودة الذكاء في QtO',
+              de: 'QtO-KI-Qualitätsprüfung',
+              ru: 'Проверка качества ИИ в QtO',
+            ),
+            text: localizedText(
+              context,
+              en:
+                  'Local-only AI quality review export with raw note input/output for manual evaluation.',
+              ar:
+                  'تصدير محلي فقط لمراجعة جودة الذكاء مع مدخلات ومخرجات الملاحظة الخام للتقييم اليدوي.',
+              de:
+                  'Nur lokaler Export der KI-Qualitätsprüfung mit rohen Notizeingaben und -ausgaben zur manuellen Bewertung.',
+              ru:
+                  'Только локальный экспорт проверки качества ИИ с исходным вводом и выводом заметки для ручной оценки.',
+            ),
+            chooserTitle: localizedText(
+              context,
+              en: 'Export AI quality review',
+              ar: 'تصدير مراجعة جودة الذكاء',
+              de: 'KI-Qualitätsprüfung exportieren',
+              ru: 'Экспорт проверки качества ИИ',
+            ),
           );
 
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            shared
-                ? 'AI quality review export is ready for ${export.noteCount} note(s) and the share sheet is open.'
-                : 'AI quality review export saved to:\n${export.markdownPath}',
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 6),
-        ),
+      AppTopNotification.show(
+        context,
+        message: shared
+            ? localizedText(
+                context,
+                en:
+                    'AI quality review export is ready for ${export.noteCount} note(s) and the share sheet is open.',
+                ar:
+                    'تصدير مراجعة جودة الذكاء جاهز لعدد ${export.noteCount} من الملاحظات وورقة المشاركة مفتوحة.',
+                de:
+                    'Der Export der KI-Qualitätsprüfung ist für ${export.noteCount} Notiz(en) bereit und das Teilen-Menü ist geöffnet.',
+                ru:
+                    'Экспорт проверки качества ИИ готов для ${export.noteCount} заметок, и окно общего доступа открыто.',
+              )
+            : localizedText(
+                context,
+                en:
+                    'AI quality review export saved to:\n${export.markdownPath}',
+                ar:
+                    'تم حفظ تصدير مراجعة جودة الذكاء في:\n${export.markdownPath}',
+                de:
+                    'Export der KI-Qualitätsprüfung gespeichert unter:\n${export.markdownPath}',
+                ru:
+                    'Экспорт проверки качества ИИ сохранён в:\n${export.markdownPath}',
+              ),
+        tone: AppTopNotificationTone.success,
+        duration: const Duration(seconds: 6),
       );
     } on StateError {
       final eligibility =
@@ -527,11 +952,16 @@ class SettingsScreen extends ConsumerWidget {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Failed to export AI quality review: $error'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Failed to export AI quality review: $error',
+          ar: 'تعذّر تصدير مراجعة جودة الذكاء: $error',
+          de: 'Die KI-Qualitätsprüfung konnte nicht exportiert werden: $error',
+          ru: 'Не удалось экспортировать проверку качества ИИ: $error',
         ),
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -542,20 +972,61 @@ class SettingsScreen extends ConsumerWidget {
   }) {
     return showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('AI quality review unavailable'),
-        content: Text(
-          'There are no reviewed notes to export yet.\n\n'
-          'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}\n'
-          'Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}\n\n'
-          'Create or review at least one AI-processed note, or run a scenario test that completes AI review output.',
+      builder: (dialogContext) => AppDialogShell(
+        title: localizedText(
+          context,
+          en: 'AI quality review unavailable',
+          ar: 'مراجعة جودة الذكاء غير متاحة',
+          de: 'KI-Qualitätsprüfung nicht verfügbar',
+          ru: 'Проверка качества ИИ недоступна',
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('OK'),
-          ),
-        ],
+        icon: Icons.info_outline_rounded,
+        maxWidth: 500,
+        maxHeight: 420,
+        bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Text(
+                  localizedText(
+                    context,
+                    en:
+                        'There are no reviewed notes to export yet.\n\n'
+                        'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}\n'
+                        'Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}\n\n'
+                        'Create or review at least one AI-processed note, or run a scenario test that completes AI review output.',
+                    ar:
+                        'لا توجد ملاحظات مُراجَعة لتصديرها بعد.\n\n'
+                        'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}\n'
+                        'ملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}\n\n'
+                        'أنشئ أو راجع ملاحظة واحدة على الأقل تمت معالجتها بالذكاء، أو شغّل اختبار سيناريو يُكمل مخرجات مراجعة الذكاء.',
+                    de:
+                        'Es sind noch keine geprüften Notizen zum Exportieren vorhanden.\n\n'
+                        'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}\n'
+                        'Geprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}\n\n'
+                        'Erstelle oder prüfe mindestens eine KI-verarbeitete Notiz oder führe einen Szenariotest aus, der die KI-Prüfungsausgabe abschließt.',
+                    ru:
+                        'Пока нет проверенных заметок для экспорта.\n\n'
+                        'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}\n'
+                        'Проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}\n\n'
+                        'Создайте или проверьте хотя бы одну заметку, обработанную ИИ, либо запустите сценарный тест, который завершит вывод проверки ИИ.',
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(appL10n(context).commonOk),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -579,27 +1050,73 @@ class SettingsScreen extends ConsumerWidget {
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(
-            mode.isLoad ? 'Run Load Test On GPU?' : 'Run Coverage On GPU?',
+            localizedText(
+              context,
+              en:
+                  mode.isLoad ? 'Run Load Test On GPU?' : 'Run Coverage On GPU?',
+              ar:
+                  mode.isLoad
+                      ? 'تشغيل اختبار التحميل على المعالج الرسومي؟'
+                      : 'تشغيل اختبار التغطية على المعالج الرسومي؟',
+              de:
+                  mode.isLoad
+                      ? 'Lasttest auf der GPU ausführen?'
+                      : 'Abdeckungstest auf der GPU ausführen?',
+              ru:
+                  mode.isLoad
+                      ? 'Запустить тест нагрузки на GPU?'
+                      : 'Запустить тест покрытия на GPU?',
+            ),
           ),
           content: Text(
-            'This run can stress the device if GPU note work stays active for the full scenario.\n\n'
-            'Selected backend: ${backendUsage.selectedBackend.label}\n'
-            'Manual override: ${backendUsage.manualOverrideBackend?.label ?? 'None'}\n'
-            'Effective note backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
-            'CPU is safer for long certification or load runs on some devices.',
+            localizedText(
+              context,
+              en:
+                  'This run can stress the device if GPU note work stays active for the full scenario.\n\n'
+                  'Selected backend: ${backendUsage.selectedBackend.label}\n'
+                  'Manual override: ${backendUsage.manualOverrideBackend?.label ?? 'None'}\n'
+                  'Effective note backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
+                  'CPU is safer for long certification or load runs on some devices.',
+              ar:
+                  'قد يجهد هذا التشغيل الجهاز إذا بقيت معالجة الملاحظات على المعالج الرسومي نشطة طوال السيناريو.\n\n'
+                  'الواجهة المحددة: ${backendUsage.selectedBackend.label}\n'
+                  'التجاوز اليدوي: ${backendUsage.manualOverrideBackend?.label ?? 'لا يوجد'}\n'
+                  'واجهة الملاحظات الفعلية: ${backendUsage.effectiveNoteBackend.label}\n\n'
+                  'المعالج المركزي أكثر أمانًا في بعض الأجهزة عند تشغيل اختبارات الاعتماد أو التحميل الطويلة.',
+              de:
+                  'Dieser Lauf kann das Gerät belasten, wenn die Notizverarbeitung auf der GPU während des gesamten Szenarios aktiv bleibt.\n\n'
+                  'Gewähltes Backend: ${backendUsage.selectedBackend.label}\n'
+                  'Manuelle Übersteuerung: ${backendUsage.manualOverrideBackend?.label ?? 'Keine'}\n'
+                  'Effektives Notiz-Backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
+                  'Die CPU ist auf manchen Geräten für lange Zertifizierungs- oder Lastläufe sicherer.',
+              ru:
+                  'Этот запуск может нагрузить устройство, если обработка заметок на GPU останется активной на протяжении всего сценария.\n\n'
+                  'Выбранный бэкенд: ${backendUsage.selectedBackend.label}\n'
+                  'Ручное переопределение: ${backendUsage.manualOverrideBackend?.label ?? 'Нет'}\n'
+                  'Фактический бэкенд заметок: ${backendUsage.effectiveNoteBackend.label}\n\n'
+                  'На некоторых устройствах CPU безопаснее для длинных сертификационных или нагрузочных прогонов.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop('cancel'),
-              child: const Text('Cancel'),
+              child: Text(appL10n(context).commonCancel),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop('switch_cpu'),
-              child: const Text('Switch To CPU'),
+              child: Text(
+                localizedText(
+                  context,
+                  en: 'Switch To CPU',
+                  ar: 'التبديل إلى المعالج المركزي',
+                  de: 'Zu CPU wechseln',
+                  ru: 'Переключить на CPU',
+                ),
+              ),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop('continue'),
-              child: const Text('Continue'),
+              child: Text(appL10n(context).commonContinue),
             ),
           ],
         ),
@@ -628,11 +1145,10 @@ class SettingsScreen extends ConsumerWidget {
       }
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(mode.pendingMessage),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: mode.pendingMessage,
+      tone: AppTopNotificationTone.info,
     );
 
     try {
@@ -644,24 +1160,37 @@ class SettingsScreen extends ConsumerWidget {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Scenario report ready: ${export.passed}/${export.scenarioCount} passed in ${export.mode}.\nReport: ${export.markdownPath}\nDiagnostics: $diagnosticsPath',
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 8),
-        ),
+      AppTopNotification.show(
+        context,
+        message:
+            localizedText(
+              context,
+              en:
+                  'Scenario report ready: ${export.passed}/${export.scenarioCount} passed in ${export.mode}.\nReport: ${export.markdownPath}\nDiagnostics: $diagnosticsPath',
+              ar:
+                  'تقرير السيناريو جاهز: نجح ${export.passed} من ${export.scenarioCount} في ${export.mode}.\nالتقرير: ${export.markdownPath}\nالتشخيصات: $diagnosticsPath',
+              de:
+                  'Szenariobericht ist bereit: ${export.passed}/${export.scenarioCount} bestanden in ${export.mode}.\nBericht: ${export.markdownPath}\nDiagnose: $diagnosticsPath',
+              ru:
+                  'Отчёт сценария готов: ${export.passed}/${export.scenarioCount} успешно в режиме ${export.mode}.\nОтчёт: ${export.markdownPath}\nДиагностика: $diagnosticsPath',
+            ),
+        tone: AppTopNotificationTone.success,
+        duration: const Duration(seconds: 8),
       );
     } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('AI scenario test failed: $error'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'AI scenario test failed: $error',
+          ar: 'فشل اختبار سيناريو الذكاء: $error',
+          de: 'KI-Szenariotest fehlgeschlagen: $error',
+          ru: 'Сценарный тест ИИ завершился ошибкой: $error',
         ),
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -670,27 +1199,36 @@ class SettingsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(appDiagnosticsServiceProvider).clearTemporaryDiagnostics();
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Temporary diagnostics were cleared.'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Temporary diagnostics were cleared.',
+          ar: 'تم مسح سجلات التشخيص المؤقتة.',
+          de: 'Temporäre Diagnosedaten wurden gelöscht.',
+          ru: 'Временные диагностические данные удалены.',
         ),
+        tone: AppTopNotificationTone.success,
       );
     } catch (error) {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Failed to clear diagnostics: $error'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Failed to clear diagnostics: $error',
+          ar: 'تعذّر مسح التشخيصات: $error',
+          de: 'Diagnosedaten konnten nicht gelöscht werden: $error',
+          ru: 'Не удалось очистить диагностику: $error',
         ),
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -699,79 +1237,330 @@ class SettingsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final deleted =
           await ref.read(aiNoteScenarioRunnerProvider).cleanupScenarioNotes();
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Removed $deleted synthetic scenario notes.'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Removed $deleted synthetic scenario notes.',
+          ar: 'تمت إزالة $deleted ملاحظات سيناريو اصطناعية.',
+          de: '$deleted synthetische Szenario-Notizen wurden entfernt.',
+          ru: 'Удалено $deleted синтетических сценарных заметок.',
         ),
+        tone: AppTopNotificationTone.success,
       );
     } catch (error) {
       if (!context.mounted) {
         return;
       }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Failed to clean scenario notes: $error'),
-          behavior: SnackBarBehavior.floating,
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Failed to clean scenario notes: $error',
+          ar: 'تعذّر تنظيف ملاحظات السيناريو: $error',
+          de: 'Szenario-Notizen konnten nicht bereinigt werden: $error',
+          ru: 'Не удалось очистить сценарные заметки: $error',
         ),
+        tone: AppTopNotificationTone.error,
       );
     }
   }
 
-  String _themeModeLabel(ThemeMode mode) {
-    switch (mode) {
-      case ThemeMode.dark:
-        return 'Dark Mode';
-      case ThemeMode.light:
-        return 'Light Mode';
-      case ThemeMode.system:
-        return 'System Default';
-    }
-  }
-
-  String _aiQualityReviewSubtitle(AiQualityReviewEligibility? eligibility) {
+  String _aiQualityReviewSubtitle(
+    BuildContext context,
+    AiQualityReviewEligibility? eligibility,
+  ) {
     if (eligibility == null) {
-      return 'Checking reviewed-note eligibility...';
+      return localizedText(
+        context,
+        en: 'Checking reviewed-note eligibility...',
+        ar: 'جارٍ التحقق من أهلية الملاحظات المُراجَعة...',
+        de: 'Berechtigung für geprüfte Notizen wird geprüft...',
+        ru: 'Проверяется доступность проверенных заметок...',
+      );
     }
     if (!eligibility.canExport) {
-      return 'No reviewed notes available yet';
+      return localizedText(
+        context,
+        en: 'No reviewed notes available yet',
+        ar: 'لا توجد ملاحظات مُراجَعة متاحة بعد',
+        de: 'Noch keine geprüften Notizen verfügbar',
+        ru: 'Пока нет доступных проверенных заметок',
+      );
     }
     if (eligibility.scenarioOnlyExportAvailable) {
-      return 'Scenario-reviewed notes available: ';
+      return localizedText(
+        context,
+        en:
+            'Scenario-reviewed notes available: ${eligibility.excludedScenarioNoteCount}',
+        ar:
+            'ملاحظات سيناريو مُراجَعة متاحة: ${eligibility.excludedScenarioNoteCount}',
+        de:
+            'Geprüfte Szenario-Notizen verfügbar: ${eligibility.excludedScenarioNoteCount}',
+        ru:
+            'Доступны проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+      );
     }
     return eligibility.excludedScenarioNoteCount > 0
-        ? 'Eligible reviewed notes:  - Scenario-reviewed notes: '
-        : 'Eligible reviewed notes: ';
+        ? localizedText(
+            context,
+            en:
+                'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount} - Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
+            ar:
+                'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount} - ملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
+            de:
+                'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount} - Geprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
+            ru:
+                'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount} - Проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+          )
+        : localizedText(
+            context,
+            en:
+                'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}',
+            ar:
+                'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}',
+            de:
+                'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}',
+            ru:
+                'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}',
+          );
+  }
+
+  IconData _scenarioIcon(AiScenarioRunMode mode) {
+    return switch (mode) {
+      AiScenarioRunMode.actionRecallSmoke =>
+        Icons.playlist_add_check_circle_outlined,
+      AiScenarioRunMode.smokeSequential => Icons.science_outlined,
+      AiScenarioRunMode.coverageSequential => Icons.speed_outlined,
+      AiScenarioRunMode.coverageRepeated => Icons.fact_check_outlined,
+      AiScenarioRunMode.loadWaves => Icons.bolt_outlined,
+    };
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final ThemeData theme;
-
-  const _SectionHeader({
+class _ThemeSettingsTile extends StatelessWidget {
+  const _ThemeSettingsTile({
     required this.title,
+    required this.subtitle,
     required this.theme,
+    required this.selector,
   });
+
+  final String title;
+  final String subtitle;
+  final ThemeData theme;
+  final Widget selector;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 2,
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppTheme.softSurfaceColor(context),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: AppTheme.borderColorFor(context, opacity: 0.82),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: AppTheme.cardSurfaceColor(context),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      Icons.dark_mode_outlined,
+                      color: AppTheme.mutedTextColor(context, opacity: 0.94),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: theme.colorScheme.onSurface,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppTheme.mutedTextColor(
+                              context,
+                              opacity: 0.86,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              selector,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FinalClearDataConfirmDialog extends StatefulWidget {
+  const _FinalClearDataConfirmDialog();
+
+  @override
+  State<_FinalClearDataConfirmDialog> createState() =>
+      _FinalClearDataConfirmDialogState();
+}
+
+class _FinalClearDataConfirmDialogState
+    extends State<_FinalClearDataConfirmDialog> {
+  late final TextEditingController _controller;
+
+  bool get _canDelete => _controller.text.trim() == '4';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController()..addListener(_handleChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller
+      ..removeListener(_handleChanged)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _handleChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppDialogShell(
+      title: appL10n(context).settingsFinalConfirmationTitle,
+      icon: Icons.warning_amber_rounded,
+      maxWidth: 460,
+      maxHeight: 360,
+      bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(appL10n(context).settingsFinalConfirmationMessage),
+            const SizedBox(height: 12),
+            Text(
+              appL10n(context).settingsFinalConfirmationQuestion,
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                hintText: appL10n(context).settingsFinalConfirmationHint,
+              ),
+            ),
+            const SizedBox(height: 18),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              overflowSpacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: Text(appL10n(context).commonCancel),
+                ),
+                FilledButton(
+                  onPressed:
+                      _canDelete ? () => Navigator.of(context).pop(true) : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: Text(appL10n(context).settingsDeleteEverythingAction),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSectionCard extends StatelessWidget {
+  const _SettingsSectionCard({
+    required this.title,
+    required this.subtitle,
+    required this.children,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.panelSurfaceColor(context),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: AppTheme.borderColorFor(context, opacity: 0.88),
+        ),
+        boxShadow: AppTheme.panelShadow(context),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.8,
+                    color: AppTheme.mutedTextColor(context, opacity: 0.78),
+                  ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppTheme.mutedTextColor(context, opacity: 0.82),
+                    height: 1.35,
+                  ),
+            ),
+            const SizedBox(height: 10),
+            ...children,
+          ],
         ),
       ),
     );
@@ -799,70 +1588,198 @@ class _SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: iconColor ?? theme.colorScheme.onSurface.withValues(alpha: 0.7),
-      ),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
-          color: theme.colorScheme.onSurface,
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(
-          color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-          fontSize: 13,
-        ),
-      ),
-      trailing: trailing ??
-          Icon(
-            Icons.chevron_right,
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppTheme.softSurfaceColor(context),
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: AppTheme.borderColorFor(context, opacity: 0.82),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: AppTheme.cardSurfaceColor(context),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AppTheme.borderColorFor(context, opacity: 0.72),
+                    ),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: iconColor ??
+                        theme.colorScheme.onSurface.withValues(alpha: 0.76),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurface
+                              .withValues(alpha: 0.58),
+                          fontSize: 13,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                trailing ??
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
+                    ),
+              ],
+            ),
           ),
-      onTap: onTap,
+        ),
+      ),
     );
   }
 }
 
-class _ThemeOption extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _ThemeOption({
+class _DebugActionTile extends StatelessWidget {
+  const _DebugActionTile({
     required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.iconColor,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final resolvedIconColor =
+        iconColor ?? AppTheme.mutedTextColor(context, opacity: 0.94);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppTheme.softSurfaceColor(context),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                child: Icon(icon, color: resolvedIconColor, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: AppTheme.mutedTextColor(context, opacity: 0.86),
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppTheme.mutedTextColor(context, opacity: 0.8),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LanguageOption extends StatelessWidget {
+  const _LanguageOption({
     required this.label,
     required this.isSelected,
     required this.onTap,
   });
 
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: isSelected
-            ? AppTheme.primary
-            : theme.colorScheme.onSurface.withValues(alpha: 0.5),
-      ),
-      title: Text(
-        label,
-        style: TextStyle(
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          color: isSelected ? AppTheme.primary : theme.colorScheme.onSurface,
+    final accent =
+        isSelected ? AppTheme.primary : Theme.of(context).colorScheme.onSurface;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: accent,
+                    ),
+              ),
+            ),
+            if (isSelected)
+              const Icon(
+                Icons.check_rounded,
+                color: AppTheme.primary,
+                size: 20,
+              ),
+          ],
         ),
       ),
-      trailing: isSelected
-          ? const Icon(Icons.check_circle, color: AppTheme.primary)
-          : null,
-      onTap: onTap,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     );
   }
 }
+

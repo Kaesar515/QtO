@@ -1,18 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
 import 'package:mind_flow/ui/widgets/task_calendar_dialog.dart';
 import 'package:mind_flow/ui/widgets/task_detail_sheet.dart';
@@ -88,6 +94,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = appL10n(context);
+    final horizontalInset =
+        responsiveHorizontalInset(MediaQuery.sizeOf(context).width);
     final tasksAsync = ref.watch(tasksForSelectionProvider);
     final allActiveTasks = ref.watch(allActiveTasksProvider).asData?.value;
     final archivedTasksAsync = ref.watch(archivedTasksProvider);
@@ -118,130 +127,177 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final padding = responsiveScreenPadding(constraints.maxWidth);
+                  final compact = useCompactHeaderLayout(constraints.maxWidth);
+
+                  final titleBlock = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            l10n.tasksTitle,
+                            style: TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: -0.5,
+                            ),
+                          ),
+                          AppHeaderMetricBadge(
+                            current: remainingCount,
+                            total: totalCount,
+                            onTap: () => _showRemainingSummary(
+                              remainingCount,
+                              totalCount,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        scope == _TaskScope.week
+                            ? l10n.taskWeekOf(
+                                _formatHeaderDate(context, headerDate),
+                              )
+                            : _formatHeaderDate(context, headerDate),
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ],
+                  );
+
+                  final actionButtons = <Widget>[
+                    AppIconActionButton(
+                      icon: Icons.calendar_today_outlined,
+                      onTap: () => _showTaskCalendar(
+                        context,
+                        selectedNorm,
+                        taskDayKeys,
+                      ),
+                      surface: false,
+                      size: 44,
+                      iconSize: 24,
+                      borderRadius: 14,
+                    ),
+                    PopupMenuButton<_TaskSortMode>(
+                      tooltip: l10n.taskSortTooltip,
+                      onSelected: (mode) => ref
+                          .read(selectedTaskSortProvider.notifier)
+                          .state = mode,
+                      color: AppTheme.menuSurfaceColor(context),
+                      offset: const Offset(0, 54),
+                      shape: AppTheme.popupMenuShape(context),
+                      padding: EdgeInsets.zero,
+                      itemBuilder: (context) => [
+                        for (final mode in const <_TaskSortMode>[
+                          _TaskSortMode.manual,
+                          _TaskSortMode.priority,
+                          _TaskSortMode.dueDate,
+                        ])
+                          PopupMenuItem<_TaskSortMode>(
+                            value: mode,
+                            padding: EdgeInsets.zero,
+                            child: AppMenuOptionRow(
+                              icon: _sortIcon(mode),
+                              label: _sortLabel(context, mode),
+                              active: mode == sortMode,
+                            ),
+                          ),
+                      ],
+                      child: const SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: AppIconActionButton(
+                          icon: Icons.sort_rounded,
+                          onTap: null,
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
+                        ),
+                      ),
+                    ),
+                    AppIconActionButton(
+                      icon: Icons.archive_outlined,
+                      onTap: () => _showArchivedTasksSheet(
+                        context,
+                        archivedTasksAsync.asData?.value ?? const <Task>[],
+                      ),
+                      surface: false,
+                      size: 44,
+                      iconSize: 24,
+                      borderRadius: 14,
+                    ),
+                    const AppIconActionButton(
+                      icon: Icons.menu_rounded,
+                      onTap: openAppShellSettingsPanel,
+                      surface: false,
+                      size: 44,
+                      iconSize: 24,
+                      borderRadius: 14,
+                    ),
+                  ];
+
+                  final actionBlock = compact
+                      ? Wrap(
+                          alignment: WrapAlignment.start,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 10,
+                          children: actionButtons,
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            const Text(
-                              'Tasks',
-                              style: TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: -0.5,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            _RemainingIndicator(
-                              remainingCount: remainingCount,
-                              totalCount: totalCount,
-                              onTap: () => _showRemainingSummary(
-                                remainingCount,
-                                totalCount,
-                              ),
-                            ),
+                            for (var index = 0;
+                                index < actionButtons.length;
+                                index++) ...[
+                              if (index > 0) const SizedBox(width: 12),
+                              actionButtons[index],
+                            ],
                           ],
-                        ),
-                        Text(
-                          scope == _TaskScope.week
-                              ? 'Week of ${_formatHeaderDate(headerDate)}'
-                              : _formatHeaderDate(headerDate),
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.45),
+                        );
+
+                  return Padding(
+                    padding: padding,
+                    child: compact
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              titleBlock,
+                              const SizedBox(height: 16),
+                              actionBlock,
+                            ],
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: titleBlock),
+                              const SizedBox(width: 16),
+                              Flexible(child: actionBlock),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      children: [
-                        AppIconActionButton(
-                          icon: Icons.calendar_today_outlined,
-                          onTap: () => _showTaskCalendar(
-                            context,
-                            selectedNorm,
-                            taskDayKeys,
-                          ),
-                          surface: false,
-                          size: 44,
-                          iconSize: 24,
-                          borderRadius: 14,
-                        ),
-                        const SizedBox(width: 12),
-                        PopupMenuButton<_TaskSortMode>(
-                          tooltip: 'Sort tasks',
-                          onSelected: (mode) => ref
-                              .read(selectedTaskSortProvider.notifier)
-                              .state = mode,
-                          color: AppTheme.menuSurfaceColor(context),
-                          offset: const Offset(0, 54),
-                          shape: AppTheme.popupMenuShape(context),
-                          itemBuilder: (context) => [
-                            for (final mode in const <_TaskSortMode>[
-                              _TaskSortMode.manual,
-                              _TaskSortMode.priority,
-                              _TaskSortMode.dueDate,
-                            ])
-                              PopupMenuItem<_TaskSortMode>(
-                                value: mode,
-                                padding: EdgeInsets.zero,
-                                child: AppMenuOptionRow(
-                                  icon: _sortIcon(mode),
-                                  label: _sortLabel(mode),
-                                  active: mode == sortMode,
-                                ),
-                              ),
-                          ],
-                          child: const AppIconActionButton(
-                            icon: Icons.sort_rounded,
-                            onTap: null,
-                            surface: false,
-                            size: 44,
-                            iconSize: 24,
-                            borderRadius: 14,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        AppIconActionButton(
-                          icon: Icons.archive_outlined,
-                          onTap: () => _showArchivedTasksSheet(
-                            context,
-                            archivedTasksAsync.asData?.value ?? const <Task>[],
-                          ),
-                          surface: false,
-                          size: 44,
-                          iconSize: 24,
-                          borderRadius: 14,
-                        ),
-                        const SizedBox(width: 12),
-                        Builder(
-                          builder: (context) => AppIconActionButton(
-                            icon: Icons.menu_rounded,
-                            onTap: () => Scaffold.of(context).openEndDrawer(),
-                            surface: false,
-                            size: 44,
-                            iconSize: 24,
-                            borderRadius: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+                padding: EdgeInsets.symmetric(
+                  horizontal: horizontalInset,
+                  vertical: 4,
+                ),
                 child: Column(
                   children: [
                     Wrap(
@@ -249,7 +305,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       runSpacing: 8,
                       children: [
                         _ScopeChip(
-                          label: 'Yesterday',
+                          label: l10n.taskScopeYesterday,
                           isActive: scope == _TaskScope.day &&
                               selectedNorm ==
                                   todayNorm.subtract(const Duration(days: 1)),
@@ -258,12 +314,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           ),
                         ),
                         _ScopeChip(
-                          label: 'Today',
+                          label: l10n.taskScopeToday,
                           isActive: scope == _TaskScope.today,
                           onTap: () => _selectDateScope(todayNorm),
                         ),
                         _ScopeChip(
-                          label: 'Tomorrow',
+                          label: l10n.taskScopeTomorrow,
                           isActive: scope == _TaskScope.day &&
                               selectedNorm ==
                                   todayNorm.add(const Duration(days: 1)),
@@ -272,7 +328,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           ),
                         ),
                         _ScopeChip(
-                          label: 'Week',
+                          label: l10n.taskScopeWeek,
                           isActive: scope == _TaskScope.week,
                           onTap: () {
                             ref.read(selectedTaskScopeProvider.notifier).state =
@@ -307,8 +363,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           Expanded(
                             child: _DateNavigator(
                               label: scope == _TaskScope.week
-                                  ? 'Week of ${_formatHeaderDate(selectedNorm)}'
-                                  : _formatHeaderDate(selectedNorm),
+                                  ? l10n.taskWeekOf(
+                                      _formatHeaderDate(context, selectedNorm),
+                                    )
+                                  : _formatHeaderDate(context, selectedNorm),
                               isActive: selectedNorm == todayNorm,
                               onTap: () => _selectDateScope(todayNorm),
                             ),
@@ -339,7 +397,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       child: Row(
                         children: [
                           _TaskFilterChip(
-                            label: 'All',
+                            label: localizedText(
+                              context,
+                              en: 'All',
+                              ar: 'الكل',
+                              de: 'Alle',
+                              ru: 'Все',
+                            ),
                             isActive: priorityFilter == null,
                             onTap: () => ref
                                 .read(
@@ -349,7 +413,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           for (final priority in TaskPriority.values) ...[
                             const SizedBox(width: 8),
                             _TaskFilterChip(
-                              label: priority.label,
+                              label: _taskPriorityLabel(context, priority),
                               isActive: priorityFilter == priority,
                               color: _priorityColor(priority),
                               onTap: () => ref
@@ -367,9 +431,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+                padding: EdgeInsets.fromLTRB(
+                  horizontalInset,
+                  24,
+                  horizontalInset,
+                  12,
+                ),
                 child: Text(
-                  'FOCUS',
+                  localizedText(
+                    context,
+                    en: 'FOCUS',
+                    ar: 'التركيز',
+                    de: 'FOKUS',
+                    ru: 'ФОКУС',
+                  ),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -426,7 +501,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ? 'No tasks for today.'
                                   : scope == _TaskScope.week
                                       ? 'No tasks for this week.'
-                                      : 'No tasks for ${_formatChipDate(selectedNorm).toLowerCase()}.',
+                                      : 'No tasks for ${_formatChipDate(context, selectedNorm).toLowerCase()}.',
                               style: TextStyle(
                                 color: Theme.of(context)
                                     .colorScheme
@@ -590,13 +665,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       final dueAt = task.dueAt;
       final key = dueAt == null
           ? 'Flexible this week'
-          : _formatHeaderDate(DateTime(dueAt.year, dueAt.month, dueAt.day));
+          : _formatHeaderDate(
+              context,
+              DateTime(dueAt.year, dueAt.month, dueAt.day),
+            );
       groups.putIfAbsent(key, () => <Task>[]).add(task);
     }
 
     final orderedKeys = <String>[
       for (var day = 0; day < 7; day++)
-        _formatHeaderDate(weekStart.add(Duration(days: day))),
+        _formatHeaderDate(context, weekStart.add(Duration(days: day))),
       if (groups.containsKey('Flexible this week')) 'Flexible this week',
     ].where(groups.containsKey).toList(growable: false);
 
@@ -801,12 +879,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final priorityColor = _priorityColor(priority);
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
+    final strongerLightTint = !AppTheme.isDark(context);
     final borderColor = isCompleted
-        ? onSurface.withValues(alpha: 0.18)
-        : priorityColor.withValues(alpha: 0.62);
+        ? onSurface.withValues(alpha: 0.12)
+        : priorityColor.withValues(alpha: strongerLightTint ? 0.31 : 0.24);
     final fillColor = isCompleted
-        ? onSurface.withValues(alpha: 0.03)
-        : priorityColor.withValues(alpha: dragging ? 0.18 : 0.12);
+        ? onSurface.withValues(alpha: 0.04)
+        : priorityColor.withValues(
+            alpha: strongerLightTint
+                ? (dragging ? 0.29 : 0.21)
+                : (dragging ? 0.22 : 0.16),
+          );
     final dueAt = task.dueAt;
     final collapsedDueText = task.placement == TaskPlacement.week.value
         ? 'This week'
@@ -833,16 +916,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         key: ValueKey('task-card-border-${task.id}'),
         duration: const Duration(milliseconds: 140),
         width: width,
-        padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(26),
-          color: fillColor,
-          border: Border.all(color: borderColor, width: 1.6),
-        ),
         child: Stack(
           children: [
             GlassCard(
               onTap: () => _toggleTaskExpansion(task.id),
+              backgroundColor: fillColor,
+              borderColor: borderColor,
               padding: EdgeInsets.fromLTRB(
                 14,
                 14,
@@ -953,7 +1032,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 ),
                               ),
                               child: Text(
-                                priority.label,
+                                _taskPriorityLabel(context, priority),
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
@@ -1343,7 +1422,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Reschedule task',
+                  localizedText(
+                    context,
+                    en: 'Reschedule task',
+                    ar: 'إعادة جدولة المهمة',
+                    de: 'Aufgabe verschieben',
+                    ru: 'Перенести задачу',
+                  ),
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -1363,28 +1448,40 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   runSpacing: 10,
                   children: [
                     _RescheduleOptionChip(
-                      label: 'Today',
+                      label: appL10n(context).taskScopeToday,
                       icon: Icons.wb_sunny_outlined,
                       onTap: () => runAction(
                         () => _moveTaskToRelativeDay(task, 0),
                       ),
                     ),
                     _RescheduleOptionChip(
-                      label: 'Tomorrow',
+                      label: appL10n(context).taskScopeTomorrow,
                       icon: Icons.north_east_rounded,
                       onTap: () => runAction(
                         () => _moveTaskToRelativeDay(task, 1),
                       ),
                     ),
                     _RescheduleOptionChip(
-                      label: 'This week',
+                      label: localizedText(
+                        context,
+                        en: 'This week',
+                        ar: 'هذا الأسبوع',
+                        de: 'Diese Woche',
+                        ru: 'На этой неделе',
+                      ),
                       icon: Icons.view_week_outlined,
                       onTap: () => runAction(
                         () => _moveTaskToWeek(task),
                       ),
                     ),
                     _RescheduleOptionChip(
-                      label: 'Specific day',
+                      label: localizedText(
+                        context,
+                        en: 'Specific day',
+                        ar: 'يوم محدد',
+                        de: 'Bestimmter Tag',
+                        ru: 'Определенный день',
+                      ),
                       icon: Icons.calendar_today_outlined,
                       onTap: () => runAction(
                         () => _pickSpecificTaskDay(task),
@@ -1397,7 +1494,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('Cancel'),
+                    child: Text(appL10n(context).commonCancel),
                   ),
                 ),
               ],
@@ -1454,8 +1551,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final localPosition = overlayBox.globalToLocal(globalPosition);
     const menuWidth = 304.0;
     final showManualMoveOptions =
-        ref.read(selectedTaskSortProvider) == _TaskSortMode.manual &&
-            visibleTasks.length > 1;
+        ref.read(selectedTaskSortProvider) == _TaskSortMode.manual;
     final actionCount = 8 + (showManualMoveOptions ? 2 : 0);
     final estimatedHeight =
         (98.0 + (actionCount * 52.0)).clamp(220.0, 420.0).toDouble();
@@ -1471,7 +1567,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
     await showGeneralDialog<void>(
       context: context,
-      barrierLabel: 'Task actions',
+      barrierLabel: localizedText(
+        context,
+        en: 'Task actions',
+        ar: 'إجراءات المهمة',
+        de: 'Aufgabenaktionen',
+        ru: 'Действия задачи',
+      ),
       barrierDismissible: true,
       barrierColor: Colors.transparent,
       pageBuilder: (dialogContext, _, __) {
@@ -1538,10 +1640,24 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const _TaskMenuSectionLabel(label: 'TASK'),
+                                  _TaskMenuSectionLabel(
+                                    label: localizedText(
+                                      context,
+                                      en: 'TASK',
+                                      ar: 'المهمة',
+                                      de: 'AUFGABE',
+                                      ru: 'ЗАДАЧА',
+                                    ),
+                                  ),
                                   _TaskActionTile(
                                     icon: Icons.open_in_full_rounded,
-                                    label: 'Open details',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Open details',
+                                      ar: 'فتح التفاصيل',
+                                      de: 'Details öffnen',
+                                      ru: 'Открыть детали',
+                                    ),
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1552,7 +1668,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ),
                                   _TaskActionTile(
                                     icon: Icons.edit_outlined,
-                                    label: 'Edit task',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Edit task',
+                                      ar: 'تعديل المهمة',
+                                      de: 'Aufgabe bearbeiten',
+                                      ru: 'Изменить задачу',
+                                    ),
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1562,10 +1684,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 10),
-                                  const _TaskMenuSectionLabel(label: 'Move to'),
+                                  _TaskMenuSectionLabel(
+                                    label: localizedText(
+                                      context,
+                                      en: 'Move to',
+                                      ar: 'تحريك إلى',
+                                      de: 'Verschieben nach',
+                                      ru: 'Переместить в',
+                                    ),
+                                  ),
                                   _TaskActionTile(
                                     icon: Icons.history_toggle_off_rounded,
-                                    label: 'Yesterday',
+                                    label: appL10n(context).taskScopeYesterday,
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1576,7 +1706,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ),
                                   _TaskActionTile(
                                     icon: Icons.wb_sunny_outlined,
-                                    label: 'Today',
+                                    label: appL10n(context).taskScopeToday,
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1587,7 +1717,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ),
                                   _TaskActionTile(
                                     icon: Icons.north_east_rounded,
-                                    label: 'Tomorrow',
+                                    label: appL10n(context).taskScopeTomorrow,
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1598,7 +1728,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ),
                                   _TaskActionTile(
                                     icon: Icons.view_week_outlined,
-                                    label: 'This week',
+                                    label: localizedText(
+                                      context,
+                                      en: 'This week',
+                                      ar: 'هذا الأسبوع',
+                                      de: 'Diese Woche',
+                                      ru: 'На этой неделе',
+                                    ),
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1610,7 +1746,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   if (showManualMoveOptions) ...[
                                     _TaskActionTile(
                                       icon: Icons.vertical_align_top_rounded,
-                                      label: 'Move to top',
+                                      label: localizedText(
+                                        context,
+                                        en: 'Move to top',
+                                        ar: 'تحريك إلى الأعلى',
+                                        de: 'Nach oben verschieben',
+                                        ru: 'Переместить вверх',
+                                      ),
                                       onTap: () => runAction(
                                         () => _handleTaskMenuAction(
                                           context,
@@ -1623,7 +1765,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                     ),
                                     _TaskActionTile(
                                       icon: Icons.vertical_align_bottom_rounded,
-                                      label: 'Move to bottom',
+                                      label: localizedText(
+                                        context,
+                                        en: 'Move to bottom',
+                                        ar: 'تحريك إلى الأسفل',
+                                        de: 'Nach unten verschieben',
+                                        ru: 'Переместить вниз',
+                                      ),
                                       onTap: () => runAction(
                                         () => _handleTaskMenuAction(
                                           context,
@@ -1636,10 +1784,24 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                     ),
                                   ],
                                   const SizedBox(height: 10),
-                                  const _TaskMenuSectionLabel(label: 'MANAGE'),
+                                  _TaskMenuSectionLabel(
+                                    label: localizedText(
+                                      context,
+                                      en: 'MANAGE',
+                                      ar: 'إدارة',
+                                      de: 'VERWALTEN',
+                                      ru: 'УПРАВЛЕНИЕ',
+                                    ),
+                                  ),
                                   _TaskActionTile(
                                     icon: Icons.archive_outlined,
-                                    label: 'Archive',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Archive',
+                                      ar: 'أرشفة',
+                                      de: 'Archivieren',
+                                      ru: 'Архивировать',
+                                    ),
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
                                         context,
@@ -1650,7 +1812,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   ),
                                   _TaskActionTile(
                                     icon: Icons.delete_outline_rounded,
-                                    label: 'Delete',
+                                    label: localizedText(
+                                      context,
+                                      en: 'Delete',
+                                      ar: 'حذف',
+                                      de: 'Löschen',
+                                      ru: 'Удалить',
+                                    ),
                                     destructive: true,
                                     onTap: () => runAction(
                                       () => _handleTaskMenuAction(
@@ -1728,14 +1896,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         await ref.read(tasksRepositoryProvider).archiveTask(task.id);
         return;
       case _TaskMenuAction.delete:
-        final messenger = ScaffoldMessenger.of(context);
         await ref.read(tasksRepositoryProvider).deleteTask(task.id);
         if (!mounted) return;
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Task "${task.title}" deleted'),
-            behavior: SnackBarBehavior.floating,
+        AppTopNotification.show(
+          context,
+          message: localizedText(
+            context,
+            en: 'Task "${task.title}" deleted',
+            ar: 'تم حذف المهمة "${task.title}"',
+            de: 'Aufgabe "${task.title}" gelöscht',
+            ru: 'Задача "${task.title}" удалена',
           ),
+          tone: AppTopNotificationTone.info,
         );
         return;
     }
@@ -1798,7 +1970,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
     await ref.read(tasksRepositoryProvider).replaceManualOrder(rebuiltOrder);
     _showSnack(
-      moveToTop ? 'Task moved to the top.' : 'Task moved to the bottom.',
+      moveToTop
+          ? localizedText(
+              context,
+              en: 'Task moved to the top.',
+              ar: 'تم تحريك المهمة إلى الأعلى.',
+              de: 'Aufgabe nach oben verschoben.',
+              ru: 'Задача перемещена вверх.',
+            )
+          : localizedText(
+              context,
+              en: 'Task moved to the bottom.',
+              ar: 'تم تحريك المهمة إلى الأسفل.',
+              de: 'Aufgabe nach unten verschoben.',
+              ru: 'Задача перемещена вниз.',
+            ),
     );
   }
 
@@ -1817,11 +2003,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: message,
     );
   }
 
@@ -1832,17 +2016,31 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AppDialogShell(
-        title: 'Archived Tasks',
+        title: localizedText(
+          context,
+          en: 'Archived Tasks',
+          ar: 'المهام المؤرشفة',
+          de: 'Archivierte Aufgaben',
+          ru: 'Архивированные задачи',
+        ),
         icon: Icons.archive_outlined,
         maxWidth: 560,
         maxHeight: 560,
         bodyPadding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         child: archivedTasks.isEmpty
-            ? const Align(
+            ? Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
                   padding: EdgeInsets.only(bottom: 4),
-                  child: Text('No archived tasks yet.'),
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'No archived tasks yet.',
+                      ar: 'لا توجد مهام مؤرشفة بعد.',
+                      de: 'Noch keine archivierten Aufgaben.',
+                      ru: 'Пока нет архивированных задач.',
+                    ),
+                  ),
                 ),
               )
             : ListView.separated(
@@ -1866,7 +2064,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       subtitle: task.archivedAt == null
                           ? null
                           : Text(
-                              'Archived ${_formatChipDate(task.archivedAt!)}',
+                              localizedText(
+                                context,
+                                en:
+                                    'Archived ${_formatChipDate(context, task.archivedAt!)}',
+                                ar:
+                                    'أُرشفت ${_formatChipDate(context, task.archivedAt!)}',
+                                de:
+                                    'Archiviert ${_formatChipDate(context, task.archivedAt!)}',
+                                ru:
+                                    'Архивировано ${_formatChipDate(context, task.archivedAt!)}',
+                              ),
                             ),
                       trailing: TextButton(
                         onPressed: () async {
@@ -1876,7 +2084,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           if (!dialogContext.mounted) return;
                           Navigator.of(dialogContext).pop();
                         },
-                        child: const Text('Restore'),
+                        child: Text(
+                          localizedText(
+                            context,
+                            en: 'Restore',
+                            ar: 'استعادة',
+                            de: 'Wiederherstellen',
+                            ru: 'Восстановить',
+                          ),
+                        ),
                       ),
                     ),
                   );
@@ -1899,20 +2115,58 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     }
   }
 
-  String _sortLabel(_TaskSortMode mode) {
+String _sortLabel(BuildContext context, _TaskSortMode mode) {
+    final l10n = appL10n(context);
     switch (mode) {
       case _TaskSortMode.manual:
-        return 'Custom';
+        return l10n.taskSortCustom;
       case _TaskSortMode.priority:
-        return 'Priority';
+        return l10n.taskSortPriority;
       case _TaskSortMode.dueDate:
-        return 'Time';
+        return l10n.taskSortTime;
       case _TaskSortMode.title:
-        return 'Title';
+        return l10n.taskSortTitle;
     }
-  }
+}
 
-  IconData _sortIcon(_TaskSortMode mode) {
+String _taskPriorityLabel(BuildContext context, TaskPriority priority) {
+  switch (priority) {
+    case TaskPriority.mustDo:
+      return localizedText(
+        context,
+        en: 'Must Do',
+        ar: 'ضروري',
+        de: 'Muss',
+        ru: 'Срочно',
+      );
+    case TaskPriority.important:
+      return localizedText(
+        context,
+        en: 'Important',
+        ar: 'مهم',
+        de: 'Wichtig',
+        ru: 'Важно',
+      );
+    case TaskPriority.wantToDo:
+      return localizedText(
+        context,
+        en: 'Want To Do',
+        ar: 'أريده',
+        de: 'Will ich',
+        ru: 'Хочу',
+      );
+    case TaskPriority.lowPriority:
+      return localizedText(
+        context,
+        en: 'Low Priority',
+        ar: 'منخفض',
+        de: 'Niedrig',
+        ru: 'Низкий',
+      );
+  }
+}
+
+IconData _sortIcon(_TaskSortMode mode) {
     switch (mode) {
       case _TaskSortMode.manual:
         return Icons.drag_indicator_rounded;
@@ -1938,49 +2192,27 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     }
   }
 
-  String _formatHeaderDate(DateTime date) {
-    const months = <String>[
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    const days = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return '${days[date.weekday - 1]}, ${months[date.month - 1]} ${date.day}';
+  String _formatHeaderDate(BuildContext context, DateTime date) {
+    return DateFormat(
+      'EEE, MMM d',
+      Localizations.localeOf(context).toLanguageTag(),
+    ).format(date);
   }
 
-  String _formatChipDate(DateTime date) {
+  String _formatChipDate(BuildContext context, DateTime date) {
+    final l10n = appL10n(context);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
     final tomorrow = today.add(const Duration(days: 1));
     final normalized = DateTime(date.year, date.month, date.day);
-    if (normalized == yesterday) return 'Yesterday';
-    if (normalized == today) return 'Today';
-    if (normalized == tomorrow) return 'Tomorrow';
-    const months = <String>[
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[date.month - 1]} ${date.day}';
+    if (normalized == yesterday) return l10n.taskScopeYesterday;
+    if (normalized == today) return l10n.taskScopeToday;
+    if (normalized == tomorrow) return l10n.taskScopeTomorrow;
+    return DateFormat(
+      'MMM d',
+      Localizations.localeOf(context).toLanguageTag(),
+    ).format(date);
   }
 
   String _formatTaskDueText(BuildContext context, DateTime date) {
@@ -1993,7 +2225,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       return TimeOfDay.fromDateTime(date).format(context);
     }
 
-    final base = _formatChipDate(date);
+    final base = _formatChipDate(context, date);
     if (!hasTime) {
       return base;
     }
@@ -2003,7 +2235,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   String _formatExpandedTaskDueText(BuildContext context, DateTime date) {
     final compact = _formatTaskDueText(context, date);
     if (compact.isNotEmpty) return compact;
-    return _formatChipDate(date);
+    return _formatChipDate(context, date);
   }
 }
 
@@ -2139,46 +2371,6 @@ class _TaskFilterChip extends StatelessWidget {
                     .withValues(alpha: 0.66),
             fontWeight: FontWeight.w700,
             fontSize: 12,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RemainingIndicator extends StatelessWidget {
-  const _RemainingIndicator({
-    required this.remainingCount,
-    required this.totalCount,
-    required this.onTap,
-  });
-
-  final int remainingCount;
-  final int totalCount;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            color: AppTheme.primary.withValues(alpha: 0.12),
-            border: Border.all(
-              color: AppTheme.primary.withValues(alpha: 0.28),
-            ),
-          ),
-          child: Text(
-            '$remainingCount/$totalCount',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
           ),
         ),
       ),

@@ -43,21 +43,27 @@ class AppMenuOptionRow extends StatelessWidget {
                   : AppTheme.mutedTextColor(context, opacity: 0.88),
             ),
             const SizedBox(width: AppTheme.spaceSm),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: active
-                        ? AppTheme.primary
-                        : Theme.of(context).colorScheme.onSurface,
-                    fontWeight: FontWeight.w700,
-                  ),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: active
+                          ? AppTheme.primary
+                          : Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
             ),
-            const Spacer(),
             if (active)
-              const Icon(
-                Icons.check_rounded,
-                size: 18,
-                color: AppTheme.primary,
+              const Padding(
+                padding: EdgeInsetsDirectional.only(start: AppTheme.spaceSm),
+                child: Icon(
+                  Icons.check_rounded,
+                  size: 18,
+                  color: AppTheme.primary,
+                ),
               ),
           ],
         ),

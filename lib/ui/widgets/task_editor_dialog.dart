@@ -8,6 +8,7 @@ import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 
 enum _TaskEditorPlacementChoice { today, tomorrow, week, specificDay }
@@ -93,177 +94,203 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     final allLabels =
         ref.watch(allLabelRecordsProvider).asData?.value ?? const <AppLabel>[];
 
-    return Dialog(
-      backgroundColor: AppTheme.panelSurfaceColor(context),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-          child: SingleChildScrollView(
+    return AppDialogShell(
+      title: _isEditing ? 'Edit Task' : 'New Task',
+      icon: Icons.check_circle_outline_rounded,
+      maxWidth: 760,
+      maxHeight: 760,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1);
+          final useWideLayout = constraints.maxWidth >= 680 && textScale <= 1.15;
+          final introFields = <Widget>[
+            TextField(
+              controller: _titleController,
+              autofocus: !_isEditing,
+              decoration: InputDecoration(
+                hintText: 'What needs to be done?',
+                hintStyle: TextStyle(color: dimColor),
+                border: InputBorder.none,
+              ),
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _detailsController,
+              maxLines: 3,
+              decoration: InputDecoration(
+                hintText: 'Task note',
+                hintStyle: TextStyle(color: dimColor),
+                border: InputBorder.none,
+              ),
+            ),
+            const SizedBox(height: 14),
+          ];
+          final leftColumn = <Widget>[
+            Text(
+              'Labels',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _openLabelPicker,
+                  icon: const Icon(Icons.label_outline_rounded, size: 16),
+                  label: Text(
+                    _selectedLabels.isEmpty ? 'Add labels' : 'Edit labels',
+                  ),
+                ),
+                for (final label in _selectedLabels)
+                  _TaskEditorLabelChip(
+                    label: label,
+                    selected: true,
+                    onTap: () => _toggleLabel(label),
+                    colorIndex: _colorIndexForLabel(allLabels, label),
+                  ),
+              ],
+            ),
+            if (allLabels.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final label
+                      in allLabels.where((item) => !_containsLabel(item.name)))
+                    _TaskEditorLabelChip(
+                      label: label.name,
+                      selected: false,
+                      onTap: () => _toggleLabel(label.name),
+                      colorIndex: label.defaultColorIndex,
+                    ),
+                ],
+              ),
+            ],
+          ];
+          final rightColumn = <Widget>[
+            Text(
+              'Priority',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final priority in TaskPriority.values)
+                  ChoiceChip(
+                    label: Text(priority.label),
+                    selected: _priority == priority,
+                    onSelected: (_) => setState(() => _priority = priority),
+                    showCheckmark: false,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Placement',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final choice in _TaskEditorPlacementChoice.values)
+                  ChoiceChip(
+                    label: Text(_placementLabel(choice)),
+                    selected: _placementChoice == choice,
+                    onSelected: (_) => _selectPlacementChoice(choice, context),
+                    showCheckmark: false,
+                  ),
+              ],
+            ),
+            if (_placementChoice != _TaskEditorPlacementChoice.week) ...[
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: () => _pickDueAt(context),
+                icon: const Icon(Icons.schedule_rounded, size: 18),
+                label: Text(
+                  _dueAt == null
+                      ? 'Pick date & time'
+                      : _formatDateTimeLabel(context, _dueAt!),
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Text(
+              'Reminder',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final choice in _TaskReminderChoice.values)
+                  ChoiceChip(
+                    label: Text(_reminderLabel(choice)),
+                    selected: _reminderChoice == choice,
+                    onSelected: _reminderSelectionHandler(choice, context),
+                    showCheckmark: false,
+                  ),
+              ],
+            ),
+            if (_reminderAt != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Reminder set for ${_formatDateTimeLabel(context, _reminderAt!)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppTheme.mutedTextColor(context, opacity: 0.74),
+                ),
+              ),
+            ],
+          ];
+
+          return SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _isEditing ? 'Edit Task' : 'New Task',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: AppTheme.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                TextField(
-                  controller: _titleController,
-                  autofocus: !_isEditing,
-                  decoration: InputDecoration(
-                    hintText: 'What needs to be done?',
-                    hintStyle: TextStyle(color: dimColor),
-                    border: InputBorder.none,
-                  ),
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _detailsController,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    hintText: 'Task note',
-                    hintStyle: TextStyle(color: dimColor),
-                    border: InputBorder.none,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Labels',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _openLabelPicker,
-                      icon: const Icon(Icons.label_outline_rounded, size: 16),
-                      label: Text(
-                        _selectedLabels.isEmpty ? 'Add labels' : 'Edit labels',
-                      ),
-                    ),
-                    for (final label in _selectedLabels)
-                      _TaskEditorLabelChip(
-                        label: label,
-                        selected: true,
-                        onTap: () => _toggleLabel(label),
-                        colorIndex: _colorIndexForLabel(allLabels, label),
-                      ),
-                  ],
-                ),
-                if (allLabels.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                ...introFields,
+                if (useWideLayout) ...[
+                  const Divider(),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final label
-                          in allLabels.where((item) => !_containsLabel(item.name)))
-                        _TaskEditorLabelChip(
-                          label: label.name,
-                          selected: false,
-                          onTap: () => _toggleLabel(label.name),
-                          colorIndex: label.defaultColorIndex,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: leftColumn,
                         ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: rightColumn,
+                        ),
+                      ),
                     ],
                   ),
-                ],
-                const SizedBox(height: 14),
-                const Divider(),
-                const SizedBox(height: 14),
-                Text(
-                  'Priority',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final priority in TaskPriority.values)
-                      ChoiceChip(
-                        label: Text(priority.label),
-                        selected: _priority == priority,
-                        onSelected: (_) => setState(() => _priority = priority),
-                        showCheckmark: false,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'Placement',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final choice in _TaskEditorPlacementChoice.values)
-                      ChoiceChip(
-                        label: Text(_placementLabel(choice)),
-                        selected: _placementChoice == choice,
-                        onSelected: (_) => _selectPlacementChoice(choice, context),
-                        showCheckmark: false,
-                      ),
-                  ],
-                ),
-                if (_placementChoice != _TaskEditorPlacementChoice.week) ...[
-                  const SizedBox(height: 18),
-                  OutlinedButton.icon(
-                    onPressed: () => _pickDueAt(context),
-                    icon: const Icon(Icons.schedule_rounded, size: 18),
-                    label: Text(
-                      _dueAt == null
-                          ? 'Pick date & time'
-                          : _formatDateTimeLabel(context, _dueAt!),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Text(
-                  'Reminder',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final choice in _TaskReminderChoice.values)
-                      ChoiceChip(
-                        label: Text(_reminderLabel(choice)),
-                        selected: _reminderChoice == choice,
-                        onSelected: _reminderSelectionHandler(choice, context),
-                        showCheckmark: false,
-                      ),
-                  ],
-                ),
-                if (_reminderAt != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    'Reminder set for ${_formatDateTimeLabel(context, _reminderAt!)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: AppTheme.mutedTextColor(context, opacity: 0.74),
-                    ),
-                  ),
+                ] else ...[
+                  ...leftColumn,
+                  const SizedBox(height: 14),
+                  const Divider(),
+                  const SizedBox(height: 14),
+                  ...rightColumn,
                 ],
                 const SizedBox(height: 22),
                 Row(
@@ -292,8 +319,8 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                 ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

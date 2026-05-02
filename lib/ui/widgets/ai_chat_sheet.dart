@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -14,16 +13,18 @@ import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 final _chatNoteTargetsProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   return ref.watch(notesRepositoryProvider).watchActiveNotes();
 });
-
-const _chatShortcutNoteTitle = 'New Note';
 
 class AiChatSheet extends ConsumerStatefulWidget {
   const AiChatSheet({
@@ -86,6 +87,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = appL10n(context);
     final messagesAsync = ref.watch(chatMessagesProvider(_conversationId));
     final conversationsAsync = ref.watch(chatConversationsProvider);
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
@@ -106,7 +108,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
           children: [
             const SizedBox(height: 8),
             _ChatHeader(
-              title: activeConversation?.title ?? 'AI Chat',
+              title: activeConversation?.title ?? l10n.aiChatDefaultTitle,
               onHistoryTap: _openHistory,
               onNewChatTap: _startNewChat,
             ),
@@ -114,7 +116,6 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
             _ChatAiWorkStatus(
               queueStatus: queueStatus,
               workStatus: workStatus,
-              onOpenFlowTap: _openAiFlow,
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -140,7 +141,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                 loading: () => const Center(
                   child: CircularProgressIndicator(color: AppTheme.primary),
                 ),
-                error: (error, _) => Center(child: Text('Error: $error')),
+                error: (error, _) => Center(
+                  child: Text(l10n.genericErrorMessage(error.toString())),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -152,6 +155,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
               onGalleryTap: _pickPhotoFromGallery,
               onCameraTap: _takePhoto,
               onRemoveAttachment: _clearAttachment,
+              onPreviewAttachment: _previewSelectedAttachment,
               onSend: _sendCurrentText,
               onMicTap: _toggleMic,
             ),
@@ -210,11 +214,6 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
         );
   }
 
-  void _openAiFlow() {
-    unawaited(Navigator.of(context).maybePop());
-    context.go('/inbox');
-  }
-
   Future<void> _pickPhotoFromGallery() {
     return _pickPhoto(ImageSource.gallery);
   }
@@ -233,17 +232,20 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
       setState(() {
         _selectedAttachmentPath = pickedFile.path;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _focusNode.requestFocus();
+        unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
+        _scrollToBottom(animated: false);
+      });
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            source == ImageSource.camera
-                ? 'Camera capture is unavailable on this device.'
-                : 'Photo selection is unavailable on this device.',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppTopNotification.show(
+        context,
+        message: source == ImageSource.camera
+            ? appL10n(context).aiChatCameraUnavailable
+            : appL10n(context).aiChatPhotoSelectionUnavailable,
+        tone: AppTopNotificationTone.error,
       );
     }
   }
@@ -253,6 +255,44 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     setState(() {
       _selectedAttachmentPath = null;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
+    });
+  }
+
+  Future<void> _previewSelectedAttachment() async {
+    final imagePath = _selectedAttachmentPath?.trim();
+    if (imagePath == null || imagePath.isEmpty || !mounted) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AppDialogShell(
+        title: appL10n(dialogContext).aiChatAttachedPhotoTitle,
+        icon: Icons.image_outlined,
+        maxWidth: 640,
+        maxHeight: 720,
+        bodyPadding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        child: Center(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Image.file(
+              File(imagePath),
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) {
+                return Container(
+                  padding: const EdgeInsets.all(24),
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.broken_image_outlined, size: 36),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleMic() async {
@@ -282,15 +322,12 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
           setState(() {
             _isListening = false;
           });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                error.errorMsg.isEmpty
-                    ? 'Voice input is unavailable on this device.'
-                    : error.errorMsg,
-              ),
-              behavior: SnackBarBehavior.floating,
-            ),
+          AppTopNotification.show(
+            context,
+            message: error.errorMsg.isEmpty
+                ? appL10n(context).aiChatVoiceUnavailable
+                : error.errorMsg,
+            tone: AppTopNotificationTone.error,
           );
         },
       );
@@ -299,11 +336,10 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     if (!mounted) return;
 
     if (!_speechReady) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Voice input is unavailable or permission was denied.'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppTopNotification.show(
+        context,
+        message: appL10n(context).aiChatVoicePermissionUnavailable,
+        tone: AppTopNotificationTone.error,
       );
       return;
     }
@@ -332,13 +368,13 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   Future<void> _openHistory() async {
     final selectedConversationId = await showDialog<int>(
       context: context,
-      builder: (dialogContext) => const AppDialogShell(
-        title: 'Chat History',
+      builder: (dialogContext) => AppDialogShell(
+        title: appL10n(dialogContext).aiChatHistoryTitle,
         icon: Icons.history_rounded,
         maxWidth: 560,
         maxHeight: 620,
         bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
-        child: _ConversationHistorySheet(),
+        child: const _ConversationHistorySheet(),
       ),
     );
 
@@ -411,12 +447,12 @@ class _ChatHeader extends StatelessWidget {
         IconButton(
           onPressed: onNewChatTap,
           icon: const Icon(Icons.add_comment_outlined),
-          tooltip: 'New chat',
+          tooltip: appL10n(context).aiChatNewChatTooltip,
         ),
         IconButton(
           onPressed: onHistoryTap,
           icon: const Icon(Icons.history_rounded),
-          tooltip: 'Chat history',
+          tooltip: appL10n(context).aiChatHistoryTooltip,
         ),
       ],
     );
@@ -432,10 +468,11 @@ class _EmptyChatState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const prompts = [
-      'Help me test this local AI chat.',
-      'Give me 3 ideas for today.',
-      'Rewrite this message more clearly.',
+    final l10n = appL10n(context);
+    final prompts = <String>[
+      l10n.aiChatPromptTestLocal,
+      l10n.aiChatPromptThreeIdeas,
+      l10n.aiChatPromptRewrite,
     ];
 
     return Center(
@@ -454,14 +491,14 @@ class _EmptyChatState extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Text(
-              'Start a new AI chat',
+              l10n.aiChatEmptyTitle,
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Type or speak first, then send when you are ready.',
+              l10n.aiChatEmptySubtitle,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Theme.of(context)
@@ -611,7 +648,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
                       const _FirstTokenTypingIndicator()
                   else if (status == AiChatMessageStatus.failed) ...[
                     Text(
-                      'Reply failed',
+                      appL10n(context).aiChatReplyFailed,
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: Colors.redAccent.shade100,
@@ -621,7 +658,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
                     Text(
                       message.error?.trim().isNotEmpty == true
                           ? message.error!.trim()
-                          : 'The AI reply could not be generated.',
+                          : appL10n(context).aiChatReplyFailedMessage,
                       style: TextStyle(color: textColor),
                     ),
                   ] else if (displayText.trim().isNotEmpty)
@@ -634,7 +671,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
                     )
                   else
                     Text(
-                      'Photo attached',
+                      appL10n(context).aiChatPhotoAttached,
                       style: TextStyle(
                         color: textColor.withValues(alpha: 0.8),
                         fontStyle: FontStyle.italic,
@@ -652,18 +689,33 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
                 runSpacing: 8,
                 children: [
                   _MessageActionChip(
+                    keyName: 'copy',
                     icon: Icons.content_copy_rounded,
-                    label: 'Copy',
+                    label: appL10n(context).aiChatCopy,
                     onPressed: _copyMessageContent,
                   ),
                   _MessageActionChip(
+                    keyName: 'save-note',
                     icon: Icons.note_add_outlined,
-                    label: 'Save note',
+                    label: appL10n(context).aiChatSaveNote,
                     onPressed: _saveAsNewNote,
                   ),
                   _MessageActionChip(
+                    keyName: 'add-task',
+                    icon: Icons.playlist_add_check_rounded,
+                    label: appL10n(context).aiChatAddTask,
+                    onPressed: _saveAsTask,
+                  ),
+                  _MessageActionChip(
+                    keyName: 'add-routine',
+                    icon: Icons.repeat_rounded,
+                    label: appL10n(context).aiChatAddRoutine,
+                    onPressed: _saveAsRoutine,
+                  ),
+                  _MessageActionChip(
+                    keyName: 'add-to-note',
                     icon: Icons.drive_file_move_outline,
-                    label: 'Add to note',
+                    label: appL10n(context).aiChatAddToNote,
                     onPressed: _appendToExistingNote,
                   ),
                 ],
@@ -771,16 +823,15 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
   }
 
   Future<void> _copyMessageContent() async {
-    final exportText = _buildClipboardExportText(widget.message);
+    final exportText = _buildClipboardExportText(context, widget.message);
     if (exportText.isEmpty) return;
 
     await Clipboard.setData(ClipboardData(text: exportText));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Copied to clipboard.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiChatCopiedToClipboard,
+      tone: AppTopNotificationTone.success,
     );
   }
 
@@ -790,24 +841,23 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
     if (noteText.isEmpty && attachmentPath == null) return;
 
     await ref.read(notesRepositoryProvider).addNote(
-          _chatShortcutNoteTitle,
+          appL10n(context).aiChatNewNoteTitle,
           noteText,
           refinedText: noteText.isEmpty ? null : noteText,
           aiStatus: AiNoteStatus.succeeded,
           aiDecisionReason: noteText.isEmpty
-              ? 'AI refinement is skipped for image-only notes.'
-              : 'Saved from AI chat.',
+              ? appL10n(context).aiChatImageOnlyDecisionReason
+              : appL10n(context).aiChatSavedFromChatDecisionReason,
           storeAsFinalContent: noteText.isNotEmpty,
           attachmentSourcePaths: attachmentPath == null
               ? const <String>[]
               : <String>[attachmentPath],
         );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Saved as a new note.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiChatSavedAsNewNote,
+      tone: AppTopNotificationTone.success,
     );
   }
 
@@ -818,13 +868,13 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
 
     final noteId = await showDialog<int>(
       context: context,
-      builder: (dialogContext) => const AppDialogShell(
-        title: 'Add To Note',
+      builder: (dialogContext) => AppDialogShell(
+        title: appL10n(dialogContext).aiChatAddToNoteTitle,
         icon: Icons.note_add_outlined,
         maxWidth: 560,
         maxHeight: 620,
         bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
-        child: _NoteTargetPickerSheet(),
+        child: const _NoteTargetPickerSheet(),
       ),
     );
 
@@ -841,11 +891,52 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
             );
     if (updatedNote == null) return;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Added to ${updatedNote.title}.'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiChatAddedToNote(updatedNote.title),
+      tone: AppTopNotificationTone.success,
+    );
+  }
+
+  Future<void> _saveAsTask() async {
+    final taskTitle = _buildEntryTitle(widget.message);
+    final details = _buildEntryDetails(widget.message, title: taskTitle);
+    if (taskTitle.isEmpty) {
+      return;
+    }
+
+    await ref.read(tasksRepositoryProvider).addTask(
+          title: taskTitle,
+          details: details,
+        );
+    if (!mounted) {
+      return;
+    }
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiChatSavedAsTask,
+      tone: AppTopNotificationTone.success,
+    );
+  }
+
+  Future<void> _saveAsRoutine() async {
+    final routineTitle = _buildEntryTitle(widget.message);
+    final details = _buildEntryDetails(widget.message, title: routineTitle);
+    if (routineTitle.isEmpty) {
+      return;
+    }
+
+    await ref.read(routinesRepositoryProvider).addRoutine(
+          title: routineTitle,
+          details: details,
+        );
+    if (!mounted) {
+      return;
+    }
+    AppTopNotification.show(
+      context,
+      message: appL10n(context).aiChatSavedAsRoutine,
+      tone: AppTopNotificationTone.success,
     );
   }
 }
@@ -858,7 +949,7 @@ class _FirstTokenTypingIndicator extends StatelessWidget {
     final color =
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.64);
     return Semantics(
-      label: 'Waiting for first words',
+      label: appL10n(context).aiChatWaitingForFirstWords,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: List<Widget>.generate(
@@ -882,20 +973,19 @@ class _FirstTokenTypingIndicator extends StatelessWidget {
 
 class _MessageActionChip extends StatelessWidget {
   const _MessageActionChip({
+    required this.keyName,
     required this.icon,
     required this.label,
     required this.onPressed,
   });
 
+  final String keyName;
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final actionKey =
-        'ai-chat-action-${label.toLowerCase().replaceAll(' ', '-')}';
-
     return Tooltip(
       message: label,
       child: Semantics(
@@ -910,7 +1000,7 @@ class _MessageActionChip extends StatelessWidget {
             ),
           ),
           child: InkWell(
-            key: ValueKey(actionKey),
+            key: ValueKey('ai-chat-action-$keyName'),
             onTap: onPressed,
             borderRadius: BorderRadius.circular(12),
             child: Padding(
@@ -939,7 +1029,7 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'Choose which note should receive this chat content.',
+          appL10n(context).aiChatChooseNoteTarget,
           textAlign: TextAlign.center,
           style: TextStyle(
             color:
@@ -956,7 +1046,7 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(
-                      'No notes available yet. Use "Save note" first.',
+                      appL10n(context).aiChatNoNotesAvailable,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Theme.of(context)
@@ -1007,7 +1097,9 @@ class _NoteTargetPickerSheet extends ConsumerWidget {
               child: CircularProgressIndicator(color: AppTheme.primary),
             ),
             error: (error, _) => Center(
-              child: Text('Failed to load notes: $error'),
+              child: Text(
+                appL10n(context).aiChatErrorLoadingNotes(error.toString()),
+              ),
             ),
           ),
         ),
@@ -1021,12 +1113,15 @@ bool _hasSavableMessageContent(AiChatMessage message) {
       _normalizedMessageAttachmentPath(message) != null;
 }
 
-String _buildClipboardExportText(AiChatMessage message) {
+String _buildClipboardExportText(BuildContext context, AiChatMessage message) {
   final parts = <String>[];
   final attachmentPath = _normalizedMessageAttachmentPath(message);
   if (attachmentPath != null) {
     parts.add(
-        '[Image from AI chat: ${_chatAttachmentFileName(attachmentPath)}]');
+      appL10n(context).aiChatClipboardImageLabel(
+        _chatAttachmentFileName(attachmentPath),
+      ),
+    );
   }
 
   final noteText = _buildNoteBodyText(message);
@@ -1039,6 +1134,37 @@ String _buildClipboardExportText(AiChatMessage message) {
 
 String _buildNoteBodyText(AiChatMessage message) {
   return message.content.trim();
+}
+
+String _buildEntryTitle(AiChatMessage message) {
+  final content = _buildNoteBodyText(message);
+  if (content.isEmpty) {
+    return '';
+  }
+
+  final firstLine = content
+      .split('\n')
+      .map((line) => line.trim())
+      .firstWhere((line) => line.isNotEmpty, orElse: () => content);
+  return firstLine.length <= 80
+      ? firstLine
+      : '${firstLine.substring(0, 77).trimRight()}...';
+}
+
+String? _buildEntryDetails(
+  AiChatMessage message, {
+  required String title,
+}) {
+  final content = _buildNoteBodyText(message);
+  if (content.isEmpty) {
+    return null;
+  }
+
+  final normalized = content.trim();
+  if (normalized == title) {
+    return null;
+  }
+  return normalized;
 }
 
 String? _normalizedMessageAttachmentPath(AiChatMessage message) {
@@ -1064,6 +1190,7 @@ class _ChatComposer extends StatelessWidget {
     required this.onGalleryTap,
     required this.onCameraTap,
     required this.onRemoveAttachment,
+    required this.onPreviewAttachment,
     required this.onSend,
     required this.onMicTap,
   });
@@ -1075,6 +1202,7 @@ class _ChatComposer extends StatelessWidget {
   final VoidCallback onGalleryTap;
   final VoidCallback onCameraTap;
   final VoidCallback onRemoveAttachment;
+  final VoidCallback onPreviewAttachment;
   final VoidCallback onSend;
   final VoidCallback onMicTap;
 
@@ -1097,6 +1225,7 @@ class _ChatComposer extends StatelessWidget {
             _AttachmentPreview(
               imagePath: selectedAttachmentPath!.trim(),
               onRemove: onRemoveAttachment,
+              onPreview: onPreviewAttachment,
             ),
             const SizedBox(height: 10),
           ],
@@ -1106,12 +1235,12 @@ class _ChatComposer extends StatelessWidget {
               IconButton(
                 onPressed: onGalleryTap,
                 icon: const Icon(Icons.photo_library_outlined),
-                tooltip: 'Choose photo',
+                tooltip: appL10n(context).aiChatChoosePhoto,
               ),
               IconButton(
                 onPressed: onCameraTap,
                 icon: const Icon(Icons.photo_camera_outlined),
-                tooltip: 'Take photo',
+                tooltip: appL10n(context).aiChatTakePhoto,
               ),
               Expanded(
                 child: TextField(
@@ -1122,7 +1251,9 @@ class _ChatComposer extends StatelessWidget {
                   textInputAction: TextInputAction.newline,
                   decoration: InputDecoration(
                     hintText:
-                        isListening ? 'Listening...' : 'Ask the AI anything',
+                        isListening
+                            ? appL10n(context).aiChatListening
+                            : appL10n(context).aiChatAskAnything,
                     border: InputBorder.none,
                   ),
                 ),
@@ -1133,7 +1264,7 @@ class _ChatComposer extends StatelessWidget {
                   isListening ? Icons.mic_rounded : Icons.mic_none_rounded,
                   color: isListening ? AppTheme.primary : null,
                 ),
-                tooltip: 'Voice input',
+                tooltip: appL10n(context).aiChatVoiceInput,
               ),
               FilledButton(
                 onPressed: onSend,
@@ -1155,11 +1286,13 @@ class _AttachmentPreview extends StatelessWidget {
   const _AttachmentPreview({
     required this.imagePath,
     this.onRemove,
+    this.onPreview,
     this.isCompact = false,
   });
 
   final String imagePath;
   final VoidCallback? onRemove;
+  final VoidCallback? onPreview;
   final bool isCompact;
 
   @override
@@ -1171,32 +1304,39 @@ class _AttachmentPreview extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Container(
-            decoration: BoxDecoration(
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onPreview,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurface
-                    .withValues(alpha: 0.08),
-              ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Image.file(
-                File(imagePath),
-                width: previewSize,
-                height: previewSize,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.08),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.file(
+                    File(imagePath),
                     width: previewSize,
                     height: previewSize,
-                    color: AppTheme.softSurfaceColor(context),
-                    alignment: Alignment.center,
-                    child: const Icon(Icons.broken_image_outlined),
-                  );
-                },
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) {
+                      return Container(
+                        width: previewSize,
+                        height: previewSize,
+                        color: AppTheme.softSurfaceColor(context),
+                        alignment: Alignment.center,
+                        child: const Icon(Icons.broken_image_outlined),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -1227,12 +1367,10 @@ class _ChatAiWorkStatus extends StatelessWidget {
   const _ChatAiWorkStatus({
     required this.queueStatus,
     required this.workStatus,
-    required this.onOpenFlowTap,
   });
 
   final AiNoteQueueStatus? queueStatus;
   final AiWorkSchedulerStatus? workStatus;
-  final VoidCallback onOpenFlowTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1244,17 +1382,18 @@ class _ChatAiWorkStatus extends StatelessWidget {
     }
 
     final theme = Theme.of(context);
+    final l10n = appL10n(context);
     final statusText = paused
-        ? 'Note refinement paused while you chat. Processing $active, queued $queued.'
-        : 'AI notes: processing $active, queued $queued.';
+        ? l10n.aiChatStatusPaused(active, queued)
+        : l10n.aiChatStatusActive(active, queued);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: AppTheme.primary.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: AppTheme.primary.withValues(alpha: 0.20),
           ),
@@ -1276,10 +1415,6 @@ class _ChatAiWorkStatus extends StatelessWidget {
                 ),
               ),
             ),
-            TextButton(
-              onPressed: onOpenFlowTap,
-              child: const Text('View flow'),
-            ),
           ],
         ),
       ),
@@ -1297,9 +1432,9 @@ class _ConversationHistorySheet extends ConsumerWidget {
     return conversationsAsync.when(
       data: (conversations) {
         if (conversations.isEmpty) {
-          return const SizedBox(
+          return SizedBox(
             height: 180,
-            child: Center(child: Text('No saved chats yet.')),
+            child: Center(child: Text(appL10n(context).aiChatNoSavedChats)),
           );
         }
 
@@ -1315,7 +1450,7 @@ class _ConversationHistorySheet extends ConsumerWidget {
                 Icons.add_comment_outlined,
                 color: AppTheme.primary,
               ),
-              title: const Text('Start new chat'),
+              title: Text(appL10n(context).aiChatStartNewChatAction),
               onTap: () => Navigator.pop(context, 0),
             ),
             const SizedBox(height: 12),
@@ -1354,7 +1489,9 @@ class _ConversationHistorySheet extends ConsumerWidget {
       ),
       error: (error, _) => SizedBox(
         height: 180,
-        child: Center(child: Text('Error: $error')),
+        child: Center(
+          child: Text(appL10n(context).genericErrorMessage(error.toString())),
+        ),
       ),
     );
   }

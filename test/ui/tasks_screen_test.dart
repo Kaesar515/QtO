@@ -11,7 +11,9 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/screens/tasks_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -388,7 +390,10 @@ void main() {
       );
     }
 
-    Future<void> pumpTasksScreen(WidgetTester tester) async {
+    Future<void> pumpTasksScreen(
+      WidgetTester tester, {
+      Locale? locale,
+    }) async {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         addTearDown(() async {
@@ -415,6 +420,9 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             theme: AppTheme.darkTheme,
             home: const TasksScreen(),
           ),
@@ -450,6 +458,39 @@ void main() {
       expect(find.text('Read article'), findsOneWidget);
 
       await tester.tap(find.text('Must Do').first);
+      await pumpTestFrames(tester);
+
+      expect(find.text('Pay rent'), findsOneWidget);
+      expect(find.text('Read article'), findsNothing);
+    });
+
+    testWidgets('priority filters localize labels in Russian', (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 9);
+
+      await tasksRepository.addTask(
+        title: 'Pay rent',
+        dueAt: today,
+        placement: TaskPlacement.today,
+        priority: TaskPriority.mustDo,
+      );
+      await tasksRepository.addTask(
+        title: 'Read article',
+        dueAt: today,
+        placement: TaskPlacement.today,
+        priority: TaskPriority.lowPriority,
+      );
+
+      await pumpTasksScreen(tester, locale: const Locale('ru'));
+
+      expect(find.text('Все'), findsOneWidget);
+      expect(find.text('Срочно'), findsWidgets);
+      expect(find.text('Важно'), findsWidgets);
+      expect(find.text('Хочу'), findsWidgets);
+      expect(find.text('Низкий'), findsWidgets);
+      expect(find.text('Must Do'), findsNothing);
+
+      await tester.tap(find.text('Срочно').first);
       await pumpTestFrames(tester);
 
       expect(find.text('Pay rent'), findsOneWidget);
@@ -649,6 +690,11 @@ void main() {
         findsOneWidget,
       );
 
+      if (tomorrow.month != now.month || tomorrow.year != now.year) {
+        await tester.tap(find.byIcon(Icons.chevron_right_rounded));
+        await pumpTestFrames(tester);
+      }
+
       await tester
           .tap(find.byKey(ValueKey('task-calendar-day-${_dayKey(tomorrow)}')));
       await pumpTestFrames(tester);
@@ -780,6 +826,28 @@ void main() {
       expect(find.text('Move me'), findsOneWidget);
     });
 
+    testWidgets('arabic locale localizes task actions menu', (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 9);
+
+      await tasksRepository.addTask(
+        title: 'Move me',
+        dueAt: today,
+        placement: TaskPlacement.today,
+      );
+
+      await pumpTasksScreen(tester, locale: const Locale('ar'));
+
+      await tester.longPress(find.text('Move me'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('تحريك إلى'), findsOneWidget);
+      expect(find.text('فتح التفاصيل'), findsOneWidget);
+      expect(find.text('تحريك إلى الأعلى'), findsOneWidget);
+      expect(find.text('أرشفة'), findsOneWidget);
+      expect(find.text('Move to top'), findsNothing);
+    });
+
     testWidgets('reschedule button opens popup options and can move to week',
         (tester) async {
       final now = DateTime.now();
@@ -883,6 +951,18 @@ void main() {
       await pumpTestFrames(tester);
 
       expect(find.text('1 still to finish'), findsOneWidget);
+    });
+
+    testWidgets('tasks header menu icon uses the shared notes sizing',
+        (tester) async {
+      await pumpTasksScreen(tester);
+
+      final menuButton = tester
+          .widgetList<AppIconActionButton>(find.byType(AppIconActionButton))
+          .firstWhere((widget) => widget.icon == Icons.menu_rounded);
+
+      expect(menuButton.size, 44);
+      expect(menuButton.iconSize, 24);
     });
   });
 }

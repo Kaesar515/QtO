@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 
 class AppDialogShell extends StatelessWidget {
   const AppDialogShell({
@@ -26,14 +29,25 @@ class AppDialogShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final width = viewportSize.width;
+    final insetPadding = responsiveDialogInsetPadding(width);
+    final maxDialogWidth = math.min(
+      maxWidth,
+      math.max(0, viewportSize.width - insetPadding.horizontal),
+    ).toDouble();
+    final maxDialogHeight = math.min(
+      maxHeight,
+      math.max(0, viewportSize.height - insetPadding.vertical),
+    ).toDouble();
 
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: AppTheme.dialogInsetPadding,
+      insetPadding: insetPadding,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: maxWidth,
-          maxHeight: maxHeight,
+          maxWidth: maxDialogWidth,
+          maxHeight: maxDialogHeight,
         ),
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -45,7 +59,7 @@ class AppDialogShell extends StatelessWidget {
             boxShadow: AppTheme.panelShadow(context),
           ),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: MainAxisSize.max,
             children: [
               Padding(
                 padding: headerPadding,

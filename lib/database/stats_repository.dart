@@ -78,12 +78,23 @@ class TaskProductivitySummary {
 
 class RoutineInsightLine {
   const RoutineInsightLine({
-    required this.title,
-    required this.detail,
+    required this.kind,
+    this.routineTitle,
+    this.weekday,
+    this.percent,
   });
 
-  final String title;
-  final String detail;
+  final RoutineInsightKind kind;
+  final String? routineTitle;
+  final int? weekday;
+  final int? percent;
+}
+
+enum RoutineInsightKind {
+  mostConsistentRoutine,
+  strongestRoutineDay,
+  weakestRoutineDay,
+  empty,
 }
 
 class PersonalScoreSummary {
@@ -432,9 +443,9 @@ class StatsRepository {
       final best = eligibleRoutines.first;
       insights.add(
         RoutineInsightLine(
-          title: 'Most consistent routine',
-          detail:
-              '${best.title} at ${(best.completionRate * 100).round()}% over the last 30 days.',
+          kind: RoutineInsightKind.mostConsistentRoutine,
+          routineTitle: best.title,
+          percent: (best.completionRate * 100).round(),
         ),
       );
     }
@@ -460,26 +471,23 @@ class StatsRepository {
       final weakest = weekdayRates.last;
       insights.add(
         RoutineInsightLine(
-          title: 'Strongest routine day',
-          detail:
-              '${weekdayShortLabel(strongest.weekday)} has the best completion rhythm at ${(strongest.rate * 100).round()}%.',
+          kind: RoutineInsightKind.strongestRoutineDay,
+          weekday: strongest.weekday,
+          percent: (strongest.rate * 100).round(),
         ),
       );
       insights.add(
         RoutineInsightLine(
-          title: 'Weakest routine day',
-          detail:
-              '${weekdayShortLabel(weakest.weekday)} is currently the easiest day to miss at ${(weakest.rate * 100).round()}%.',
+          kind: RoutineInsightKind.weakestRoutineDay,
+          weekday: weakest.weekday,
+          percent: (weakest.rate * 100).round(),
         ),
       );
     }
 
     if (insights.isEmpty) {
       insights.add(
-        const RoutineInsightLine(
-          title: 'Routine insights will grow here',
-          detail: 'Complete a few scheduled routine days to unlock pattern analysis.',
-        ),
+        const RoutineInsightLine(kind: RoutineInsightKind.empty),
       );
     }
     return insights;
@@ -542,12 +550,7 @@ class _RoutineStatsModel {
       label: 'This week',
     ),
     heatmap: <RoutineHeatmapCell>[],
-    insights: <RoutineInsightLine>[
-      RoutineInsightLine(
-        title: 'Routine insights will grow here',
-        detail: 'Complete a few routine days to unlock trend analysis.',
-      ),
-    ],
+    insights: <RoutineInsightLine>[RoutineInsightLine(kind: RoutineInsightKind.empty)],
   );
 
   final List<RoutineStreak> topStreaks;

@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/ai/ffi_bridge.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 
 typedef ChatPromptLoader = Future<String> Function();
@@ -36,6 +37,8 @@ final _gemmaControlTokenPattern = RegExp(
   r'<\|channel>(thought|final|analysis|commentary)?|<channel\|>|<channel>',
   caseSensitive: false,
 );
+const _assistantIdentityReply =
+    "I'm QtO AI, running locally on Gemma 4 on your device.";
 
 final chatConversationsProvider =
     StreamProvider.autoDispose<List<AiChatConversation>>((ref) {
@@ -99,6 +102,7 @@ class AiChatService {
   final AppDiagnosticsService diagnostics;
   final ChatAttachmentTextLoader? attachmentTextLoader;
   final Map<String, Future<String?>> _attachmentTextCache;
+  final Map<int, int> _conversationRequestGenerations = <int, int>{};
 
   Future<int> createConversation() {
     return repository.createConversation();
@@ -117,6 +121,15 @@ class AiChatService {
             normalizedAttachmentPath.isEmpty)) {
       return;
     }
+
+    final requestGeneration =
+        (_conversationRequestGenerations[conversationId] ?? 0) + 1;
+    _conversationRequestGenerations[conversationId] = requestGeneration;
+    await repository.markPendingAssistantMessagesFailed(
+      conversationId: conversationId,
+      error: 'Interrupted by a newer message.',
+    );
+    FfiBridge.requestActiveInferenceCancel();
 
     await repository.addMessage(
       conversationId: conversationId,
@@ -145,6 +158,28 @@ class AiChatService {
     );
 
     try {
+      final identityReply = _identityReplyFor(trimmedText);
+      if (identityReply != null) {
+        await repository.updateAssistantMessage(
+          messageId: assistantMessageId,
+          text: identityReply,
+        );
+        unawaited(
+          diagnostics.logEvent(
+            scope: 'ai.chat',
+            event: 'message_done',
+            data: <String, Object?>{
+              'conversationId': conversationId,
+              'assistantMessageId': assistantMessageId,
+              'elapsedMs': totalWatch.elapsedMilliseconds,
+              'chatOutcome': 'identity_reply',
+              'visibleResponseChars': identityReply.length,
+            },
+          ),
+        );
+        return;
+      }
+
       final actionResult =
           await actionHandler.tryHandleActionRequest(trimmedText);
       if (actionResult != null) {
@@ -178,8 +213,13 @@ class AiChatService {
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
         responseStream: orchestrator.processChatStream(prompt),
+        shouldAbort: () => _conversationRequestGenerations[conversationId] !=
+            requestGeneration,
       );
       var response = streamResult.rawText;
+      if (_conversationRequestGenerations[conversationId] != requestGeneration) {
+        throw const _SupersededChatReply();
+      }
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
         final attachmentText =
@@ -197,8 +237,14 @@ class AiChatService {
               attachmentText: attachmentText,
             ),
           ),
+          shouldAbort: () => _conversationRequestGenerations[conversationId] !=
+              requestGeneration,
         );
         response = retryStreamResult.rawText;
+        if (_conversationRequestGenerations[conversationId] !=
+            requestGeneration) {
+          throw const _SupersededChatReply();
+        }
         normalized = _normalizeAssistantReply(response);
       }
       if (normalized.text.isEmpty) {
@@ -221,6 +267,23 @@ class AiChatService {
             'rawResponseChars': response.length,
             'visibleResponseChars': normalized.text.length,
             'firstChunkMs': streamResult.firstChunkMs,
+          },
+        ),
+      );
+    } on _SupersededChatReply {
+      await repository.markAssistantMessageFailed(
+        messageId: assistantMessageId,
+        error: 'Interrupted by a newer message.',
+      );
+      unawaited(
+        diagnostics.logEvent(
+          scope: 'ai.chat',
+          event: 'message_failed',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'elapsedMs': totalWatch.elapsedMilliseconds,
+            'error': 'Interrupted by a newer message.',
           },
         ),
       );
@@ -255,9 +318,39 @@ class AiChatService {
     }
   }
 
+  String? _identityReplyFor(String userText) {
+    final normalized = userText.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return null;
+    }
+
+    const namePatterns = <String>[
+      'what is your name',
+      "what's your name",
+      'who are you',
+      'your name',
+      'tell me your name',
+    ];
+    const modelPatterns = <String>[
+      'which ai are you',
+      'what ai are you',
+      'which model are you',
+      'what model are you',
+      'what ai is this',
+      'what model is this',
+    ];
+
+    if (namePatterns.any(normalized.contains) ||
+        modelPatterns.any(normalized.contains)) {
+      return _assistantIdentityReply;
+    }
+    return null;
+  }
+
   Future<_ChatStreamResult> _streamAssistantReply({
     required int assistantMessageId,
     required Stream<String> responseStream,
+    required bool Function() shouldAbort,
   }) async {
     final watch = Stopwatch()..start();
     final rawBuffer = StringBuffer();
@@ -265,6 +358,9 @@ class AiChatService {
     int? firstChunkMs;
 
     await for (final chunk in responseStream) {
+      if (shouldAbort()) {
+        throw const _SupersededChatReply();
+      }
       if (chunk.isEmpty) {
         continue;
       }
@@ -281,6 +377,9 @@ class AiChatService {
       );
     }
 
+    if (shouldAbort()) {
+      throw const _SupersededChatReply();
+    }
     final finalVisibleReply = _normalizeStreamingReply(rawBuffer.toString());
     if (finalVisibleReply != lastVisibleReply) {
       await repository.updateAssistantMessageProgress(
@@ -563,4 +662,8 @@ class _ChatStreamResult {
 
   final String rawText;
   final int? firstChunkMs;
+}
+
+class _SupersededChatReply implements Exception {
+  const _SupersededChatReply();
 }

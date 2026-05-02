@@ -16,12 +16,14 @@ class _FakeChatInference implements ChatInference {
     this.response = 'Test reply',
     this.responses,
     this.streamResponses,
+    this.streamDelays = const <Duration>[],
     this.throwError = false,
   });
 
   final String response;
   final List<String>? responses;
   final List<List<String>>? streamResponses;
+  final List<Duration> streamDelays;
   final bool throwError;
   String? lastPrompt;
   int callCount = 0;
@@ -58,6 +60,13 @@ class _FakeChatInference implements ChatInference {
     }
     if (streamResponses != null &&
         _streamResponseIndex < streamResponses!.length) {
+      final delayIndex = _streamResponseIndex;
+      final delay = delayIndex < streamDelays.length
+          ? streamDelays[delayIndex]
+          : Duration.zero;
+      if (delay > Duration.zero) {
+        await Future<void>.delayed(delay);
+      }
       yield* Stream<String>.fromIterable(
           streamResponses![_streamResponseIndex++]);
       return;
@@ -587,6 +596,69 @@ void main() {
       expect(doneEvent.data?['chatOutcome'], 'action_parse_failure');
       expect(doneEvent.data?['actionStatus'], 'parseFailure');
       expect(inference.lastPrompt, isNull);
+    });
+
+    test('answers the assistant identity without calling the model', () async {
+      final inference = _FakeChatInference(response: 'This should not be used');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'What is your name?',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages.last.content, contains('QtO AI'));
+      expect(messages.last.content, contains('Gemma 4'));
+      expect(inference.lastPrompt, isNull);
+    });
+
+    test('newer chat message supersedes the older pending reply', () async {
+      final inference = _FakeChatInference(
+        streamResponses: const <List<String>>[
+          <String>['Old reply'],
+          <String>['New reply'],
+        ],
+        streamDelays: const <Duration>[
+          Duration(milliseconds: 40),
+          Duration.zero,
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      final firstSend = service.sendMessage(
+        conversationId: conversationId,
+        text: 'first',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final secondSend = service.sendMessage(
+        conversationId: conversationId,
+        text: 'second',
+      );
+      await Future.wait([firstSend, secondSend]);
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages, hasLength(4));
+      expect(messages[1].status, AiChatMessageStatus.failed.value);
+      expect(messages[1].error, contains('newer message'));
+      expect(messages.last.content, 'New reply');
+      expect(messages.last.status, AiChatMessageStatus.sent.value);
     });
   });
 }

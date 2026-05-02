@@ -11,6 +11,7 @@ import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
@@ -150,35 +151,77 @@ class _FakeScenarioRunner implements AiNoteScenarioRunner {
 }
 
 void main() {
+  Future<void> pumpSettingsScreen(
+    WidgetTester tester, {
+    required List<Override> overrides,
+    Locale? locale,
+    double textScale = 1,
+    Size size = const Size(800, 1280),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: overrides,
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          builder: (context, child) {
+            final mediaQuery = MediaQuery.of(context);
+            return MediaQuery(
+              data: mediaQuery.copyWith(
+                textScaler: TextScaler.linear(textScale),
+              ),
+              child: child!,
+            );
+          },
+          home: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('settings screen exposes clear diagnostics control', (
     tester,
   ) async {
     final diagnostics = _FakeDiagnosticsService();
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
-          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
-          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: const SettingsScreen(),
-        ),
-      ),
+    await pumpSettingsScreen(
+      tester,
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('AI Settings'),
+      250,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
 
     expect(find.text('AI Settings'), findsOneWidget);
     expect(find.textContaining('Gemma 4 E2B'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Clear Diagnostics Log'),
+      find.text('Maintenance Tools'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Maintenance Tools'), findsOneWidget);
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
     expect(find.text('Clear Diagnostics Log'), findsOneWidget);
 
     await tester.tap(find.text('Clear Diagnostics Log'));
@@ -187,6 +230,216 @@ void main() {
 
     expect(diagnostics.clearCalls, 1);
     expect(find.text('Temporary diagnostics were cleared.'), findsOneWidget);
+  });
+
+  testWidgets('settings screen exposes inline theme mode controls', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+
+    await pumpSettingsScreen(
+      tester,
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    expect(find.byKey(const ValueKey('theme-mode-dark')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-mode-light')), findsOneWidget);
+    expect(find.byKey(const ValueKey('theme-mode-system')), findsOneWidget);
+
+    await tester.tap(find.text('Light Mode'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose Theme'), findsNothing);
+    expect(find.text('Light Mode'), findsWidgets);
+  });
+
+  testWidgets('settings screen uses paired section rows on large tablets', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+
+    await pumpSettingsScreen(
+      tester,
+      size: const Size(1366, 1024),
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    final appearance = tester.getTopLeft(find.text('APPEARANCE'));
+    final behavior = tester.getTopLeft(find.text('APP BEHAVIOR'));
+    final ai = tester.getTopLeft(find.text('AI'));
+    final dataManagement = tester.getTopLeft(find.text('DATA MANAGEMENT'));
+
+    expect((appearance.dy - behavior.dy).abs(), lessThan(24));
+    expect(behavior.dx, greaterThan(appearance.dx + 220));
+    expect((ai.dy - dataManagement.dy).abs(), lessThan(24));
+    expect(dataManagement.dx, greaterThan(ai.dx + 220));
+  });
+
+  testWidgets('arabic locale localizes about dialog and maintenance banner', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+
+    await pumpSettingsScreen(
+      tester,
+      locale: const Locale('ar'),
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('QtO'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('QtO'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('يحفظ QtO'), findsOneWidget);
+    expect(find.textContaining('الإصدار:'), findsOneWidget);
+    expect(find.textContaining('الذكاء المحلي:'), findsOneWidget);
+    expect(find.textContaining('Version:'), findsNothing);
+
+    await tester.tap(find.text('حسنًا'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('أدوات الصيانة'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('أدوات الصيانة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('مسح سجل التشخيص'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('تم مسح سجلات التشخيص المؤقتة.'), findsOneWidget);
+  });
+
+  testWidgets('clear all data requires a second typed confirmation', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await pumpSettingsScreen(
+      tester,
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Maintenance Tools'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clear All Data'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Clear All Data?'), findsOneWidget);
+
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Final Confirmation'), findsOneWidget);
+    expect(find.text('What is 2 + 2?'), findsOneWidget);
+
+    final deleteButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Delete everything'),
+    );
+    expect(deleteButton.onPressed, isNull);
+
+    await tester.enterText(find.byType(TextField).last, '4');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Delete everything'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(diagnostics.clearCalls, 1);
+    expect(find.text('All data cleared.'), findsOneWidget);
+  });
+
+  testWidgets(
+      'clear all data dialogs survive compact German width with larger text',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await pumpSettingsScreen(
+      tester,
+      size: const Size(320, 640),
+      locale: const Locale('de'),
+      textScale: 1.6,
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Wartungswerkzeuge'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Wartungswerkzeuge'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.scrollUntilVisible(
+      find.text('Alle Daten löschen'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Alle Daten löschen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alle Daten löschen?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.scrollUntilVisible(
+      find.text('Weiter'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Letzte Bestätigung'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('settings screen exposes explicit AI quality review export', (
@@ -216,13 +469,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Export AI Quality Review'),
+      find.text('Maintenance Tools'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Run AI Action Recall Smoke Test'), findsOneWidget);
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Export AI Quality Review'));
     await tester.pumpAndSettle();
@@ -268,10 +522,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Export AI Quality Review'),
+      find.text('Maintenance Tools'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Export AI Quality Review'));
@@ -318,10 +575,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Export AI Quality Review'),
+      find.text('Maintenance Tools'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
     await tester.pumpAndSettle();
 
     expect(
@@ -367,10 +627,16 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Run AI Scenario Coverage Test'),
+      find.text('Maintenance Tools'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('AI Scenario Tools'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Run AI Scenario Coverage Test'));
