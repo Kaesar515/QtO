@@ -58,6 +58,15 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   bool _handledInitialReview = false;
 
   @override
+  void didUpdateWidget(covariant InboxScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialNoteId != widget.initialNoteId ||
+        oldWidget.initialNoteRevision != widget.initialNoteRevision) {
+      _handledInitialReview = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ref = this.ref;
     final l10n = appL10n(context);

@@ -24,20 +24,10 @@ const _panelLogoAsset = 'assets/logo/qto_logo_icon_transparent.png';
 class MainNavigation extends ConsumerStatefulWidget {
   const MainNavigation({
     super.key,
-    required this.currentIndex,
-    required this.body,
+    required this.navigationShell,
   });
 
-  final int currentIndex;
-  final Widget body;
-
-  static const List<String> _tabRoutes = <String>[
-    '/inbox',
-    '/tasks',
-    '/notes',
-    '/routine',
-    '/stats',
-  ];
+  final StatefulNavigationShell navigationShell;
 
   @override
   ConsumerState<MainNavigation> createState() => _MainNavigationState();
@@ -79,14 +69,15 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 
   Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
-    if (index != widget.currentIndex && ref.read(aiChatSheetOpenProvider)) {
+    if (index != widget.navigationShell.currentIndex &&
+        ref.read(aiChatSheetOpenProvider)) {
       await Navigator.of(context, rootNavigator: true).maybePop();
       ref.read(aiChatSheetOpenProvider.notifier).state = false;
     }
-    if (index == widget.currentIndex) {
+    if (index == widget.navigationShell.currentIndex) {
       return;
     }
-    context.go(MainNavigation._tabRoutes[index]);
+    widget.navigationShell.goBranch(index);
   }
 
   @override
@@ -94,10 +85,6 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     final theme = Theme.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final l10n = appL10n(context);
-    final pendingCount = ref.watch(pendingSuggestionsProvider).maybeWhen(
-          data: (items) => items.length,
-          orElse: () => 0,
-        );
 
     return Scaffold(
       key: _scaffoldKey,
@@ -105,7 +92,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
         drawerWidth: responsiveDrawerWidth(width),
       ),
       body: SizedBox.expand(
-        child: widget.body,
+        child: widget.navigationShell,
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -124,18 +111,12 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
               maxWidth: largeScreenNavMaxWidth,
             ),
             child: BottomNavigationBar(
-              currentIndex: widget.currentIndex,
+              currentIndex: widget.navigationShell.currentIndex,
               onTap: (index) => _onTap(context, ref, index),
               items: [
                 BottomNavigationBarItem(
-                  icon: _InboxNavIcon(
-                    active: false,
-                    pendingCount: pendingCount,
-                  ),
-                  activeIcon: _InboxNavIcon(
-                    active: true,
-                    pendingCount: pendingCount,
-                  ),
+                  icon: const _InboxBottomNavItem(active: false),
+                  activeIcon: const _InboxBottomNavItem(active: true),
                   label: l10n.navInbox,
                 ),
                 BottomNavigationBarItem(
@@ -173,6 +154,29 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _InboxBottomNavItem extends ConsumerWidget {
+  const _InboxBottomNavItem({required this.active});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pendingCount = ref.watch(
+      pendingSuggestionsProvider.select(
+        (value) => value.maybeWhen(
+          data: (items) => items.length,
+          orElse: () => 0,
+        ),
+      ),
+    );
+
+    return _InboxNavIcon(
+      active: active,
+      pendingCount: pendingCount,
     );
   }
 }

@@ -174,6 +174,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   static const Duration _noteDragHandleDelay = Duration(milliseconds: 220);
 
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   _NotesViewMode _viewMode = _NotesViewMode.grid;
   _NotesSortMode _sortMode = _NotesSortMode.manual;
@@ -191,8 +192,19 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _setSearchQueryDebounced(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 160), () {
+      if (!mounted) {
+        return;
+      }
+      ref.read(searchQueryProvider.notifier).state = value;
+    });
   }
 
   bool _canShowOriginal(Note note) {
@@ -435,6 +447,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             const <String, int>{};
     final query = ref.watch(searchQueryProvider);
     final renderMode = _renderMode;
+    final width = MediaQuery.sizeOf(context).width;
+    final screenPadding = responsiveScreenPadding(width);
 
     return Material(
       color: AppTheme.pageBackgroundColor(context),
@@ -445,10 +459,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               children: [
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                    responsiveScreenPadding(MediaQuery.sizeOf(context).width).left,
+                    screenPadding.left,
                     8,
-                    responsiveScreenPadding(MediaQuery.sizeOf(context).width)
-                        .right,
+                    screenPadding.right,
                     6,
                   ),
                   child: _buildTopBar(context),
@@ -480,6 +493,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                           if (pinnedNotes.isNotEmpty)
                             ..._buildNoteSectionSlivers(
                               context: context,
+                              screenPadding: screenPadding,
                               allNotes: notes,
                               sectionNotes: pinnedNotes,
                               labelColorDefaults: labelColorDefaults,
@@ -489,13 +503,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                           if (pinnedNotes.isNotEmpty && regularNotes.isNotEmpty)
                             SliverPadding(
                               padding: EdgeInsets.fromLTRB(
-                                responsiveScreenPadding(
-                                  MediaQuery.sizeOf(context).width,
-                                ).left,
+                                screenPadding.left,
                                 20,
-                                responsiveScreenPadding(
-                                  MediaQuery.sizeOf(context).width,
-                                ).right,
+                                screenPadding.right,
                                 20,
                               ),
                               sliver: const SliverToBoxAdapter(
@@ -505,6 +515,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                           if (regularNotes.isNotEmpty)
                             ..._buildNoteSectionSlivers(
                               context: context,
+                              screenPadding: screenPadding,
                               allNotes: notes,
                               sectionNotes: regularNotes,
                               labelColorDefaults: labelColorDefaults,
@@ -567,8 +578,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           child: AppSearchBar(
             controller: _searchController,
             hintText: l10n.notesSearchHint,
-            onChanged: (value) =>
-                ref.read(searchQueryProvider.notifier).state = value,
+            onChanged: _setSearchQueryDebounced,
             trailing: [
               AppIconActionButton(
                 icon: _viewMode == _NotesViewMode.grid
@@ -691,6 +701,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   List<Widget> _buildNoteSectionSlivers({
     required BuildContext context,
+    required EdgeInsets screenPadding,
     required List<Note> allNotes,
     required List<Note> sectionNotes,
     required Map<String, int> labelColorDefaults,
@@ -705,9 +716,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       return <Widget>[
         SliverPadding(
           padding: EdgeInsets.fromLTRB(
-            responsiveScreenPadding(MediaQuery.sizeOf(context).width).left,
+            screenPadding.left,
             8,
-            responsiveScreenPadding(MediaQuery.sizeOf(context).width).right,
+            screenPadding.right,
             0,
           ),
           sliver: SliverList(
@@ -738,7 +749,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final screenPadding = responsiveScreenPadding(viewportWidth);
     final gridWidth = viewportWidth - screenPadding.horizontal;
     final maxCrossAxisExtent = isCompactLayout(viewportWidth) ? 220.0 : 240.0;
     final estimatedColumnCount =
@@ -843,55 +853,57 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     bool dragging = false,
     bool includeDragHandle = true,
   }) {
-    return _ScopedNoteCard(
-      key: ValueKey(note.id),
-      note: note,
-      showOriginal: _isShowingOriginal(note),
-      onVersionChanged: (showOriginal) => _setShowOriginal(note, showOriginal),
-      viewMode: _viewMode == _NotesViewMode.grid
-          ? NoteCardViewMode.grid
-          : NoteCardViewMode.list,
-      colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
-      noteBackendLabel: noteBackendLabel,
-      performanceMode: switch (renderMode) {
-        _NotesRenderMode.normal => NoteCardPerformanceMode.normal,
-        _NotesRenderMode.queueActive => NoteCardPerformanceMode.queueActive,
-        _NotesRenderMode.queueHot => NoteCardPerformanceMode.queueHot,
-      },
-      dragging: dragging,
-      onBuildReported: () => _recordNoteCardBuild(note.id),
-      onTap: (attachments) => _showEditNoteDialog(
-        context,
-        note,
-        attachments,
-        showOriginal: _isShowingOriginal(note),
-      ),
-      onLongPressStart: (details, attachments, pendingSuggestionCount) =>
-          _showNoteActionsSheet(
-        context: context,
-        globalPosition: details.globalPosition,
+    return RepaintBoundary(
+      child: _ScopedNoteCard(
+        key: ValueKey(note.id),
         note: note,
-        attachments: attachments,
-        pendingSuggestionCount: pendingSuggestionCount,
+        showOriginal: _isShowingOriginal(note),
+        onVersionChanged: (showOriginal) => _setShowOriginal(note, showOriginal),
+        viewMode: _viewMode == _NotesViewMode.grid
+            ? NoteCardViewMode.grid
+            : NoteCardViewMode.list,
+        colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
+        noteBackendLabel: noteBackendLabel,
+        performanceMode: switch (renderMode) {
+          _NotesRenderMode.normal => NoteCardPerformanceMode.normal,
+          _NotesRenderMode.queueActive => NoteCardPerformanceMode.queueActive,
+          _NotesRenderMode.queueHot => NoteCardPerformanceMode.queueHot,
+        },
+        dragging: dragging,
+        onBuildReported: () => _recordNoteCardBuild(note.id),
+        onTap: (attachments) => _showEditNoteDialog(
+          context,
+          note,
+          attachments,
+          showOriginal: _isShowingOriginal(note),
+        ),
+        onLongPressStart: (details, attachments, pendingSuggestionCount) =>
+            _showNoteActionsSheet(
+          context: context,
+          globalPosition: details.globalPosition,
+          note: note,
+          attachments: attachments,
+          pendingSuggestionCount: pendingSuggestionCount,
+        ),
+        onPin: () => ref.read(notesRepositoryProvider).togglePin(note.id),
+        onCopy: () => _copyNote(note),
+        onSend: () => _showExportNoteDialog(note),
+        onDelete: () => _moveNoteToTrash(note),
+        onReviewAi: () => _showAiReviewSheet(context, note),
+        onAiStatusTap: () => _showAiReviewSheet(context, note),
+        dragHandle: includeDragHandle
+            ? _buildDragHandle(
+                context: context,
+                note: note,
+                sectionNotes: sectionNotes,
+                allNotes: allNotes,
+                labelColorDefaults: labelColorDefaults,
+                noteBackendLabel: noteBackendLabel,
+                renderMode: renderMode,
+                width: width,
+              )
+            : null,
       ),
-      onPin: () => ref.read(notesRepositoryProvider).togglePin(note.id),
-      onCopy: () => _copyNote(note),
-      onSend: () => _showExportNoteDialog(note),
-      onDelete: () => _moveNoteToTrash(note),
-      onReviewAi: () => _showAiReviewSheet(context, note),
-      onAiStatusTap: () => _showAiReviewSheet(context, note),
-      dragHandle: includeDragHandle
-          ? _buildDragHandle(
-              context: context,
-              note: note,
-              sectionNotes: sectionNotes,
-              allNotes: allNotes,
-              labelColorDefaults: labelColorDefaults,
-              noteBackendLabel: noteBackendLabel,
-              renderMode: renderMode,
-              width: width,
-            )
-          : null,
     );
   }
 

@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mind_flow/ui/screens/ai_settings_screen.dart';
+import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
 import 'package:mind_flow/ui/screens/notes_screen.dart';
-import 'package:mind_flow/ui/screens/tasks_screen.dart';
 import 'package:mind_flow/ui/screens/routine_screen.dart';
-import 'package:mind_flow/ui/screens/stats_screen.dart';
-import 'package:mind_flow/ui/screens/inbox_screen.dart';
-import 'package:mind_flow/ui/screens/ai_settings_screen.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
+import 'package:mind_flow/ui/screens/stats_screen.dart';
+import 'package:mind_flow/ui/screens/tasks_screen.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 
 // Placeholder screens for routes not yet implemented
@@ -48,57 +48,59 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const TrashScreen(),
     ),
-    GoRoute(
-      path: '/inbox',
-      pageBuilder: (context, state) => NoTransitionPage<void>(
-        child: MainNavigation(
-          currentIndex: 0,
-          body: InboxScreen(
-            initialNoteId: int.tryParse(
-              state.uri.queryParameters['noteId'] ?? '',
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, navigationShell) => MainNavigation(
+        navigationShell: navigationShell,
+      ),
+      branches: [
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/inbox',
+              builder: (context, state) => InboxScreen(
+                initialNoteId: int.tryParse(
+                  state.uri.queryParameters['noteId'] ?? '',
+                ),
+                initialNoteRevision: int.tryParse(
+                  state.uri.queryParameters['noteRevision'] ?? '',
+                ),
+              ),
             ),
-            initialNoteRevision: int.tryParse(
-              state.uri.queryParameters['noteRevision'] ?? '',
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/tasks',
+              builder: (context, state) => const TasksScreen(),
             ),
-          ),
+          ],
         ),
-      ),
-    ),
-    GoRoute(
-      path: '/tasks',
-      pageBuilder: (context, state) => const NoTransitionPage<void>(
-        child: MainNavigation(
-          currentIndex: 1,
-          body: TasksScreen(),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/notes',
+              builder: (context, state) => const NotesScreen(),
+            ),
+          ],
         ),
-      ),
-    ),
-    GoRoute(
-      path: '/notes',
-      pageBuilder: (context, state) => const NoTransitionPage<void>(
-        child: MainNavigation(
-          currentIndex: 2,
-          body: NotesScreen(),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/routine',
+              builder: (context, state) => const RoutineScreen(),
+            ),
+          ],
         ),
-      ),
-    ),
-    GoRoute(
-      path: '/routine',
-      pageBuilder: (context, state) => const NoTransitionPage<void>(
-        child: MainNavigation(
-          currentIndex: 3,
-          body: RoutineScreen(),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/stats',
+              builder: (context, state) => const StatsScreen(),
+            ),
+          ],
         ),
-      ),
-    ),
-    GoRoute(
-      path: '/stats',
-      pageBuilder: (context, state) => const NoTransitionPage<void>(
-        child: MainNavigation(
-          currentIndex: 4,
-          body: StatsScreen(),
-        ),
-      ),
+      ],
     ),
   ],
 );

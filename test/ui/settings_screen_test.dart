@@ -257,7 +257,7 @@ void main() {
     expect(find.text('Light Mode'), findsWidgets);
   });
 
-  testWidgets('settings screen uses paired section rows on large tablets', (
+  testWidgets('settings screen uses three responsive columns on wide tablets', (
     tester,
   ) async {
     final diagnostics = _FakeDiagnosticsService();
@@ -276,11 +276,14 @@ void main() {
     final behavior = tester.getTopLeft(find.text('APP BEHAVIOR'));
     final ai = tester.getTopLeft(find.text('AI'));
     final dataManagement = tester.getTopLeft(find.text('DATA MANAGEMENT'));
+    final about = tester.getTopLeft(find.text('ABOUT'));
 
     expect((appearance.dy - behavior.dy).abs(), lessThan(24));
+    expect((behavior.dy - ai.dy).abs(), lessThan(24));
     expect(behavior.dx, greaterThan(appearance.dx + 220));
-    expect((ai.dy - dataManagement.dy).abs(), lessThan(24));
-    expect(dataManagement.dx, greaterThan(ai.dx + 220));
+    expect(ai.dx, greaterThan(behavior.dx + 220));
+    expect(dataManagement.dy, greaterThan(appearance.dy + 220));
+    expect((dataManagement.dy - about.dy).abs(), lessThan(24));
   });
 
   testWidgets('arabic locale localizes about dialog and maintenance banner', (

@@ -60,6 +60,39 @@ class _LooseRootBranchScreen extends StatelessWidget {
   }
 }
 
+class _RetainedNotesBranchScreen extends StatefulWidget {
+  const _RetainedNotesBranchScreen();
+
+  @override
+  State<_RetainedNotesBranchScreen> createState() =>
+      _RetainedNotesBranchScreenState();
+}
+
+class _RetainedNotesBranchScreenState extends State<_RetainedNotesBranchScreen> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      child: Center(
+        child: SizedBox(
+          width: 260,
+          child: TextField(
+            key: const ValueKey<String>('retained-notes-field'),
+            controller: _controller,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   Future<void> pumpNavigationShell(
     WidgetTester tester, {
@@ -79,40 +112,56 @@ void main() {
     final router = GoRouter(
       initialLocation: '/notes',
       routes: <RouteBase>[
-        GoRoute(
-          path: '/inbox',
-          builder: (context, state) => const MainNavigation(
-            currentIndex: 0,
-            body: _PlaceholderBranchScreen('Inbox branch'),
+        StatefulShellRoute.indexedStack(
+          builder: (context, state, navigationShell) => MainNavigation(
+            navigationShell: navigationShell,
           ),
-        ),
-        GoRoute(
-          path: '/tasks',
-          builder: (context, state) => const MainNavigation(
-            currentIndex: 1,
-            body: _PlaceholderBranchScreen('Tasks branch'),
-          ),
-        ),
-        GoRoute(
-          path: '/notes',
-          builder: (context, state) => MainNavigation(
-            currentIndex: 2,
-            body: notesBody,
-          ),
-        ),
-        GoRoute(
-          path: '/routine',
-          builder: (context, state) => const MainNavigation(
-            currentIndex: 3,
-            body: _PlaceholderBranchScreen('Routine branch'),
-          ),
-        ),
-        GoRoute(
-          path: '/stats',
-          builder: (context, state) => const MainNavigation(
-            currentIndex: 4,
-            body: _PlaceholderBranchScreen('Stats branch'),
-          ),
+          branches: <StatefulShellBranch>[
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: '/inbox',
+                  builder: (context, state) =>
+                      const _PlaceholderBranchScreen('Inbox branch'),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: '/tasks',
+                  builder: (context, state) =>
+                      const _PlaceholderBranchScreen('Tasks branch'),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: '/notes',
+                  builder: (context, state) => notesBody,
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: '/routine',
+                  builder: (context, state) =>
+                      const _PlaceholderBranchScreen('Routine branch'),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: '/stats',
+                  builder: (context, state) =>
+                      const _PlaceholderBranchScreen('Stats branch'),
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );
@@ -205,6 +254,34 @@ void main() {
       );
 
       expect(looseBranchSize.height, greaterThan(700));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'main navigation keeps tab state alive across bottom-nav switches',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        notesBody: const _RetainedNotesBranchScreen(),
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('retained-notes-field')),
+        'kept alive',
+      );
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.text('TASKS').last);
+      await pumpTestFrames(tester);
+      expect(find.text('Tasks branch'), findsOneWidget);
+
+      await tester.tap(find.text('NOTES').last);
+      await pumpTestFrames(tester);
+
+      expect(find.text('kept alive'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

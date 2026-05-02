@@ -1,5 +1,7 @@
 ﻿import 'dart:async';
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,8 +56,7 @@ class SettingsScreen extends ConsumerWidget {
           builder: (context, constraints) {
             final padding = responsiveScreenPadding(constraints.maxWidth);
             final textScale = MediaQuery.textScalerOf(context).scale(1);
-            final useTwoColumnSections =
-                constraints.maxWidth >= 980 && textScale <= 1.2;
+            final availableWidth = constraints.maxWidth - padding.horizontal;
             final sectionCards = <Widget>[
               _SettingsSectionCard(
                 title: l10n.appearanceSectionTitle,
@@ -183,10 +184,13 @@ class SettingsScreen extends ConsumerWidget {
                 padding.right,
                 padding.bottom,
               ),
-              children: _buildSettingsSections(
-                sectionCards,
-                useTwoColumn: useTwoColumnSections,
-              ),
+              children: [
+                _buildResponsiveSettingsSections(
+                  sectionCards,
+                  availableWidth: availableWidth,
+                  textScale: textScale,
+                ),
+              ],
             );
           },
         ),
@@ -194,47 +198,34 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  List<Widget> _buildSettingsSections(
+  Widget _buildResponsiveSettingsSections(
     List<Widget> sections, {
-    required bool useTwoColumn,
+    required double availableWidth,
+    required double textScale,
   }) {
-    if (!useTwoColumn) {
-      return _interleaveSettingsSpacing(sections);
-    }
+    const gap = 18.0;
+    final minCardWidth = textScale > 1.2 ? 420.0 : 340.0;
+    const maxColumns = 3;
+    final columns = math.max(
+      1,
+      math.min(
+        maxColumns,
+        ((availableWidth + gap) / (minCardWidth + gap)).floor(),
+      ),
+    );
+    final cardWidth = (availableWidth - gap * (columns - 1)) / columns;
 
-    final rows = <Widget>[];
-    for (var index = 0; index < sections.length; index += 2) {
-      final secondIndex = index + 1;
-      rows.add(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: sections[index]),
-            const SizedBox(width: 18),
-            Expanded(
-              child: secondIndex < sections.length
-                  ? sections[secondIndex]
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
-      );
-      if (secondIndex < sections.length || index < sections.length - 2) {
-        rows.add(const SizedBox(height: 18));
-      }
-    }
-    return rows;
-  }
-
-  List<Widget> _interleaveSettingsSpacing(List<Widget> sections) {
-    final children = <Widget>[];
-    for (var index = 0; index < sections.length; index += 1) {
-      if (index > 0) {
-        children.add(const SizedBox(height: 18));
-      }
-      children.add(sections[index]);
-    }
-    return children;
+    return Wrap(
+      spacing: gap,
+      runSpacing: gap,
+      children: [
+        for (final section in sections)
+          SizedBox(
+            width: cardWidth,
+            child: section,
+          ),
+      ],
+    );
   }
 
   void _showPlannedSettingDialog(

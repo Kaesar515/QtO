@@ -450,6 +450,32 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('notes search waits for debounce before filtering', (
+      tester,
+    ) async {
+      await repository.addNote('Meeting note', 'Alpha');
+      await repository.addNote('Shopping list', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      expect(find.text('Meeting note'), findsOneWidget);
+      expect(find.text('Shopping list'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'Meeting');
+      await tester.pump();
+
+      expect(find.text('Meeting note'), findsOneWidget);
+      expect(find.text('Shopping list'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 200));
+      await pumpTestFrames(tester);
+
+      expect(find.text('Meeting note'), findsOneWidget);
+      expect(find.text('Shopping list'), findsNothing);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('queue activity does not cause repeated visible-note churn',
         (tester) async {
       for (var index = 0; index < 8; index++) {
