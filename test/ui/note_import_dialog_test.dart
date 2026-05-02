@@ -10,6 +10,8 @@ import 'package:mind_flow/services/backup_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/note_import_dialog.dart';
 
+import '../helpers/overflow_test_guard.dart';
+
 class _FakeBackupService extends BackupService {
   static final AppDatabase _db =
       AppDatabase.forTesting(NativeDatabase.memory());
@@ -212,6 +214,7 @@ void main() {
   testWidgets(
     'note import dialog survives compact German width with larger text',
     (tester) async {
+      final collector = FlutterErrorCollector()..start();
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(() {
@@ -271,6 +274,8 @@ void main() {
 
       expect(find.byType(NoteImportDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
+      collector.expectNoOverflow();
+      collector.stop();
     },
   );
 }

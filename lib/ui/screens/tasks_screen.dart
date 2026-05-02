@@ -819,28 +819,29 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       },
       builder: (context, candidates, rejected) {
         final isTargeted = candidates.isNotEmpty;
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+        return Padding(
           padding: isTargeted ? const EdgeInsets.all(2) : EdgeInsets.zero,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            border: isTargeted
-                ? Border.all(color: AppTheme.primary.withValues(alpha: 0.82))
-                : null,
-          ),
-          child: _buildTaskCard(
-            context: context,
-            task: task,
-            visibleTasks: visibleTasks,
-            allTasks: allTasks,
-            width: width,
-            dragging: _draggingTaskId == task.id,
-            dragHandle: _buildTaskDragHandle(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              border: isTargeted
+                  ? Border.all(color: AppTheme.primary.withValues(alpha: 0.82))
+                  : null,
+            ),
+            child: _buildTaskCard(
               context: context,
               task: task,
               visibleTasks: visibleTasks,
               allTasks: allTasks,
               width: width,
+              dragging: _draggingTaskId == task.id,
+              dragHandle: _buildTaskDragHandle(
+                context: context,
+                task: task,
+                visibleTasks: visibleTasks,
+                allTasks: allTasks,
+                width: width,
+              ),
             ),
           ),
         );
@@ -874,8 +875,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ? onSurface.withValues(alpha: 0.04)
         : priorityColor.withValues(
             alpha: strongerLightTint
-                ? (dragging ? 0.29 : 0.21)
-                : (dragging ? 0.22 : 0.16),
+                ? (dragging ? 0.32 : 0.23)
+                : (dragging ? 0.24 : 0.18),
           );
     final dueAt = task.dueAt;
     final collapsedDueText = task.placement == TaskPlacement.week.value
@@ -890,37 +891,37 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ? null
             : collapsedDueText;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onLongPressStart: (details) => _showTaskActionsSheet(
-        context: context,
-        globalPosition: details.globalPosition,
-        task: task,
-        allTasks: allTasks,
-        visibleTasks: visibleTasks,
-      ),
-      child: AnimatedContainer(
-        key: ValueKey('task-card-border-${task.id}'),
-        duration: const Duration(milliseconds: 140),
-        width: width,
-        child: Stack(
-          children: [
-            GlassCard(
-              onTap: () => _toggleTaskExpansion(task.id),
-              backgroundColor: fillColor,
-              borderColor: borderColor,
-              padding: EdgeInsets.fromLTRB(
-                14,
-                14,
-                14,
-                dragHandle != null
-                    ? (isExpanded ? 30 : 24)
-                    : (isExpanded ? 14 : 12),
-              ),
-              child: AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: Column(
+    return RepaintBoundary(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPressStart: (details) => _showTaskActionsSheet(
+          context: context,
+          globalPosition: details.globalPosition,
+          task: task,
+          allTasks: allTasks,
+          visibleTasks: visibleTasks,
+        ),
+        child: SizedBox(
+          key: ValueKey('task-card-border-${task.id}'),
+          width: width,
+          child: Stack(
+            children: [
+              GlassCard(
+                onTap: () => _toggleTaskExpansion(task.id),
+                backgroundColor: fillColor,
+                borderColor: borderColor,
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  14,
+                  14,
+                  dragHandle != null
+                      ? (isExpanded ? 30 : 24)
+                      : (isExpanded ? 14 : 12),
+                ),
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 90),
+                  curve: Curves.easeOutCubic,
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
@@ -1130,20 +1131,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       ),
                     ],
                   ],
+                  ),
                 ),
               ),
-            ),
-            if (dragHandle != null)
-              Positioned(
-                bottom: 3,
-                left: 0,
-                right: 0,
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: dragHandle,
+              if (dragHandle != null)
+                Positioned(
+                  bottom: 3,
+                  left: 0,
+                  right: 0,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: dragHandle,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1245,16 +1247,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         color: Colors.transparent,
         child: SizedBox(
           width: width,
-          child: Opacity(
-            opacity: 0.96,
-            child: _buildTaskCard(
-              context: context,
-              task: task,
-              visibleTasks: visibleTasks,
-              allTasks: allTasks,
-              width: width,
-              dragging: true,
-            ),
+          child: _buildTaskCard(
+            context: context,
+            task: task,
+            visibleTasks: visibleTasks,
+            allTasks: allTasks,
+            width: width,
+            dragging: true,
           ),
         ),
       ),

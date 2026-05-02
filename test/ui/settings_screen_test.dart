@@ -16,6 +16,8 @@ import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
 
+import '../helpers/overflow_test_guard.dart';
+
 class _FakeDiagnosticsService implements AppDiagnosticsService {
   var clearCalls = 0;
 
@@ -392,6 +394,7 @@ void main() {
   testWidgets(
       'clear all data dialogs survive compact German width with larger text',
       (tester) async {
+    final collector = FlutterErrorCollector()..start();
     final diagnostics = _FakeDiagnosticsService();
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
@@ -443,6 +446,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Letzte Bestätigung'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    collector.expectNoOverflow();
+    collector.stop();
   });
 
   testWidgets('settings screen exposes explicit AI quality review export', (

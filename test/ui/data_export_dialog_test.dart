@@ -4,6 +4,8 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/data_export_dialog.dart';
 
+import '../helpers/overflow_test_guard.dart';
+
 class _DialogLauncher extends StatefulWidget {
   const _DialogLauncher();
 
@@ -61,6 +63,7 @@ void main() {
   testWidgets(
     'data export dialog survives compact German width with larger text',
     (tester) async {
+      final collector = FlutterErrorCollector()..start();
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(() {
@@ -90,6 +93,8 @@ void main() {
 
       expect(find.byType(DataExportDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
+      collector.expectNoOverflow();
+      collector.stop();
     },
   );
 }

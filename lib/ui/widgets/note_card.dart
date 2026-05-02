@@ -117,13 +117,7 @@ class _NoteCardState extends State<NoteCard> {
   Widget? _buildStatusBadge({required bool compact}) {
     if (widget.pendingSuggestionCount > 0) {
       return _StatusBadge(
-        text: compact
-            ? (widget.pendingSuggestionCount == 1
-                ? 'AI'
-                : '${widget.pendingSuggestionCount} AI')
-            : (widget.pendingSuggestionCount == 1
-                ? '1 AI ACTION'
-                : '${widget.pendingSuggestionCount} AI ACTIONS'),
+        text: '${widget.pendingSuggestionCount}',
         icon: Icons.auto_awesome_rounded,
         color: AppTheme.primary,
         onTap: widget.onReviewAi,
@@ -210,7 +204,22 @@ class _NoteCardState extends State<NoteCard> {
   List<BoxShadow> _panelShadow(BuildContext context) {
     switch (widget.performanceMode) {
       case NoteCardPerformanceMode.normal:
-        return AppTheme.panelShadow(context);
+        if (AppTheme.isDark(context)) {
+          return const <BoxShadow>[
+            BoxShadow(
+              color: Color(0x52000000),
+              blurRadius: 22,
+              offset: Offset(0, 14),
+            ),
+          ];
+        }
+        return const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x100E1218),
+            blurRadius: 14,
+            offset: Offset(0, 5),
+          ),
+        ];
       case NoteCardPerformanceMode.queueActive:
         if (AppTheme.isDark(context)) {
           return const <BoxShadow>[
@@ -312,39 +321,38 @@ class _NoteCardState extends State<NoteCard> {
         ? (hasAttachments ? 1 : (hasTags ? 2 : 3))
         : (hasAttachments ? 2 : 3);
 
-    return SizedBox(
-      height: cardHeight,
-      child: Opacity(
-        opacity: widget.dragging ? 0.78 : 1,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: borderColor),
-            boxShadow: _panelShadow(context),
-          ),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onLongPress: widget.onLongPress,
-            onLongPressStart: widget.onLongPressStart,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: widget.onTap,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 13, 13, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+    final cardContent = DecoratedBox(
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: borderColor),
+        boxShadow: _panelShadow(context),
+      ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: widget.onLongPress,
+        onLongPressStart: widget.onLongPressStart,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: widget.onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(13, 13, 13, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                           LayoutBuilder(
                             builder: (context, constraints) {
                               final compactHeader = constraints.maxWidth < 170;
-                              final statusBadge =
-                                  _buildStatusBadge(compact: compactHeader);
+                              final statusBadge = _buildStatusBadge(
+                                compact: widget.viewMode == NoteCardViewMode.grid
+                                    ? true
+                                    : compactHeader,
+                              );
 
                               final titleRow = Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -377,30 +385,22 @@ class _NoteCardState extends State<NoteCard> {
                                       ),
                                     ),
                                   ),
-                                  if (!compactHeader &&
-                                      statusBadge != null) ...[
-                                    const SizedBox(width: 6),
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: statusBadge,
-                                    ),
-                                  ],
                                 ],
                               );
 
-                              if (!compactHeader || statusBadge == null) {
+                              if (statusBadge == null) {
                                 return titleRow;
                               }
 
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  titleRow,
-                                  const SizedBox(height: 6),
                                   Align(
                                     alignment: Alignment.centerRight,
                                     child: statusBadge,
                                   ),
+                                  const SizedBox(height: 4),
+                                  titleRow,
                                 ],
                               );
                             },
@@ -509,26 +509,34 @@ class _NoteCardState extends State<NoteCard> {
                               );
                             },
                           ),
-                        ],
-                      ),
-                    ),
+                    ],
                   ),
                 ),
-                if (widget.dragHandle != null)
-                  Positioned(
-                    top: 3,
-                    left: 0,
-                    right: 0,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: widget.dragHandle!,
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
+            if (widget.dragHandle != null)
+              Positioned(
+                top: 3,
+                left: 0,
+                right: 0,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: widget.dragHandle!,
+                ),
+              ),
+          ],
         ),
       ),
+    );
+
+    return SizedBox(
+      height: cardHeight,
+      child: widget.dragging
+          ? Opacity(
+              opacity: 0.82,
+              child: cardContent,
+            )
+          : cardContent,
     );
   }
 }

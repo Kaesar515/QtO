@@ -669,34 +669,36 @@ class RoutineScreen extends ConsumerWidget {
     required int index,
     required bool dragEnabled,
   }) {
-    return Padding(
+    return RepaintBoundary(
       key: ValueKey('routine-reorder-item-${entry.routine.id}'),
-      padding: const EdgeInsets.only(bottom: 10),
-      child: _RoutineCard(
-        entry: entry,
-        onToggle: entry.isScheduledOnSelectedDate
-            ? (value) => ref.read(routinesRepositoryProvider).toggleRoutineCompletion(
-                  entry.routine.id,
-                  selectedDate,
-                  value,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: _RoutineCard(
+          entry: entry,
+          onToggle: entry.isScheduledOnSelectedDate
+              ? (value) => ref.read(routinesRepositoryProvider).toggleRoutineCompletion(
+                    entry.routine.id,
+                    selectedDate,
+                    value,
+                  )
+              : null,
+          onEdit: () => _showRoutineEditor(context, routine: entry.routine),
+          onLongPress: (position) => _showRoutineActionsSheet(
+            context,
+            ref,
+            routine: entry.routine,
+            globalPosition: position,
+          ),
+          dragHandle: dragEnabled
+              ? ReorderableDelayedDragStartListener(
+                  index: index,
+                  child: _buildRoutineDragHandleVisual(
+                    context,
+                    entry.routine.id,
+                  ),
                 )
-            : null,
-        onEdit: () => _showRoutineEditor(context, routine: entry.routine),
-        onLongPress: (position) => _showRoutineActionsSheet(
-          context,
-          ref,
-          routine: entry.routine,
-          globalPosition: position,
+              : null,
         ),
-        dragHandle: dragEnabled
-            ? ReorderableDelayedDragStartListener(
-                index: index,
-                child: _buildRoutineDragHandleVisual(
-                  context,
-                  entry.routine.id,
-                ),
-              )
-            : null,
       ),
     );
   }

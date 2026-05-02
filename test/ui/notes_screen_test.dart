@@ -18,6 +18,7 @@ import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
+import '../helpers/overflow_test_guard.dart';
 import '../helpers/widget_test_harness.dart';
 
 class _InMemoryNotesRepository extends NotesRepository {
@@ -276,6 +277,7 @@ void main() {
     testWidgets('german note actions survive compact width with larger text', (
       tester,
     ) async {
+      final collector = FlutterErrorCollector()..start();
       await repository.addNote(
         'Sehr langer Besprechungsnotiztitel für kompakten Menüdruck',
         'Alpha',
@@ -293,6 +295,8 @@ void main() {
 
       expect(find.text('In Aufgabe umwandeln'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      collector.expectNoOverflow();
+      collector.stop();
 
       await cleanupNotesScreen(tester);
     });
@@ -391,6 +395,37 @@ void main() {
       expect(
         ordered.map((note) => note.title).take(2).toList(),
         <String>['First note', 'Second note'],
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('list mode drag handle still reorders notes', (tester) async {
+      final firstId = await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
+      await pumpTestFrames(tester);
+
+      final handle = find.byKey(ValueKey('note-drag-handle-$firstId'));
+      final target = find.text('Second note');
+
+      expect(handle, findsOneWidget);
+      expect(target, findsOneWidget);
+
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 260));
+      await gesture.moveTo(tester.getCenter(target));
+      await pumpTestFrames(tester);
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      final ordered = repository.notes;
+      expect(
+        ordered.map((note) => note.title).take(2).toList(),
+        <String>['Second note', 'First note'],
       );
 
       await cleanupNotesScreen(tester);

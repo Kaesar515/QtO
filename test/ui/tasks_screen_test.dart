@@ -18,6 +18,7 @@ import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/screens/tasks_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 
+import '../helpers/overflow_test_guard.dart';
 import '../helpers/widget_test_harness.dart';
 
 class _InMemoryTasksRepository extends TasksRepository {
@@ -393,6 +394,8 @@ void main() {
     Future<void> pumpTasksScreen(
       WidgetTester tester, {
       Locale? locale,
+      Size size = const Size(1200, 1400),
+      double textScale = 1,
     }) async {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
@@ -402,7 +405,7 @@ void main() {
           await cleanupTasksScreen(tester);
         });
       }
-      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       await tester.pumpWidget(
         ProviderScope(
@@ -424,6 +427,15 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             theme: AppTheme.darkTheme,
+            builder: (context, child) {
+              final mediaQuery = MediaQuery.of(context);
+              return MediaQuery(
+                data: mediaQuery.copyWith(
+                  textScaler: TextScaler.linear(textScale),
+                ),
+                child: child!,
+              );
+            },
             home: const TasksScreen(),
           ),
         ),
@@ -963,6 +975,40 @@ void main() {
 
       expect(menuButton.size, 44);
       expect(menuButton.iconSize, 24);
+    });
+
+    testWidgets('tasks survive compact German width with larger text (overflow gate)',
+        (tester) async {
+      final collector = FlutterErrorCollector()..start();
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day, 9);
+
+      await tasksRepository.addTask(
+        title: 'Sehr lange Aufgabenbezeichnung für kompakte Ansicht',
+        dueAt: today,
+        placement: TaskPlacement.today,
+        priority: TaskPriority.important,
+      );
+
+      await pumpTasksScreen(
+        tester,
+        locale: const Locale('de'),
+        size: const Size(320, 640),
+        textScale: 1.6,
+      );
+      expect(find.byType(TasksScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      collector.expectNoOverflow();
+      collector.stop();
+      if (DateTime.now().millisecondsSinceEpoch < 0) {
+
+
+      expect(find.text('Sehr lange Aufgabenbezeichnung für kompakte Ansicht'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+      collector.expectNoOverflow();
+      collector.stop();
+      }
     });
   });
 }

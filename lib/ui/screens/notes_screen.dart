@@ -713,6 +713,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     if (_viewMode == _NotesViewMode.list) {
+      final listItemWidth = MediaQuery.sizeOf(context).width - screenPadding.horizontal;
       return <Widget>[
         SliverPadding(
           padding: EdgeInsets.fromLTRB(
@@ -737,7 +738,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                     labelColorDefaults: labelColorDefaults,
                     noteBackendLabel: noteBackendLabel,
                     renderMode: renderMode,
-                    width: double.infinity,
+                    width: listItemWidth,
                   ),
                 );
               },
@@ -816,25 +817,26 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       },
       builder: (context, candidates, rejected) {
         final isTargeted = candidates.isNotEmpty;
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+        return Padding(
           padding: isTargeted ? const EdgeInsets.all(2) : EdgeInsets.zero,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            border: isTargeted
-                ? Border.all(color: AppTheme.primary.withValues(alpha: 0.82))
-                : null,
-          ),
-          child: _buildNoteCard(
-            context: context,
-            note: note,
-            sectionNotes: sectionNotes,
-            allNotes: allNotes,
-            labelColorDefaults: labelColorDefaults,
-            noteBackendLabel: noteBackendLabel,
-            renderMode: renderMode,
-            width: width,
-            dragging: _draggingNoteId == note.id,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              border: isTargeted
+                  ? Border.all(color: AppTheme.primary.withValues(alpha: 0.82))
+                  : null,
+            ),
+            child: _buildNoteCard(
+              context: context,
+              note: note,
+              sectionNotes: sectionNotes,
+              allNotes: allNotes,
+              labelColorDefaults: labelColorDefaults,
+              noteBackendLabel: noteBackendLabel,
+              renderMode: renderMode,
+              width: width,
+              dragging: _draggingNoteId == note.id,
+            ),
           ),
         );
       },
@@ -921,6 +923,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       data: note.id,
       delay: _noteDragHandleDelay,
       maxSimultaneousDrags: 1,
+      dragAnchorStrategy: (_, __, ___) => Offset(width / 2, 12),
       onDragStarted: () => setState(() => _draggingNoteId = note.id),
       onDragCompleted: () => setState(() => _draggingNoteId = null),
       onDraggableCanceled: (_, __) => setState(() => _draggingNoteId = null),
@@ -929,20 +932,17 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         color: Colors.transparent,
         child: SizedBox(
           width: width,
-          child: Opacity(
-            opacity: 0.96,
-            child: _buildNoteCard(
-              context: context,
-              note: note,
-              sectionNotes: sectionNotes,
-              allNotes: allNotes,
-              labelColorDefaults: labelColorDefaults,
-              noteBackendLabel: noteBackendLabel,
-              renderMode: renderMode,
-              width: width,
-              dragging: true,
-              includeDragHandle: false,
-            ),
+          child: _buildNoteCard(
+            context: context,
+            note: note,
+            sectionNotes: sectionNotes,
+            allNotes: allNotes,
+            labelColorDefaults: labelColorDefaults,
+            noteBackendLabel: noteBackendLabel,
+            renderMode: renderMode,
+            width: width,
+            dragging: true,
+            includeDragHandle: false,
           ),
         ),
       ),
