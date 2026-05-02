@@ -107,8 +107,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   ) {
     final width = MediaQuery.sizeOf(context).width;
     final horizontalInset = responsiveHorizontalInset(width);
-    final useCompactHeroHeader =
-        useCompactHeaderLayout(width) || MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final activeBadgeColor = _aiActiveBadgeColor(context);
     final notesById = {for (final note in notes) note.id: note};
     final grouped = <int, List<AiSuggestionEntry>>{};
     for (final suggestion in suggestions) {
@@ -154,14 +153,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               _HeaderBadge(
                 icon: Icons.hourglass_top_rounded,
                 label: l10n.aiInboxActiveLabel,
-                color: Colors.cyanAccent,
+                color: activeBadgeColor,
               ),
             if ((queueStatus?.queuedCount ?? 0) > 0 ||
                 (queueStatus?.activeCount ?? 0) > 0)
               _HeaderBadge(
                 icon: Icons.queue_rounded,
                 label: _queueHeaderLabel(queueStatus),
-                color: Colors.cyanAccent,
+                color: activeBadgeColor,
               ),
             if (retryableAiNotes > 0)
               _HeaderBadge(
@@ -182,40 +181,21 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
             padding: EdgeInsets.all(horizontalInset),
             child: GlassCard(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-              child: useCompactHeroHeader
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        heroSummary,
-                        const SizedBox(height: 12),
-                        const Align(
-                          alignment: Alignment.centerRight,
-                          child: AppIconActionButton(
-                            icon: Icons.menu_rounded,
-                            onTap: openAppShellSettingsPanel,
-                            surface: false,
-                            size: 36,
-                            iconSize: 30,
-                            borderRadius: 14,
-                          ),
-                        ),
-                      ],
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: heroSummary),
-                        const SizedBox(width: 12),
-                        const AppIconActionButton(
-                          icon: Icons.menu_rounded,
-                          onTap: openAppShellSettingsPanel,
-                          surface: false,
-                          size: 36,
-                          iconSize: 30,
-                          borderRadius: 14,
-                        ),
-                      ],
-                    ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: heroSummary),
+                  const SizedBox(width: 12),
+                  const AppIconActionButton(
+                    icon: Icons.menu_rounded,
+                    onTap: openAppShellSettingsPanel,
+                    surface: false,
+                    size: 36,
+                    iconSize: 30,
+                    borderRadius: 14,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -570,6 +550,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       );
     });
   }
+}
+
+Color _aiActiveBadgeColor(BuildContext context) {
+  return AppTheme.isDark(context)
+      ? Colors.cyanAccent
+      : const Color(0xFF007C89);
 }
 
 bool _isInboxActivityStatus(String status) {

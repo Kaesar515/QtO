@@ -50,7 +50,8 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/inbox',
-      builder: (context, state) => MainNavigation(
+      pageBuilder: (context, state) => NoTransitionPage<void>(
+        child: MainNavigation(
           currentIndex: 0,
           body: InboxScreen(
             initialNoteId: int.tryParse(
@@ -61,34 +62,43 @@ final appRouter = GoRouter(
             ),
           ),
         ),
+      ),
     ),
     GoRoute(
       path: '/tasks',
-      builder: (context, state) => const MainNavigation(
+      pageBuilder: (context, state) => const NoTransitionPage<void>(
+        child: MainNavigation(
           currentIndex: 1,
           body: TasksScreen(),
         ),
+      ),
     ),
     GoRoute(
       path: '/notes',
-      builder: (context, state) => const MainNavigation(
+      pageBuilder: (context, state) => const NoTransitionPage<void>(
+        child: MainNavigation(
           currentIndex: 2,
           body: NotesScreen(),
         ),
+      ),
     ),
     GoRoute(
       path: '/routine',
-      builder: (context, state) => const MainNavigation(
+      pageBuilder: (context, state) => const NoTransitionPage<void>(
+        child: MainNavigation(
           currentIndex: 3,
           body: RoutineScreen(),
         ),
+      ),
     ),
     GoRoute(
       path: '/stats',
-      builder: (context, state) => const MainNavigation(
+      pageBuilder: (context, state) => const NoTransitionPage<void>(
+        child: MainNavigation(
           currentIndex: 4,
           body: StatsScreen(),
         ),
+      ),
     ),
   ],
 );

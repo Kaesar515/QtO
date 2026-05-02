@@ -130,7 +130,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final padding = responsiveScreenPadding(constraints.maxWidth);
-                  final compact = useCompactHeaderLayout(constraints.maxWidth);
+                  final isPhone = isPhoneLayout(constraints.maxWidth);
+                  final actionSpacing = isPhone ? 8.0 : 12.0;
 
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,7 +144,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           Text(
                             l10n.tasksTitle,
                             style: TextStyle(
-                              fontSize: 32,
+                              fontSize: isPhone ? 30 : 32,
                               fontWeight: FontWeight.bold,
                               letterSpacing: -0.5,
                             ),
@@ -247,47 +248,33 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     ),
                   ];
 
-                  final actionBlock = compact
-                      ? Wrap(
-                          alignment: WrapAlignment.start,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 12,
-                          runSpacing: 10,
-                          children: actionButtons,
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            for (var index = 0;
-                                index < actionButtons.length;
-                                index++) ...[
-                              if (index > 0) const SizedBox(width: 12),
-                              actionButtons[index],
-                            ],
-                          ],
-                        );
+                  final resolvedActionBlock = FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        for (var index = 0;
+                            index < actionButtons.length;
+                            index++) ...[
+                          if (index > 0) SizedBox(width: actionSpacing),
+                          actionButtons[index],
+                        ],
+                      ],
+                    ),
+                  );
 
                   return Padding(
                     padding: padding,
-                    child: compact
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              titleBlock,
-                              const SizedBox(height: 16),
-                              actionBlock,
-                            ],
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(child: titleBlock),
-                              const SizedBox(width: 16),
-                              Flexible(child: actionBlock),
-                            ],
-                          ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: titleBlock),
+                        const SizedBox(width: 12),
+                        resolvedActionBlock,
+                      ],
+                    ),
                   );
                 },
               ),

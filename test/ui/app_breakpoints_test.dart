@@ -41,7 +41,8 @@ void main() {
   test('responsive screen padding centers bounded content on large screens', () {
     final padding = responsiveScreenPadding(1366);
 
-    expect(padding.left, greaterThan(100));
+    expect(padding.left, greaterThanOrEqualTo(23));
+    expect(padding.left, lessThan(40));
     expect(padding.left, padding.right);
     expect(responsiveHorizontalInset(1366), padding.left);
   });

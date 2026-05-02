@@ -495,7 +495,8 @@ void main() {
       child: const TasksScreen(),
     );
 
-    expect(tester.getTopLeft(find.text('Tasks')).dx, greaterThan(100));
+    expect(tester.getTopLeft(find.text('Tasks')).dx, greaterThan(20));
+    expect(tester.getTopLeft(find.text('Tasks')).dx, lessThan(50));
     expect(tester.takeException(), isNull);
   });
 
@@ -513,7 +514,8 @@ void main() {
       child: const RoutineScreen(),
     );
 
-    expect(tester.getTopLeft(find.text('Routine')).dx, greaterThan(100));
+    expect(tester.getTopLeft(find.text('Routine')).dx, greaterThan(20));
+    expect(tester.getTopLeft(find.text('Routine')).dx, lessThan(50));
     expect(tester.takeException(), isNull);
   });
 
@@ -528,7 +530,8 @@ void main() {
       child: const StatsScreen(),
     );
 
-    expect(tester.getTopLeft(find.text('Overview')).dx, greaterThan(100));
+    expect(tester.getTopLeft(find.text('Overview')).dx, greaterThan(20));
+    expect(tester.getTopLeft(find.text('Overview')).dx, lessThan(50));
     expect(tester.takeException(), isNull);
   });
 
@@ -545,7 +548,73 @@ void main() {
       child: const SettingsScreen(),
     );
 
-    expect(tester.getTopLeft(find.text('APPEARANCE')).dx, greaterThan(100));
+    expect(tester.getTopLeft(find.text('APPEARANCE')).dx, greaterThan(20));
+    expect(tester.getTopLeft(find.text('APPEARANCE')).dx, lessThan(50));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tasks header keeps the menu row beside the title on phone', (
+    tester,
+  ) async {
+    await pumpAtSize(
+      tester,
+      size: const Size(360, 800),
+      overrides: [
+        tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
+        allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
+        archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
+        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+      ],
+      child: const TasksScreen(),
+    );
+
+    final titleBottom = tester.getBottomLeft(find.text('Tasks')).dy;
+    final menuTop = tester.getTopLeft(find.byIcon(Icons.menu_rounded).last).dy;
+
+    expect(menuTop, lessThan(titleBottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('routine header keeps the menu row beside the title on phone', (
+    tester,
+  ) async {
+    await pumpAtSize(
+      tester,
+      size: const Size(360, 800),
+      overrides: [
+        activeRoutinesProvider.overrideWith((ref) => Stream.value(const [])),
+        archivedRoutinesProvider.overrideWith((ref) => Stream.value(const [])),
+        selectedRoutineLogsProvider.overrideWith(
+          (ref) => Stream.value(const []),
+        ),
+      ],
+      child: const RoutineScreen(),
+    );
+
+    final titleBottom = tester.getBottomLeft(find.text('Routine')).dy;
+    final menuTop = tester.getTopLeft(find.byIcon(Icons.menu_rounded).last).dy;
+
+    expect(menuTop, lessThan(titleBottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('stats header keeps the menu button beside the title on phone', (
+    tester,
+  ) async {
+    await pumpAtSize(
+      tester,
+      size: const Size(360, 800),
+      overrides: [
+        statsDashboardProvider.overrideWith((ref) async => _sampleDashboard),
+        initialShowPersonalScoreProvider.overrideWithValue(true),
+      ],
+      child: const StatsScreen(),
+    );
+
+    final titleBottom = tester.getBottomLeft(find.text('Overview')).dy;
+    final menuTop = tester.getTopLeft(find.byIcon(Icons.menu_rounded).last).dy;
+
+    expect(menuTop, lessThan(titleBottom));
     expect(tester.takeException(), isNull);
   });
 }

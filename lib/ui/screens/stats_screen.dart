@@ -38,15 +38,15 @@ class StatsScreen extends ConsumerWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final padding = responsiveScreenPadding(constraints.maxWidth);
-                  final compact = useCompactHeaderLayout(constraints.maxWidth);
+                  final isPhone = isPhoneLayout(constraints.maxWidth);
 
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         l10n.overviewTitle,
-                        style: const TextStyle(
-                          fontSize: 32,
+                        style: TextStyle(
+                          fontSize: isPhone ? 30 : 32,
                           fontWeight: FontWeight.bold,
                           letterSpacing: -0.5,
                         ),
@@ -75,23 +75,14 @@ class StatsScreen extends ConsumerWidget {
 
                   return Padding(
                     padding: padding,
-                    child: compact
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              titleBlock,
-                              const SizedBox(height: 12),
-                              actionBlock,
-                            ],
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: titleBlock),
-                              actionBlock,
-                            ],
-                          ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: titleBlock),
+                        const SizedBox(width: 12),
+                        actionBlock,
+                      ],
+                    ),
                   );
                 },
               ),

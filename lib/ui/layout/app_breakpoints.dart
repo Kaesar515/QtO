@@ -9,7 +9,8 @@ const double phoneMaxWidth = 720;
 const double tabletMaxWidth = 1100;
 const double compactHeaderMaxWidth = 620;
 const double singleColumnCardsMaxWidth = 560;
-const double largeScreenContentMaxWidth = 1080;
+const double largeScreenContentMaxWidth = 1320;
+const double largeScreenNavMaxWidth = 1080;
 
 AppLayoutSize appLayoutSizeForWidth(double width) {
   if (width < compactPhoneMaxWidth) {

@@ -37,7 +37,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 const _notesHeaderLogoAsset = 'assets/logo/qto_logo_icon_square.png';
-const _notesGridCardExtent = 244.0;
+const _notesGridCardExtent = 250.0;
 
 final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   final selectedLabel = ref.watch(selectedLabelProvider);
@@ -740,20 +740,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final screenPadding = responsiveScreenPadding(viewportWidth);
     final gridWidth = viewportWidth - screenPadding.horizontal;
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
     final maxCrossAxisExtent = isCompactLayout(viewportWidth) ? 220.0 : 240.0;
     final estimatedColumnCount =
-        ((gridWidth + 12) / (maxCrossAxisExtent + 12)).floor();
+        ((gridWidth + 12) / (maxCrossAxisExtent + 12)).ceil();
     final columnCount = estimatedColumnCount < 1 ? 1 : estimatedColumnCount;
     final itemWidth = (gridWidth - ((columnCount - 1) * 12)) / columnCount;
-    final compactBaseExtent =
-        isCompactLayout(viewportWidth) ? 230.0 : _notesGridCardExtent;
-    final singleColumnBonus = columnCount == 1 ? 110.0 : 0.0;
-    final textScaleBonus = textScale > 1
-        ? ((textScale - 1) * (columnCount == 1 ? 120 : 70))
-        : 0.0;
     final mainAxisExtent =
-        compactBaseExtent + singleColumnBonus + textScaleBonus;
+        columnCount == 1 ? 310.0 : _notesGridCardExtent;
 
     return <Widget>[
       SliverPadding(

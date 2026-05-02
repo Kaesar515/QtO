@@ -121,7 +121,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              maxWidth: largeScreenContentMaxWidth,
+              maxWidth: largeScreenNavMaxWidth,
             ),
             child: BottomNavigationBar(
               currentIndex: widget.currentIndex,

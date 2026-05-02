@@ -458,39 +458,44 @@ class _NoteCardState extends State<NoteCard> {
                           const SizedBox(height: 4),
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              final compactActions = constraints.maxWidth < 186;
+                              final compactActions = constraints.maxWidth < 210;
                               return Row(
                                 children: [
                                   Expanded(
-                                    child: Wrap(
-                                      spacing: 1,
-                                      runSpacing: 1,
-                                      children: [
-                                        _ActionIcon(
-                                          icon: Icons.content_copy_outlined,
-                                          onPressed: widget.onCopy,
-                                          color: onSurface.withValues(
-                                            alpha: 0.62,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _ActionIcon(
+                                            icon: Icons.content_copy_outlined,
+                                            onPressed: widget.onCopy,
+                                            color: onSurface.withValues(
+                                              alpha: 0.62,
+                                            ),
+                                            compact: compactActions,
                                           ),
-                                          compact: compactActions,
-                                        ),
-                                        _ActionIcon(
-                                          icon: Icons.send_outlined,
-                                          onPressed: widget.onSend,
-                                          color: onSurface.withValues(
-                                            alpha: 0.62,
+                                          const SizedBox(width: 2),
+                                          _ActionIcon(
+                                            icon: Icons.send_outlined,
+                                            onPressed: widget.onSend,
+                                            color: onSurface.withValues(
+                                              alpha: 0.62,
+                                            ),
+                                            compact: compactActions,
                                           ),
-                                          compact: compactActions,
-                                        ),
-                                        _ActionIcon(
-                                          icon: Icons.delete_outline_rounded,
-                                          onPressed: widget.onDelete,
-                                          color: onSurface.withValues(
-                                            alpha: 0.62,
+                                          const SizedBox(width: 2),
+                                          _ActionIcon(
+                                            icon: Icons.delete_outline_rounded,
+                                            onPressed: widget.onDelete,
+                                            color: onSurface.withValues(
+                                              alpha: 0.62,
+                                            ),
+                                            compact: compactActions,
                                           ),
-                                          compact: compactActions,
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                   _buildAiStateControl(

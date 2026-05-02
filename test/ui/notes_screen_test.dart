@@ -331,11 +331,11 @@ void main() {
 
       expect(
         tester.getTopLeft(find.byType(AppSearchBar)).dx,
-        greaterThan(100),
+        greaterThan(20),
       );
       expect(
         tester.getTopLeft(find.byType(NoteCard).first).dx,
-        greaterThan(100),
+        greaterThan(20),
       );
       expect(tester.takeException(), isNull);
 

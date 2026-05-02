@@ -71,7 +71,8 @@ class RoutineScreen extends ConsumerWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final padding = responsiveScreenPadding(constraints.maxWidth);
-                  final compact = useCompactHeaderLayout(constraints.maxWidth);
+                  final isPhone = isPhoneLayout(constraints.maxWidth);
+                  final actionSpacing = isPhone ? 8.0 : 12.0;
 
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,7 +85,7 @@ class RoutineScreen extends ConsumerWidget {
                           Text(
                             l10n.routineTitle,
                             style: TextStyle(
-                              fontSize: 32,
+                              fontSize: isPhone ? 30 : 32,
                               fontWeight: FontWeight.bold,
                               letterSpacing: -0.5,
                             ),
@@ -109,90 +110,83 @@ class RoutineScreen extends ConsumerWidget {
                     ],
                   );
 
-                  final actionBlock = Wrap(
-                    alignment:
-                        compact ? WrapAlignment.start : WrapAlignment.end,
-                    spacing: 12,
-                    runSpacing: 10,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      PopupMenuButton<_RoutineSortMode>(
-                        tooltip: l10n.routineSortTooltip,
-                        onSelected: (mode) => ref
-                            .read(selectedRoutineSortProvider.notifier)
-                            .state = mode,
-                        color: AppTheme.menuSurfaceColor(context),
-                        offset: const Offset(0, 54),
-                        shape: AppTheme.popupMenuShape(context),
-                        itemBuilder: (context) => [
-                          for (final mode in _RoutineSortMode.values)
-                            PopupMenuItem<_RoutineSortMode>(
-                              value: mode,
-                              padding: EdgeInsets.zero,
-                              child: AppMenuOptionRow(
-                                icon: mode == _RoutineSortMode.time
-                                    ? Icons.schedule_rounded
-                                    : Icons.drag_indicator_rounded,
-                                label: mode == _RoutineSortMode.time
-                                    ? l10n.routineSortTime
-                                    : l10n.routineSortCustom,
-                                active: mode == sortMode,
+                  final actionBlock = FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        PopupMenuButton<_RoutineSortMode>(
+                          tooltip: l10n.routineSortTooltip,
+                          onSelected: (mode) => ref
+                              .read(selectedRoutineSortProvider.notifier)
+                              .state = mode,
+                          color: AppTheme.menuSurfaceColor(context),
+                          offset: const Offset(0, 54),
+                          shape: AppTheme.popupMenuShape(context),
+                          itemBuilder: (context) => [
+                            for (final mode in _RoutineSortMode.values)
+                              PopupMenuItem<_RoutineSortMode>(
+                                value: mode,
+                                padding: EdgeInsets.zero,
+                                child: AppMenuOptionRow(
+                                  icon: mode == _RoutineSortMode.time
+                                      ? Icons.schedule_rounded
+                                      : Icons.drag_indicator_rounded,
+                                  label: mode == _RoutineSortMode.time
+                                      ? l10n.routineSortTime
+                                      : l10n.routineSortCustom,
+                                  active: mode == sortMode,
+                                ),
                               ),
-                            ),
-                        ],
-                        child: const AppIconActionButton(
-                          icon: Icons.sort_rounded,
-                          onTap: null,
+                          ],
+                          child: const AppIconActionButton(
+                            icon: Icons.sort_rounded,
+                            onTap: null,
+                            surface: false,
+                            size: 44,
+                            iconSize: 24,
+                            borderRadius: 14,
+                          ),
+                        ),
+                        SizedBox(width: actionSpacing),
+                        AppIconActionButton(
+                          icon: Icons.archive_outlined,
+                          onTap: () => _showArchivedRoutinesSheet(
+                            context,
+                            ref,
+                            archivedAsync.asData?.value ??
+                                const <RoutineItem>[],
+                          ),
                           surface: false,
                           size: 44,
                           iconSize: 24,
                           borderRadius: 14,
                         ),
-                      ),
-                      AppIconActionButton(
-                        icon: Icons.archive_outlined,
-                        onTap: () => _showArchivedRoutinesSheet(
-                          context,
-                          ref,
-                          archivedAsync.asData?.value ??
-                              const <RoutineItem>[],
+                        SizedBox(width: actionSpacing),
+                        const AppIconActionButton(
+                          icon: Icons.menu_rounded,
+                          onTap: openAppShellSettingsPanel,
+                          surface: false,
+                          size: 44,
+                          iconSize: 24,
+                          borderRadius: 14,
                         ),
-                        surface: false,
-                        size: 44,
-                        iconSize: 24,
-                        borderRadius: 14,
-                      ),
-                      const AppIconActionButton(
-                        icon: Icons.menu_rounded,
-                        onTap: openAppShellSettingsPanel,
-                        surface: false,
-                        size: 44,
-                        iconSize: 24,
-                        borderRadius: 14,
-                      ),
-                    ],
+                      ],
+                    ),
                   );
 
                   return Padding(
                     padding: padding,
-                    child: compact
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              titleBlock,
-                              const SizedBox(height: 16),
-                              actionBlock,
-                            ],
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: titleBlock),
-                              const SizedBox(width: 16),
-                              Flexible(child: actionBlock),
-                            ],
-                          ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: titleBlock),
+                        const SizedBox(width: 12),
+                        actionBlock,
+                      ],
+                    ),
                   );
                 },
               ),
