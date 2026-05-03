@@ -4,6 +4,17 @@ import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 
 void main() {
+  group('aiNoteBackendLabel', () {
+    test('returns null for unknown backend values', () {
+      final label = aiNoteBackendLabel(
+        activeModelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackendValue: 'llama_vulcan',
+      );
+
+      expect(label, isNull);
+    });
+  });
+
   group('aiNoteFlowLabel', () {
   test('active note label stays short and omits backend noise', () {
       final label = aiNoteFlowLabel(

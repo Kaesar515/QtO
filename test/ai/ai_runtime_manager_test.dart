@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
@@ -11,6 +13,8 @@ import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 
@@ -1233,39 +1237,21 @@ void main() {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_manager_test_',
       );
-      const pathProviderChannel =
-          MethodChannel('plugins.flutter.io/path_provider');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(pathProviderChannel, (call) async {
-        if (call.method == 'getApplicationDocumentsDirectory' ||
-            call.method == 'getApplicationSupportDirectory') {
-          return tempDir.path;
-        }
-        return null;
-      });
+      _mockPathProvider(tempDir.path);
       addTearDown(() async {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(pathProviderChannel, null);
-        if (tempDir.existsSync()) {
-          tempDir.deleteSync(recursive: true);
-        }
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
       });
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
       final engine = _RetryingLocalModelEngine();
-      var localModelAvailable = false;
-      var detectorCalls = 0;
+      final downloader = _RecordingManagedModelDownloader();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
-        manualLocalModelDetector: (_) async {
-          detectorCalls++;
-          return localModelAvailable
-              ? '${tempDir.path}/gemma-4-E2B-it-Q4_K_M.gguf'
-              : null;
-        },
+        managedModelDownloader: downloader,
       );
       await repository.upsertSelection(
         deviceKey: manager.deviceKey,
@@ -1278,16 +1264,138 @@ void main() {
         performanceMode: AiPerformanceMode.balanced,
       );
 
-      await expectLater(manager.initialize(), throwsStateError);
-      expect(detectorCalls, greaterThanOrEqualTo(1));
-
-      localModelAvailable = true;
       await manager.initialize();
+      expect(engine.warmModelCalls, 0);
+      await manager.installModel('gemma-4-e2b-it-q4_k_m');
       final reply = await manager.processChat('hello');
 
-      expect(detectorCalls, greaterThanOrEqualTo(2));
-      expect(engine.warmModelCalls, 1);
+      expect(downloader.calls, 1);
       expect(reply, 'chat-ok');
+    });
+  });
+
+  group('downloadable Gemma model flow', () {
+    test('seeds Gemma as a downloadable managed model', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.ensureBundledModelsSeeded();
+      final model = await repository.getActiveModel();
+
+      expect(model, isNotNull);
+      expect(model!.modelId, 'gemma-4-e2b-it-q4_k_m');
+      expect(model.installSource, AiModelInstallSource.appManagedDownload);
+      expect(model.installState, AiModelInstallState.notDownloaded);
+      expect(model.isPreinstalled, isFalse);
+    });
+
+    test('initialize defers warmup when downloadable Gemma is not present',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_downloadable_init_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine();
+      final downloader = _ThrowingManagedModelDownloader();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: downloader,
+      );
+
+      await manager.initialize();
+
+      expect(engine.warmModelCalls, 0);
+      expect(downloader.calls, 0);
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.installState, AiModelInstallState.notDownloaded);
+    });
+
+    test('installModel downloads Gemma into app storage when a source exists',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_downloadable_install_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final expectedModel = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      expect(expectedModel, isNotNull);
+      final downloader = _RecordingManagedModelDownloader();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: downloader,
+      );
+
+      await manager.installModel('gemma-4-e2b-it-q4_k_m');
+
+      final model = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      expect(model, isNotNull);
+      expect(downloader.calls, 1);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, isNotNull);
+      expect(File(model.installedPath!).existsSync(), isTrue);
+      expect(
+        File(model.installedPath!).lengthSync(),
+        expectedModel!.expectedSizeBytes,
+      );
+    });
+
+    test('installModel fails clearly when no download source is configured',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_downloadable_fail_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+      );
+
+      await expectLater(
+        manager.installModel('gemma-4-e2b-it-q4_k_m'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('No download source is configured'),
+          ),
+        ),
+      );
+
+      final model = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.failed);
     });
   });
 
@@ -1399,6 +1507,31 @@ void main() {
       expect(events[1]!.sourceBackend, AiBackendType.llamaVulkan);
       expect(events[1]!.overrideBackend, AiBackendType.llamaCpu);
       expect(events.last, isNull);
+    });
+
+    test('ignores persisted note route payloads with unknown backends',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await db.into(db.aiRuntimeEvents).insert(
+            AiRuntimeEventsCompanion.insert(
+              deviceKey: 'device',
+              modelId: 'gemma-4-e2b-it-q4_k_m',
+              eventType: 'note_route_policy_set',
+              details:
+                  '{"policy":"note_route_override","sourceBackend":"llama_vulcan","overrideBackend":"llama_cpu","reason":"bad backend key"}',
+              backendType: const Value('llama_cpu'),
+            ),
+          );
+
+      final policy = await repository.getLatestNoteRoutePolicy(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+      );
+
+      expect(policy, isNull);
     });
   });
 }
@@ -1553,4 +1686,77 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
 
   @override
   Future<void> unloadCurrentModel() async {}
+}
+
+class _ThrowingManagedModelDownloader implements AiManagedModelDownloader {
+  int calls = 0;
+
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+  }) async {
+    calls++;
+    throw StateError(
+      'No download source is configured for this test build.',
+    );
+  }
+}
+
+class _RecordingManagedModelDownloader implements AiManagedModelDownloader {
+  int calls = 0;
+
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+  }) async {
+    calls++;
+    final file = File(targetPath);
+    await file.parent.create(recursive: true);
+    final writer = await file.open(mode: FileMode.writeOnly);
+    try {
+      if (model.expectedSizeBytes > 0) {
+        await writer.truncate(model.expectedSizeBytes);
+      } else {
+        await writer.writeFrom(const <int>[1, 2, 3, 4]);
+      }
+      await writer.flush();
+    } finally {
+      await writer.close();
+    }
+    return targetPath;
+  }
+}
+
+Future<void> _cleanupTempDir(Directory tempDir) async {
+  for (var attempt = 0; attempt < 3; attempt++) {
+    if (!tempDir.existsSync()) {
+      return;
+    }
+    try {
+      await tempDir.delete(recursive: true);
+      return;
+    } on PathAccessException {
+      await Future<void>.delayed(Duration(milliseconds: 25 * (attempt + 1)));
+    }
+  }
+}
+
+void _mockPathProvider(String path) {
+  const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(pathProviderChannel, (call) async {
+    if (call.method == 'getApplicationDocumentsDirectory' ||
+        call.method == 'getApplicationSupportDirectory') {
+      return path;
+    }
+    return null;
+  });
+}
+
+void _clearMockPathProvider() {
+  const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(pathProviderChannel, null);
 }

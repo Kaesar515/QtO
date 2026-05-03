@@ -1,6 +1,8 @@
 param (
     [string]$ABI = "arm64-v8a",
-    [switch]$Incremental
+    [switch]$Incremental,
+    [string]$NativeBuildStamp = "",
+    [string]$RuntimeCompatibilityVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -64,6 +66,24 @@ $PreferredToolPaths = @(
     (Join-Path $env:WINDIR "System32"),
     $env:WINDIR
 )
+
+function Get-NativeRuntimeContract {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ContractPath
+    )
+
+    if (-not (Test-Path $ContractPath)) {
+        throw "Native runtime contract file was not found: $ContractPath"
+    }
+
+    $decoded = Get-Content $ContractPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($decoded.nativeBuildStamp) -or
+        [string]::IsNullOrWhiteSpace($decoded.runtimeCompatibilityVersion)) {
+        throw "Native runtime contract file is missing required fields: $ContractPath"
+    }
+    return $decoded
+}
 
 function Find-LatestVersionDirectory {
     param(
@@ -194,8 +214,61 @@ function Get-CMakeCacheValue {
     return $parts[1].Trim()
 }
 
+function Normalize-CMakeBool {
+    param(
+        [string]$Value
+    )
+
+    if ($null -eq $Value) {
+        return $null
+    }
+    $normalized = $Value.Trim().ToUpperInvariant()
+    switch ($normalized) {
+        "ON" { return "TRUE" }
+        "YES" { return "TRUE" }
+        "1" { return "TRUE" }
+        "TRUE" { return "TRUE" }
+        "OFF" { return "FALSE" }
+        "NO" { return "FALSE" }
+        "0" { return "FALSE" }
+        "FALSE" { return "FALSE" }
+        default { return $normalized }
+    }
+}
+
+function Remove-DirectoryRobustly {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        if (-not (Test-Path $Path)) {
+            return
+        }
+        try {
+            Remove-Item -Recurse -Force $Path
+            return
+        } catch {
+            if ($attempt -ge 2) {
+                throw
+            }
+            Start-Sleep -Milliseconds (250 * ($attempt + 1))
+        }
+    }
+}
+
 Push-Location $ScriptRoot
 try {
+    $RuntimeContractPath = Join-Path $ScriptRoot "runtime_contract.json"
+    $RuntimeContract = Get-NativeRuntimeContract -ContractPath $RuntimeContractPath
+    if ([string]::IsNullOrWhiteSpace($NativeBuildStamp)) {
+        $NativeBuildStamp = $RuntimeContract.nativeBuildStamp
+    }
+    if ([string]::IsNullOrWhiteSpace($RuntimeCompatibilityVersion)) {
+        $RuntimeCompatibilityVersion = $RuntimeContract.runtimeCompatibilityVersion
+    }
+
     $ResolvedBuildDir = $BUILD_DIR
     $CachePath = Join-Path $ResolvedBuildDir "CMakeCache.txt"
     $BuildNinjaPath = Join-Path $ResolvedBuildDir "build.ninja"
@@ -205,21 +278,28 @@ try {
     $HexagonSdkRoot = Resolve-HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_SDK_ROOT
     $HexagonToolsRoot = Resolve-HexagonToolsRoot -SdkRoot $HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_TOOLS_ROOT
     $EnableHexagon = `
+        $ABI -eq "arm64-v8a" -and `
         -not [string]::IsNullOrWhiteSpace($HexagonSdkRoot) -and `
         -not [string]::IsNullOrWhiteSpace($HexagonToolsRoot) -and `
         (Test-Path $HexagonSdkRoot) -and `
         (Test-Path $HexagonToolsRoot)
 
     Write-Host "Preparing native Android build for $ABI..."
+    Write-Host "Native build stamp: $NativeBuildStamp"
+    Write-Host "Runtime compatibility version: $RuntimeCompatibilityVersion"
     $ForceClean = $false
     if ($Incremental -and (Test-Path $CachePath)) {
         $CachedVulkan = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_VULKAN"
         $CachedHexagon = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_HEXAGON"
         $DesiredVulkan = $EnableVulkan.ToString().ToUpperInvariant()
         $DesiredHexagon = $EnableHexagon.ToString().ToUpperInvariant()
+        $NormalizedCachedVulkan = Normalize-CMakeBool $CachedVulkan
+        $NormalizedCachedHexagon = Normalize-CMakeBool $CachedHexagon
+        $NormalizedDesiredVulkan = Normalize-CMakeBool $DesiredVulkan
+        $NormalizedDesiredHexagon = Normalize-CMakeBool $DesiredHexagon
 
-        if (($null -ne $CachedVulkan -and $CachedVulkan -ne $DesiredVulkan) -or
-            ($null -ne $CachedHexagon -and $CachedHexagon -ne $DesiredHexagon)) {
+        if (($null -ne $NormalizedCachedVulkan -and $NormalizedCachedVulkan -ne $NormalizedDesiredVulkan) -or
+            ($null -ne $NormalizedCachedHexagon -and $NormalizedCachedHexagon -ne $NormalizedDesiredHexagon)) {
             $ForceClean = $true
             Write-Host "Detected backend configuration change (cached Vulkan=$CachedVulkan, cached Hexagon=$CachedHexagon; desired Vulkan=$DesiredVulkan, desired Hexagon=$DesiredHexagon)."
             Write-Host "Cleaning incremental build directory once so CMake can regenerate native targets safely..."
@@ -240,13 +320,13 @@ try {
 
     if (((-not $Incremental) -or $ForceClean) -and (Test-Path $ResolvedBuildDir)) {
         Write-Host "Cleaning old build directory $ResolvedBuildDir..."
-        Remove-Item -Recurse -Force $ResolvedBuildDir
+        Remove-DirectoryRobustly -Path $ResolvedBuildDir
     }
     if (Test-Path $STAGING_JNILIBS_DIR) {
-        Remove-Item -Recurse -Force $STAGING_JNILIBS_DIR
+        Remove-DirectoryRobustly -Path $STAGING_JNILIBS_DIR
     }
     if (Test-Path $BACKUP_JNILIBS_DIR) {
-        Remove-Item -Recurse -Force $BACKUP_JNILIBS_DIR
+        Remove-DirectoryRobustly -Path $BACKUP_JNILIBS_DIR
     }
 
     Write-Host "Using minimal PATH for Android native toolchain resolution..."
@@ -311,7 +391,9 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         "-DCMAKE_C_COMPILER_RANLIB=$LLVM_RANLIB_PATH",
         "-DCMAKE_CXX_COMPILER_RANLIB=$LLVM_RANLIB_PATH",
         "-DGGML_VULKAN=$($EnableVulkan.ToString().ToUpperInvariant())",
-        "-DGGML_HEXAGON=$($EnableHexagon.ToString().ToUpperInvariant())"
+        "-DGGML_HEXAGON=$($EnableHexagon.ToString().ToUpperInvariant())",
+        "-DMINDFLOW_NATIVE_BUILD_STAMP=$NativeBuildStamp",
+        "-DMINDFLOW_RUNTIME_COMPATIBILITY_VERSION=$RuntimeCompatibilityVersion"
     )
     if ($EnableVulkan) {
         $CmakeArgs += "-DVulkan_GLSLC_EXECUTABLE=$GLSLC_PATH"
@@ -393,7 +475,7 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
     }
     Move-Item -Path $STAGING_JNILIBS_DIR -Destination $JNILIBS_DIR -Force
     if (Test-Path $BACKUP_JNILIBS_DIR) {
-        Remove-Item -Recurse -Force $BACKUP_JNILIBS_DIR
+        Remove-DirectoryRobustly -Path $BACKUP_JNILIBS_DIR
     }
 
     Write-Host "Done! Native library for $ABI is now prebuilt."

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_runtime_contract.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +14,7 @@ import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -61,6 +63,16 @@ class AiSettingsSection extends ConsumerWidget {
         final selectedBackend = selection == null
             ? null
             : AiBackendType.fromValue(selection.selectedBackend);
+        final nativeRuntimeInfo = runtimeManager.nativeRuntimeInfo();
+        final effectiveBackend =
+            selection == null || activeModel == null
+                ? selectedBackend
+                : effectiveSelectedBackendForCurrentRuntime(
+                    modelId: activeModel.modelId,
+                    selection: selection,
+                    currentProfileCount: profiles.length,
+                    nativeRuntimeInfo: nativeRuntimeInfo,
+                  );
         final benchmarkSummary = benchmarkSummaryAsync.valueOrNull ??
             buildAiBenchmarkSummary(
               selection: selection,
@@ -80,7 +92,6 @@ class AiSettingsSection extends ConsumerWidget {
         final calibrationState = selection == null
             ? AiCalibrationState.neverRun
             : AiCalibrationState.fromValue(selection.calibrationState);
-        final nativeRuntimeInfo = runtimeManager.nativeRuntimeInfo();
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -90,9 +101,11 @@ class AiSettingsSection extends ConsumerWidget {
               calibrationState: calibrationState,
               performanceMode: performanceMode,
               selectedBackend: selectedBackend,
+              effectiveBackend: effectiveBackend,
               benchmarkSummary: benchmarkSummary,
               workStatus: workStatus,
               androidBackendPlan: androidBackendPlan,
+              activeModel: activeModel,
               activeModelId: activeModel?.modelId,
               currentRuntimeVersion: aiRuntimeCalibrationVersion,
               nativeRuntimeInfo: nativeRuntimeInfo,
@@ -266,11 +279,17 @@ class AiSettingsSection extends ConsumerWidget {
                                       .read(aiRuntimeManagerProvider)
                                       .installModel(model.modelId),
                                   pendingMessage: model.installSource ==
-                                          'manual_local_file'
+                                          AiModelInstallSource.manualLocalFile
                                       ? 'Verifying ${model.displayName} in local app storage...'
-                                      : 'Installing ${model.displayName} from the local app package...',
+                                      : model.installSource ==
+                                              AiModelInstallSource
+                                                  .appManagedDownload
+                                          ? 'Downloading ${model.displayName} into app storage...'
+                                          : 'Installing ${model.displayName} from the local app package...',
                                   successMessage:
-                                      model.installSource == 'manual_local_file'
+                                      model.installSource ==
+                                              AiModelInstallSource
+                                                  .manualLocalFile
                                           ? '${model.displayName} is ready.'
                                           : '${model.displayName} installed.',
                                 )
@@ -609,9 +628,9 @@ class AiSettingsSection extends ConsumerWidget {
       },
       loading: () => _SectionCard(
         title: l10n.aiSettingsTitle,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: const LinearProgressIndicator(),
+        child: const Padding(
+          padding: EdgeInsets.all(12),
+          child: LinearProgressIndicator(),
         ),
       ),
       error: (error, _) => _SectionCard(
@@ -997,9 +1016,11 @@ class _StatusCard extends StatelessWidget {
     required this.calibrationState,
     required this.performanceMode,
     required this.selectedBackend,
+    required this.effectiveBackend,
     required this.benchmarkSummary,
     required this.workStatus,
     required this.androidBackendPlan,
+    required this.activeModel,
     required this.activeModelId,
     required this.currentRuntimeVersion,
     required this.nativeRuntimeInfo,
@@ -1012,9 +1033,11 @@ class _StatusCard extends StatelessWidget {
   final AiCalibrationState calibrationState;
   final AiPerformanceMode performanceMode;
   final AiBackendType? selectedBackend;
+  final AiBackendType? effectiveBackend;
   final AiBenchmarkSummary benchmarkSummary;
   final AiWorkSchedulerStatus? workStatus;
   final AiAndroidBackendPlan? androidBackendPlan;
+  final AiManagedModel? activeModel;
   final String? activeModelId;
   final String currentRuntimeVersion;
   final Map<String, Object?> nativeRuntimeInfo;
@@ -1028,10 +1051,11 @@ class _StatusCard extends StatelessWidget {
     final isPreparingRuntime = selection == null ||
         activeModelId == null ||
         calibrationState == AiCalibrationState.running;
-    final backendLabel = selection == null
+    final selectedBackendLabel = selection == null
         ? 'CPU (llama.cpp)'
         : AiBackendType.fromValue(selection!.selectedBackend).label;
-    final chatBackend = selectedBackend;
+    final effectiveBackendLabel = effectiveBackend?.label ?? selectedBackendLabel;
+    final chatBackend = effectiveBackend;
     final noteBackend = chatBackend == null
         ? null
         : backgroundNoteBackendForSelection(
@@ -1087,6 +1111,11 @@ class _StatusCard extends StatelessWidget {
     final nativeAbiVersion = nativeRuntimeInfo['nativeAbiVersion'];
     final androidBf16Shaders =
         nativeRuntimeInfo['androidVulkanBf16ShadersEnabled'];
+    final runtimeContract = evaluateAiNativeRuntimeContract(
+      expectedAppRuntimeVersion: currentRuntimeVersion,
+      expectedModelRuntimeVersion: activeModel?.runtimeCompatibilityVersion,
+      nativeRuntimeInfo: nativeRuntimeInfo,
+    );
     final latestBenchmark = latestBenchmarkLabel;
     final runtimeHeadline = isPreparingRuntime
         ? localizedText(
@@ -1115,7 +1144,7 @@ class _StatusCard extends StatelessWidget {
             ru:
                 'QtO всё ещё проверяет локальную модель и самый безопасный бэкенд для этого устройства.',
           )
-        : selectedBackend == noteBackend || noteBackend == null
+        : effectiveBackend == noteBackend || noteBackend == null
             ? localizedText(
                 context,
                 en: 'Chat and notes are using the same local AI route.',
@@ -1127,13 +1156,13 @@ class _StatusCard extends StatelessWidget {
             : localizedText(
                 context,
                 en:
-                    'Chat stays on $backendLabel while notes use ${noteBackend.label} for safer background work.',
+                    'Chat stays on $effectiveBackendLabel while notes use ${noteBackend.label} for safer background work.',
                 ar:
-                    'تبقى الدردشة على $backendLabel بينما تستخدم الملاحظات ${noteBackend.label} لعمل الخلفية بشكل أكثر أمانًا.',
+                    'تبقى الدردشة على $effectiveBackendLabel بينما تستخدم الملاحظات ${noteBackend.label} لعمل الخلفية بشكل أكثر أمانًا.',
                 de:
-                    'Der Chat bleibt auf $backendLabel, während Notizen ${noteBackend.label} für sicherere Hintergrundarbeit verwenden.',
+                    'Der Chat bleibt auf $effectiveBackendLabel, während Notizen ${noteBackend.label} für sicherere Hintergrundarbeit verwenden.',
                 ru:
-                    'Чат остаётся на $backendLabel, а заметки используют ${noteBackend.label} для более безопасной фоновой работы.',
+                    'Чат остаётся на $effectiveBackendLabel, а заметки используют ${noteBackend.label} для более безопасной фоновой работы.',
               );
 
     return _SectionCard(
@@ -1163,10 +1192,19 @@ class _StatusCard extends StatelessWidget {
               _RuntimeChip(
                 label: localizedText(
                   context,
-                  en: 'Backend: $backendLabel',
-                  ar: 'الواجهة: $backendLabel',
-                  de: 'Backend: $backendLabel',
-                  ru: 'Бэкенд: $backendLabel',
+                  en: 'Selected backend: $selectedBackendLabel',
+                  ar: 'الواجهة المختارة: $selectedBackendLabel',
+                  de: 'Gewähltes Backend: $selectedBackendLabel',
+                  ru: 'Выбранный бэкенд: $selectedBackendLabel',
+                ),
+              ),
+              _RuntimeChip(
+                label: localizedText(
+                  context,
+                  en: 'Effective chat backend: $effectiveBackendLabel',
+                  ar: 'واجهة الدردشة الفعلية: $effectiveBackendLabel',
+                  de: 'Effektives Chat-Backend: $effectiveBackendLabel',
+                  ru: 'Фактический бэкенд чата: $effectiveBackendLabel',
                 ),
               ),
               _RuntimeChip(
@@ -1223,13 +1261,13 @@ class _StatusCard extends StatelessWidget {
                   : localizedText(
                       context,
                       en:
-                          'Benchmark winner: ${benchmarkWinnerBackend.label} (current backend: $backendLabel)',
+                          'Benchmark winner: ${benchmarkWinnerBackend.label} (current backend: $effectiveBackendLabel)',
                       ar:
-                          'الفائز بالقياس: ${benchmarkWinnerBackend.label} (الواجهة الحالية: $backendLabel)',
+                          'الفائز بالقياس: ${benchmarkWinnerBackend.label} (الواجهة الحالية: $effectiveBackendLabel)',
                       de:
-                          'Benchmark-Sieger: ${benchmarkWinnerBackend.label} (aktuelles Backend: $backendLabel)',
+                          'Benchmark-Sieger: ${benchmarkWinnerBackend.label} (aktuelles Backend: $effectiveBackendLabel)',
                       ru:
-                          'Победитель измерения: ${benchmarkWinnerBackend.label} (текущий бэкенд: $backendLabel)',
+                          'Победитель измерения: ${benchmarkWinnerBackend.label} (текущий бэкенд: $effectiveBackendLabel)',
                     ),
               style: theme.textTheme.bodySmall,
             ),
@@ -1301,7 +1339,13 @@ class _StatusCard extends StatelessWidget {
               children: [
                 if (chatBackend != null) ...[
                   const SizedBox(height: 4),
-                  Text('Chat backend: ${chatBackend.label}'),
+                  Text('Selected backend: $selectedBackendLabel'),
+                  const SizedBox(height: 4),
+                  Text('Effective chat backend: ${chatBackend.label}'),
+                ],
+                if (noteBackend != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Effective note backend: ${noteBackend.label}'),
                 ],
                 const SizedBox(height: 4),
                 Text('Execution: $laneLabel'),
@@ -1309,14 +1353,50 @@ class _StatusCard extends StatelessWidget {
                 const Text(
                     'App build: $mindFlowAppVersion ($mindFlowBuildStamp)'),
                 const SizedBox(height: 4),
-                Text('Runtime check: $currentRuntimeVersion'),
+                Text('App runtime contract: $currentRuntimeVersion'),
                 const SizedBox(height: 4),
                 const Text('Prompt contract: $aiPromptVersion'),
+                if (activeModel != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Model: ${activeModel!.displayName}'),
+                  const SizedBox(height: 4),
+                  Text('Model file: ${activeModel!.modelFileName}'),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Model source: ${_runtimeInstallSourceLabel(activeModel!.installSource)}',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Model runtime contract: ${activeModel!.runtimeCompatibilityVersion}',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Expected size: ${_formatBytes(activeModel!.expectedSizeBytes)}',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    activeModel!.installedPath == null
+                        ? 'Model path: Not installed yet'
+                        : 'Model path: ${activeModel!.installedPath}',
+                  ),
+                ],
                 const SizedBox(height: 4),
                 Text(
                   nativeBuildStamp == null || nativeBuildStamp.isEmpty
                       ? 'Native build proof is unavailable in this build.'
                       : 'Native build: $nativeBuildStamp',
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  runtimeContract.nativeRuntimeVersion == null ||
+                          runtimeContract.nativeRuntimeVersion!.isEmpty
+                      ? 'Native runtime contract: unavailable'
+                      : 'Native runtime contract: ${runtimeContract.nativeRuntimeVersion}',
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  runtimeContract.summary,
+                  style: theme.textTheme.bodySmall,
                 ),
                 if (nativeAbiVersion != null) ...[
                   const SizedBox(height: 4),
@@ -1542,7 +1622,7 @@ class _ModelTile extends StatelessWidget {
           de: 'In der aktuellen Engine nicht unterstützt',
           ru: 'Не поддерживается текущим движком',
         ),
-      if (model.installSource == 'bundled_asset')
+      if (model.installSource == AiModelInstallSource.bundledAsset)
         localizedText(
           context,
           en: 'Bundled local package',
@@ -1550,7 +1630,7 @@ class _ModelTile extends StatelessWidget {
           de: 'Gebündeltes lokales Paket',
           ru: 'Встроенный локальный пакет',
         ),
-      if (model.installSource == 'manual_local_file')
+      if (model.installSource == AiModelInstallSource.manualLocalFile)
         localizedText(
           context,
           en: 'Managed local model',
@@ -1573,7 +1653,7 @@ class _ModelTile extends StatelessWidget {
                 OutlinedButton(
                   onPressed: onInstall,
                   child: Text(
-                    model.installSource == 'manual_local_file'
+                    model.installSource == AiModelInstallSource.manualLocalFile
                         ? localizedText(
                             context,
                             en: 'Verify',
@@ -1581,6 +1661,15 @@ class _ModelTile extends StatelessWidget {
                             de: 'Prüfen',
                             ru: 'Проверить',
                           )
+                        : model.installSource ==
+                                AiModelInstallSource.appManagedDownload
+                            ? localizedText(
+                                context,
+                                en: 'Download',
+                                ar: 'ØªÙ†Ø²ÙŠÙ„',
+                                de: 'Herunterladen',
+                                ru: 'Ð¡ÐºÐ°Ñ‡Ð°Ñ‚ÑŒ',
+                              )
                         : localizedText(
                             context,
                             en: 'Install',
@@ -1637,7 +1726,8 @@ class _ModelTile extends StatelessWidget {
             ],
           ),
         ),
-        if (model.installSource == 'manual_local_file')
+        if (model.installSource == AiModelInstallSource.manualLocalFile ||
+            model.installSource == AiModelInstallSource.appManagedDownload)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Align(
@@ -1656,6 +1746,19 @@ class _ModelTile extends StatelessWidget {
                             ru:
                                 'Gemma готов в хранилище приложения. Вы можете переключиться на него так же, как на основную модель ИИ.',
                           )
+                        : model.installSource ==
+                                AiModelInstallSource.appManagedDownload
+                            ? localizedText(
+                                context,
+                                en:
+                                    'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+                                ar:
+                                    'Ù„Ù… ÙŠØªÙ… ØªÙ†Ø²ÙŠÙ„ Gemma Ø¨Ø¹Ø¯. Ø§Ø¶ØºØ· ØªÙ†Ø²ÙŠÙ„ Ù„ÙˆØ¶Ø¹Ù‡ ÙÙŠ Ù…Ø³Ø§Ø­Ø© ØªØ®Ø²ÙŠÙ† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ø¹Ù†Ø¯Ù…Ø§ ÙŠØ­ØªÙˆÙŠ Ù‡Ø°Ø§ Ø§Ù„Ø¥ØµØ¯Ø§Ø± Ø¹Ù„Ù‰ Ù…ØµØ¯Ø± Ù…ÙÙ‡ÙŠÙ‘Ø£.',
+                                de:
+                                    'Gemma wurde noch nicht heruntergeladen. Tippe auf Herunterladen, um es im App-Speicher abzulegen, sobald diese Build-Konfiguration eine Quelle hat.',
+                                ru:
+                                    'Gemma ÐµÑ‰Ñ‘ Ð½Ðµ Ð·Ð°Ð³Ñ€ÑƒÐ¶ÐµÐ½. ÐÐ°Ð¶Ð¼Ð¸Ñ‚Ðµ Â«Ð¡ÐºÐ°Ñ‡Ð°Ñ‚ÑŒÂ», Ñ‡Ñ‚Ð¾Ð±Ñ‹ Ð¿Ð¾Ð¼ÐµÑÑ‚Ð¸Ñ‚ÑŒ ÐµÐ³Ð¾ Ð² Ñ…Ñ€Ð°Ð½Ð¸Ð»Ð¸Ñ‰Ðµ Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ, ÐºÐ¾Ð³Ð´Ð° Ð´Ð»Ñ ÑÑ‚Ð¾Ð¹ ÑÐ±Ð¾Ñ€ÐºÐ¸ Ð±ÑƒÐ´ÐµÑ‚ Ð½Ð°ÑÑ‚Ñ€Ð¾ÐµÐ½ Ð¸ÑÑ‚Ð¾Ñ‡Ð½Ð¸Ðº.',
+                              )
                         : localizedText(
                             context,
                             en:
@@ -1913,7 +2016,7 @@ String _installLabel(
         ru: 'Загружено',
       );
     case AiModelInstallState.verifying:
-      return installSource == 'manual_local_file'
+      return installSource == AiModelInstallSource.manualLocalFile
           ? localizedText(
               context,
               en: 'Verifying',
@@ -1929,7 +2032,7 @@ String _installLabel(
               ru: 'Установка',
             );
     case AiModelInstallState.failed:
-      return installSource == 'manual_local_file'
+      return installSource == AiModelInstallSource.manualLocalFile
           ? localizedText(
               context,
               en: 'Local file missing',
@@ -1939,7 +2042,9 @@ String _installLabel(
             )
           : localizedText(
               context,
-              en: 'Install failed',
+              en: installSource == AiModelInstallSource.appManagedDownload
+                  ? 'Download failed'
+                  : 'Install failed',
               ar: 'فشل التثبيت',
               de: 'Installation fehlgeschlagen',
               ru: 'Установка не удалась',
@@ -1954,7 +2059,7 @@ String _installLabel(
       );
     case AiModelInstallState.notDownloaded:
     default:
-      return installSource == 'manual_local_file'
+      return installSource == AiModelInstallSource.manualLocalFile
           ? localizedText(
               context,
               en: 'Waiting for local file',
@@ -1964,7 +2069,9 @@ String _installLabel(
             )
           : localizedText(
               context,
-              en: 'Not installed',
+              en: installSource == AiModelInstallSource.appManagedDownload
+                  ? 'Ready to download'
+                  : 'Not installed',
               ar: 'غير مثبت',
               de: 'Nicht installiert',
               ru: 'Не установлено',
@@ -2015,6 +2122,15 @@ String _formatBytes(int bytes) {
     return '${(mb / 1024).toStringAsFixed(1)} GB';
   }
   return '${mb.toStringAsFixed(0)} MB';
+}
+
+String _runtimeInstallSourceLabel(String installSource) {
+  return switch (installSource) {
+    AiModelInstallSource.appManagedDownload => 'App-managed download',
+    AiModelInstallSource.manualLocalFile => 'Manual local file',
+    AiModelInstallSource.bundledAsset => 'Bundled app asset',
+    _ => installSource,
+  };
 }
 
 bool _hasTokenTiming(AiRuntimeProfileRecord record) {

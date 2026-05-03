@@ -6,13 +6,13 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include "../include/ai_api.h"
+#include "llama.h"
+#include "engine/llama_adapter.h"
 
 namespace ai_core {
 bool configure_native_log_file(const char* log_file_path);
 void native_log_write_raw(const std::string& message);
 }
-
-#include "engine/llama_adapter.cpp"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -102,6 +102,14 @@ void native_log_write_raw(const std::string& message) {
 
 using namespace ai_core;
 
+#ifndef MINDFLOW_NATIVE_BUILD_STAMP
+#define MINDFLOW_NATIVE_BUILD_STAMP "local-dev-native"
+#endif
+
+#ifndef MINDFLOW_RUNTIME_COMPATIBILITY_VERSION
+#define MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "phase8-gemma-v4"
+#endif
+
 extern "C" {
 
 static std::string ai_escape_json(const std::string& input) {
@@ -140,7 +148,8 @@ AI_API const char* ai_runtime_info(void) {
 #endif
     static const std::string payload =
         std::string("{")
-        + "\"nativeBuildStamp\":\"phase8-gemma4-turn-v4-native-log-sink\","
+        + "\"nativeBuildStamp\":\"" MINDFLOW_NATIVE_BUILD_STAMP "\","
+        + "\"runtimeCompatibilityVersion\":\"" MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "\","
         + "\"compiledDate\":\"" + __DATE__ + "\","
         + "\"compiledTime\":\"" + __TIME__ + "\","
         + "\"nativeAbiVersion\":1,"
@@ -161,13 +170,13 @@ AI_API int ai_init(ai_handle_t* out_handle) {
 #ifdef __ANDROID__
     llama_log_set(llama_log_callback, nullptr);
 #endif
-    *out_handle = new LlamaAdapter();
+    *out_handle = create_llama_adapter();
     return 0;
 }
 
 AI_API int ai_shutdown(ai_handle_t handle) {
     if (handle) {
-        delete static_cast<LlamaAdapter*>(handle);
+        destroy_llama_adapter(static_cast<LlamaAdapter*>(handle));
     }
     return 0;
 }
@@ -175,7 +184,7 @@ AI_API int ai_shutdown(ai_handle_t handle) {
 AI_API int ai_load_model(ai_handle_t handle, const char* model_path) {
     if (!handle) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    return adapter->load_model(model_path, "llama_cpu") ? 0 : -2;
+    return llama_adapter_load_model(adapter, model_path, "llama_cpu") ? 0 : -2;
 }
 
 AI_API int ai_load_model_with_backend(
@@ -185,7 +194,9 @@ AI_API int ai_load_model_with_backend(
 ) {
     if (!handle || !model_path || !backend_type) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    return adapter->load_model(model_path, backend_type, "standard") ? 0 : -2;
+    return llama_adapter_load_model(adapter, model_path, backend_type, "standard")
+        ? 0
+        : -2;
 }
 
 AI_API int ai_load_model_with_backend_profile(
@@ -196,7 +207,9 @@ AI_API int ai_load_model_with_backend_profile(
 ) {
     if (!handle || !model_path || !backend_type || !runtime_profile) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    return adapter->load_model(model_path, backend_type, runtime_profile) ? 0 : -2;
+    return llama_adapter_load_model(adapter, model_path, backend_type, runtime_profile)
+        ? 0
+        : -2;
 }
 
 AI_API int ai_set_runtime_profile(
@@ -205,13 +218,13 @@ AI_API int ai_set_runtime_profile(
 ) {
     if (!handle || !runtime_profile) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    return adapter->set_runtime_profile(runtime_profile) ? 0 : -2;
+    return llama_adapter_set_runtime_profile(adapter, runtime_profile) ? 0 : -2;
 }
 
 AI_API int ai_unload_model(ai_handle_t handle) {
     if (!handle) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    adapter->unload_model();
+    llama_adapter_unload_model(adapter);
     return 0;
 }
 
@@ -222,7 +235,7 @@ AI_API int ai_process_note(
 ) {
     if (!handle || !input_text) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = adapter->infer_note(input_text);
+    std::string result = llama_adapter_infer_note(adapter, input_text);
     *output_json = strdup(result.c_str());
     return 0;
 }
@@ -234,7 +247,7 @@ AI_API int ai_process_chat(
 ) {
     if (!handle || !prompt_text) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = adapter->infer_chat(prompt_text);
+    std::string result = llama_adapter_infer_chat(adapter, prompt_text);
     *output_text = strdup(result.c_str());
     return 0;
 }
@@ -248,7 +261,8 @@ AI_API int ai_process_chat_stream(
 ) {
     if (!handle || !prompt_text || !output_text) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = adapter->infer_chat_stream(
+    std::string result = llama_adapter_infer_chat_stream(
+        adapter,
         prompt_text,
         [callback, user_data](const std::string& piece) {
             if (callback) {
@@ -268,7 +282,7 @@ AI_API int ai_probe_backend(
 ) {
     if (!handle || !model_path || !backend_type || !output_json) return -1;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = adapter->probe_backend(model_path, backend_type);
+    std::string result = llama_adapter_probe_backend(adapter, model_path, backend_type);
     *output_json = strdup(result.c_str());
     return 0;
 }
@@ -286,9 +300,9 @@ AI_API int ai_benchmark_backend(
         return -1;
     }
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    if (!adapter->load_model(model_path, backend_type, "standard")) {
-        std::string error = adapter->last_error_c_str()
-            ? adapter->last_error_c_str()
+    if (!llama_adapter_load_model(adapter, model_path, backend_type, "standard")) {
+        std::string error = llama_adapter_last_error(adapter)
+            ? llama_adapter_last_error(adapter)
             : "Failed to load model for benchmark";
         std::string payload =
             std::string("{\"success\":false,\"error\":\"") +
@@ -297,7 +311,8 @@ AI_API int ai_benchmark_backend(
         *output_json = strdup(payload.c_str());
         return 0;
     }
-    std::string result = adapter->benchmark_backend(
+    std::string result = llama_adapter_benchmark_backend(
+        adapter,
         prompt_text,
         operation_mode,
         max_gen_tokens
@@ -307,14 +322,14 @@ AI_API int ai_benchmark_backend(
 }
 
 AI_API int ai_cancel_active_inference(void) {
-    LlamaAdapter::request_global_cancel();
+    llama_adapter_request_global_cancel();
     return 0;
 }
 
 AI_API const char* ai_last_error(ai_handle_t handle) {
     if (!handle) return nullptr;
     auto adapter = static_cast<LlamaAdapter*>(handle);
-    return adapter->last_error_c_str();
+    return llama_adapter_last_error(adapter);
 }
 
 AI_API void ai_free_string(char* str) {

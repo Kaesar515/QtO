@@ -181,29 +181,43 @@ class FfiBridge {
         final projectRoot = Directory.current.path;
         final nativeBuildDir = p.join(
             projectRoot, 'native', 'ai_core', 'build_final_release', 'Release');
+        final nativeBuildDirectoryExists = Directory(nativeBuildDir).existsSync();
+        final localDllPath = p.join(projectRoot, 'mindflow_ai.dll');
+        final executableDllPath = p.join(
+          File(Platform.resolvedExecutable).parent.path,
+          'mindflow_ai.dll',
+        );
+        final localDllLikelyPresent =
+            File(localDllPath).existsSync() || File(executableDllPath).existsSync();
 
-        try {
-          // New llama.cpp multi-DLL structure
-          // Load all dependencies from the Release folder where they were co-located
-          DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-base.dll'));
-          DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-cpu.dll'));
-          DynamicLibrary.open(p.join(nativeBuildDir, 'ggml.dll'));
-          DynamicLibrary.open(p.join(nativeBuildDir, 'llama.dll'));
+        if (nativeBuildDirectoryExists) {
+          try {
+            // New llama.cpp multi-DLL structure
+            // Load all dependencies from the Release folder where they were co-located
+            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-base.dll'));
+            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-cpu.dll'));
+            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml.dll'));
+            DynamicLibrary.open(p.join(nativeBuildDir, 'llama.dll'));
 
-          final dllPath = p.join(nativeBuildDir, 'mindflow_ai.dll');
-          _dylib = DynamicLibrary.open(dllPath);
-          _isLibraryLoaded = true;
-        } catch (e) {
-          _setLastError('Failed to load Windows native dependencies: $e');
-          debugPrint(
-              'Warning: Failed to load dependent DLLs from build folder: $e');
-          // Fallback to simple load (in case they are in the runner folder)
+            final dllPath = p.join(nativeBuildDir, 'mindflow_ai.dll');
+            _dylib = DynamicLibrary.open(dllPath);
+            _isLibraryLoaded = true;
+          } catch (e) {
+            _setLastError('Failed to load Windows native dependencies: $e');
+            debugPrint(
+              'Warning: Failed to load dependent DLLs from build folder: $e',
+            );
+          }
+        }
+        if (!_isLibraryLoaded) {
           try {
             _dylib = DynamicLibrary.open('mindflow_ai.dll');
             _isLibraryLoaded = true;
-          } catch (e2) {
-            _setLastError('Failed to load Windows mindflow_ai.dll: $e2');
-            debugPrint('Error: Failed to load ai_core.dll: $e2');
+          } catch (e) {
+            _setLastError('Failed to load Windows mindflow_ai.dll: $e');
+            if (nativeBuildDirectoryExists || localDllLikelyPresent) {
+              debugPrint('Error: Failed to load ai_core.dll: $e');
+            }
           }
         }
       } else if (Platform.isAndroid || Platform.isLinux) {

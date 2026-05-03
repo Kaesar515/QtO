@@ -3,6 +3,7 @@
 #include "../../third_party/llama.cpp/ggml/include/ggml-backend.h"
 #include "../../third_party/llama.cpp/vendor/nlohmann/json.hpp"
 #include "../../include/prompt_templates.h"
+#include "llama_adapter.h"
 #if defined(GGML_USE_VULKAN)
 #include <vulkan/vulkan.h>
 #endif
@@ -2109,5 +2110,94 @@ private:
     double loaded_model_size_mb;
     VulkanSafetyMode loaded_vulkan_safety_mode;
 };
+
+LlamaAdapter* create_llama_adapter() {
+    return new LlamaAdapter();
+}
+
+void destroy_llama_adapter(LlamaAdapter* adapter) {
+    delete adapter;
+}
+
+bool llama_adapter_load_model(
+    LlamaAdapter* adapter,
+    const char* model_path,
+    const char* backend_type,
+    const char* runtime_profile
+) {
+    return adapter != nullptr &&
+           adapter->load_model(model_path, backend_type, runtime_profile);
+}
+
+bool llama_adapter_set_runtime_profile(
+    LlamaAdapter* adapter,
+    const char* runtime_profile
+) {
+    return adapter != nullptr &&
+           adapter->set_runtime_profile(runtime_profile);
+}
+
+void llama_adapter_unload_model(LlamaAdapter* adapter) {
+    if (adapter != nullptr) {
+        adapter->unload_model();
+    }
+}
+
+std::string llama_adapter_infer_note(
+    LlamaAdapter* adapter,
+    const std::string& input_text
+) {
+    return adapter == nullptr
+        ? std::string("{\"error\": \"Engine not initialized\"}")
+        : adapter->infer_note(input_text);
+}
+
+std::string llama_adapter_infer_chat(
+    LlamaAdapter* adapter,
+    const std::string& prompt_text
+) {
+    return adapter == nullptr
+        ? std::string("{\"error\": \"Engine not initialized\"}")
+        : adapter->infer_chat(prompt_text);
+}
+
+std::string llama_adapter_infer_chat_stream(
+    LlamaAdapter* adapter,
+    const std::string& prompt_text,
+    const std::function<void(const std::string&)>& on_chunk
+) {
+    return adapter == nullptr
+        ? std::string("{\"error\": \"Engine not initialized\"}")
+        : adapter->infer_chat_stream(prompt_text, on_chunk);
+}
+
+std::string llama_adapter_probe_backend(
+    LlamaAdapter* adapter,
+    const char* model_path,
+    const char* backend_type
+) {
+    return adapter == nullptr
+        ? std::string("{\"available\":false,\"compatible\":false,\"reason\":\"Engine not initialized\"}")
+        : adapter->probe_backend(model_path, backend_type);
+}
+
+std::string llama_adapter_benchmark_backend(
+    LlamaAdapter* adapter,
+    const char* prompt_text,
+    const char* operation_mode,
+    int max_gen_tokens
+) {
+    return adapter == nullptr
+        ? std::string("{\"success\":false,\"error\":\"Engine not initialized\"}")
+        : adapter->benchmark_backend(prompt_text, operation_mode, max_gen_tokens);
+}
+
+const char* llama_adapter_last_error(LlamaAdapter* adapter) {
+    return adapter == nullptr ? nullptr : adapter->last_error_c_str();
+}
+
+void llama_adapter_request_global_cancel() {
+    LlamaAdapter::request_global_cancel();
+}
 
 } // namespace ai_core

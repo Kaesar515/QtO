@@ -1,0 +1,212 @@
+param(
+    [string[]]$Abi = @("arm64-v8a", "x86_64")
+)
+
+$ErrorActionPreference = "Stop"
+$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectRoot = Resolve-Path (Join-Path $ScriptRoot "..\..")
+$ContractPath = Join-Path $ScriptRoot "runtime_contract.json"
+$ManifestPath = Join-Path $ProjectRoot "android\app\src\main\jniLibs\native_runtime_manifest.json"
+
+function Get-NativeRuntimeContract {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ContractPath
+    )
+
+    if (-not (Test-Path $ContractPath)) {
+        throw "Native runtime contract file was not found: $ContractPath"
+    }
+
+    $decoded = Get-Content $ContractPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($decoded.nativeBuildStamp) -or
+        [string]::IsNullOrWhiteSpace($decoded.runtimeCompatibilityVersion)) {
+        throw "Native runtime contract file is missing required fields: $ContractPath"
+    }
+    return $decoded
+}
+
+function Get-NativeRuntimeManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ManifestPath
+    )
+
+    if (-not (Test-Path $ManifestPath)) {
+        throw "Native runtime manifest file was not found: $ManifestPath"
+    }
+
+    return Get-Content $ManifestPath -Raw | ConvertFrom-Json
+}
+
+function Get-LibraryManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath
+    )
+
+    if (-not (Test-Path $RootPath)) {
+        throw "Missing library directory: $RootPath"
+    }
+
+    $manifest = @{}
+    $allLibraries = Get-ChildItem -Path $RootPath -Recurse -File -Filter "*.so" |
+        Group-Object Name
+
+    foreach ($libraryGroup in $allLibraries) {
+        $entries = foreach ($file in $libraryGroup.Group) {
+            [pscustomobject]@{
+                Name = $file.Name
+                Length = $file.Length
+                Hash = (Get-FileHash -Algorithm SHA256 -Path $file.FullName).Hash.ToLowerInvariant()
+                FullName = $file.FullName
+            }
+        }
+
+        $distinctVariants = @(
+            $entries | Group-Object { "$($_.Length)|$($_.Hash)" }
+        )
+
+        if ($distinctVariants.Count -gt 1) {
+            throw "Duplicate library name '$($libraryGroup.Name)' under $RootPath does not resolve to one byte-identical artifact."
+        }
+
+        $canonical = $entries |
+            Sort-Object FullName |
+            Select-Object -First 1
+
+        $manifest[$libraryGroup.Name] = $canonical
+    }
+
+    return $manifest
+}
+
+function Compare-LibraryManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$AbiName,
+        [Parameter(Mandatory = $true)]
+        [hashtable]$BuildManifest,
+        [Parameter(Mandatory = $true)]
+        [hashtable]$PackagedManifest
+    )
+
+    $allNames = @($BuildManifest.Keys + $PackagedManifest.Keys | Sort-Object -Unique)
+    $results = foreach ($name in $allNames) {
+        $build = $BuildManifest[$name]
+        $packaged = $PackagedManifest[$name]
+        $status = if ($null -eq $build) {
+            "extra_in_jnilibs"
+        } elseif ($null -eq $packaged) {
+            "missing_in_jnilibs"
+        } elseif ($build.Length -ne $packaged.Length) {
+            "size_mismatch"
+        } elseif ($build.Hash -ne $packaged.Hash) {
+            "hash_mismatch"
+        } else {
+            "match"
+        }
+
+        [pscustomobject]@{
+            Abi = $AbiName
+            Library = $name
+            Status = $status
+            BuildSize = if ($build) { $build.Length } else { $null }
+            PackagedSize = if ($packaged) { $packaged.Length } else { $null }
+            BuildPath = if ($build) { $build.FullName } else { $null }
+            PackagedPath = if ($packaged) { $packaged.FullName } else { $null }
+        }
+    }
+
+    return $results
+}
+
+function Convert-ManifestLibrariesToLookup {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]]$Libraries,
+        [Parameter(Mandatory = $true)]
+        [string]$AbiName
+    )
+
+    $lookup = @{}
+    foreach ($library in $Libraries) {
+        $lookup[$library.name] = [pscustomobject]@{
+            Abi = $AbiName
+            Name = $library.name
+            Length = [int64]$library.size
+            Hash = $library.sha256.ToString().ToLowerInvariant()
+            FullName = $library.name
+        }
+    }
+    return $lookup
+}
+
+$contract = Get-NativeRuntimeContract -ContractPath $ContractPath
+$manifest = Get-NativeRuntimeManifest -ManifestPath $ManifestPath
+
+if ($manifest.nativeBuildStamp -ne $contract.nativeBuildStamp) {
+    throw "Manifest nativeBuildStamp '$($manifest.nativeBuildStamp)' does not match runtime contract '$($contract.nativeBuildStamp)'."
+}
+if ($manifest.runtimeCompatibilityVersion -ne $contract.runtimeCompatibilityVersion) {
+    throw "Manifest runtimeCompatibilityVersion '$($manifest.runtimeCompatibilityVersion)' does not match runtime contract '$($contract.runtimeCompatibilityVersion)'."
+}
+
+$overallFailures = @()
+
+foreach ($abiName in $Abi) {
+    $buildDir = Join-Path $ScriptRoot "build-android-$abiName"
+    $jniLibsDir = Join-Path $ProjectRoot "android\app\src\main\jniLibs\$abiName"
+
+    Write-Host ""
+    Write-Host "Verifying native Android libraries for $abiName..."
+    Write-Host "  Build dir : $buildDir"
+    Write-Host "  jniLibs   : $jniLibsDir"
+
+    $buildManifest = Get-LibraryManifest -RootPath $buildDir
+    $packagedManifest = Get-LibraryManifest -RootPath $jniLibsDir
+    $manifestAbi = $manifest.abis.$abiName
+    if ($null -eq $manifestAbi) {
+        throw "Manifest does not contain ABI entry: $abiName"
+    }
+    $manifestLookup = Convert-ManifestLibrariesToLookup -Libraries @($manifestAbi.libraries) -AbiName $abiName
+
+    $results = Compare-LibraryManifest `
+        -AbiName $abiName `
+        -BuildManifest $buildManifest `
+        -PackagedManifest $packagedManifest
+    $manifestResults = Compare-LibraryManifest `
+        -AbiName $abiName `
+        -BuildManifest $packagedManifest `
+        -PackagedManifest $manifestLookup
+
+    $results |
+        Sort-Object Library |
+        Format-Table Abi, Library, Status, BuildSize, PackagedSize -AutoSize
+
+    Write-Host "  Manifest check:"
+    $manifestResults |
+        Sort-Object Library |
+        Format-Table Abi, Library, Status, BuildSize, PackagedSize -AutoSize
+
+    $failures = $results | Where-Object { $_.Status -ne "match" }
+    $manifestFailures = $manifestResults | Where-Object { $_.Status -ne "match" }
+    if ($failures) {
+        $overallFailures += $failures
+    }
+    if ($manifestFailures) {
+        $overallFailures += $manifestFailures
+    }
+}
+
+if ($overallFailures.Count -gt 0) {
+    Write-Host ""
+    Write-Host "Native Android packaging verification failed." -ForegroundColor Red
+    $overallFailures |
+        Sort-Object Abi, Library |
+        Format-Table Abi, Library, Status, BuildPath, PackagedPath -AutoSize
+    exit 1
+}
+
+Write-Host ""
+Write-Host "Native Android packaging verification passed." -ForegroundColor Green

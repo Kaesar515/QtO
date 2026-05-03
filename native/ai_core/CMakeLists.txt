@@ -4,24 +4,26 @@ project(mindflow_ai LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(MINDFLOW_NATIVE_BUILD_STAMP "local-dev-native" CACHE STRING "Native runtime build stamp")
+set(MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "phase8-gemma-v4" CACHE STRING "Native runtime compatibility version")
 
-# Optimization flags for Qwen on Android
+# Optimization flags for Gemma on Android
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(GGML_CPU_AARCH64 ON CACHE BOOL "ARM64 SIMD" FORCE)
 else()
     set(GGML_CPU_AARCH64 OFF CACHE BOOL "Disable ARM64 SIMD on non-ARM ABIs" FORCE)
 endif()
 set(GGML_OPENMP OFF CACHE BOOL "Disable OpenMP for mobile" FORCE)
-if(ANDROID)
-    set(GGML_VULKAN ON CACHE BOOL "Enable Vulkan backend on Android" FORCE)
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    set(GGML_VULKAN ON CACHE BOOL "Enable Vulkan backend on Android ARM64 builds" FORCE)
 else()
-    set(GGML_VULKAN OFF CACHE BOOL "Disable Vulkan backend off Android" FORCE)
+    set(GGML_VULKAN OFF CACHE BOOL "Disable Vulkan backend outside Android ARM64 builds" FORCE)
 endif()
 
-if(DEFINED HEXAGON_SDK_ROOT AND DEFINED HEXAGON_TOOLS_ROOT)
-    set(GGML_HEXAGON ON CACHE BOOL "Enable Hexagon backend when the SDK is available" FORCE)
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a" AND DEFINED HEXAGON_SDK_ROOT AND DEFINED HEXAGON_TOOLS_ROOT)
+    set(GGML_HEXAGON ON CACHE BOOL "Enable Hexagon backend when the SDK is available on Android ARM64 builds" FORCE)
 else()
-    set(GGML_HEXAGON OFF CACHE BOOL "Disable Hexagon backend when the SDK is unavailable" FORCE)
+    set(GGML_HEXAGON OFF CACHE BOOL "Disable Hexagon backend when the SDK is unavailable or the ABI is not Android ARM64" FORCE)
 endif()
 
 # Setup llama.cpp
@@ -63,3 +65,8 @@ if(ANDROID)
 else()
     target_link_libraries(mindflow_ai PRIVATE llama common)
 endif()
+
+target_compile_definitions(mindflow_ai PRIVATE
+    MINDFLOW_NATIVE_BUILD_STAMP="${MINDFLOW_NATIVE_BUILD_STAMP}"
+    MINDFLOW_RUNTIME_COMPATIBILITY_VERSION="${MINDFLOW_RUNTIME_COMPATIBILITY_VERSION}"
+)

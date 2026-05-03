@@ -14,10 +14,16 @@ enum AiBackendType {
 
   bool get isCpuFallback => this == AiBackendType.llamaCpu;
 
+  static AiBackendType? tryFromValue(String? value) {
+    for (final item in AiBackendType.values) {
+      if (item.value == value) {
+        return item;
+      }
+    }
+    return null;
+  }
+
   static AiBackendType fromValue(String? value) {
-    return AiBackendType.values.firstWhere(
-      (item) => item.value == value,
-      orElse: () => AiBackendType.llamaCpu,
-    );
+    return tryFromValue(value) ?? AiBackendType.llamaCpu;
   }
 }

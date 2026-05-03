@@ -7,6 +7,7 @@ import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -617,7 +618,7 @@ void main() {
       final messages = await repository.getMessages(conversationId);
 
       expect(messages.last.content, contains('QtO AI'));
-      expect(messages.last.content, contains('Gemma 4'));
+      expect(messages.last.content, contains(aiActiveModelLabel));
       expect(inference.lastPrompt, isNull);
     });
 

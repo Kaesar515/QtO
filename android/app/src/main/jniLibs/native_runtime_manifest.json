@@ -1,0 +1,110 @@
+﻿{
+    "generatedAtUtc":  "2026-05-03T10:51:00.9086897Z",
+    "nativeBuildStamp":  "phase8-gemma4-turn-v4-native-log-sink",
+    "runtimeCompatibilityVersion":  "phase8-gemma-v4",
+    "abis":  {
+                 "arm64-v8a":  {
+                                   "libraries":  [
+                                                     {
+                                                         "name":  "libc++_shared.so",
+                                                         "size":  9236352,
+                                                         "sha256":  "ab4e6c71b96b851de45a8a9bd86369e7dbc2130a44b3b4520564be94847910f2"
+                                                     },
+                                                     {
+                                                         "name":  "libggml.so",
+                                                         "size":  1423384,
+                                                         "sha256":  "3410b8d2af77675468e16140912a0ce9f313478d09587e1ab1fa7be15a33f7a4"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-base.so",
+                                                         "size":  3811472,
+                                                         "sha256":  "1e48dffefc9e771801da88f456b5a875e1d728a0231ed9ea69a6f740bd5d074b"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-cpu.so",
+                                                         "size":  963008,
+                                                         "sha256":  "eb5e6f4ed2f815d5015e7d87e8f9934afc593c8559353e1d315dc8bf3cbdcad9"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-hexagon.so",
+                                                         "size":  3096960,
+                                                         "sha256":  "dbbfed1cf9f4263cb76ea75839d79bfcce3f192c8bdef57323c4621b95f3e27c"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v68.so",
+                                                         "size":  320232,
+                                                         "sha256":  "a33ff3377e93aedc40bd3ad9c48374aab0e1d3a84e92b6dd63f5b2bbfc0b5e03"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v69.so",
+                                                         "size":  324328,
+                                                         "sha256":  "a5bceba67d42b6523c8ffa42ea10a6fef75db83254489e9ed134614672d6aa9a"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v73.so",
+                                                         "size":  354472,
+                                                         "sha256":  "4b47cc5eb21ba5ee675fe685d87b46898b4c67cd1af615253a2d7a48b3abbcde"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v75.so",
+                                                         "size":  313128,
+                                                         "sha256":  "b230b94437361b8845e536f4c54853e1e10d8a2495b56dd1326d8211490c6cc6"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v79.so",
+                                                         "size":  317224,
+                                                         "sha256":  "a7238f464279294f6d533e5478314100425fe177bfad66d9d3bf3697ac3aadd3"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-htp-v81.so",
+                                                         "size":  317224,
+                                                         "sha256":  "bd371079136aa33c4dee0220874b29a2de725c871780fe27a199edb26cfec4bb"
+                                                     },
+                                                     {
+                                                         "name":  "libggml-vulkan.so",
+                                                         "size":  40982472,
+                                                         "sha256":  "23358ec23d29088050ccb2f3d1a433059849cddf406c0bf46c855a4227508560"
+                                                     },
+                                                     {
+                                                         "name":  "libllama.so",
+                                                         "size":  3227264,
+                                                         "sha256":  "b4d23cd23ec2a1d01a3d1d6e4b09a9c278f56befa1585dcf07175ce7772a4878"
+                                                     },
+                                                     {
+                                                         "name":  "libmindflow_ai.so",
+                                                         "size":  401128,
+                                                         "sha256":  "1e26260bb33c9b48d0e58c3e57491434cfec20e45c8d238cbc724647dd3fa116"
+                                                     }
+                                                 ]
+                               },
+                 "x86_64":  {
+                                "libraries":  [
+                                                  {
+                                                      "name":  "libggml.so",
+                                                      "size":  1381864,
+                                                      "sha256":  "bd60c679d16d89a66705a68abfe23a059cfebc5b993357e30fd46439014aaa17"
+                                                  },
+                                                  {
+                                                      "name":  "libggml-base.so",
+                                                      "size":  3505016,
+                                                      "sha256":  "e08306530c20284750b902724292380c154868032d00985cc9b7977bf2ddf367"
+                                                  },
+                                                  {
+                                                      "name":  "libggml-cpu.so",
+                                                      "size":  1028584,
+                                                      "sha256":  "0bf45d2173f7000a81571a303d7751a2a9e8e0126b5908b5cab091e078c96fb5"
+                                                  },
+                                                  {
+                                                      "name":  "libllama.so",
+                                                      "size":  6647856,
+                                                      "sha256":  "1135b92aa3bd3cf66a1a928cf97cb2c68de232498c21cd67ddd3d2782e3ddcc5"
+                                                  },
+                                                  {
+                                                      "name":  "libmindflow_ai.so",
+                                                      "size":  384200,
+                                                      "sha256":  "a0374e72a115ce403e8247f2ceca48900cc8d48ab4f1dc48b758a7b4c8650aec"
+                                                  }
+                                              ]
+                            }
+             }
+}

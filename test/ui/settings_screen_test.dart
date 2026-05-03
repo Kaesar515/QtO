@@ -2,11 +2,19 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
+import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
@@ -15,6 +23,7 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
+import 'package:mind_flow/ui/widgets/ai_settings_section.dart';
 
 import '../helpers/overflow_test_guard.dart';
 
@@ -152,6 +161,95 @@ class _FakeScenarioRunner implements AiNoteScenarioRunner {
   Future<int> cleanupScenarioNotes() async => 0;
 }
 
+class _FakeManagedModelDownloader implements AiManagedModelDownloader {
+  const _FakeManagedModelDownloader();
+
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+  }) async {
+    throw UnimplementedError();
+  }
+}
+
+class _FakeRuntimeEngine implements AiRuntimeEngine {
+  @override
+  Future<String> ensureModelIsLocal(String modelFileName) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<bool> removeLocalModelCopy(String modelFileName) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<bool> warmModel({
+    String modelFileName = '',
+    AiBackendType backendType = AiBackendType.llamaCpu,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = '',
+    required AiBackendType backendType,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = '',
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<bool> setRuntimeProfile(String runtimeProfile) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> unloadCurrentModel() async {}
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+  }) async* {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    throw UnimplementedError();
+  }
+}
+
 void main() {
   Future<void> pumpSettingsScreen(
     WidgetTester tester, {
@@ -257,6 +355,149 @@ void main() {
 
     expect(find.text('Choose Theme'), findsNothing);
     expect(find.text('Light Mode'), findsWidgets);
+  });
+
+  testWidgets('ai runtime shows selected and effective backend separately', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 2, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B',
+      modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
+      quantization: 'Q4_K_M',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 3427873312,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: 'device',
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.llamaVulkan.value,
+      rankedBackendsJson: '["llama_vulkan","llama_cpu"]',
+      selectionReason: 'Stale benchmark selection.',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: 'old-runtime-version',
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Selected backend: GPU (Vulkan)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Effective chat backend: CPU (llama.cpp)'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Runtime details'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Effective note backend: CPU (llama.cpp)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Model file: gemma-4-E2B-it-Q4_K_M.gguf'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Model source: App-managed download'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('App runtime contract: phase8-gemma-v4'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Model runtime contract: phase8-gemma-v4'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Native runtime contract:'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('settings screen uses three responsive columns on wide tablets', (

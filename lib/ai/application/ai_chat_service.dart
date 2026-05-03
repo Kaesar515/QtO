@@ -9,6 +9,7 @@ import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -38,7 +39,7 @@ final _gemmaControlTokenPattern = RegExp(
   caseSensitive: false,
 );
 const _assistantIdentityReply =
-    "I'm QtO AI, running locally on Gemma 4 on your device.";
+    "I'm QtO AI, running locally on $aiActiveModelLabel on your device.";
 
 final chatConversationsProvider =
     StreamProvider.autoDispose<List<AiChatConversation>>((ref) {

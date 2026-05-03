@@ -1,0 +1,90 @@
+param(
+    [string[]]$Abi = @("arm64-v8a", "x86_64"),
+    [switch]$Incremental
+)
+
+$ErrorActionPreference = "Stop"
+$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectRoot = Resolve-Path (Join-Path $ScriptRoot "..\..")
+$ContractPath = Join-Path $ScriptRoot "runtime_contract.json"
+$ManifestPath = Join-Path $ProjectRoot "android\app\src\main\jniLibs\native_runtime_manifest.json"
+
+function Get-NativeRuntimeContract {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ContractPath
+    )
+
+    if (-not (Test-Path $ContractPath)) {
+        throw "Native runtime contract file was not found: $ContractPath"
+    }
+
+    $decoded = Get-Content $ContractPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($decoded.nativeBuildStamp) -or
+        [string]::IsNullOrWhiteSpace($decoded.runtimeCompatibilityVersion)) {
+        throw "Native runtime contract file is missing required fields: $ContractPath"
+    }
+    return $decoded
+}
+
+function Get-LibraryManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DirectoryPath
+    )
+
+    $libraries = foreach ($file in Get-ChildItem -Path $DirectoryPath -File -Filter "*.so" | Sort-Object Name) {
+        [pscustomobject]@{
+            name = $file.Name
+            size = $file.Length
+            sha256 = (Get-FileHash -Algorithm SHA256 -Path $file.FullName).Hash.ToLowerInvariant()
+        }
+    }
+
+    return @($libraries)
+}
+
+$contract = Get-NativeRuntimeContract -ContractPath $ContractPath
+
+Write-Host "Rebuilding packaged Android native libraries from one runtime contract source..."
+Write-Host "Native build stamp: $($contract.nativeBuildStamp)"
+Write-Host "Runtime compatibility version: $($contract.runtimeCompatibilityVersion)"
+
+foreach ($abiName in $Abi) {
+    $args = @(
+        "-ExecutionPolicy", "Bypass",
+        "-File", (Join-Path $ScriptRoot "build_native.ps1"),
+        "-ABI", $abiName,
+        "-NativeBuildStamp", $contract.nativeBuildStamp,
+        "-RuntimeCompatibilityVersion", $contract.runtimeCompatibilityVersion
+    )
+    if ($Incremental) {
+        $args += "-Incremental"
+    }
+
+    Write-Host ""
+    Write-Host "=== Building $abiName ==="
+    & powershell @args
+    if ($LASTEXITCODE -ne 0) {
+        throw "Native build failed for ABI $abiName"
+    }
+}
+
+$abiEntries = [ordered]@{}
+foreach ($abiName in $Abi) {
+    $jniLibsDir = Join-Path $ProjectRoot "android\app\src\main\jniLibs\$abiName"
+    $abiEntries[$abiName] = @{
+        libraries = Get-LibraryManifest -DirectoryPath $jniLibsDir
+    }
+}
+
+$manifest = [ordered]@{
+    generatedAtUtc = [DateTime]::UtcNow.ToString("o")
+    nativeBuildStamp = $contract.nativeBuildStamp
+    runtimeCompatibilityVersion = $contract.runtimeCompatibilityVersion
+    abis = $abiEntries
+}
+
+$manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $ManifestPath -Encoding UTF8
+Write-Host ""
+Write-Host "Wrote native runtime manifest to $ManifestPath"

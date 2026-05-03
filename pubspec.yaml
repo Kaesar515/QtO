@@ -58,7 +58,6 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/models/Qwen3.5-0.8B-Q4_K_M.gguf
     - assets/prompts/
     - assets/images/
     - assets/icons/

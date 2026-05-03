@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 
 class AiManagedModelDefinition {
   const AiManagedModelDefinition({
@@ -58,7 +59,7 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
     preinstalled: false,
     defaultActive: true,
-    installSource: 'manual_local_file',
+    installSource: AiModelInstallSource.appManagedDownload,
     expectedSizeBytes: 3427873312,
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,

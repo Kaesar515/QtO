@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
@@ -108,7 +109,7 @@ class AiRuntimeRepository {
                 Value(definition.runtimeCompatibilityVersion),
             installSource: Value(definition.installSource),
             bundledAssetPath: Value(
-              definition.installSource == 'bundled_asset'
+              definition.installSource == AiModelInstallSource.bundledAsset
                   ? definition.bundleAssetPath
                   : null,
             ),
@@ -143,7 +144,7 @@ class AiRuntimeRepository {
                   definition.runtimeCompatibilityVersion,
               installSource: definition.installSource,
               bundledAssetPath: Value(
-                definition.installSource == 'bundled_asset'
+                definition.installSource == AiModelInstallSource.bundledAsset
                     ? definition.bundleAssetPath
                     : null,
               ),
@@ -398,9 +399,16 @@ class AiRuntimeRepository {
     if (payload == null) {
       return null;
     }
+    final overrideBackend = AiBackendType.tryFromValue(
+      payload['overrideBackend'],
+    );
+    final sourceBackend = AiBackendType.tryFromValue(payload['sourceBackend']);
+    if (overrideBackend == null || sourceBackend == null) {
+      return null;
+    }
     return AiNoteRoutePolicyRecord(
-      overrideBackend: AiBackendType.fromValue(payload['overrideBackend']!),
-      sourceBackend: AiBackendType.fromValue(payload['sourceBackend']!),
+      overrideBackend: overrideBackend,
+      sourceBackend: sourceBackend,
       reason: payload['reason']!,
       updatedAt: event.createdAt,
     );
@@ -515,10 +523,15 @@ class AiRuntimeRepository {
     if (decoded is! Map<String, dynamic>) {
       return const <AiBackendType, String?>{};
     }
-    return {
-      for (final entry in decoded.entries)
-        AiBackendType.fromValue(entry.key): entry.value?.toString(),
-    };
+    final manifest = <AiBackendType, String?>{};
+    for (final entry in decoded.entries) {
+      final backendType = AiBackendType.tryFromValue(entry.key);
+      if (backendType == null) {
+        continue;
+      }
+      manifest[backendType] = entry.value?.toString();
+    }
+    return manifest;
   }
 
   Map<String, String>? _decodeNoteRoutePolicyPayload(String raw) {
@@ -558,9 +571,16 @@ class AiRuntimeRepository {
     if (payload == null) {
       return null;
     }
+    final overrideBackend = AiBackendType.tryFromValue(
+      payload['overrideBackend'],
+    );
+    final sourceBackend = AiBackendType.tryFromValue(payload['sourceBackend']);
+    if (overrideBackend == null || sourceBackend == null) {
+      return null;
+    }
     return AiNoteRoutePolicyRecord(
-      overrideBackend: AiBackendType.fromValue(payload['overrideBackend']!),
-      sourceBackend: AiBackendType.fromValue(payload['sourceBackend']!),
+      overrideBackend: overrideBackend,
+      sourceBackend: sourceBackend,
       reason: payload['reason']!,
       updatedAt: event.createdAt,
     );

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ffi_bridge.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
@@ -17,6 +18,7 @@ import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
@@ -1300,6 +1302,7 @@ final aiRuntimeManagerProvider = Provider<AiRuntimeManager>((ref) {
   return AiRuntimeManager(
     repository: ref.watch(aiRuntimeRepositoryProvider),
     orchestrator: ref.watch(aiOrchestratorProvider),
+    managedModelDownloader: ref.watch(aiManagedModelDownloaderProvider),
   );
 });
 
@@ -1489,14 +1492,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   AiRuntimeManager({
     required this.repository,
     required this.orchestrator,
+    required AiManagedModelDownloader managedModelDownloader,
     AiRuntimeEngine? backgroundOrchestrator,
     Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
   })  : _backgroundOrchestrator = backgroundOrchestrator,
+        _managedModelDownloader = managedModelDownloader,
         _manualLocalModelDetector = manualLocalModelDetector;
 
   final AiRuntimeRepository repository;
   final AiRuntimeEngine orchestrator;
   AiRuntimeEngine? _backgroundOrchestrator;
+  final AiManagedModelDownloader _managedModelDownloader;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
   final AiWorkScheduler _workScheduler = AiWorkScheduler();
@@ -1631,10 +1637,18 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return AiRuntimeBackendUsageSnapshot(
       modelId: activeModel.modelId,
       modelDisplayName: activeModel.displayName,
-      selectedBackend: AiBackendType.fromValue(selection.selectedBackend),
+      selectedBackend: _decodePersistedBackendOrCpu(
+        selection.selectedBackend,
+        modelId: activeModel.modelId,
+        event: 'invalid_selected_backend_value',
+      ),
       manualOverrideBackend: selection.manualOverrideBackend == null
           ? null
-          : AiBackendType.fromValue(selection.manualOverrideBackend!),
+          : _decodePersistedBackendOrNull(
+              selection.manualOverrideBackend!,
+              modelId: activeModel.modelId,
+              event: 'invalid_manual_override_backend_value',
+            ),
       effectiveNoteBackend: route.backendType,
       rankedBackends: rankedBackends,
       selectionReason:
@@ -1685,6 +1699,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void> installModel(String modelId) async {
     await repository.ensureBundledModelsSeeded();
     await _refreshManualLocalModels();
+    await _refreshDownloadedManagedModels();
     final model = await repository.getModelById(modelId);
     if (model == null) {
       throw ArgumentError.value(modelId, 'modelId', 'Unknown AI model.');
@@ -2622,7 +2637,25 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
     await repository.ensureBundledModelsSeeded();
     await _refreshManualLocalModels();
-    final activeModel = await _ensureActiveModelInstalled();
+    await _refreshDownloadedManagedModels();
+    final activeModel = await _ensureActiveModelInstalled(
+      allowAutoInstall: false,
+    );
+    if (!_hasPreparedLocalCopy(activeModel)) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'initialize_waiting_for_model_download',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'activeModelDisplayName': activeModel.displayName,
+            'installSource': activeModel.installSource,
+            'installState': activeModel.installState,
+          },
+        ),
+      );
+      return;
+    }
     final recoveredExperimentalGpuCrash =
         await _recoverUnfinishedRiskyBackendSession(activeModel.modelId);
     final selection = recoveredExperimentalGpuCrash
@@ -2677,9 +2710,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
   }
 
-  Future<AiManagedModel> _ensureActiveModelInstalled() async {
+  Future<AiManagedModel> _ensureActiveModelInstalled({
+    bool allowAutoInstall = true,
+  }) async {
     await repository.ensureBundledModelsSeeded();
     await _refreshManualLocalModels();
+    await _refreshDownloadedManagedModels();
     var activeModel = await repository.getActiveModel();
     if (activeModel == null) {
       final fallbackDefinition = aiDefaultManagedModelDefinition;
@@ -2711,6 +2747,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       throw StateError('No supported AI model is available.');
     }
     if (!_hasPreparedLocalCopy(activeModel)) {
+      if (!allowAutoInstall) {
+        return activeModel;
+      }
       final currentModel = activeModel;
       try {
         await _prepareModelLocalCopy(
@@ -2785,7 +2824,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void> _prepareInactiveBundledModels(String activeModelId) async {
     final models = await repository.getModels();
     for (final model in models) {
-      if (model.installSource != 'bundled_asset' ||
+      if (model.installSource != AiModelInstallSource.bundledAsset ||
           !model.isPreinstalled ||
           model.modelId == activeModelId) {
         continue;
@@ -2840,9 +2879,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
 
     try {
-      final localPath = model.installSource == 'manual_local_file'
-          ? await _ensureManualLocalModelPath(model)
-          : await orchestrator.ensureModelIsLocal(model.modelFileName);
+      final localPath = switch (model.installSource) {
+        AiModelInstallSource.manualLocalFile =>
+          await _ensureManualLocalModelPath(model),
+        AiModelInstallSource.appManagedDownload =>
+          await _downloadManagedModel(model),
+        _ => await orchestrator.ensureModelIsLocal(model.modelFileName),
+      };
       await repository.setModelInstalled(
         modelId: model.modelId,
         installState: AiModelInstallState.ready,
@@ -2862,10 +2905,73 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
   }
 
+  Future<void> _refreshDownloadedManagedModels() async {
+    final models = await repository.getModels();
+    for (final model in models) {
+      if (model.installSource != AiModelInstallSource.appManagedDownload) {
+        continue;
+      }
+      final expectedPath = await _expectedLocalModelPath(model.modelFileName);
+      if (await _matchesExpectedModelFile(
+        expectedPath,
+        model.expectedSizeBytes,
+      )) {
+        if (!AiModelInstallState.isReady(model.installState) ||
+            model.installedPath != expectedPath) {
+          await repository.setModelInstalled(
+            modelId: model.modelId,
+            installState: AiModelInstallState.ready,
+            installedPath: expectedPath,
+            installedAt: model.installedAt ?? DateTime.now(),
+          );
+        }
+        continue;
+      }
+      if (AiModelInstallState.isReady(model.installState) ||
+          model.installedPath != null) {
+        await repository.setModelInstalled(
+          modelId: model.modelId,
+          installState: AiModelInstallState.notDownloaded,
+          installedPath: null,
+          installedAt: null,
+        );
+      }
+    }
+  }
+
+  Future<String> _downloadManagedModel(AiManagedModel model) async {
+    await repository.setModelInstalled(
+      modelId: model.modelId,
+      installState: AiModelInstallState.downloading,
+      installedPath: null,
+      installedAt: model.installedAt,
+    );
+    final targetPath = await _expectedLocalModelPath(model.modelFileName);
+    final downloadedPath = await _managedModelDownloader.downloadModel(
+      model: model,
+      targetPath: targetPath,
+    );
+    if (!await _matchesExpectedModelFile(
+      downloadedPath,
+      model.expectedSizeBytes,
+    )) {
+      throw StateError(
+        'Downloaded ${model.displayName}, but the file did not match the expected model size.',
+      );
+    }
+    await repository.setModelInstalled(
+      modelId: model.modelId,
+      installState: AiModelInstallState.verifying,
+      installedPath: downloadedPath,
+      installedAt: model.installedAt ?? DateTime.now(),
+    );
+    return downloadedPath;
+  }
+
   Future<void> _refreshManualLocalModels() async {
     final models = await repository.getModels();
     for (final model in models) {
-      if (model.installSource != 'manual_local_file') {
+      if (model.installSource != AiModelInstallSource.manualLocalFile) {
         continue;
       }
       final detectedPath = await _detectManualLocalModelPath(model);
@@ -2970,16 +3076,26 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Set<AiBackendType> _decodeAutoDisabledRiskyBackends(
+    String modelId,
     Map<String, dynamic> state,
   ) {
     final raw = state['autoDisabledRiskyBackends'];
     if (raw is! Iterable) {
       return <AiBackendType>{};
     }
-    return raw
-        .map((item) => AiBackendType.fromValue(item?.toString()))
-        .where((item) => !item.isCpuFallback)
-        .toSet();
+    final disabled = <AiBackendType>{};
+    for (final item in raw) {
+      final backendType = _decodePersistedBackendOrNull(
+        item?.toString(),
+        modelId: modelId,
+        event: 'invalid_auto_disabled_backend_value',
+      );
+      if (backendType == null || backendType.isCpuFallback) {
+        continue;
+      }
+      disabled.add(backendType);
+    }
+    return disabled;
   }
 
   Future<Set<AiBackendType>> _loadAutoDisabledRiskyBackends(
@@ -2990,7 +3106,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       return cached;
     }
     final state = await _readExperimentalGemmaVulkanState(modelId);
-    final disabled = _decodeAutoDisabledRiskyBackends(state);
+    final disabled = _decodeAutoDisabledRiskyBackends(modelId, state);
     _autoDisabledRiskyBackendsCache[modelId] = disabled;
     return disabled;
   }
@@ -3034,6 +3150,46 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
     await _writeExperimentalGemmaVulkanState(modelId, state);
     _experimentalGemmaVulkanEnabledCache[modelId] = enabled;
+  }
+
+  AiBackendType _decodePersistedBackendOrCpu(
+    String? rawValue, {
+    required String modelId,
+    required String event,
+  }) {
+    final decoded = _decodePersistedBackendOrNull(
+      rawValue,
+      modelId: modelId,
+      event: event,
+    );
+    return decoded ?? AiBackendType.llamaCpu;
+  }
+
+  AiBackendType? _decodePersistedBackendOrNull(
+    String? rawValue, {
+    required String modelId,
+    required String event,
+  }) {
+    final normalized = rawValue?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return null;
+    }
+    final decoded = AiBackendType.tryFromValue(normalized);
+    if (decoded != null) {
+      return decoded;
+    }
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: event,
+        data: <String, Object?>{
+          'modelId': modelId,
+          'rawBackendValue': normalized,
+          'fallbackBackend': AiBackendType.llamaCpu.value,
+        },
+      ),
+    );
+    return null;
   }
 
   bool _shouldGuardRiskyGemmaBackend({
@@ -3081,10 +3237,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final pendingBackendValue = state['pendingBackend']?.toString();
     final pendingBackend = pendingBackendValue == null
         ? null
-        : AiBackendType.fromValue(pendingBackendValue);
+        : _decodePersistedBackendOrNull(
+            pendingBackendValue,
+            modelId: modelId,
+            event: 'invalid_pending_backend_value',
+          );
     final experimentalEnabled = state['allowExperimentalGemmaVulkan'] == true;
     _experimentalGemmaVulkanEnabledCache[modelId] = experimentalEnabled;
-    final disabledBackends = _decodeAutoDisabledRiskyBackends(state);
+    final disabledBackends = _decodeAutoDisabledRiskyBackends(modelId, state);
     _autoDisabledRiskyBackendsCache[modelId] = disabledBackends;
     if (pendingBackend == null || pendingBackend.isCpuFallback) {
       return false;
@@ -5116,7 +5276,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }) {
     final normalized = artifactAssetPath?.trim();
     if (normalized == null || normalized.isEmpty) {
-      return installSource == 'manual_local_file'
+      return installSource == AiModelInstallSource.manualLocalFile ||
+              installSource == AiModelInstallSource.appManagedDownload
           ? fallbackModelFileName
           : null;
     }
@@ -5276,10 +5437,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
-        return decoded
+        final backends = decoded
             .whereType<String>()
-            .map(AiBackendType.fromValue)
+            .map(AiBackendType.tryFromValue)
+            .whereType<AiBackendType>()
             .toList(growable: false);
+        if (backends.isNotEmpty) {
+          return backends;
+        }
       }
     } catch (_) {
       // Fall back to CPU below.

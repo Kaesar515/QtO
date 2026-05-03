@@ -13,7 +13,10 @@ String? aiNoteBackendLabel({
   if (value == null || value.isEmpty) {
     return null;
   }
-  final selectedBackend = AiBackendType.fromValue(value);
+  final selectedBackend = AiBackendType.tryFromValue(value);
+  if (selectedBackend == null) {
+    return null;
+  }
   return backgroundNoteBackendForSelection(
     modelId: activeModelId ?? '',
     selectedBackend: selectedBackend,
