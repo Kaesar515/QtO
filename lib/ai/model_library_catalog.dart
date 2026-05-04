@@ -103,6 +103,28 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
       AiBackendType.iosCoreMlAll: null,
     },
   ),
+  AiManagedModelDefinition(
+    modelId: 'gemma-3-1b-it-litert-lm',
+    displayName: aiGemma31bLiteRtModelLabel,
+    fileName: aiGemma31bLiteRtModelName,
+    quantization: 'LiteRT-LM',
+    runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+    runtimeFamily: aiRuntimeFamilyLiteRtLm,
+    preinstalled: false,
+    defaultActive: false,
+    installSource: AiModelInstallSource.manualLocalFile,
+    expectedSizeBytes: 0,
+    artifactAssetByBackend: <AiBackendType, String?>{
+      AiBackendType.llamaCpu: null,
+      AiBackendType.llamaVulkan: null,
+      AiBackendType.androidLiteRtLm: null,
+      AiBackendType.androidQnnNpu: null,
+      AiBackendType.iosCoreMlCpuOnly: null,
+      AiBackendType.iosCoreMlCpuGpu: null,
+      AiBackendType.iosCoreMlCpuNe: null,
+      AiBackendType.iosCoreMlAll: null,
+    },
+  ),
 ];
 
 const aiAllManagedModelDefinitions = <AiManagedModelDefinition>[

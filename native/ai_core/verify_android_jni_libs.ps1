@@ -7,6 +7,7 @@ $ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Resolve-Path (Join-Path $ScriptRoot "..\..")
 $ContractPath = Join-Path $ScriptRoot "runtime_contract.json"
 $ManifestPath = Join-Path $ProjectRoot "android\app\src\main\jniLibs\native_runtime_manifest.json"
+$ReadElfPath = "C:\NoteAppProject\tools\android-sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-readelf.exe"
 
 function Get-NativeRuntimeContract {
     param(
@@ -142,6 +143,45 @@ function Convert-ManifestLibrariesToLookup {
     return $lookup
 }
 
+function Get-DynamicNeededEntries {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    if (-not (Test-Path $ReadElfPath)) {
+        throw "llvm-readelf was not found: $ReadElfPath"
+    }
+
+    $output = & $ReadElfPath -d $LibraryPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "llvm-readelf failed for $LibraryPath"
+    }
+
+    $entries = @()
+    foreach ($line in $output) {
+        if ($line -match 'Shared library: \[(.+)\]') {
+            $entries += $Matches[1]
+        }
+    }
+    return @($entries)
+}
+
+function Test-IsPlainSoname {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Entry
+    )
+
+    if ($Entry.Contains("/") -or $Entry.Contains("\")) {
+        return $false
+    }
+    if ($Entry -match '^[A-Za-z]:') {
+        return $false
+    }
+    return $true
+}
+
 $contract = Get-NativeRuntimeContract -ContractPath $ContractPath
 $manifest = Get-NativeRuntimeManifest -ManifestPath $ManifestPath
 
@@ -211,6 +251,21 @@ foreach ($abiName in $Abi) {
     }
     if ($manifestFailures) {
         $overallFailures += $manifestFailures
+    }
+
+    foreach ($library in $packagedManifest.Values) {
+        foreach ($neededEntry in Get-DynamicNeededEntries -LibraryPath $library.FullName) {
+            if (Test-IsPlainSoname -Entry $neededEntry) {
+                continue
+            }
+            $overallFailures += [pscustomobject]@{
+                Abi = $abiName
+                Library = $library.Name
+                Status = "invalid_needed_entry"
+                BuildPath = $neededEntry
+                PackagedPath = $library.FullName
+            }
+        }
     }
 }
 

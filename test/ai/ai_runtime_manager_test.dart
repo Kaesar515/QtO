@@ -1507,6 +1507,47 @@ void main() {
         <String>[AiBackendType.androidLiteRtLm.value],
       );
     });
+
+    test('installModel verifies Gemma 3 LiteRT-LM from a manual local file',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_gemma3_litert_local_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        manualLocalModelDetector: (model) async {
+          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
+            return '/tmp/gemma3-1b-it-int4.litertlm';
+          }
+          return null;
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.installModel('gemma-3-1b-it-litert-lm');
+
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installSource, AiModelInstallSource.manualLocalFile);
+      expect(model.installState, AiModelInstallState.ready);
+      expect(model.installedPath, '/tmp/gemma3-1b-it-int4.litertlm');
+    });
   });
 
   group('AiRuntimeRepository note route policy', () {

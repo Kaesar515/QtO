@@ -79,6 +79,7 @@ if(MINDFLOW_ENABLE_LITERT_LM)
     add_library(litert_lm_c_api SHARED IMPORTED)
     set_target_properties(litert_lm_c_api PROPERTIES
         IMPORTED_LOCATION "${MINDFLOW_LITERT_LM_C_API_LIB}"
+        IMPORTED_NO_SONAME TRUE
     )
 
     target_include_directories(mindflow_ai PRIVATE

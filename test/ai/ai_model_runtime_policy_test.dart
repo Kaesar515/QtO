@@ -6,14 +6,18 @@ import 'package:mind_flow/ai/model_library_catalog.dart';
 
 void main() {
   group('runtime family catalog', () {
-    test('registers both Gemma artifacts', () {
+    test('registers Gemma GGUF and both LiteRT artifacts', () {
       expect(runtimeFamilyForModelId('gemma-4-e2b-it-q4_k_m'),
           aiRuntimeFamilyLlamaCppGguf);
       expect(runtimeFamilyForModelId('gemma-4-e2b-it-litert-lm'),
           aiRuntimeFamilyLiteRtLm);
+      expect(runtimeFamilyForModelId('gemma-3-1b-it-litert-lm'),
+          aiRuntimeFamilyLiteRtLm);
       expect(runtimeFamilyForFileName(aiGemma4GgufModelName),
           aiRuntimeFamilyLlamaCppGguf);
       expect(runtimeFamilyForFileName(aiGemma4LiteRtModelName),
+          aiRuntimeFamilyLiteRtLm);
+      expect(runtimeFamilyForFileName(aiGemma31bLiteRtModelName),
           aiRuntimeFamilyLiteRtLm);
     });
   });

@@ -8,7 +8,13 @@
       "vendorRoot": "third_party/litert_lm",
       "androidPrebuiltSubdir": "prebuilt/android",
       "requiredLibraries": [
-        "liblitert_lm_c_api.so"
+        "liblitert_lm_c_api.so",
+        "libGemmaModelConstraintProvider.so",
+        "libLiteRtGpuAccelerator.so",
+        "libLiteRtOpenClAccelerator.so",
+        "libLiteRtTopKOpenClSampler.so",
+        "libLiteRtTopKWebGpuSampler.so",
+        "libLiteRtWebGpuAccelerator.so"
       ]
     }
   }
