@@ -113,7 +113,7 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     preinstalled: false,
     defaultActive: false,
     installSource: AiModelInstallSource.manualLocalFile,
-    expectedSizeBytes: 0,
+    expectedSizeBytes: 584417280,
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,

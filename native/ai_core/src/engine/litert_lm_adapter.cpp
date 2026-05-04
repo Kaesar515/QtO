@@ -15,6 +15,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -498,6 +499,132 @@ struct GenerationResult {
     BenchmarkMetrics metrics;
 };
 
+bool is_nullish_generation_error(const std::string& error) {
+    return error == "LiteRT-LM generation returned no response." ||
+        error == "LiteRT-LM generation returned zero candidates." ||
+        error == "LiteRT-LM generation returned an empty candidate." ||
+        error == "LiteRT-LM decode returned no response." ||
+        error == "LiteRT-LM stream generation produced no response.";
+}
+
+struct StreamCollectState {
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool done = false;
+    std::string text;
+    std::string error;
+};
+
+void stream_collect_callback(
+    void* callback_data,
+    const char* chunk,
+    bool is_final,
+    const char* error_msg
+) {
+    if (callback_data == nullptr) {
+        return;
+    }
+    auto* state = static_cast<StreamCollectState*>(callback_data);
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (chunk != nullptr && chunk[0] != '\0') {
+        state->text += chunk;
+    }
+    if (error_msg != nullptr && error_msg[0] != '\0') {
+        state->error = error_msg;
+    }
+    if (is_final) {
+        state->done = true;
+        state->condition.notify_all();
+    }
+}
+
+GenerationResult run_generation_stream_collect(
+    LiteRtLmEngine* engine,
+    const std::string& prompt_text,
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params
+) {
+    GenerationResult result;
+    if (engine == nullptr) {
+        result.error = "LiteRT-LM engine is not initialized.";
+        return result;
+    }
+
+    SessionConfigPtr config =
+        create_session_config(max_output_tokens, sampler_params);
+    if (!config) {
+        result.error = "Failed to create LiteRT-LM session config.";
+        return result;
+    }
+
+    SessionPtr session(
+        litert_lm_engine_create_session(engine, config.get()),
+        &litert_lm_session_delete
+    );
+    if (!session) {
+        result.error = "Failed to create LiteRT-LM session.";
+        return result;
+    }
+
+    const LiteRtLmInputData input_data{
+        kLiteRtLmInputDataTypeText,
+        prompt_text.c_str(),
+        prompt_text.size(),
+    };
+
+    StreamCollectState state;
+    const auto started_at = std::chrono::steady_clock::now();
+    ActiveSessionScope active_scope(session.get());
+    const int start_result = litert_lm_session_generate_content_stream(
+        session.get(),
+        &input_data,
+        1,
+        &stream_collect_callback,
+        &state
+    );
+    if (start_result != 0) {
+        result.error = "LiteRT-LM stream generation failed to start with code " +
+            std::to_string(start_result) + ".";
+        return result;
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(state.mutex);
+        const bool completed = state.condition.wait_for(
+            lock,
+            std::chrono::seconds(90),
+            [&state]() { return state.done; }
+        );
+        if (!completed) {
+            result.error = "LiteRT-LM stream generation timed out.";
+            return result;
+        }
+    }
+
+    const auto finished_at = std::chrono::steady_clock::now();
+    const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+        std::chrono::milliseconds>(finished_at - started_at).count());
+    result.metrics = benchmark_metrics_from_session(session.get(), elapsed_ms);
+
+    if (state.text.empty()) {
+        result.error = state.error.empty()
+            ? "LiteRT-LM stream generation produced no response."
+            : state.error;
+        return result;
+    }
+
+    if (!state.error.empty()) {
+        ai_core_warn(
+            "LiteRT-LM stream fallback completed with trailing error: " +
+            state.error
+        );
+    }
+
+    result.success = true;
+    result.text = state.text;
+    return result;
+}
+
 GenerationResult run_generation(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
@@ -534,8 +661,19 @@ GenerationResult run_generation(
 
     const auto started_at = std::chrono::steady_clock::now();
     ActiveSessionScope active_scope(session.get());
+    const int prefill_result = litert_lm_session_run_prefill(
+        session.get(),
+        &input_data,
+        1
+    );
+    if (prefill_result != 0) {
+        result.error = "LiteRT-LM prefill failed with code " +
+            std::to_string(prefill_result) + ".";
+        return result;
+    }
+
     ResponsesPtr responses(
-        litert_lm_session_generate_content(session.get(), &input_data, 1),
+        litert_lm_session_run_decode(session.get()),
         &litert_lm_responses_delete
     );
     const auto finished_at = std::chrono::steady_clock::now();
@@ -544,9 +682,19 @@ GenerationResult run_generation(
         std::chrono::milliseconds>(finished_at - started_at).count());
 
     if (!responses) {
-        result.error = "LiteRT-LM generation returned no response.";
+        result.error = "LiteRT-LM decode returned no response.";
         result.metrics.total_ms = elapsed_ms;
-        return result;
+        ai_core_warn(
+            "LiteRT-LM decode returned no response. Retrying with stream "
+            "fallback prompt_chars=" + std::to_string(prompt_text.size()) +
+            " max_output_tokens=" + std::to_string(max_output_tokens)
+        );
+        return run_generation_stream_collect(
+            engine,
+            prompt_text,
+            max_output_tokens,
+            sampler_params
+        );
     }
 
     if (litert_lm_responses_get_num_candidates(responses.get()) <= 0) {
@@ -757,12 +905,24 @@ public:
         );
         if (!result.success) {
             last_error_ = result.error;
+            ai_core_warn(
+                "LiteRT-LM infer_note failed file=" + loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " operation=" + operation_mode +
+                " error=" + last_error_
+            );
             return std::string("{\"error\":\"") +
                 escape_json(last_error_) +
                 "\"}";
         }
 
         last_error_.clear();
+        ai_core_info(
+            "LiteRT-LM infer_note ok file=" + loaded_model_basename_ +
+            " executor=" + loaded_executor_backend_ +
+            " operation=" + operation_mode +
+            " response_chars=" + std::to_string(result.text.size())
+        );
         return ensure_note_json_prefix(result.text);
 #else
         (void)input_text;
@@ -786,12 +946,22 @@ public:
         );
         if (!result.success) {
             last_error_ = result.error;
+            ai_core_warn(
+                "LiteRT-LM infer_chat failed file=" + loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " error=" + last_error_
+            );
             return std::string("{\"error\":\"") +
                 escape_json(last_error_) +
                 "\"}";
         }
 
         last_error_.clear();
+        ai_core_info(
+            "LiteRT-LM infer_chat ok file=" + loaded_model_basename_ +
+            " executor=" + loaded_executor_backend_ +
+            " response_chars=" + std::to_string(result.text.size())
+        );
         return trim_copy(result.text);
 #else
         (void)prompt_text;
@@ -823,6 +993,13 @@ public:
         const std::string backend =
             backend_type != nullptr ? backend_type : kLiteRtLmBackendType;
         const double memory_mb = model_size_mb(model_path);
+        const std::string basename =
+            basename_from_path(model_path != nullptr ? model_path : "");
+
+        ai_core_info(
+            "LiteRT-LM probe_backend start file=" + basename +
+            " backend=" + backend
+        );
 
         if (!is_litert_lm_backend(backend_type)) {
             last_error_ = "LiteRT-LM adapter only supports android_litert_lm.";
@@ -842,10 +1019,11 @@ public:
                 "\",\"memoryMb\":0,\"deviceMemoryMb\":0,\"deviceMemoryFreeMb\":0,\"deviceCount\":0,\"deviceNames\":[],\"deviceDescriptions\":[],\"deviceRegistries\":[]}";
         }
 
-        EngineSelection selection =
-            create_engine_for_runtime_profile(model_path, "standard", 256);
-        if (!selection.engine) {
-            last_error_ = selection.failure_reason;
+        if (!ensure_loaded_model_for_request(
+            model_path,
+            backend_type,
+            "standard"
+        )) {
             return std::string("{\"available\":false,\"compatible\":false,\"backend\":\"") +
                 escape_json(backend) +
                 "\",\"reason\":\"" +
@@ -856,16 +1034,20 @@ public:
         }
 
         last_error_.clear();
+        ai_core_info(
+            "LiteRT-LM probe_backend ok file=" + basename +
+            " executor=" + loaded_executor_backend_
+        );
         return std::string("{\"available\":true,\"compatible\":true,\"backend\":\"") +
             escape_json(backend) +
             "\",\"selectedRuntimeBackend\":\"" +
-            escape_json(selection.executor_backend) +
+            escape_json(loaded_executor_backend_) +
             "\",\"reason\":\"LiteRT-LM runtime is available.\",\"memoryMb\":" +
             std::to_string(memory_mb) +
             ",\"deviceMemoryMb\":0,\"deviceMemoryFreeMb\":0,\"deviceCount\":1,\"deviceNames\":[\"" +
-            escape_json(selection.executor_backend) +
+            escape_json(loaded_executor_backend_) +
             "\"],\"deviceDescriptions\":[\"LiteRT-LM " +
-            escape_json(selection.executor_backend) +
+            escape_json(loaded_executor_backend_) +
             " executor\"],\"deviceRegistries\":[\"litert_lm\"]}";
 #else
         (void)model_path;
@@ -888,6 +1070,8 @@ public:
         int max_gen_tokens
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        const std::string basename =
+            basename_from_path(model_path != nullptr ? model_path : "");
         if (!is_litert_lm_backend(backend_type)) {
             last_error_ = "LiteRT-LM adapter only supports android_litert_lm.";
             return std::string("{\"success\":false,\"error\":\"") +
@@ -910,13 +1094,18 @@ public:
             ? build_chat_prompt(input)
             : build_note_prompt(input, operation);
 
-        EngineSelection selection = create_engine_for_runtime_profile(
-            model_path,
-            "standard",
-            std::max(512, max_gen_tokens + 128)
+        ai_core_info(
+            "LiteRT-LM benchmark_backend start file=" + basename +
+            " operation=" + operation +
+            " prompt_chars=" + std::to_string(prompt.size()) +
+            " max_gen_tokens=" + std::to_string(max_gen_tokens)
         );
-        if (!selection.engine) {
-            last_error_ = selection.failure_reason;
+
+        if (!ensure_loaded_model_for_request(
+            model_path,
+            backend_type,
+            "standard"
+        )) {
             return std::string("{\"success\":false,\"error\":\"") +
                 escape_json(last_error_) +
                 "\"}";
@@ -926,7 +1115,7 @@ public:
             ? sampler_for_chat()
             : sampler_for_note_operation(operation);
         GenerationResult result = run_generation(
-            selection.engine.get(),
+            engine_,
             prompt,
             max_gen_tokens,
             sampler
@@ -952,8 +1141,13 @@ public:
                << ",\"promptChars\":" << prompt.size()
                << ",\"operationMode\":\"" << escape_json(operation) << "\""
                << ",\"selectedRuntimeBackend\":\""
-               << escape_json(selection.executor_backend) << "\""
+               << escape_json(loaded_executor_backend_) << "\""
                << "}";
+        ai_core_info(
+            "LiteRT-LM benchmark_backend ok file=" + basename +
+            " executor=" + loaded_executor_backend_ +
+            " total_ms=" + std::to_string(result.metrics.total_ms)
+        );
         return buffer.str();
 #else
         (void)model_path;
@@ -982,6 +1176,32 @@ public:
     }
 
 private:
+    bool ensure_loaded_model_for_request(
+        const char* model_path,
+        const char* backend_type,
+        const char* runtime_profile
+    ) {
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        const std::string path = model_path != nullptr ? model_path : "";
+        const std::string backend = backend_type != nullptr ? backend_type : "";
+        const std::string profile =
+            runtime_profile != nullptr ? runtime_profile : "standard";
+        if (engine_ != nullptr &&
+            path == loaded_model_path_ &&
+            backend == loaded_backend_type_ &&
+            profile == loaded_runtime_profile_) {
+            return true;
+        }
+        return load_model(model_path, backend_type, runtime_profile);
+#else
+        (void)model_path;
+        (void)backend_type;
+        (void)runtime_profile;
+        last_error_ = kLiteRtLmUnavailableReason;
+        return false;
+#endif
+    }
+
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
     LiteRtLmEngine* engine_ = nullptr;
     std::string loaded_model_path_;

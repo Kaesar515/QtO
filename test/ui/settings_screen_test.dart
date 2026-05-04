@@ -820,7 +820,7 @@ void main() {
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
       installSource: 'manual_local_file',
       artifactManifestJson: '{}',
-      expectedSizeBytes: 0,
+      expectedSizeBytes: 584417280,
       installState: 'ready',
       isActive: false,
       isPreinstalled: false,
@@ -893,6 +893,7 @@ void main() {
 
     expect(find.text('Gemma 3 1B LiteRT-LM'), findsOneWidget);
     expect(find.textContaining('Experimental manual file'), findsOneWidget);
+    expect(find.textContaining('557 MB'), findsOneWidget);
     expect(
       find.textContaining(
         'Manual file required. Copy gemma3-1b-it-int4.litertlm into app storage, then tap Verify.',

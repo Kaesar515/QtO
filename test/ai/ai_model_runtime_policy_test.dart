@@ -20,6 +20,15 @@ void main() {
       expect(runtimeFamilyForFileName(aiGemma31bLiteRtModelName),
           aiRuntimeFamilyLiteRtLm);
     });
+
+    test('keeps the known Gemma 3 LiteRT-LM manual file size in catalog', () {
+      final gemma3Definition =
+          managedModelDefinitionById('gemma-3-1b-it-litert-lm');
+
+      expect(aiModelExpectedSizes[aiGemma31bLiteRtModelName], 584417280);
+      expect(gemma3Definition, isNotNull);
+      expect(gemma3Definition!.expectedSizeBytes, 584417280);
+    });
   });
 
   group('compatibleBackendsForRuntimeFamily', () {

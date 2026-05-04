@@ -17,7 +17,7 @@ const aiGemmaTestModelLabel = aiActiveModelLabel;
 const Map<String, int> aiModelExpectedSizes = {
   aiGemma4GgufModelName: 3427873312,
   aiGemma4LiteRtModelName: 2583085056,
-  aiGemma31bLiteRtModelName: 0,
+  aiGemma31bLiteRtModelName: 584417280,
 };
 
 const List<String> aiKnownModelNames = [
