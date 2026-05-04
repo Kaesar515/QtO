@@ -96,6 +96,61 @@ void main() {
     });
   });
 
+  group('default and repaired backends', () {
+    test('chooses model-family defaults for model ids and file names', () {
+      expect(
+        defaultBackendForModelId('gemma-4-e2b-it-litert-lm'),
+        AiBackendType.androidLiteRtLm,
+      );
+      expect(
+        defaultBackendForModelId('gemma-4-e2b-it-q4_k_m'),
+        AiBackendType.llamaCpu,
+      );
+      expect(
+        defaultBackendForModelFileName(aiGemma4LiteRtModelName),
+        AiBackendType.androidLiteRtLm,
+      );
+      expect(
+        defaultBackendForModelFileName(aiGemma4GgufModelName),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('repairs incompatible saved backends to the model-family default', () {
+      expect(
+        repairBackendForModelId(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          currentBackend: AiBackendType.llamaCpu,
+        ),
+        AiBackendType.androidLiteRtLm,
+      );
+      expect(
+        repairBackendForModelFileName(
+          modelFileName: aiGemma4GgufModelName,
+          currentBackend: AiBackendType.androidLiteRtLm,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+
+    test('keeps compatible saved backends unchanged', () {
+      expect(
+        repairBackendForModelId(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          currentBackend: AiBackendType.androidLiteRtLm,
+        ),
+        AiBackendType.androidLiteRtLm,
+      );
+      expect(
+        repairBackendForModelFileName(
+          modelFileName: aiGemma4GgufModelName,
+          currentBackend: AiBackendType.llamaCpu,
+        ),
+        AiBackendType.llamaCpu,
+      );
+    });
+  });
+
   group('runtime capability gating', () {
     test('fails closed for LiteRT-LM when native runtime does not support it',
         () {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -578,7 +579,12 @@ class AiOrchestrator implements AiRuntimeEngine {
       if (_sendPort == null) await initialize();
 
       final resolvedModelFileName = modelFileName ?? aiActiveModelName;
-      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final requestedBackendType =
+          backendType ?? defaultBackendForModelFileName(resolvedModelFileName);
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: resolvedModelFileName,
+        currentBackend: requestedBackendType,
+      );
       final modelPath = await ensureModelIsLocal(resolvedModelFileName);
       final effectiveRequestTimeout =
           requestTimeout ??
@@ -775,7 +781,12 @@ class AiOrchestrator implements AiRuntimeEngine {
       if (_sendPort == null) await initialize();
 
       final resolvedModelFileName = modelFileName ?? aiActiveModelName;
-      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final requestedBackendType =
+          backendType ?? defaultBackendForModelFileName(resolvedModelFileName);
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: resolvedModelFileName,
+        currentBackend: requestedBackendType,
+      );
       final modelPath = await ensureModelIsLocal(resolvedModelFileName);
       final requestTimeout = await _timeoutForModelPath(
         modelPath,
@@ -866,7 +877,12 @@ class AiOrchestrator implements AiRuntimeEngine {
       if (_sendPort == null) await initialize();
 
       final resolvedModelFileName = modelFileName ?? aiActiveModelName;
-      final resolvedBackendType = backendType ?? AiBackendType.llamaCpu;
+      final requestedBackendType =
+          backendType ?? defaultBackendForModelFileName(resolvedModelFileName);
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: resolvedModelFileName,
+        currentBackend: requestedBackendType,
+      );
       final modelPath = await ensureModelIsLocal(resolvedModelFileName);
       final requestTimeout = await _timeoutForModelPath(
         modelPath,
@@ -1005,6 +1021,10 @@ class AiOrchestrator implements AiRuntimeEngine {
     final watch = Stopwatch()..start();
     try {
       if (_sendPort == null) await initialize();
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: modelFileName,
+        currentBackend: backendType,
+      );
       final modelPath = await ensureModelIsLocal(modelFileName);
       final requestTimeout = await _timeoutForModelPath(
         modelPath,
@@ -1014,7 +1034,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       _sendPort!.send(<String, Object?>{
         'kind': _AiRequestKind.warm.name,
         'modelPath': modelPath,
-        'backendType': backendType.value,
+        'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
         'runtimeProfile': _runtimeProfile,
       });
@@ -1030,7 +1050,7 @@ class AiOrchestrator implements AiRuntimeEngine {
           event: 'warm_model_done',
           data: <String, Object?>{
             'label': _debugLabel,
-            'backend': backendType.value,
+            'backend': resolvedBackendType.value,
             'modelFileName': modelFileName,
             'elapsedMs': watch.elapsedMilliseconds,
             'success': decoded['success'] == true,
@@ -1053,6 +1073,10 @@ class AiOrchestrator implements AiRuntimeEngine {
   }) async {
     final watch = Stopwatch()..start();
     if (_sendPort == null) await initialize();
+    final resolvedBackendType = repairBackendForModelFileName(
+      modelFileName: modelFileName,
+      currentBackend: backendType,
+    );
     final modelPath = await ensureModelIsLocal(modelFileName);
     final requestTimeout = await _timeoutForModelPath(
       modelPath,
@@ -1062,7 +1086,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     _sendPort!.send(<String, Object?>{
       'kind': _AiRequestKind.probe.name,
       'modelPath': modelPath,
-      'backendType': backendType.value,
+      'backendType': resolvedBackendType.value,
       'replyPort': replyPort.sendPort,
     });
     final result = await replyPort.first.timeout(requestTimeout);
@@ -1080,7 +1104,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         event: 'probe_backend_done',
         data: <String, Object?>{
           'label': _debugLabel,
-          'backend': backendType.value,
+          'backend': resolvedBackendType.value,
           'modelFileName': modelFileName,
           'elapsedMs': watch.elapsedMilliseconds,
           'result': decoded,
@@ -1100,11 +1124,15 @@ class AiOrchestrator implements AiRuntimeEngine {
   }) async {
     final watch = Stopwatch()..start();
     if (_sendPort == null) await initialize();
+    final resolvedBackendType = repairBackendForModelFileName(
+      modelFileName: modelFileName,
+      currentBackend: backendType,
+    );
     final modelPath = await ensureModelIsLocal(modelFileName);
     final modelLogContext = await _buildModelLogContext(
       modelFileName: modelFileName,
       modelPath: modelPath,
-      backendType: backendType,
+      backendType: resolvedBackendType,
     );
     final replyPort = ReceivePort();
     unawaited(
@@ -1124,7 +1152,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       'kind': _AiRequestKind.benchmark.name,
       'text': prompt,
       'modelPath': modelPath,
-      'backendType': backendType.value,
+      'backendType': resolvedBackendType.value,
       'operationMode': operationMode,
       'maxGenTokens': maxGenTokens,
       'replyPort': replyPort.sendPort,

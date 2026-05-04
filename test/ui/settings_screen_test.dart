@@ -776,6 +776,133 @@ void main() {
     expect(find.text('NPU (QNN)'), findsNothing);
   });
 
+  testWidgets(
+      'settings screen requires a real manual file before Gemma 3 LiteRT-LM can be used',
+      (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 4, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B GGUF',
+      modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
+      quantization: 'Q4_K_M',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 3414163456,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final gemma3Model = AiManagedModel(
+      modelId: 'gemma-3-1b-it-litert-lm',
+      displayName: 'Gemma 3 1B LiteRT-LM',
+      modelFileName: 'gemma3-1b-it-int4.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'manual_local_file',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 0,
+      installState: 'ready',
+      isActive: false,
+      isPreinstalled: false,
+      installedPath: null,
+      installedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B GGUF'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel, gemma3Model]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Gemma 3 1B LiteRT-LM'), findsOneWidget);
+    expect(find.textContaining('Experimental manual file'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Manual file required. Copy gemma3-1b-it-int4.litertlm into app storage, then tap Verify.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Use'), findsNothing);
+    expect(find.text('Verify'), findsOneWidget);
+  });
+
   testWidgets('settings screen uses three responsive columns on wide tablets', (
     tester,
   ) async {

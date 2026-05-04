@@ -31,6 +31,67 @@ String runtimeFamilyForModelFileNameOrThrow(String fileName) {
   return managedModelDefinitionByFileNameOrThrow(fileName).runtimeFamily;
 }
 
+AiBackendType defaultBackendForModelId(String modelId) {
+  final runtimeFamily = runtimeFamilyForModelIdOrThrow(modelId);
+
+  switch (runtimeFamily) {
+    case aiRuntimeFamilyLiteRtLm:
+      return AiBackendType.androidLiteRtLm;
+    case aiRuntimeFamilyLlamaCppGguf:
+      return AiBackendType.llamaCpu;
+    default:
+      throw AiModelRuntimePolicyError(
+        'Unknown runtime family for model $modelId: $runtimeFamily',
+      );
+  }
+}
+
+AiBackendType defaultBackendForModelFileName(String modelFileName) {
+  final runtimeFamily = runtimeFamilyForModelFileNameOrThrow(modelFileName);
+
+  switch (runtimeFamily) {
+    case aiRuntimeFamilyLiteRtLm:
+      return AiBackendType.androidLiteRtLm;
+    case aiRuntimeFamilyLlamaCppGguf:
+      return AiBackendType.llamaCpu;
+    default:
+      throw AiModelRuntimePolicyError(
+        'Unknown runtime family for model file $modelFileName: '
+        '$runtimeFamily',
+      );
+  }
+}
+
+AiBackendType repairBackendForModelId({
+  required String modelId,
+  required AiBackendType currentBackend,
+}) {
+  try {
+    ensureBackendMatchesModelId(
+      modelId: modelId,
+      backend: currentBackend,
+    );
+    return currentBackend;
+  } catch (_) {
+    return defaultBackendForModelId(modelId);
+  }
+}
+
+AiBackendType repairBackendForModelFileName({
+  required String modelFileName,
+  required AiBackendType currentBackend,
+}) {
+  try {
+    ensureBackendMatchesModelFileName(
+      modelFileName: modelFileName,
+      backend: currentBackend,
+    );
+    return currentBackend;
+  } catch (_) {
+    return defaultBackendForModelFileName(modelFileName);
+  }
+}
+
 List<AiBackendType> compatibleBackendsForRuntimeFamily(String runtimeFamily) {
   switch (runtimeFamily) {
     case aiRuntimeFamilyLlamaCppGguf:

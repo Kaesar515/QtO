@@ -1548,6 +1548,122 @@ void main() {
       expect(model.installState, AiModelInstallState.ready);
       expect(model.installedPath, '/tmp/gemma3-1b-it-int4.litertlm');
     });
+
+    test('initialize repairs an incompatible saved backend for LiteRT-LM',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_repair_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Stale CPU selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.initialize();
+
+      final selection = await repository.getSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+
+      expect(selection, isNotNull);
+      expect(selection!.selectedBackend, AiBackendType.androidLiteRtLm.value);
+      expect(selection.rankedBackendsJson, '["android_litert_lm"]');
+      expect(
+        selection.selectionReason,
+        'Repaired incompatible saved backend selection.',
+      );
+    });
+
+    test('processChat routes the active LiteRT-LM model through LiteRT', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_chat_route_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Stale CPU selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.initialize();
+      final reply = await manager.processChat('hello');
+
+      expect(reply, 'chat-ok');
+      expect(
+        engine.lastProcessChatBackendType,
+        AiBackendType.androidLiteRtLm,
+      );
+      expect(engine.lastProcessChatModelFileName, 'gemma-4-E2B-it.litertlm');
+    });
   });
 
   group('AiRuntimeRepository note route policy', () {
@@ -1749,6 +1865,16 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   bool localModelAvailable = false;
   int ensureModelIsLocalCalls = 0;
   int warmModelCalls = 0;
+  AiBackendType? lastProcessChatBackendType;
+  String? lastProcessChatModelFileName;
+  AiBackendType? lastProcessChatStreamBackendType;
+  String? lastProcessChatStreamModelFileName;
+  AiBackendType? lastWarmBackendType;
+  String? lastWarmModelFileName;
+  AiBackendType? lastProbeBackendType;
+  String? lastProbeModelFileName;
+  AiBackendType? lastBenchmarkBackendType;
+  String? lastBenchmarkModelFileName;
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -1765,6 +1891,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     AiBackendType backendType = AiBackendType.llamaCpu,
   }) async {
     warmModelCalls++;
+    lastWarmModelFileName = modelFileName;
+    lastWarmBackendType = backendType;
     return true;
   }
 
@@ -1774,6 +1902,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String? modelFileName,
     AiBackendType? backendType,
   }) async {
+    lastProcessChatModelFileName = modelFileName;
+    lastProcessChatBackendType = backendType;
     return 'chat-ok';
   }
 
@@ -1783,6 +1913,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String? modelFileName,
     AiBackendType? backendType,
   }) async* {
+    lastProcessChatStreamModelFileName = modelFileName;
+    lastProcessChatStreamBackendType = backendType;
     yield 'chat-ok';
   }
 
@@ -1803,6 +1935,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
     required AiBackendType backendType,
   }) async {
+    lastProbeModelFileName = modelFileName;
+    lastProbeBackendType = backendType;
     return <String, dynamic>{
       'available': true,
       'compatible': true,
@@ -1818,6 +1952,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     required String prompt,
     required int maxGenTokens,
   }) async {
+    lastBenchmarkModelFileName = modelFileName;
+    lastBenchmarkBackendType = backendType;
     return <String, dynamic>{
       'success': true,
       'elapsedMs': 1,

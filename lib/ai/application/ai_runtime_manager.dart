@@ -318,7 +318,9 @@ bool isBackendUsableFromCompatibilityCheck({
   if (!available || !compatible) {
     return false;
   }
-  if (successful || backendType.isCpuFallback) {
+  if (successful ||
+      backendType.isCpuFallback ||
+      backendType == AiBackendType.androidLiteRtLm) {
     return true;
   }
   return isAndroidPlatform &&
@@ -373,7 +375,7 @@ AiBackendType effectiveSelectedBackendForCurrentRuntime({
     selection: selection,
     currentProfileCount: currentProfileCount,
   )) {
-    return AiBackendType.llamaCpu;
+    return defaultBackendForModelId(modelId);
   }
   final selectedBackend = AiBackendType.fromValue(selection.selectedBackend);
   final isAndroid = isAndroidPlatform ?? Platform.isAndroid;
@@ -1249,8 +1251,12 @@ List<AiBackendType> rankedNoteBackendsForSelection({
       noteBackends.add(noteBackend);
     }
   }
-  if (!noteBackends.contains(AiBackendType.llamaCpu)) {
+  if (runtimeFamilyForModelId(modelId) == aiRuntimeFamilyLlamaCppGguf &&
+      !noteBackends.contains(AiBackendType.llamaCpu)) {
     noteBackends.add(AiBackendType.llamaCpu);
+  }
+  if (noteBackends.isEmpty) {
+    noteBackends.add(defaultBackendForModelId(modelId));
   }
   return noteBackends;
 }
@@ -1271,7 +1277,7 @@ AiBackendType noteRouteFallbackBackendForFailure({
   if (noteBackends.contains(AiBackendType.llamaCpu)) {
     return AiBackendType.llamaCpu;
   }
-  return failingBackend;
+  return defaultBackendForModelId(modelId);
 }
 
 bool aiNoteFailureCountsAsRuntimeFailure(AiProcessResult result) {
@@ -1905,58 +1911,59 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final carriedPerformanceMode = previousSelection == null
         ? AiPerformanceMode.balanced
         : AiPerformanceMode.fromValue(previousSelection.performanceMode);
-    final carriedBackend = previousSelection == null
-        ? AiBackendType.llamaCpu
-        : AiBackendType.fromValue(previousSelection.selectedBackend);
-    final carriedManualOverride = previousSelection?.manualOverrideBackend ==
-            null
-        ? null
-        : AiBackendType.fromValue(previousSelection!.manualOverrideBackend!);
 
     await repository.setActiveModel(modelId);
 
     if (existingTargetSelection == null) {
-      final selectedBackend = carriedBackend.isCpuFallback
-          ? carriedBackend
-          : AiBackendType.llamaCpu;
-      final rankedBackends = selectedBackend.isCpuFallback
-          ? <AiBackendType>[selectedBackend]
-          : const <AiBackendType>[AiBackendType.llamaCpu];
-      final manualOverrideBackend =
-          carriedManualOverride != null && carriedManualOverride.isCpuFallback
-              ? carriedManualOverride
-              : null;
+      final selectedBackend = _defaultBackendForModelId(modelId);
+      await _persistSelection(
+        modelId: modelId,
+        selectedBackend: selectedBackend,
+        rankedBackends: <AiBackendType>[selectedBackend],
+        selectionReason: 'Selected backend matches model runtime family.',
+        calibrationState: AiCalibrationState.ready,
+        performanceMode: carriedPerformanceMode,
+        manualOverrideBackend: null,
+      );
+    } else {
+      final selectedBackend = _repairBackendForModelId(
+        modelId,
+        AiBackendType.fromValue(existingTargetSelection.selectedBackend),
+      );
+      final rankedBackends = _repairRankedBackendsForModel(
+        modelId,
+        _decodeRankedBackends(existingTargetSelection.rankedBackendsJson),
+      );
+      final manualOverrideBackend = _repairManualOverrideForModel(
+        modelId,
+        existingTargetSelection.manualOverrideBackend == null
+            ? null
+            : AiBackendType.fromValue(
+                existingTargetSelection.manualOverrideBackend!,
+              ),
+      );
+      final reusedSelectionReason =
+          selectedBackend.value == existingTargetSelection.selectedBackend &&
+                  manualOverrideBackend?.value ==
+                      existingTargetSelection.manualOverrideBackend &&
+                  jsonEncode(
+                        rankedBackends
+                            .map((item) => item.value)
+                            .toList(growable: false),
+                      ) ==
+                      existingTargetSelection.rankedBackendsJson
+              ? 'Reusing the saved runtime choice for a fast model switch. Benchmarking stays manual until you rerun it from AI Settings.'
+              : 'Repaired incompatible saved backend selection.';
       await _persistSelection(
         modelId: modelId,
         selectedBackend: selectedBackend,
         rankedBackends: rankedBackends,
-        selectionReason:
-            'Fast model switch kept ${selectedBackend.label} active. Benchmarking is now manual unless you rerun it from AI Settings.',
-        calibrationState: AiCalibrationState.ready,
-        performanceMode: carriedPerformanceMode,
-        manualOverrideBackend: manualOverrideBackend,
-      );
-    } else {
-      await _persistSelection(
-        modelId: modelId,
-        selectedBackend: AiBackendType.fromValue(
-          existingTargetSelection.selectedBackend,
-        ),
-        rankedBackends: _decodeRankedBackends(
-          existingTargetSelection.rankedBackendsJson,
-        ),
-        selectionReason:
-            'Reusing the saved runtime choice for a fast model switch. Benchmarking stays manual until you rerun it from AI Settings.',
+        selectionReason: reusedSelectionReason,
         calibrationState: AiCalibrationState.ready,
         performanceMode: AiPerformanceMode.fromValue(
           existingTargetSelection.performanceMode,
         ),
-        manualOverrideBackend:
-            existingTargetSelection.manualOverrideBackend == null
-                ? null
-                : AiBackendType.fromValue(
-                    existingTargetSelection.manualOverrideBackend!,
-                  ),
+        manualOverrideBackend: manualOverrideBackend,
         lastFallbackReason: existingTargetSelection.lastFallbackReason,
         lastBenchAt: existingTargetSelection.lastBenchAt,
         lastWarmAt: existingTargetSelection.lastWarmAt,
@@ -1970,8 +1977,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelId: modelId,
     );
     final selectedBackend = targetSelection == null
-        ? AiBackendType.llamaCpu
-        : AiBackendType.fromValue(targetSelection.selectedBackend);
+        ? _defaultBackendForModelId(modelId)
+        : _repairBackendForModelId(
+            modelId,
+            AiBackendType.fromValue(targetSelection.selectedBackend),
+          );
     await _updateParallelSupport(model, selectedBackend);
     final warmed = await _warmBackend(
       modelFileName: model.modelFileName,
@@ -1979,14 +1989,18 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
     if (!warmed && !selectedBackend.isCpuFallback) {
       final fallbackRankedBackends = existingTargetSelection == null
-          ? const <AiBackendType>[AiBackendType.llamaCpu]
-          : _decodeRankedBackends(targetSelection!.rankedBackendsJson);
+          ? _defaultRankedBackendsForModel(modelId)
+          : _repairRankedBackendsForModel(
+              modelId,
+              _decodeRankedBackends(targetSelection!.rankedBackendsJson),
+            );
+      final fallbackBackend = _defaultBackendForModelId(modelId);
       await _persistSelection(
         modelId: modelId,
-        selectedBackend: AiBackendType.llamaCpu,
+        selectedBackend: fallbackBackend,
         rankedBackends: fallbackRankedBackends,
         selectionReason:
-            'Fell back to CPU while switching models because ${selectedBackend.label} failed to warm.',
+            'Fell back to ${fallbackBackend.label} while switching models because ${selectedBackend.label} failed to warm.',
         calibrationState: AiCalibrationState.ready,
         performanceMode: targetSelection == null
             ? carriedPerformanceMode
@@ -1998,9 +2012,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       await _warmBackend(
         modelFileName: model.modelFileName,
-        backendType: AiBackendType.llamaCpu,
+        backendType: fallbackBackend,
       );
-      await _updateParallelSupport(model, AiBackendType.llamaCpu);
+      await _updateParallelSupport(model, fallbackBackend);
     }
   }
 
@@ -2010,18 +2024,20 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final selection = await _getOrCreateSelection(activeModel.modelId);
     final profiles = await _currentProfiles(activeModel.modelId);
     if (profiles.isEmpty) {
+      final selectedBackend = _defaultBackendForModelId(activeModel.modelId);
       await _persistSelection(
         modelId: activeModel.modelId,
-        selectedBackend: AiBackendType.llamaCpu,
-        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
-        selectionReason: 'Using CPU until benchmark data is available.',
+        selectedBackend: selectedBackend,
+        rankedBackends: <AiBackendType>[selectedBackend],
+        selectionReason:
+            'Using ${selectedBackend.label} until benchmark data is available.',
         calibrationState: AiCalibrationState.running,
         performanceMode: mode,
         manualOverrideBackend: null,
         lastBenchAt: selection.lastBenchAt,
         lastWarmAt: selection.lastWarmAt,
       );
-      await _updateParallelSupport(activeModel, AiBackendType.llamaCpu);
+      await _updateParallelSupport(activeModel, selectedBackend);
       unawaited(
         runCalibration(
           trigger: AiCalibrationTrigger.manualRerun,
@@ -2195,10 +2211,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
     const resetReason =
         'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
+    final resetBackend = _defaultBackendForModelId(activeModel.modelId);
     await _persistSelection(
       modelId: activeModel.modelId,
-      selectedBackend: AiBackendType.llamaCpu,
-      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectedBackend: resetBackend,
+      rankedBackends: <AiBackendType>[resetBackend],
       selectionReason: resetReason,
       calibrationState: AiCalibrationState.neverRun,
       performanceMode: performanceMode,
@@ -2210,11 +2227,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelId: activeModel.modelId,
       reason: resetReason,
     );
-    await _updateParallelSupport(activeModel, AiBackendType.llamaCpu);
+    await _updateParallelSupport(activeModel, resetBackend);
     await repository.recordEvent(
       deviceKey: deviceKey,
       modelId: activeModel.modelId,
-      backendType: AiBackendType.llamaCpu,
+      backendType: resetBackend,
       eventType: 'accelerator_lock_cleared',
       details: resetReason,
     );
@@ -2224,7 +2241,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         event: 'accelerator_lock_cleared',
         data: <String, Object?>{
           'modelId': activeModel.modelId,
-          'backend': AiBackendType.llamaCpu.value,
+          'backend': resetBackend.value,
           'selectionReason': resetReason,
         },
       ),
@@ -2684,6 +2701,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final activeModel = await _ensureActiveModelInstalled(
       allowAutoInstall: false,
     );
+    final initialSelection = await _getOrCreateSelection(activeModel.modelId);
     if (!await _hasPreparedLocalCopy(activeModel)) {
       unawaited(
         AppDiagnosticsService.instance.logEvent(
@@ -2703,7 +2721,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         await _recoverUnfinishedRiskyBackendSession(activeModel.modelId);
     final selection = recoveredExperimentalGpuCrash
         ? await _forceCpuSelectionAfterRiskyBackendRecovery(activeModel.modelId)
-        : await _getOrCreateSelection(activeModel.modelId);
+        : initialSelection;
     final currentProfiles = await _currentProfiles(activeModel.modelId);
     final selectedBackend = effectiveSelectedBackendForCurrentRuntime(
       modelId: activeModel.modelId,
@@ -2824,14 +2842,57 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelId: modelId,
     );
     if (existing != null) {
-      return existing;
+      final repairedBackend = _repairBackendForModelId(
+        modelId,
+        AiBackendType.fromValue(existing.selectedBackend),
+      );
+      final repairedRankedBackends = _repairRankedBackendsForModel(
+        modelId,
+        _decodeRankedBackends(existing.rankedBackendsJson),
+      );
+      final repairedManualOverride = _repairManualOverrideForModel(
+        modelId,
+        existing.manualOverrideBackend == null
+            ? null
+            : AiBackendType.fromValue(existing.manualOverrideBackend!),
+      );
+      final needsRepair = repairedBackend.value != existing.selectedBackend ||
+          repairedManualOverride?.value != existing.manualOverrideBackend ||
+          jsonEncode(
+                repairedRankedBackends
+                    .map((item) => item.value)
+                    .toList(growable: false),
+              ) !=
+              existing.rankedBackendsJson;
+      if (!needsRepair) {
+        return existing;
+      }
+      await _persistSelection(
+        modelId: modelId,
+        selectedBackend: repairedBackend,
+        rankedBackends: repairedRankedBackends,
+        selectionReason: 'Repaired incompatible saved backend selection.',
+        calibrationState: AiCalibrationState.fromValue(
+          existing.calibrationState,
+        ),
+        performanceMode: AiPerformanceMode.fromValue(existing.performanceMode),
+        manualOverrideBackend: repairedManualOverride,
+        lastFallbackReason: existing.lastFallbackReason,
+        lastBenchAt: existing.lastBenchAt,
+        lastWarmAt: existing.lastWarmAt,
+      );
+      return (await repository.getSelection(
+        deviceKey: deviceKey,
+        modelId: modelId,
+      ))!;
     }
 
+    final defaultBackend = _defaultBackendForModelId(modelId);
     await _persistSelection(
       modelId: modelId,
-      selectedBackend: AiBackendType.llamaCpu,
-      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
-      selectionReason: 'CPU fallback is active until calibration finishes.',
+      selectedBackend: defaultBackend,
+      rankedBackends: <AiBackendType>[defaultBackend],
+      selectionReason: 'Initialized backend from model runtime family.',
       calibrationState: AiCalibrationState.neverRun,
       performanceMode: AiPerformanceMode.balanced,
       manualOverrideBackend: null,
@@ -3279,7 +3340,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelId: modelId,
       event: event,
     );
-    return decoded ?? AiBackendType.llamaCpu;
+    return decoded == null
+        ? _defaultBackendForModelId(modelId)
+        : _repairBackendForModelId(modelId, decoded);
   }
 
   AiBackendType? _decodePersistedBackendOrNull(
@@ -3302,7 +3365,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         data: <String, Object?>{
           'modelId': modelId,
           'rawBackendValue': normalized,
-          'fallbackBackend': AiBackendType.llamaCpu.value,
+          'fallbackBackend': _defaultBackendForModelId(modelId).value,
         },
       ),
     );
@@ -3549,10 +3612,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       ),
     );
 
+    final selectedBackend = _defaultBackendForModelId(activeModel.modelId);
     await _persistSelection(
       modelId: activeModel.modelId,
-      selectedBackend: AiBackendType.llamaCpu,
-      rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+      selectedBackend: selectedBackend,
+      rankedBackends: <AiBackendType>[selectedBackend],
       selectionReason: 'AI optimizing in background.',
       calibrationState: AiCalibrationState.running,
       performanceMode: performanceMode,
@@ -4401,7 +4465,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final hasConcreteAcceleratorReason =
         cpuFallbackReason != _cpuFallbackNoAcceleratorReason;
     final rankedBackends = rankedProfiles.isEmpty
-        ? const <AiBackendType>[AiBackendType.llamaCpu]
+        ? _defaultRankedBackendsForModel(modelId)
         : rankedProfiles
             .map((item) => item.backendType)
             .toList(growable: false);
@@ -4411,12 +4475,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         modelId: modelId,
         backendType: manualOverride,
       );
+      final fallbackBackend = _defaultBackendForModelId(modelId);
       if (blockedReason != null) {
         return _AiRuntimeDecision(
-          selectedBackend: AiBackendType.llamaCpu,
-          rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
-          reason: 'CPU stays active because ${manualOverride.label} cannot '
-              'be used. $blockedReason',
+          selectedBackend: fallbackBackend,
+          rankedBackends: <AiBackendType>[fallbackBackend],
+          reason:
+              '${fallbackBackend.label} stays active because ${manualOverride.label} cannot be used. $blockedReason',
           manualOverrideBackend: null,
         );
       }
@@ -4440,10 +4505,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
 
     if (rankedProfiles.isEmpty) {
+      final fallbackBackend = _defaultBackendForModelId(modelId);
       return _AiRuntimeDecision(
-        selectedBackend: AiBackendType.llamaCpu,
-        rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
-        reason: cpuFallbackReason,
+        selectedBackend: fallbackBackend,
+        rankedBackends: <AiBackendType>[fallbackBackend],
+        reason: fallbackBackend.isCpuFallback
+            ? cpuFallbackReason
+            : 'Using ${fallbackBackend.label} until compatibility data is available.',
         manualOverrideBackend: null,
       );
     }
@@ -4474,7 +4542,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       profiles,
     ).map((item) => item.backendType).toList(growable: false);
     if (viable.isEmpty) {
-      return const <AiBackendType>[AiBackendType.llamaCpu];
+      return _defaultRankedBackendsForModel(modelId);
     }
     return viable;
   }
@@ -4583,17 +4651,28 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         resolvedFileName,
       );
       final resolvedModelId = resolvedDefinition?.modelId ?? 'manual';
-      final requestedBackend = requestedBackendType ?? AiBackendType.llamaCpu;
+      final defaultBackend = resolvedModelId == 'manual'
+          ? defaultBackendForModelFileName(resolvedFileName)
+          : _defaultBackendForModelId(resolvedModelId);
+      final requestedBackend = requestedBackendType ?? defaultBackend;
       final resolvedProfiles = resolvedModelId == 'manual'
           ? const <_ProfileSnapshot>[]
           : await _currentProfiles(resolvedModelId);
-      final resolvedBackend = _canRouteToRequestedBackend(
-        modelId: resolvedModelId,
-        backendType: requestedBackend,
-        profiles: resolvedProfiles,
-      )
-          ? requestedBackend
-          : AiBackendType.llamaCpu;
+      final compatibleBackend = resolvedModelId == 'manual'
+          ? repairBackendForModelFileName(
+              modelFileName: resolvedFileName,
+              currentBackend: requestedBackend,
+            )
+          : _repairBackendForModelId(resolvedModelId, requestedBackend);
+      final resolvedBackend = requestedBackendType == null ||
+              resolvedModelId == 'manual' ||
+              _canRouteToRequestedBackend(
+                modelId: resolvedModelId,
+                backendType: compatibleBackend,
+                profiles: resolvedProfiles,
+              )
+          ? compatibleBackend
+          : defaultBackend;
       return _AiRuntimeRoute(
         modelId: resolvedModelId,
         modelDisplayName: resolvedDefinition?.displayName ??
@@ -4864,7 +4943,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final fallbackBackend =
         currentIndex >= 0 && currentIndex + 1 < ranked.length
             ? ranked[currentIndex + 1]
-            : AiBackendType.llamaCpu;
+            : _defaultBackendForModelId(route.modelId);
     final performanceMode = AiPerformanceMode.fromValue(
       selection.performanceMode,
     );
@@ -4998,6 +5077,19 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelId: route.modelId,
     );
     if (policy == null || policy.overrideBackend == route.backendType) {
+      return route;
+    }
+    if (!isBackendCompatibleWithRuntimeFamily(
+      runtimeFamilyForModelIdOrThrow(route.modelId),
+      policy.overrideBackend,
+    )) {
+      unawaited(
+        _clearPersistedNoteRoutePolicy(
+          modelId: route.modelId,
+          reason:
+              'Ignored an outdated note-route override that no longer matches this model runtime family.',
+        ),
+      );
       return route;
     }
     if (route.backendType == AiBackendType.llamaCpu &&
@@ -5359,6 +5451,64 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       backendType: backendType,
       sessionKey: '${route.modelId}:${backendType.value}:$lane',
     );
+  }
+
+  AiBackendType _defaultBackendForModelId(String modelId) {
+    return defaultBackendForModelId(modelId);
+  }
+
+  List<AiBackendType> _defaultRankedBackendsForModel(String modelId) {
+    return <AiBackendType>[_defaultBackendForModelId(modelId)];
+  }
+
+  AiBackendType _repairBackendForModelId(
+    String modelId,
+    AiBackendType backendType,
+  ) {
+    return repairBackendForModelId(
+      modelId: modelId,
+      currentBackend: backendType,
+    );
+  }
+
+  List<AiBackendType> _repairRankedBackendsForModel(
+    String modelId,
+    Iterable<AiBackendType> rankedBackends,
+  ) {
+    final repaired = <AiBackendType>[];
+    for (final backend in rankedBackends) {
+      if (!isBackendCompatibleWithRuntimeFamily(
+        runtimeFamilyForModelIdOrThrow(modelId),
+        backend,
+      )) {
+        continue;
+      }
+      if (!repaired.contains(backend)) {
+        repaired.add(backend);
+      }
+    }
+    if (repaired.isEmpty) {
+      repaired.add(_defaultBackendForModelId(modelId));
+    }
+    return repaired;
+  }
+
+  AiBackendType? _repairManualOverrideForModel(
+    String modelId,
+    AiBackendType? backendType,
+  ) {
+    if (backendType == null) {
+      return null;
+    }
+    try {
+      ensureBackendMatchesModelId(
+        modelId: modelId,
+        backend: backendType,
+      );
+      return backendType;
+    } catch (_) {
+      return null;
+    }
   }
 
   List<AiBackendType> _candidateBackendsForModel(String modelId) {

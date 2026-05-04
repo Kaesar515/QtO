@@ -255,6 +255,21 @@ class AiSettingsSection extends ConsumerWidget {
                         modelId: model.modelId,
                         nativeRuntimeInfo: nativeRuntimeInfo,
                       );
+                      final hasInstalledPath =
+                          model.installedPath?.trim().isNotEmpty ?? false;
+                      final needsManualVerification =
+                          model.installSource ==
+                              AiModelInstallSource.manualLocalFile &&
+                          !hasInstalledPath;
+                      final canActivateModel = unsupportedReason == null &&
+                          activeModel?.modelId != model.modelId &&
+                          (model.isPreinstalled ||
+                              (AiModelInstallState.isReady(
+                                    model.installState,
+                                  ) &&
+                                  (model.installSource !=
+                                          AiModelInstallSource.manualLocalFile ||
+                                      hasInstalledPath)));
                       return _ModelTile(
                         model: model,
                         isActive: activeModel?.modelId == model.modelId,
@@ -268,9 +283,10 @@ class AiSettingsSection extends ConsumerWidget {
                                 ),
                         onInstall: unsupportedReason == null &&
                                 !model.isPreinstalled &&
-                                !AiModelInstallState.isReady(
-                                  model.installState,
-                                ) &&
+                                (!AiModelInstallState.isReady(
+                                      model.installState,
+                                    ) ||
+                                    needsManualVerification) &&
                                 !AiModelInstallState.isBusy(model.installState)
                             ? () => _runAction(
                                   context,
@@ -291,12 +307,7 @@ class AiSettingsSection extends ConsumerWidget {
                                       : '${model.displayName} installed.',
                                 )
                             : null,
-                        onActivate: unsupportedReason == null &&
-                                (model.isPreinstalled ||
-                                    AiModelInstallState.isReady(
-                                      model.installState,
-                                    )) &&
-                                activeModel?.modelId != model.modelId
+                        onActivate: canActivateModel
                             ? () => _runAction(
                                   context,
                                   () => ref
@@ -1559,6 +1570,10 @@ class _ModelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasInstalledPath = model.installedPath?.trim().isNotEmpty ?? false;
+    final manualLocalReady =
+        AiModelInstallState.isReady(model.installState) && hasInstalledPath;
+    final isGemma3Experimental = model.modelId == 'gemma-3-1b-it-litert-lm';
     final subtitleParts = <String>[
       model.quantization,
       _formatBytes(model.expectedSizeBytes),
@@ -1594,7 +1609,8 @@ class _ModelTile extends StatelessWidget {
       if (model.installSource == AiModelInstallSource.manualLocalFile)
         localizedText(
           context,
-          en: 'Managed local model',
+          en:
+              isGemma3Experimental ? 'Experimental manual file' : 'Managed local model',
           ar: 'نموذج محلي مُدار',
           de: 'Verwaltetes lokales Modell',
           ru: 'Управляемая локальная модель',
@@ -1695,10 +1711,15 @@ class _ModelTile extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Text(
                 unsupportedReason ??
-                    (AiModelInstallState.isReady(model.installState)
+                    ((model.installSource ==
+                                AiModelInstallSource.manualLocalFile
+                            ? manualLocalReady
+                            : AiModelInstallState.isReady(model.installState))
                         ? localizedText(
                             context,
-                            en: 'Gemma is ready in app storage. You can switch to it now like the main AI model.',
+                            en: isGemma3Experimental
+                                ? 'The experimental LiteRT-LM file is ready in app storage. You can switch to it now.'
+                                : 'Gemma is ready in app storage. You can switch to it now like the main AI model.',
                             ar: 'Gemma جاهز في مساحة تخزين التطبيق. يمكنك التبديل إليه الآن مثل نموذج الذكاء الرئيسي.',
                             de: 'Gemma ist im App-Speicher bereit. Du kannst jetzt wie beim Haupt-KI-Modell zu ihm wechseln.',
                             ru: 'Gemma готов в хранилище приложения. Вы можете переключиться на него так же, как на основную модель ИИ.',
@@ -1714,7 +1735,9 @@ class _ModelTile extends StatelessWidget {
                               )
                             : localizedText(
                                 context,
-                                en: 'Gemma is not bundled in this build. Copy it into app storage, then tap Verify.',
+                                en: isGemma3Experimental
+                                    ? 'Manual file required. Copy ${model.modelFileName} into app storage, then tap Verify.'
+                                    : 'Gemma is not bundled in this build. Copy it into app storage, then tap Verify.',
                                 ar: 'Gemma غير مضمّن في هذا الإصدار. انسخه إلى مساحة تخزين التطبيق ثم اضغط تحقق.',
                                 de: 'Gemma ist in diesem Build nicht enthalten. Kopiere es in den App-Speicher und tippe dann auf Prüfen.',
                                 ru: 'Gemma не включён в эту сборку. Скопируйте его в хранилище приложения, затем нажмите «Проверить».',
