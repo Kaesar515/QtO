@@ -124,6 +124,25 @@ std::string trim_copy(const std::string& value) {
     return value.substr(start, end - start);
 }
 
+std::string runtime_profile_value(
+    const std::string& runtime_profile,
+    const std::string& key
+) {
+    const std::string marker = key + "=";
+    const size_t start = runtime_profile.find(marker);
+    if (start == std::string::npos) {
+        return "";
+    }
+
+    const size_t value_start = start + marker.size();
+    const size_t value_end = runtime_profile.find(';', value_start);
+    if (value_end == std::string::npos) {
+        return runtime_profile.substr(value_start);
+    }
+
+    return runtime_profile.substr(value_start, value_end - value_start);
+}
+
 bool file_exists(const std::string& path) {
     struct stat info {};
     return !path.empty() && stat(path.c_str(), &info) == 0;
@@ -146,6 +165,40 @@ std::string basename_from_path(const std::string& path) {
         return path;
     }
     return path.substr(separator + 1);
+}
+
+int default_context_tokens_for_model(
+    const std::string& model_path,
+    const std::string& runtime_profile
+) {
+    const std::string explicit_context =
+        runtime_profile_value(runtime_profile, "litert_context");
+
+    if (!explicit_context.empty()) {
+        const int parsed = std::atoi(explicit_context.c_str());
+        if (parsed >= 512 && parsed <= 4096) {
+            return parsed;
+        }
+    }
+
+    const std::string name = basename_from_path(model_path);
+    if (name.find("gemma3") != std::string::npos ||
+        name.find("Gemma3") != std::string::npos) {
+        return 1536;
+    }
+
+    return 2048;
+}
+
+bool prompt_likely_exceeds_context(
+    const std::string& prompt,
+    int max_output_tokens,
+    int context_tokens
+) {
+    const int estimated_prompt_tokens =
+        static_cast<int>((prompt.size() + 2) / 3);
+
+    return estimated_prompt_tokens + max_output_tokens + 128 > context_tokens;
 }
 
 std::string note_operation_mode_from_payload(const std::string& input_text) {
@@ -276,17 +329,25 @@ std::string ensure_note_json_prefix(const std::string& response_text) {
     return trimmed.front() == '{' ? trimmed : std::string("{") + trimmed;
 }
 
-bool prefers_gpu_for_runtime_profile(const std::string& runtime_profile) {
-    return runtime_profile != "background_low_impact";
-}
-
 std::vector<const char*> ordered_executor_backends_for_profile(
     const std::string& runtime_profile
 ) {
-    if (prefers_gpu_for_runtime_profile(runtime_profile)) {
+    const std::string executor =
+        runtime_profile_value(runtime_profile, "litert_executor");
+
+    if (executor == "cpu") {
+        return {"cpu"};
+    }
+
+    if (executor == "gpu") {
         return {"gpu", "cpu"};
     }
-    return {"cpu"};
+
+    if (runtime_profile.find("background_low_impact") != std::string::npos) {
+        return {"cpu"};
+    }
+
+    return {"gpu", "cpu"};
 }
 
 LiteRtLmSamplerParams sampler_for_note_operation(
@@ -669,7 +730,18 @@ GenerationResult run_generation(
     if (prefill_result != 0) {
         result.error = "LiteRT-LM prefill failed with code " +
             std::to_string(prefill_result) + ".";
-        return result;
+        ai_core_warn(
+            "LiteRT-LM prefill failed. Retrying with stream fallback "
+            "prompt_chars=" + std::to_string(prompt_text.size()) +
+            " max_output_tokens=" + std::to_string(max_output_tokens) +
+            " code=" + std::to_string(prefill_result)
+        );
+        return run_generation_stream_collect(
+            engine,
+            prompt_text,
+            max_output_tokens,
+            sampler_params
+        );
     }
 
     ResponsesPtr responses(
@@ -798,8 +870,14 @@ public:
 
         const std::string profile =
             runtime_profile != nullptr ? runtime_profile : "standard";
+        const int context_tokens =
+            default_context_tokens_for_model(path, profile);
         EngineSelection selection =
-            create_engine_for_runtime_profile(model_path, profile, 512);
+            create_engine_for_runtime_profile(
+                model_path,
+                profile,
+                context_tokens
+            );
         if (!selection.engine) {
             last_error_ = selection.failure_reason;
             return false;
@@ -812,12 +890,14 @@ public:
         loaded_backend_type_ = backend_type != nullptr ? backend_type : "";
         loaded_runtime_profile_ = profile;
         loaded_executor_backend_ = selection.executor_backend;
+        loaded_context_tokens_ = context_tokens;
         loaded_model_size_mb_ = model_size_mb(model_path);
         last_error_.clear();
         ai_core_info(
             "LiteRT-LM load_model ok file=" + loaded_model_basename_ +
             " executor=" + loaded_executor_backend_ +
-            " profile=" + loaded_runtime_profile_
+            " profile=" + loaded_runtime_profile_ +
+            " context_tokens=" + std::to_string(loaded_context_tokens_)
         );
         return true;
 #else
@@ -848,10 +928,13 @@ public:
             return true;
         }
 
+        const int context_tokens = loaded_context_tokens_ > 0
+            ? loaded_context_tokens_
+            : default_context_tokens_for_model(loaded_model_path_, profile);
         EngineSelection selection = create_engine_for_runtime_profile(
             loaded_model_path_.c_str(),
             profile,
-            512
+            context_tokens
         );
         if (!selection.engine) {
             last_error_ = selection.failure_reason;
@@ -863,6 +946,7 @@ public:
         }
         engine_ = selection.engine.release();
         loaded_executor_backend_ = selection.executor_backend;
+        loaded_context_tokens_ = context_tokens;
         last_error_.clear();
         return true;
 #else
@@ -883,6 +967,7 @@ public:
         loaded_backend_type_.clear();
         loaded_runtime_profile_.clear();
         loaded_executor_backend_.clear();
+        loaded_context_tokens_ = 0;
         loaded_model_size_mb_ = 0.0;
 #endif
         last_error_.clear();
@@ -897,10 +982,38 @@ public:
 
         const std::string operation_mode =
             note_operation_mode_from_payload(input_text);
+        const std::string prompt =
+            build_note_prompt(input_text, operation_mode);
+        const int max_output_tokens =
+            note_max_gen_for_operation(operation_mode);
+        const int context_tokens = loaded_context_tokens_ > 0
+            ? loaded_context_tokens_
+            : default_context_tokens_for_model(
+                loaded_model_path_,
+                loaded_runtime_profile_
+            );
+        if (prompt_likely_exceeds_context(
+                prompt,
+                max_output_tokens,
+                context_tokens
+            )) {
+            last_error_ =
+                "LiteRT-LM note prompt is too large for current context window.";
+            ai_core_warn(
+                "LiteRT-LM infer_note aborted file=" + loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " operation=" + operation_mode +
+                " prompt_chars=" + std::to_string(prompt.size()) +
+                " context_tokens=" + std::to_string(context_tokens)
+            );
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
         GenerationResult result = run_generation(
             engine_,
-            build_note_prompt(input_text, operation_mode),
-            note_max_gen_for_operation(operation_mode),
+            prompt,
+            max_output_tokens,
             sampler_for_note_operation(operation_mode)
         );
         if (!result.success) {
@@ -1022,7 +1135,9 @@ public:
         if (!ensure_loaded_model_for_request(
             model_path,
             backend_type,
-            "standard"
+            loaded_runtime_profile_.empty()
+                ? "standard"
+                : loaded_runtime_profile_.c_str()
         )) {
             return std::string("{\"available\":false,\"compatible\":false,\"backend\":\"") +
                 escape_json(backend) +
@@ -1104,7 +1219,9 @@ public:
         if (!ensure_loaded_model_for_request(
             model_path,
             backend_type,
-            "standard"
+            loaded_runtime_profile_.empty()
+                ? "standard"
+                : loaded_runtime_profile_.c_str()
         )) {
             return std::string("{\"success\":false,\"error\":\"") +
                 escape_json(last_error_) +
@@ -1209,6 +1326,7 @@ private:
     std::string loaded_backend_type_;
     std::string loaded_runtime_profile_;
     std::string loaded_executor_backend_;
+    int loaded_context_tokens_ = 0;
     double loaded_model_size_mb_ = 0.0;
 #endif
     std::string last_error_;

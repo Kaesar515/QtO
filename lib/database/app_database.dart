@@ -226,6 +226,7 @@ class AiRuntimeSelections extends Table {
   TextColumn get deviceKey => text()();
   TextColumn get modelId => text()();
   TextColumn get selectedBackend => text()();
+  TextColumn get selectedRuntimeExecutor => text().nullable()();
   TextColumn get rankedBackendsJson => text()();
   TextColumn get selectionReason => text()();
   TextColumn get calibrationState =>
@@ -277,7 +278,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -651,6 +652,17 @@ class AppDatabase extends _$AppDatabase {
           if (from < 24) {
             if (!await _hasColumn('routine_items', 'scheduled_minutes')) {
               await m.addColumn(routineItems, routineItems.scheduledMinutes);
+            }
+          }
+          if (from < 25) {
+            if (!await _hasColumn(
+              'ai_runtime_selections',
+              'selected_runtime_executor',
+            )) {
+              await m.addColumn(
+                aiRuntimeSelections,
+                aiRuntimeSelections.selectedRuntimeExecutor,
+              );
             }
           }
         },

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
@@ -317,6 +318,7 @@ class AiRuntimeRepository {
     required AiCalibrationState calibrationState,
     required String calibrationVersion,
     required AiPerformanceMode performanceMode,
+    AiLiteRtExecutorPreference? selectedRuntimeExecutor,
     AiBackendType? manualOverrideBackend,
     String? lastFallbackReason,
     DateTime? lastBenchAt,
@@ -330,6 +332,7 @@ class AiRuntimeRepository {
       deviceKey: Value(deviceKey),
       modelId: Value(modelId),
       selectedBackend: Value(selectedBackend.value),
+      selectedRuntimeExecutor: Value(selectedRuntimeExecutor?.value),
       rankedBackendsJson: Value(rankedJson),
       selectionReason: Value(selectionReason),
       calibrationState: Value(calibrationState.value),

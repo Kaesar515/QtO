@@ -15,6 +15,7 @@ import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
@@ -39,6 +40,7 @@ const _largeModelBenchmarkThresholdBytes = 2 * 1024 * 1024 * 1024;
 const _veryLargeModelBenchmarkThresholdBytes = 3 * 1024 * 1024 * 1024;
 const _noteRuntimeDegradedThreshold = 2;
 const _gemma4ModelId = 'gemma-4-e2b-it-q4_k_m';
+const _gemma3LiteRtModelId = 'gemma-3-1b-it-litert-lm';
 const _quickBenchmarkShortenedPrefix = '[quick-shortened]';
 const _gemma4VulkanUnknownFamilyBlockedReason =
     'Gemma 4 GPU mode stays on CPU for unrecognized Android GPU families until that GPU family is validated for the unified device benchmark path.';
@@ -1942,8 +1944,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 existingTargetSelection.manualOverrideBackend!,
               ),
       );
+      final selectedRuntimeExecutor = !_isLiteRtModelId(modelId)
+          ? null
+          : _decodeLiteRtExecutorOrDefault(
+              modelId: modelId,
+              rawValue: existingTargetSelection.selectedRuntimeExecutor,
+              event: 'invalid_selected_runtime_executor_value',
+            );
       final reusedSelectionReason =
           selectedBackend.value == existingTargetSelection.selectedBackend &&
+                  selectedRuntimeExecutor?.value ==
+                      existingTargetSelection.selectedRuntimeExecutor &&
                   manualOverrideBackend?.value ==
                       existingTargetSelection.manualOverrideBackend &&
                   jsonEncode(
@@ -1964,6 +1975,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           existingTargetSelection.performanceMode,
         ),
         manualOverrideBackend: manualOverrideBackend,
+        selectedRuntimeExecutor: selectedRuntimeExecutor,
         lastFallbackReason: existingTargetSelection.lastFallbackReason,
         lastBenchAt: existingTargetSelection.lastBenchAt,
         lastWarmAt: existingTargetSelection.lastWarmAt,
@@ -2175,6 +2187,54 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return setManualOverride(null);
   }
 
+  Future<void> setLiteRtExecutorPreference(
+    AiLiteRtExecutorPreference preference,
+  ) async {
+    await initialize();
+    final activeModel = await _ensureActiveModelInstalled();
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      return;
+    }
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final selectedBackend = _repairBackendForModelId(
+      activeModel.modelId,
+      AiBackendType.fromValue(selection.selectedBackend),
+    );
+    final rankedBackends = _repairRankedBackendsForModel(
+      activeModel.modelId,
+      _decodeRankedBackends(selection.rankedBackendsJson),
+    );
+    final effectivePreference = _effectiveLiteRtExecutorForBaseProfile(
+      modelId: activeModel.modelId,
+      baseProfile: _standardRuntimeProfile,
+      preference: preference,
+    );
+    await _persistSelection(
+      modelId: activeModel.modelId,
+      selectedBackend: selectedBackend,
+      rankedBackends: rankedBackends,
+      selectionReason:
+          'LiteRT executor set to ${effectivePreference.value.toUpperCase()}.',
+      calibrationState: AiCalibrationState.fromValue(
+        selection.calibrationState,
+      ),
+      performanceMode: AiPerformanceMode.fromValue(selection.performanceMode),
+      manualOverrideBackend: selection.manualOverrideBackend == null
+          ? null
+          : AiBackendType.fromValue(selection.manualOverrideBackend!),
+      selectedRuntimeExecutor: effectivePreference,
+      lastFallbackReason: selection.lastFallbackReason,
+      lastBenchAt: selection.lastBenchAt,
+      lastWarmAt: selection.lastWarmAt,
+    );
+    if (_activeInferenceCount == 0) {
+      await _warmBackend(
+        modelFileName: activeModel.modelFileName,
+        backendType: selectedBackend,
+      );
+    }
+  }
+
   Future<void> clearAcceleratorLock() async {
     await initialize();
     final activeModelRecord = await repository.getActiveModel();
@@ -2305,6 +2365,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -2318,6 +2379,20 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
       final route = await _applyNoteRoutingPolicies(baseRoute);
+      final selection = route.modelId == 'manual'
+          ? null
+          : await _getOrCreateSelection(route.modelId);
+      final standardRuntimeProfile = runtimeProfileOverride ??
+          _buildRuntimeProfileForRequest(
+        baseProfile: _standardRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
+      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+        baseProfile: _backgroundLowImpactRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
       final engine = _engineForWork(AiWorkType.noteRefine, route);
       final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
       unawaited(
@@ -2339,7 +2414,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         ),
       );
       if (usingBackgroundEngine) {
-        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
       }
 
       _activeInferenceCount++;
@@ -2353,6 +2428,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             fallbackCommandIntent: fallbackCommandIntent,
             modelFileName: route.modelFileName,
             backendType: route.backendType,
+            runtimeProfileOverride: usingBackgroundEngine
+                ? backgroundRuntimeProfile
+                : standardRuntimeProfile,
             requestTimeout: requestTimeout,
             cancelDrainTimeout: cancelDrainTimeout,
           ),
@@ -2427,7 +2505,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           _activeBackgroundInferenceCount--;
         }
         if (usingBackgroundEngine) {
-          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+          await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
       }
     } finally {
@@ -2440,6 +2518,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
     final watch = Stopwatch()..start();
@@ -2448,6 +2527,20 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       final route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
+      );
+      final selection = route.modelId == 'manual'
+          ? null
+          : await _getOrCreateSelection(route.modelId);
+      final standardRuntimeProfile = runtimeProfileOverride ??
+          _buildRuntimeProfileForRequest(
+        baseProfile: _standardRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
+      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+        baseProfile: _backgroundLowImpactRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
       );
       final engine = _engineForWork(AiWorkType.chatInteractive, route);
       unawaited(
@@ -2464,7 +2557,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         ),
       );
       if (_workScheduler.isParallelSupported) {
-        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
       }
 
       _activeInferenceCount++;
@@ -2477,6 +2570,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             prompt,
             modelFileName: route.modelFileName,
             backendType: route.backendType,
+            runtimeProfileOverride: standardRuntimeProfile,
           ),
         );
         final failurePayload = _decodeFailurePayload(response);
@@ -2544,7 +2638,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           _activeInteractiveInferenceCount--;
         }
         if (_workScheduler.isParallelSupported) {
-          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+          await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
       }
     } finally {
@@ -2557,6 +2651,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     final schedulerWaitWatch = Stopwatch()..start();
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
@@ -2566,6 +2661,20 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       final route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
+      );
+      final selection = route.modelId == 'manual'
+          ? null
+          : await _getOrCreateSelection(route.modelId);
+      final standardRuntimeProfile = runtimeProfileOverride ??
+          _buildRuntimeProfileForRequest(
+        baseProfile: _standardRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
+      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+        baseProfile: _backgroundLowImpactRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
       );
       final engine = _engineForWork(AiWorkType.chatInteractive, route);
       unawaited(
@@ -2583,7 +2692,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         ),
       );
       if (_workScheduler.isParallelSupported) {
-        await _setBackgroundRuntimeProfile(_backgroundLowImpactRuntimeProfile);
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
       }
 
       _activeInferenceCount++;
@@ -2602,6 +2711,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           prompt,
           modelFileName: route.modelFileName,
           backendType: route.backendType,
+          runtimeProfileOverride: standardRuntimeProfile,
         )) {
           firstChunkMs ??= watch.elapsedMilliseconds;
           rawBuffer.write(chunk);
@@ -2658,7 +2768,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           _activeInteractiveInferenceCount--;
         }
         if (_workScheduler.isParallelSupported) {
-          await _setBackgroundRuntimeProfile(_standardRuntimeProfile);
+          await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
       }
     } finally {
@@ -2856,7 +2966,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             ? null
             : AiBackendType.fromValue(existing.manualOverrideBackend!),
       );
+      final repairedRuntimeExecutor = !_isLiteRtModelId(modelId)
+          ? null
+          : _decodeLiteRtExecutorOrDefault(
+              modelId: modelId,
+              rawValue: existing.selectedRuntimeExecutor,
+              event: 'invalid_selected_runtime_executor_value',
+            );
       final needsRepair = repairedBackend.value != existing.selectedBackend ||
+          repairedRuntimeExecutor?.value != existing.selectedRuntimeExecutor ||
           repairedManualOverride?.value != existing.manualOverrideBackend ||
           jsonEncode(
                 repairedRankedBackends
@@ -2877,6 +2995,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         ),
         performanceMode: AiPerformanceMode.fromValue(existing.performanceMode),
         manualOverrideBackend: repairedManualOverride,
+        selectedRuntimeExecutor: repairedRuntimeExecutor,
         lastFallbackReason: existing.lastFallbackReason,
         lastBenchAt: existing.lastBenchAt,
         lastWarmAt: existing.lastWarmAt,
@@ -3594,6 +3713,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final effectiveProbeOnly = probeOnly ||
         (!allowFullBenchmark &&
             _shouldPreferProbeOnlyCalibration(activeModel.modelId));
+    final standardRuntimeProfile = _buildRuntimeProfileForRequest(
+      baseProfile: _standardRuntimeProfile,
+      modelFileName: activeModel.modelFileName,
+      selection: selection,
+    );
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.calibration',
@@ -3705,6 +3829,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         () => orchestrator.probeBackend(
           modelFileName: artifactFileName,
           backendType: backend,
+          runtimeProfileOverride: standardRuntimeProfile,
         ),
       );
       unawaited(
@@ -3821,6 +3946,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         modelFileName: artifactFileName,
         backendType: backend,
         performanceMode: performanceMode,
+        runtimeProfileOverride: standardRuntimeProfile,
         probeMemoryMb: _asDouble(probe['memoryMb']),
         expectedModelSizeBytes: activeModel.expectedSizeBytes,
         benchmarkScope: benchmarkScope,
@@ -3899,6 +4025,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required String modelFileName,
     required AiBackendType backendType,
     required AiPerformanceMode performanceMode,
+    required String runtimeProfileOverride,
     required double probeMemoryMb,
     required int expectedModelSizeBytes,
     required AiRuntimeBenchmarkScope benchmarkScope,
@@ -3922,6 +4049,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         () => orchestrator.warmModel(
           modelFileName: modelFileName,
           backendType: backendType,
+          runtimeProfileOverride: runtimeProfileOverride,
         ),
       ),
     );
@@ -4002,6 +4130,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 operationMode: _tinyRefineBenchmarkCase.operationMode,
                 prompt: _tinyRefineBenchmarkCase.prompt,
                 maxGenTokens: tinyRefineMaxTokens,
+                runtimeProfileOverride: runtimeProfileOverride,
               ),
             ),
           )
@@ -4021,6 +4150,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 operationMode: _passiveRefineBenchmarkCase.operationMode,
                 prompt: _passiveRefineBenchmarkCase.prompt,
                 maxGenTokens: passiveRefineMaxTokens,
+                runtimeProfileOverride: runtimeProfileOverride,
               ),
             ),
           )
@@ -4040,6 +4170,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 operationMode: _actionableRefineBenchmarkCase.operationMode,
                 prompt: _actionableRefineBenchmarkCase.prompt,
                 maxGenTokens: actionableRefineMaxTokens,
+                runtimeProfileOverride: runtimeProfileOverride,
               ),
             ),
           )
@@ -4059,6 +4190,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 operationMode: _chatFirstTokenBenchmarkCase.operationMode,
                 prompt: _chatFirstTokenBenchmarkCase.prompt,
                 maxGenTokens: chatMaxTokens,
+                runtimeProfileOverride: runtimeProfileOverride,
               ),
             ),
           )
@@ -4103,6 +4235,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                     operationMode: _actionExtractBenchmarkCase.operationMode,
                     prompt: _actionExtractBenchmarkCase.prompt,
                     maxGenTokens: actionExtractMaxTokens,
+                    runtimeProfileOverride: runtimeProfileOverride,
                   ),
                 ),
               )
@@ -4122,6 +4255,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 operationMode: _ocrActionExtractBenchmarkCase.operationMode,
                 prompt: _ocrActionExtractBenchmarkCase.prompt,
                 maxGenTokens: ocrActionExtractMaxTokens,
+                runtimeProfileOverride: runtimeProfileOverride,
               ),
             ),
           )
@@ -5005,6 +5139,22 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       modelFileName,
     );
     final activeModelId = activeModelDefinition?.modelId ?? 'manual';
+    final selection = activeModelDefinition == null
+        ? null
+        : await repository.getSelection(
+            deviceKey: deviceKey,
+            modelId: activeModelDefinition.modelId,
+          );
+    final standardRuntimeProfile = _buildRuntimeProfileForRequest(
+      baseProfile: _standardRuntimeProfile,
+      modelFileName: modelFileName,
+      selection: selection,
+    );
+    final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+      baseProfile: _backgroundLowImpactRuntimeProfile,
+      modelFileName: modelFileName,
+      selection: selection,
+    );
     final warmed = await _runWithExperimentalGpuGuard(
       modelId: activeModelId,
       backendType: backendType,
@@ -5013,6 +5163,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         () => orchestrator.warmModel(
           modelFileName: modelFileName,
           backendType: backendType,
+          runtimeProfileOverride: standardRuntimeProfile,
         ),
       ),
     );
@@ -5032,19 +5183,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         backgroundBackend,
       );
       if (shouldWarmBackground) {
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
         unawaited(
           _backgroundEngine.warmModel(
             modelFileName: modelFileName,
             backendType: backgroundBackend,
+            runtimeProfileOverride: backgroundRuntimeProfile,
           ),
         );
       }
     }
     if (warmed && activeModelDefinition != null) {
-      final selection = await repository.getSelection(
-        deviceKey: deviceKey,
-        modelId: activeModelDefinition.modelId,
-      );
       if (selection != null) {
         await _persistSelection(
           modelId: activeModelDefinition.modelId,
@@ -5057,6 +5206,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           performanceMode: AiPerformanceMode.fromValue(
             selection.performanceMode,
           ),
+          selectedRuntimeExecutor: _isLiteRtModelId(
+            activeModelDefinition.modelId,
+          )
+              ? _decodeLiteRtExecutorOrDefault(
+                  modelId: activeModelDefinition.modelId,
+                  rawValue: selection.selectedRuntimeExecutor,
+                  event: 'invalid_selected_runtime_executor_value',
+                )
+              : null,
           manualOverrideBackend: selection.manualOverrideBackend == null
               ? null
               : AiBackendType.fromValue(selection.manualOverrideBackend!),
@@ -5316,6 +5474,87 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
   }
 
+  bool _isLiteRtModelId(String modelId) {
+    try {
+      return runtimeFamilyForModelIdOrThrow(modelId) == aiRuntimeFamilyLiteRtLm;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  AiLiteRtExecutorPreference _defaultLiteRtExecutorForModel(String modelId) {
+    return modelId == _gemma3LiteRtModelId
+        ? AiLiteRtExecutorPreference.cpu
+        : AiLiteRtExecutorPreference.auto;
+  }
+
+  AiLiteRtExecutorPreference _decodeLiteRtExecutorOrDefault({
+    required String modelId,
+    required String? rawValue,
+    required String event,
+  }) {
+    final normalized = rawValue?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return _defaultLiteRtExecutorForModel(modelId);
+    }
+    if (normalized == AiLiteRtExecutorPreference.cpu.value) {
+      return AiLiteRtExecutorPreference.cpu;
+    }
+    if (normalized == AiLiteRtExecutorPreference.gpu.value) {
+      return AiLiteRtExecutorPreference.gpu;
+    }
+    if (normalized == AiLiteRtExecutorPreference.auto.value) {
+      return AiLiteRtExecutorPreference.auto;
+    }
+    final fallback = _defaultLiteRtExecutorForModel(modelId);
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: event,
+        data: <String, Object?>{
+          'modelId': modelId,
+          'rawExecutor': normalized,
+          'fallbackExecutor': fallback.value,
+        },
+      ),
+    );
+    return fallback;
+  }
+
+  AiLiteRtExecutorPreference _effectiveLiteRtExecutorForBaseProfile({
+    required String modelId,
+    required String baseProfile,
+    required AiLiteRtExecutorPreference preference,
+  }) {
+    if (baseProfile.contains(_backgroundLowImpactRuntimeProfile)) {
+      return AiLiteRtExecutorPreference.cpu;
+    }
+    return preference;
+  }
+
+  String _buildRuntimeProfileForRequest({
+    required String baseProfile,
+    required String modelFileName,
+    AiRuntimeSelectionRecord? selection,
+  }) {
+    final definition = managedModelDefinitionByFileName(modelFileName);
+    if (definition == null ||
+        definition.runtimeFamily != aiRuntimeFamilyLiteRtLm) {
+      return baseProfile;
+    }
+    final preference = _decodeLiteRtExecutorOrDefault(
+      modelId: definition.modelId,
+      rawValue: selection?.selectedRuntimeExecutor,
+      event: 'invalid_selected_runtime_executor_value',
+    );
+    final effectivePreference = _effectiveLiteRtExecutorForBaseProfile(
+      modelId: definition.modelId,
+      baseProfile: baseProfile,
+      preference: preference,
+    );
+    return '$baseProfile;litert_executor=${effectivePreference.value}';
+  }
+
   Future<void> _setBackgroundRuntimeProfile(String runtimeProfile) async {
     final background = _backgroundOrchestrator;
     if (background == null) {
@@ -5340,10 +5579,23 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required AiCalibrationState calibrationState,
     required AiPerformanceMode performanceMode,
     required AiBackendType? manualOverrideBackend,
+    AiLiteRtExecutorPreference? selectedRuntimeExecutor,
     String? lastFallbackReason,
     DateTime? lastBenchAt,
     DateTime? lastWarmAt,
   }) async {
+    final effectiveSelectedRuntimeExecutor = !_isLiteRtModelId(modelId)
+        ? null
+        : selectedRuntimeExecutor ??
+            _decodeLiteRtExecutorOrDefault(
+              modelId: modelId,
+              rawValue: (await repository.getSelection(
+                deviceKey: deviceKey,
+                modelId: modelId,
+              ))
+                  ?.selectedRuntimeExecutor,
+              event: 'invalid_selected_runtime_executor_value',
+            );
     await repository.upsertSelection(
       deviceKey: deviceKey,
       modelId: modelId,
@@ -5353,6 +5605,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       calibrationState: calibrationState,
       calibrationVersion: aiRuntimeCalibrationVersion,
       performanceMode: performanceMode,
+      selectedRuntimeExecutor: effectiveSelectedRuntimeExecutor,
       manualOverrideBackend: manualOverrideBackend,
       lastFallbackReason: lastFallbackReason,
       lastBenchAt: lastBenchAt,
@@ -5374,6 +5627,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           'selectionReason': selectionReason,
           'calibrationState': calibrationState.value,
           'performanceMode': performanceMode.value,
+          'selectedRuntimeExecutor': effectiveSelectedRuntimeExecutor?.value,
           'manualOverrideBackend': manualOverrideBackend?.value,
           'lastFallbackReason': lastFallbackReason,
           'lastBenchAt': lastBenchAt?.toIso8601String(),

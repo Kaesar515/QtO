@@ -1253,12 +1253,19 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
       );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await repository.upsertSelection(
         deviceKey: manager.deviceKey,
-        modelId: 'gemma-4-e2b-it-q4_k_m',
-        selectedBackend: AiBackendType.llamaCpu,
-        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[
+          AiBackendType.androidLiteRtLm,
+        ],
         selectionReason: 'Test selection.',
         calibrationState: AiCalibrationState.ready,
         calibrationVersion: aiRuntimeCalibrationVersion,
@@ -1267,7 +1274,7 @@ void main() {
 
       await manager.initialize();
       expect(engine.warmModelCalls, 0);
-      await manager.installModel('gemma-4-e2b-it-q4_k_m');
+      await manager.installModel('gemma-4-e2b-it-litert-lm');
       final reply = await manager.processChat('hello');
 
       expect(downloader.calls, 1);
@@ -1275,8 +1282,8 @@ void main() {
     });
   });
 
-  group('downloadable Gemma model flow', () {
-    test('seeds Gemma as a downloadable managed model', () async {
+  group('managed model flow', () {
+    test('seeds Gemma GGUF as the manual-local active model', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
@@ -1286,12 +1293,12 @@ void main() {
 
       expect(model, isNotNull);
       expect(model!.modelId, 'gemma-4-e2b-it-q4_k_m');
-      expect(model.installSource, AiModelInstallSource.appManagedDownload);
+      expect(model.installSource, AiModelInstallSource.manualLocalFile);
       expect(model.installState, AiModelInstallState.notDownloaded);
       expect(model.isPreinstalled, isFalse);
     });
 
-    test('initialize defers warmup when downloadable Gemma is not present',
+    test('initialize defers warmup when downloadable LiteRT Gemma is not present',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_init_',
@@ -1312,7 +1319,12 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
       );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
 
       await manager.initialize();
 
@@ -1323,7 +1335,7 @@ void main() {
       expect(activeModel!.installState, AiModelInstallState.notDownloaded);
     });
 
-    test('installModel downloads Gemma into app storage when a source exists',
+    test('installModel downloads LiteRT Gemma into app storage when a source exists',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_install_',
@@ -1339,18 +1351,22 @@ void main() {
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
       final expectedModel =
-          await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(expectedModel, isNotNull);
       final downloader = _RecordingManagedModelDownloader();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
       );
 
-      await manager.installModel('gemma-4-e2b-it-q4_k_m');
+      await manager.installModel('gemma-4-e2b-it-litert-lm');
 
-      final model = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(model, isNotNull);
       expect(downloader.calls, 1);
       expect(model!.installState, AiModelInstallState.ready);
@@ -1382,10 +1398,14 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _ThrowingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
       );
 
       await expectLater(
-        manager.installModel('gemma-4-e2b-it-q4_k_m'),
+        manager.installModel('gemma-4-e2b-it-litert-lm'),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
@@ -1395,7 +1415,7 @@ void main() {
         ),
       );
 
-      final model = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(model, isNotNull);
       expect(model!.installState, AiModelInstallState.failed);
     });
@@ -1889,6 +1909,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   Future<bool> warmModel({
     String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
     AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
   }) async {
     warmModelCalls++;
     lastWarmModelFileName = modelFileName;
@@ -1901,6 +1922,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     lastProcessChatModelFileName = modelFileName;
     lastProcessChatBackendType = backendType;
@@ -1912,6 +1934,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     lastProcessChatStreamModelFileName = modelFileName;
     lastProcessChatStreamBackendType = backendType;
@@ -1924,6 +1947,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -1934,6 +1958,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   Future<Map<String, dynamic>> probeBackend({
     String modelFileName = 'gemma-4-E2B-it-Q4_K_M.gguf',
     required AiBackendType backendType,
+    String? runtimeProfileOverride,
   }) async {
     lastProbeModelFileName = modelFileName;
     lastProbeBackendType = backendType;
@@ -1951,6 +1976,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String operationMode = 'chat',
     required String prompt,
     required int maxGenTokens,
+    String? runtimeProfileOverride,
   }) async {
     lastBenchmarkModelFileName = modelFileName;
     lastBenchmarkBackendType = backendType;

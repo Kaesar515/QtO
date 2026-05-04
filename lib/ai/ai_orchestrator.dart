@@ -25,6 +25,7 @@ abstract interface class NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   });
@@ -35,12 +36,14 @@ abstract interface class ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   });
 
   Stream<String> processChatStream(
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   });
 }
 
@@ -53,11 +56,13 @@ abstract interface class AiRuntimeEngine
   Future<bool> warmModel({
     String modelFileName = aiActiveModelName,
     AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
   });
 
   Future<Map<String, dynamic>> probeBackend({
     String modelFileName = aiActiveModelName,
     required AiBackendType backendType,
+    String? runtimeProfileOverride,
   });
 
   Future<Map<String, dynamic>> benchmarkBackend({
@@ -66,6 +71,7 @@ abstract interface class AiRuntimeEngine
     String operationMode = 'chat',
     required String prompt,
     required int maxGenTokens,
+    String? runtimeProfileOverride,
   });
 
   Future<bool> setRuntimeProfile(String runtimeProfile);
@@ -391,6 +397,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     required String modelFileName,
     required String modelPath,
     required AiBackendType backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
   }) async {
     final modelFile = File(modelPath);
@@ -422,7 +429,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     return <String, Object?>{
       'backend': backendType.value,
       'modelFileName': modelFileName,
-      'runtimeProfile': _runtimeProfile,
+      'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       'modelPath': modelPath,
       'modelExists': modelExists,
       if (modelSizeBytes != null) 'modelSizeBytes': modelSizeBytes,
@@ -568,6 +575,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -598,6 +606,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
+        runtimeProfileOverride: runtimeProfileOverride,
         requestTimeout: effectiveRequestTimeout,
       );
       unawaited(
@@ -619,7 +628,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': _runtimeProfile,
+        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
 
       debugPrint(
@@ -772,6 +781,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     _resetIdleTimer();
     _isBusy = true;
@@ -796,6 +806,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
+        runtimeProfileOverride: runtimeProfileOverride,
         requestTimeout: requestTimeout,
       );
       unawaited(
@@ -817,7 +828,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': _runtimeProfile,
+        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
 
       final result = await replyPort.first.timeout(requestTimeout);
@@ -867,6 +878,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     _resetIdleTimer();
     _isBusy = true;
@@ -892,6 +904,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
+        runtimeProfileOverride: runtimeProfileOverride,
         requestTimeout: requestTimeout,
       );
       unawaited(
@@ -913,7 +926,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': _runtimeProfile,
+        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
 
       var yieldedAnyChunk = false;
@@ -1017,6 +1030,7 @@ class AiOrchestrator implements AiRuntimeEngine {
   Future<bool> warmModel({
     String modelFileName = aiActiveModelName,
     AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
   }) async {
     final watch = Stopwatch()..start();
     try {
@@ -1036,7 +1050,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': _runtimeProfile,
+        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
       final result = await replyPort.first.timeout(requestTimeout);
       replyPort.close();
@@ -1070,6 +1084,7 @@ class AiOrchestrator implements AiRuntimeEngine {
   Future<Map<String, dynamic>> probeBackend({
     String modelFileName = aiActiveModelName,
     required AiBackendType backendType,
+    String? runtimeProfileOverride,
   }) async {
     final watch = Stopwatch()..start();
     if (_sendPort == null) await initialize();
@@ -1088,6 +1103,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       'modelPath': modelPath,
       'backendType': resolvedBackendType.value,
       'replyPort': replyPort.sendPort,
+      'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
     });
     final result = await replyPort.first.timeout(requestTimeout);
     replyPort.close();
@@ -1121,6 +1137,7 @@ class AiOrchestrator implements AiRuntimeEngine {
     String operationMode = 'chat',
     required String prompt,
     required int maxGenTokens,
+    String? runtimeProfileOverride,
   }) async {
     final watch = Stopwatch()..start();
     if (_sendPort == null) await initialize();
@@ -1133,6 +1150,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       modelFileName: modelFileName,
       modelPath: modelPath,
       backendType: resolvedBackendType,
+      runtimeProfileOverride: runtimeProfileOverride,
     );
     final replyPort = ReceivePort();
     unawaited(
@@ -1156,6 +1174,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       'operationMode': operationMode,
       'maxGenTokens': maxGenTokens,
       'replyPort': replyPort.sendPort,
+      'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
     });
     final result = await replyPort.first.timeout(const Duration(minutes: 2));
     replyPort.close();

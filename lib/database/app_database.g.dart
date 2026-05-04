@@ -7779,6 +7779,12 @@ class $AiRuntimeSelectionsTable extends AiRuntimeSelections
   late final GeneratedColumn<String> selectedBackend = GeneratedColumn<String>(
       'selected_backend', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _selectedRuntimeExecutorMeta =
+      const VerificationMeta('selectedRuntimeExecutor');
+  @override
+  late final GeneratedColumn<String> selectedRuntimeExecutor =
+      GeneratedColumn<String>('selected_runtime_executor', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _rankedBackendsJsonMeta =
       const VerificationMeta('rankedBackendsJson');
   @override
@@ -7851,6 +7857,7 @@ class $AiRuntimeSelectionsTable extends AiRuntimeSelections
         deviceKey,
         modelId,
         selectedBackend,
+        selectedRuntimeExecutor,
         rankedBackendsJson,
         selectionReason,
         calibrationState,
@@ -7895,6 +7902,13 @@ class $AiRuntimeSelectionsTable extends AiRuntimeSelections
               data['selected_backend']!, _selectedBackendMeta));
     } else if (isInserting) {
       context.missing(_selectedBackendMeta);
+    }
+    if (data.containsKey('selected_runtime_executor')) {
+      context.handle(
+          _selectedRuntimeExecutorMeta,
+          selectedRuntimeExecutor.isAcceptableOrUnknown(
+              data['selected_runtime_executor']!,
+              _selectedRuntimeExecutorMeta));
     }
     if (data.containsKey('ranked_backends_json')) {
       context.handle(
@@ -7978,6 +7992,9 @@ class $AiRuntimeSelectionsTable extends AiRuntimeSelections
           .read(DriftSqlType.string, data['${effectivePrefix}model_id'])!,
       selectedBackend: attachedDatabase.typeMapping.read(
           DriftSqlType.string, data['${effectivePrefix}selected_backend'])!,
+      selectedRuntimeExecutor: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}selected_runtime_executor']),
       rankedBackendsJson: attachedDatabase.typeMapping.read(
           DriftSqlType.string, data['${effectivePrefix}ranked_backends_json'])!,
       selectionReason: attachedDatabase.typeMapping.read(
@@ -8014,6 +8031,7 @@ class AiRuntimeSelectionRecord extends DataClass
   final String deviceKey;
   final String modelId;
   final String selectedBackend;
+  final String? selectedRuntimeExecutor;
   final String rankedBackendsJson;
   final String selectionReason;
   final String calibrationState;
@@ -8029,6 +8047,7 @@ class AiRuntimeSelectionRecord extends DataClass
       required this.deviceKey,
       required this.modelId,
       required this.selectedBackend,
+      this.selectedRuntimeExecutor,
       required this.rankedBackendsJson,
       required this.selectionReason,
       required this.calibrationState,
@@ -8046,6 +8065,10 @@ class AiRuntimeSelectionRecord extends DataClass
     map['device_key'] = Variable<String>(deviceKey);
     map['model_id'] = Variable<String>(modelId);
     map['selected_backend'] = Variable<String>(selectedBackend);
+    if (!nullToAbsent || selectedRuntimeExecutor != null) {
+      map['selected_runtime_executor'] =
+          Variable<String>(selectedRuntimeExecutor);
+    }
     map['ranked_backends_json'] = Variable<String>(rankedBackendsJson);
     map['selection_reason'] = Variable<String>(selectionReason);
     map['calibration_state'] = Variable<String>(calibrationState);
@@ -8073,6 +8096,9 @@ class AiRuntimeSelectionRecord extends DataClass
       deviceKey: Value(deviceKey),
       modelId: Value(modelId),
       selectedBackend: Value(selectedBackend),
+      selectedRuntimeExecutor: selectedRuntimeExecutor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(selectedRuntimeExecutor),
       rankedBackendsJson: Value(rankedBackendsJson),
       selectionReason: Value(selectionReason),
       calibrationState: Value(calibrationState),
@@ -8102,6 +8128,8 @@ class AiRuntimeSelectionRecord extends DataClass
       deviceKey: serializer.fromJson<String>(json['deviceKey']),
       modelId: serializer.fromJson<String>(json['modelId']),
       selectedBackend: serializer.fromJson<String>(json['selectedBackend']),
+      selectedRuntimeExecutor:
+          serializer.fromJson<String?>(json['selectedRuntimeExecutor']),
       rankedBackendsJson:
           serializer.fromJson<String>(json['rankedBackendsJson']),
       selectionReason: serializer.fromJson<String>(json['selectionReason']),
@@ -8126,6 +8154,8 @@ class AiRuntimeSelectionRecord extends DataClass
       'deviceKey': serializer.toJson<String>(deviceKey),
       'modelId': serializer.toJson<String>(modelId),
       'selectedBackend': serializer.toJson<String>(selectedBackend),
+      'selectedRuntimeExecutor':
+          serializer.toJson<String?>(selectedRuntimeExecutor),
       'rankedBackendsJson': serializer.toJson<String>(rankedBackendsJson),
       'selectionReason': serializer.toJson<String>(selectionReason),
       'calibrationState': serializer.toJson<String>(calibrationState),
@@ -8145,6 +8175,7 @@ class AiRuntimeSelectionRecord extends DataClass
           String? deviceKey,
           String? modelId,
           String? selectedBackend,
+          Value<String?> selectedRuntimeExecutor = const Value.absent(),
           String? rankedBackendsJson,
           String? selectionReason,
           String? calibrationState,
@@ -8160,6 +8191,9 @@ class AiRuntimeSelectionRecord extends DataClass
         deviceKey: deviceKey ?? this.deviceKey,
         modelId: modelId ?? this.modelId,
         selectedBackend: selectedBackend ?? this.selectedBackend,
+        selectedRuntimeExecutor: selectedRuntimeExecutor.present
+            ? selectedRuntimeExecutor.value
+            : this.selectedRuntimeExecutor,
         rankedBackendsJson: rankedBackendsJson ?? this.rankedBackendsJson,
         selectionReason: selectionReason ?? this.selectionReason,
         calibrationState: calibrationState ?? this.calibrationState,
@@ -8184,6 +8218,9 @@ class AiRuntimeSelectionRecord extends DataClass
       selectedBackend: data.selectedBackend.present
           ? data.selectedBackend.value
           : this.selectedBackend,
+      selectedRuntimeExecutor: data.selectedRuntimeExecutor.present
+          ? data.selectedRuntimeExecutor.value
+          : this.selectedRuntimeExecutor,
       rankedBackendsJson: data.rankedBackendsJson.present
           ? data.rankedBackendsJson.value
           : this.rankedBackendsJson,
@@ -8220,6 +8257,7 @@ class AiRuntimeSelectionRecord extends DataClass
           ..write('deviceKey: $deviceKey, ')
           ..write('modelId: $modelId, ')
           ..write('selectedBackend: $selectedBackend, ')
+          ..write('selectedRuntimeExecutor: $selectedRuntimeExecutor, ')
           ..write('rankedBackendsJson: $rankedBackendsJson, ')
           ..write('selectionReason: $selectionReason, ')
           ..write('calibrationState: $calibrationState, ')
@@ -8240,6 +8278,7 @@ class AiRuntimeSelectionRecord extends DataClass
       deviceKey,
       modelId,
       selectedBackend,
+      selectedRuntimeExecutor,
       rankedBackendsJson,
       selectionReason,
       calibrationState,
@@ -8258,6 +8297,7 @@ class AiRuntimeSelectionRecord extends DataClass
           other.deviceKey == this.deviceKey &&
           other.modelId == this.modelId &&
           other.selectedBackend == this.selectedBackend &&
+          other.selectedRuntimeExecutor == this.selectedRuntimeExecutor &&
           other.rankedBackendsJson == this.rankedBackendsJson &&
           other.selectionReason == this.selectionReason &&
           other.calibrationState == this.calibrationState &&
@@ -8276,6 +8316,7 @@ class AiRuntimeSelectionsCompanion
   final Value<String> deviceKey;
   final Value<String> modelId;
   final Value<String> selectedBackend;
+  final Value<String?> selectedRuntimeExecutor;
   final Value<String> rankedBackendsJson;
   final Value<String> selectionReason;
   final Value<String> calibrationState;
@@ -8291,6 +8332,7 @@ class AiRuntimeSelectionsCompanion
     this.deviceKey = const Value.absent(),
     this.modelId = const Value.absent(),
     this.selectedBackend = const Value.absent(),
+    this.selectedRuntimeExecutor = const Value.absent(),
     this.rankedBackendsJson = const Value.absent(),
     this.selectionReason = const Value.absent(),
     this.calibrationState = const Value.absent(),
@@ -8307,6 +8349,7 @@ class AiRuntimeSelectionsCompanion
     required String deviceKey,
     required String modelId,
     required String selectedBackend,
+    this.selectedRuntimeExecutor = const Value.absent(),
     required String rankedBackendsJson,
     required String selectionReason,
     this.calibrationState = const Value.absent(),
@@ -8328,6 +8371,7 @@ class AiRuntimeSelectionsCompanion
     Expression<String>? deviceKey,
     Expression<String>? modelId,
     Expression<String>? selectedBackend,
+    Expression<String>? selectedRuntimeExecutor,
     Expression<String>? rankedBackendsJson,
     Expression<String>? selectionReason,
     Expression<String>? calibrationState,
@@ -8344,6 +8388,8 @@ class AiRuntimeSelectionsCompanion
       if (deviceKey != null) 'device_key': deviceKey,
       if (modelId != null) 'model_id': modelId,
       if (selectedBackend != null) 'selected_backend': selectedBackend,
+      if (selectedRuntimeExecutor != null)
+        'selected_runtime_executor': selectedRuntimeExecutor,
       if (rankedBackendsJson != null)
         'ranked_backends_json': rankedBackendsJson,
       if (selectionReason != null) 'selection_reason': selectionReason,
@@ -8365,6 +8411,7 @@ class AiRuntimeSelectionsCompanion
       Value<String>? deviceKey,
       Value<String>? modelId,
       Value<String>? selectedBackend,
+      Value<String?>? selectedRuntimeExecutor,
       Value<String>? rankedBackendsJson,
       Value<String>? selectionReason,
       Value<String>? calibrationState,
@@ -8380,6 +8427,8 @@ class AiRuntimeSelectionsCompanion
       deviceKey: deviceKey ?? this.deviceKey,
       modelId: modelId ?? this.modelId,
       selectedBackend: selectedBackend ?? this.selectedBackend,
+      selectedRuntimeExecutor:
+          selectedRuntimeExecutor ?? this.selectedRuntimeExecutor,
       rankedBackendsJson: rankedBackendsJson ?? this.rankedBackendsJson,
       selectionReason: selectionReason ?? this.selectionReason,
       calibrationState: calibrationState ?? this.calibrationState,
@@ -8408,6 +8457,10 @@ class AiRuntimeSelectionsCompanion
     }
     if (selectedBackend.present) {
       map['selected_backend'] = Variable<String>(selectedBackend.value);
+    }
+    if (selectedRuntimeExecutor.present) {
+      map['selected_runtime_executor'] =
+          Variable<String>(selectedRuntimeExecutor.value);
     }
     if (rankedBackendsJson.present) {
       map['ranked_backends_json'] = Variable<String>(rankedBackendsJson.value);
@@ -8450,6 +8503,7 @@ class AiRuntimeSelectionsCompanion
           ..write('deviceKey: $deviceKey, ')
           ..write('modelId: $modelId, ')
           ..write('selectedBackend: $selectedBackend, ')
+          ..write('selectedRuntimeExecutor: $selectedRuntimeExecutor, ')
           ..write('rankedBackendsJson: $rankedBackendsJson, ')
           ..write('selectionReason: $selectionReason, ')
           ..write('calibrationState: $calibrationState, ')
@@ -13665,6 +13719,7 @@ typedef $$AiRuntimeSelectionsTableCreateCompanionBuilder
   required String deviceKey,
   required String modelId,
   required String selectedBackend,
+  Value<String?> selectedRuntimeExecutor,
   required String rankedBackendsJson,
   required String selectionReason,
   Value<String> calibrationState,
@@ -13682,6 +13737,7 @@ typedef $$AiRuntimeSelectionsTableUpdateCompanionBuilder
   Value<String> deviceKey,
   Value<String> modelId,
   Value<String> selectedBackend,
+  Value<String?> selectedRuntimeExecutor,
   Value<String> rankedBackendsJson,
   Value<String> selectionReason,
   Value<String> calibrationState,
@@ -13714,6 +13770,10 @@ class $$AiRuntimeSelectionsTableFilterComposer
 
   ColumnFilters<String> get selectedBackend => $composableBuilder(
       column: $table.selectedBackend,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get selectedRuntimeExecutor => $composableBuilder(
+      column: $table.selectedRuntimeExecutor,
       builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get rankedBackendsJson => $composableBuilder(
@@ -13776,6 +13836,10 @@ class $$AiRuntimeSelectionsTableOrderingComposer
       column: $table.selectedBackend,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get selectedRuntimeExecutor => $composableBuilder(
+      column: $table.selectedRuntimeExecutor,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get rankedBackendsJson => $composableBuilder(
       column: $table.rankedBackendsJson,
       builder: (column) => ColumnOrderings(column));
@@ -13834,6 +13898,9 @@ class $$AiRuntimeSelectionsTableAnnotationComposer
 
   GeneratedColumn<String> get selectedBackend => $composableBuilder(
       column: $table.selectedBackend, builder: (column) => column);
+
+  GeneratedColumn<String> get selectedRuntimeExecutor => $composableBuilder(
+      column: $table.selectedRuntimeExecutor, builder: (column) => column);
 
   GeneratedColumn<String> get rankedBackendsJson => $composableBuilder(
       column: $table.rankedBackendsJson, builder: (column) => column);
@@ -13900,6 +13967,7 @@ class $$AiRuntimeSelectionsTableTableManager extends RootTableManager<
             Value<String> deviceKey = const Value.absent(),
             Value<String> modelId = const Value.absent(),
             Value<String> selectedBackend = const Value.absent(),
+            Value<String?> selectedRuntimeExecutor = const Value.absent(),
             Value<String> rankedBackendsJson = const Value.absent(),
             Value<String> selectionReason = const Value.absent(),
             Value<String> calibrationState = const Value.absent(),
@@ -13916,6 +13984,7 @@ class $$AiRuntimeSelectionsTableTableManager extends RootTableManager<
             deviceKey: deviceKey,
             modelId: modelId,
             selectedBackend: selectedBackend,
+            selectedRuntimeExecutor: selectedRuntimeExecutor,
             rankedBackendsJson: rankedBackendsJson,
             selectionReason: selectionReason,
             calibrationState: calibrationState,
@@ -13932,6 +14001,7 @@ class $$AiRuntimeSelectionsTableTableManager extends RootTableManager<
             required String deviceKey,
             required String modelId,
             required String selectedBackend,
+            Value<String?> selectedRuntimeExecutor = const Value.absent(),
             required String rankedBackendsJson,
             required String selectionReason,
             Value<String> calibrationState = const Value.absent(),
@@ -13948,6 +14018,7 @@ class $$AiRuntimeSelectionsTableTableManager extends RootTableManager<
             deviceKey: deviceKey,
             modelId: modelId,
             selectedBackend: selectedBackend,
+            selectedRuntimeExecutor: selectedRuntimeExecutor,
             rankedBackendsJson: rankedBackendsJson,
             selectionReason: selectionReason,
             calibrationState: calibrationState,

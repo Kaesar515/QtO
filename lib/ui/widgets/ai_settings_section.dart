@@ -13,7 +13,9 @@ import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/app_build_info.dart';
@@ -100,6 +102,15 @@ class AiSettingsSection extends ConsumerWidget {
         final calibrationState = selection == null
             ? AiCalibrationState.neverRun
             : AiCalibrationState.fromValue(selection.calibrationState);
+        final activeRuntimeFamily = activeModel == null
+            ? null
+            : runtimeFamilyForModelIdOrThrow(activeModel.modelId);
+        final liteRtExecutorPreference =
+            activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
+                ? AiLiteRtExecutorPreferenceX.fromValue(
+                    selection?.selectedRuntimeExecutor,
+                  )
+                : null;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -382,6 +393,53 @@ class AiSettingsSection extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 12),
+            if (activeRuntimeFamily == aiRuntimeFamilyLiteRtLm) ...[
+              _SectionCard(
+                title: 'LiteRT Executor',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      activeModel?.modelId == 'gemma-3-1b-it-litert-lm'
+                          ? 'Choose how LiteRT-LM should prefer CPU or GPU on this device. Gemma 3 starts safer on CPU by default.'
+                          : 'Choose how LiteRT-LM should prefer CPU or GPU on this device. Auto keeps GPU-first with CPU fallback.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: AiLiteRtExecutorPreference.values
+                          .map(
+                            (preference) => ChoiceChip(
+                              label: Text(
+                                switch (preference) {
+                                  AiLiteRtExecutorPreference.auto => 'Auto',
+                                  AiLiteRtExecutorPreference.cpu => 'CPU',
+                                  AiLiteRtExecutorPreference.gpu => 'GPU',
+                                },
+                              ),
+                              selected: liteRtExecutorPreference == preference,
+                              onSelected: (_) => _runAction(
+                                context,
+                                () => ref
+                                    .read(aiRuntimeManagerProvider)
+                                    .setLiteRtExecutorPreference(preference),
+                                pendingMessage:
+                                    'Applying LiteRT executor ${preference.value.toUpperCase()}...',
+                                successMessage:
+                                    'LiteRT executor set to ${preference.value.toUpperCase()}.',
+                                allowDismissWhileRunning: true,
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             _SectionCard(
               title: 'Backend',
               child: Column(

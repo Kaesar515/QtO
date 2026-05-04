@@ -188,6 +188,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
   Future<bool> warmModel({
     String modelFileName = '',
     AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
   }) async {
     throw UnimplementedError();
   }
@@ -196,6 +197,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
   Future<Map<String, dynamic>> probeBackend({
     String modelFileName = '',
     required AiBackendType backendType,
+    String? runtimeProfileOverride,
   }) async {
     throw UnimplementedError();
   }
@@ -207,6 +209,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
     String operationMode = 'chat',
     required String prompt,
     required int maxGenTokens,
+    String? runtimeProfileOverride,
   }) async {
     throw UnimplementedError();
   }
@@ -224,6 +227,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     throw UnimplementedError();
   }
@@ -233,6 +237,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     throw UnimplementedError();
   }
@@ -243,6 +248,7 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -666,6 +672,7 @@ void main() {
       deviceKey: 'device',
       modelId: liteRtModel.modelId,
       selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: 'gpu',
       rankedBackendsJson: '["android_litert_lm"]',
       selectionReason: 'LiteRT benchmark won.',
       calibrationState: AiCalibrationState.ready.value,
@@ -774,6 +781,10 @@ void main() {
     expect(find.text('CPU (llama.cpp)'), findsNothing);
     expect(find.text('GPU (Vulkan)'), findsNothing);
     expect(find.text('NPU (QNN)'), findsNothing);
+    expect(find.text('LiteRT Executor'), findsOneWidget);
+    expect(find.text('Auto'), findsAtLeastNWidgets(1));
+    expect(find.text('CPU'), findsAtLeastNWidgets(1));
+    expect(find.text('GPU'), findsAtLeastNWidgets(1));
   });
 
   testWidgets(
