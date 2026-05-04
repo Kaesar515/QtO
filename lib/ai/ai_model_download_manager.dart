@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:path/path.dart' as p;
@@ -14,10 +15,23 @@ abstract interface class AiManagedModelDownloader {
   });
 }
 
+const _gemma4LiteRtLmModelId = 'gemma-4-e2b-it-litert-lm';
+const _gemma4LiteRtLmDownloadUri =
+    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true';
+
 final aiManagedModelDownloadUriResolverProvider =
     Provider<AiManagedModelDownloadUriResolver>((ref) {
-  return (_) async => null;
+  return defaultAiManagedModelDownloadUriResolver;
 });
+
+Future<Uri?> defaultAiManagedModelDownloadUriResolver(AiManagedModel model) async {
+  switch (model.modelId) {
+    case _gemma4LiteRtLmModelId:
+      return Uri.parse(_gemma4LiteRtLmDownloadUri);
+    default:
+      return null;
+  }
+}
 
 final aiManagedModelDownloaderProvider = Provider<AiManagedModelDownloader>((
   ref,
@@ -42,6 +56,7 @@ class HttpAiManagedModelDownloader implements AiManagedModelDownloader {
     required String targetPath,
   }) async {
     final uri = await resolveDownloadUri(model);
+    final expectedSha256 = _expectedSha256(model.checksum);
     if (uri == null) {
       throw StateError(
         'No download source is configured for ${model.displayName}. '
@@ -91,6 +106,21 @@ class HttpAiManagedModelDownloader implements AiManagedModelDownloader {
           'expected ${model.expectedSizeBytes}.',
         );
       }
+      if (expectedSha256 != null) {
+        final actualSha256 = await _computeFileSha256(tempFile);
+        if (actualSha256 != expectedSha256) {
+          try {
+            if (await tempFile.exists()) {
+              await tempFile.delete();
+            }
+          } catch (_) {
+            // Ignore cleanup failures; the checksum mismatch is the real error.
+          }
+          throw StateError(
+            'Downloaded ${model.displayName} with an unexpected SHA-256 checksum.',
+          );
+        }
+      }
 
       if (await targetFile.exists()) {
         await targetFile.delete();
@@ -102,5 +132,21 @@ class HttpAiManagedModelDownloader implements AiManagedModelDownloader {
         client.close(force: true);
       }
     }
+  }
+
+  String? _expectedSha256(String? checksum) {
+    final normalized = checksum?.trim().toLowerCase();
+    if (normalized == null || normalized.isEmpty) {
+      return null;
+    }
+    if (normalized.startsWith('sha256:')) {
+      return normalized.substring('sha256:'.length);
+    }
+    return normalized;
+  }
+
+  Future<String> _computeFileSha256(File file) async {
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString().toLowerCase();
   }
 }

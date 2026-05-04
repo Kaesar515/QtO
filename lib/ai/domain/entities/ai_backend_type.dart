@@ -1,6 +1,7 @@
 enum AiBackendType {
   llamaCpu('llama_cpu', 'CPU (llama.cpp)'),
   llamaVulkan('llama_vulkan', 'GPU (Vulkan)'),
+  androidLiteRtLm('android_litert_lm', 'LiteRT-LM (Android C++)'),
   androidQnnNpu('android_qnn_npu', 'NPU (QNN)'),
   iosCoreMlCpuOnly('ios_coreml_cpu_only', 'Core ML CPU'),
   iosCoreMlCpuGpu('ios_coreml_cpu_gpu', 'Core ML CPU + GPU'),

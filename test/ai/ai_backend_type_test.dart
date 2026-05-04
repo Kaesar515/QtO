@@ -17,6 +17,10 @@ void main() {
         AiBackendType.tryFromValue(AiBackendType.llamaVulkan.value),
         AiBackendType.llamaVulkan,
       );
+      expect(
+        AiBackendType.tryFromValue(AiBackendType.androidLiteRtLm.value),
+        AiBackendType.androidLiteRtLm,
+      );
     });
   });
 

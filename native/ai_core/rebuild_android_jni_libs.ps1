@@ -1,6 +1,8 @@
 param(
     [string[]]$Abi = @("arm64-v8a", "x86_64"),
-    [switch]$Incremental
+    [switch]$Incremental,
+    [switch]$EnableLiteRtLm,
+    [string]$LiteRtLmRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,6 +53,7 @@ Write-Host "Native build stamp: $($contract.nativeBuildStamp)"
 Write-Host "Runtime compatibility version: $($contract.runtimeCompatibilityVersion)"
 
 foreach ($abiName in $Abi) {
+    $enableLiteRtLmForAbi = $EnableLiteRtLm.IsPresent -and $abiName -eq "arm64-v8a"
     $args = @(
         "-ExecutionPolicy", "Bypass",
         "-File", (Join-Path $ScriptRoot "build_native.ps1"),
@@ -60,6 +63,12 @@ foreach ($abiName in $Abi) {
     )
     if ($Incremental) {
         $args += "-Incremental"
+    }
+    if ($enableLiteRtLmForAbi) {
+        $args += "-EnableLiteRtLm"
+        if (-not [string]::IsNullOrWhiteSpace($LiteRtLmRoot)) {
+            $args += @("-LiteRtLmRoot", $LiteRtLmRoot)
+        }
     }
 
     Write-Host ""
@@ -75,6 +84,7 @@ foreach ($abiName in $Abi) {
     $jniLibsDir = Join-Path $ProjectRoot "android\app\src\main\jniLibs\$abiName"
     $abiEntries[$abiName] = @{
         libraries = Get-LibraryManifest -DirectoryPath $jniLibsDir
+        litertLmEnabled = ($EnableLiteRtLm.IsPresent -and $abiName -eq "arm64-v8a")
     }
 }
 

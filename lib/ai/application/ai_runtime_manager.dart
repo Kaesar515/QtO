@@ -8,6 +8,7 @@ import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ffi_bridge.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -1495,9 +1496,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required AiManagedModelDownloader managedModelDownloader,
     AiRuntimeEngine? backgroundOrchestrator,
     Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
+    Map<String, Object?>? nativeRuntimeInfoOverride,
+    bool? isAndroidRuntimeOverride,
+    bool? isIosRuntimeOverride,
   })  : _backgroundOrchestrator = backgroundOrchestrator,
         _managedModelDownloader = managedModelDownloader,
-        _manualLocalModelDetector = manualLocalModelDetector;
+        _manualLocalModelDetector = manualLocalModelDetector,
+        _nativeRuntimeInfo = Map<String, Object?>.unmodifiable(
+          nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
+        ),
+        _isAndroidRuntime = isAndroidRuntimeOverride ?? Platform.isAndroid,
+        _isIosRuntime = isIosRuntimeOverride ?? Platform.isIOS;
 
   final AiRuntimeRepository repository;
   final AiRuntimeEngine orchestrator;
@@ -1505,6 +1514,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final AiManagedModelDownloader _managedModelDownloader;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
+  final Map<String, Object?> _nativeRuntimeInfo;
+  final bool _isAndroidRuntime;
+  final bool _isIosRuntime;
   final AiWorkScheduler _workScheduler = AiWorkScheduler();
 
   Future<void>? _initializeFuture;
@@ -1524,8 +1536,6 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
-  late final Map<String, Object?> _nativeRuntimeInfo =
-      Map<String, Object?>.unmodifiable(FfiBridge().nativeRuntimeInfo());
 
   static const String _standardRuntimeProfile = 'standard';
   static const String _backgroundLowImpactRuntimeProfile =
@@ -1709,6 +1719,39 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       model,
       updateInstallState: !model.isPreinstalled,
     );
+  }
+
+  Future<String> resolveInstalledModelPath(AiManagedModel model) async {
+    final trustedPath = await _trustedInstalledModelPath(model);
+    if (trustedPath != null &&
+        await _matchesExpectedModelFile(
+          trustedPath,
+          model.expectedSizeBytes,
+        )) {
+      return trustedPath;
+    }
+
+    await _prepareModelLocalCopy(
+      model,
+      updateInstallState: !model.isPreinstalled,
+    );
+
+    final refreshedModel = await repository.getModelById(model.modelId);
+    if (refreshedModel == null) {
+      throw StateError(
+          'AI model disappeared after preparation: ${model.modelId}');
+    }
+    final resolvedPath = await _trustedInstalledModelPath(refreshedModel);
+    if (resolvedPath == null ||
+        !await _matchesExpectedModelFile(
+          resolvedPath,
+          refreshedModel.expectedSizeBytes,
+        )) {
+      throw StateError(
+        'Installed model path could not be trusted for ${refreshedModel.displayName}.',
+      );
+    }
+    return resolvedPath;
   }
 
   Future<bool> isExperimentalGemmaVulkanEnabled({String? modelId}) async {
@@ -2641,7 +2684,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final activeModel = await _ensureActiveModelInstalled(
       allowAutoInstall: false,
     );
-    if (!_hasPreparedLocalCopy(activeModel)) {
+    if (!await _hasPreparedLocalCopy(activeModel)) {
       unawaited(
         AppDiagnosticsService.instance.logEvent(
           scope: 'ai.runtime',
@@ -2725,8 +2768,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (activeModel == null) {
       throw StateError('No AI model is available.');
     }
-    final unsupportedReason = unsupportedReasonForManagedModelId(
-      activeModel.modelId,
+    final unsupportedReason = unsupportedReasonForModelIdInCurrentRuntime(
+      modelId: activeModel.modelId,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
     );
     if (unsupportedReason != null) {
       final fallbackDefinition = aiDefaultManagedModelDefinition;
@@ -2746,7 +2790,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (activeModel == null) {
       throw StateError('No supported AI model is available.');
     }
-    if (!_hasPreparedLocalCopy(activeModel)) {
+    if (!await _hasPreparedLocalCopy(activeModel)) {
       if (!allowAutoInstall) {
         return activeModel;
       }
@@ -2844,28 +2888,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
   }
 
-  bool _hasPreparedLocalCopy(AiManagedModel model) {
-    final path = model.installedPath?.trim();
-    if (path == null || path.isEmpty) {
-      return false;
-    }
-    final file = File(path);
-    if (!file.existsSync()) {
-      return false;
-    }
-    final expectedSize = model.expectedSizeBytes;
-    if (expectedSize <= 0) {
-      return true;
-    }
-    return file.lengthSync() == expectedSize;
-  }
-
   Future<void> _prepareModelLocalCopy(
     AiManagedModel model, {
     required bool updateInstallState,
   }) async {
     await _ensureModelSupportedByCurrentRuntime(model);
-    if (_hasPreparedLocalCopy(model)) {
+    final trustedPath = await _trustedInstalledModelPath(model);
+    if (trustedPath != null &&
+        await _matchesExpectedModelFile(
+          trustedPath,
+          model.expectedSizeBytes,
+        )) {
       return;
     }
 
@@ -2903,6 +2936,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
       rethrow;
     }
+  }
+
+  Future<bool> _hasPreparedLocalCopy(AiManagedModel model) async {
+    final trustedPath = await _trustedInstalledModelPath(model);
+    if (trustedPath == null) {
+      return false;
+    }
+    return _matchesExpectedModelFile(trustedPath, model.expectedSizeBytes);
   }
 
   Future<void> _refreshDownloadedManagedModels() async {
@@ -2946,26 +2987,50 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       installedPath: null,
       installedAt: model.installedAt,
     );
-    final targetPath = await _expectedLocalModelPath(model.modelFileName);
-    final downloadedPath = await _managedModelDownloader.downloadModel(
-      model: model,
-      targetPath: targetPath,
-    );
-    if (!await _matchesExpectedModelFile(
-      downloadedPath,
-      model.expectedSizeBytes,
-    )) {
-      throw StateError(
-        'Downloaded ${model.displayName}, but the file did not match the expected model size.',
-      );
-    }
-    await repository.setModelInstalled(
+    await repository.recordEvent(
+      deviceKey: deviceKey,
       modelId: model.modelId,
-      installState: AiModelInstallState.verifying,
-      installedPath: downloadedPath,
-      installedAt: model.installedAt ?? DateTime.now(),
+      eventType: 'model_download_started',
+      details: 'App-managed model download started for ${model.displayName}.',
     );
-    return downloadedPath;
+    final targetPath = await _expectedLocalModelPath(model.modelFileName);
+    try {
+      final downloadedPath = await _managedModelDownloader.downloadModel(
+        model: model,
+        targetPath: targetPath,
+      );
+      if (!await _matchesExpectedModelFile(
+        downloadedPath,
+        model.expectedSizeBytes,
+      )) {
+        throw StateError(
+          'Downloaded ${model.displayName}, but the file did not match the expected model size.',
+        );
+      }
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.verifying,
+        installedPath: downloadedPath,
+        installedAt: model.installedAt ?? DateTime.now(),
+      );
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: model.modelId,
+        eventType: 'model_download_verified',
+        details:
+            'App-managed model download verified and staged for ${model.displayName}.',
+      );
+      return downloadedPath;
+    } catch (error) {
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: model.modelId,
+        eventType: 'model_download_failed',
+        details: 'App-managed model download failed for ${model.displayName}.',
+        failureReason: _redactedModelInstallFailure(error),
+      );
+      rethrow;
+    }
   }
 
   Future<void> _refreshManualLocalModels() async {
@@ -3016,10 +3081,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       return detectorOverride(model);
     }
     if (Platform.isWindows) {
-      final devPath = p.join(
-        r'C:\NoteAppProject\assets\models',
-        model.modelFileName,
-      );
+      final devPath = _expectedWindowsDevModelPath(model.modelFileName);
       if (await _matchesExpectedModelFile(devPath, model.expectedSizeBytes)) {
         return devPath;
       }
@@ -3032,6 +3094,61 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       return expectedPath;
     }
     return null;
+  }
+
+  Future<String?> _trustedInstalledModelPath(AiManagedModel model) async {
+    final installedPath = model.installedPath?.trim();
+    if (installedPath == null || installedPath.isEmpty) {
+      return null;
+    }
+
+    final expectedPath = await _expectedLocalModelPath(model.modelFileName);
+    if (_pathsMatch(installedPath, expectedPath)) {
+      return expectedPath;
+    }
+
+    if (Platform.isWindows) {
+      final devPath = _expectedWindowsDevModelPath(model.modelFileName);
+      if (_pathsMatch(installedPath, devPath)) {
+        return devPath;
+      }
+    }
+
+    return null;
+  }
+
+  String _expectedWindowsDevModelPath(String modelFileName) {
+    return p.join(r'C:\NoteAppProject\assets\models', modelFileName);
+  }
+
+  bool _pathsMatch(String left, String right) {
+    return _normalizeManagedModelPath(left) ==
+        _normalizeManagedModelPath(right);
+  }
+
+  String _normalizeManagedModelPath(String path) {
+    final normalized = p.normalize(path.trim());
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
+
+  String _redactedModelInstallFailure(Object error) {
+    final message = error.toString().toLowerCase();
+    if (message.contains('no download source is configured')) {
+      return 'download_source_unavailable';
+    }
+    if (message.contains('sha-256')) {
+      return 'checksum_mismatch';
+    }
+    if (message.contains('expected model size')) {
+      return 'size_mismatch';
+    }
+    if (message.contains('local model file not found')) {
+      return 'local_model_missing';
+    }
+    if (message.contains('could not be trusted')) {
+      return 'untrusted_installed_path';
+    }
+    return error.runtimeType.toString();
   }
 
   Future<File> _experimentalGemmaVulkanStateFile(String modelId) async {
@@ -3361,7 +3478,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void> _ensureModelSupportedByCurrentRuntime(
     AiManagedModel model,
   ) async {
-    final unsupportedReason = unsupportedReasonForManagedModelId(model.modelId);
+    final unsupportedReason = unsupportedReasonForModelIdInCurrentRuntime(
+      modelId: model.modelId,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
+    );
     if (unsupportedReason == null) {
       return;
     }
@@ -3448,7 +3568,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     };
     final artifactManifest = repository.decodeArtifactManifest(activeModel);
 
-    for (final backend in _candidateBackends()) {
+    for (final backend in _candidateBackendsForModel(activeModel.modelId)) {
       final blockedReason = _blockedBackendReason(
         modelId: activeModel.modelId,
         backendType: backend,
@@ -5241,24 +5361,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
   }
 
-  List<AiBackendType> _candidateBackends() {
-    if (Platform.isAndroid) {
-      return const <AiBackendType>[
-        AiBackendType.llamaCpu,
-        AiBackendType.llamaVulkan,
-        AiBackendType.androidQnnNpu,
-      ];
-    }
-    if (Platform.isIOS) {
-      return const <AiBackendType>[
-        AiBackendType.llamaCpu,
-        AiBackendType.iosCoreMlCpuOnly,
-        AiBackendType.iosCoreMlCpuGpu,
-        AiBackendType.iosCoreMlCpuNe,
-        AiBackendType.iosCoreMlAll,
-      ];
-    }
-    return const <AiBackendType>[AiBackendType.llamaCpu];
+  List<AiBackendType> _candidateBackendsForModel(String modelId) {
+    return backendsForModelIdInCurrentRuntime(
+      modelId: modelId,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
+      isAndroidPlatform: _isAndroidRuntime,
+      isIosPlatform: _isIosRuntime,
+    );
   }
 
   String _buildDeviceKey() {
@@ -5422,6 +5531,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return switch (backend) {
       AiBackendType.llamaVulkan =>
         'No Vulkan runtime artifact is registered for this model.',
+      AiBackendType.androidLiteRtLm =>
+        'No LiteRT-LM runtime artifact is registered for this model.',
       AiBackendType.androidQnnNpu =>
         'No Android NPU runtime artifact is registered for this model.',
       AiBackendType.iosCoreMlCpuOnly ||

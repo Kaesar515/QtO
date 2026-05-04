@@ -1,6 +1,8 @@
 param (
     [string]$ABI = "arm64-v8a",
     [switch]$Incremental,
+    [switch]$EnableLiteRtLm,
+    [string]$LiteRtLmRoot = "",
     [string]$NativeBuildStamp = "",
     [string]$RuntimeCompatibilityVersion = ""
 )
@@ -83,6 +85,86 @@ function Get-NativeRuntimeContract {
         throw "Native runtime contract file is missing required fields: $ContractPath"
     }
     return $decoded
+}
+
+function Get-LiteRtLmPackageConfiguration {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$RuntimeContract,
+        [Parameter(Mandatory = $true)]
+        [string]$ScriptRoot,
+        [Parameter(Mandatory = $true)]
+        [string]$Abi,
+        [Parameter(Mandatory = $true)]
+        [bool]$Enabled,
+        [string]$ConfiguredRoot
+    )
+
+    $packaging = $RuntimeContract.optionalRuntimePackaging.litertLm
+    $supportedAbi = if ($null -ne $packaging -and -not [string]::IsNullOrWhiteSpace($packaging.firstSupportedAbi)) {
+        $packaging.firstSupportedAbi
+    } else {
+        "arm64-v8a"
+    }
+    $vendorRootRelative = if ($null -ne $packaging -and -not [string]::IsNullOrWhiteSpace($packaging.vendorRoot)) {
+        $packaging.vendorRoot
+    } else {
+        "third_party/litert_lm"
+    }
+    $androidPrebuiltSubdir = if ($null -ne $packaging -and -not [string]::IsNullOrWhiteSpace($packaging.androidPrebuiltSubdir)) {
+        $packaging.androidPrebuiltSubdir
+    } else {
+        "prebuilt/android"
+    }
+    $requiredLibraries = if ($null -ne $packaging -and $null -ne $packaging.requiredLibraries) {
+        @($packaging.requiredLibraries)
+    } else {
+        @("liblitert_lm_c_api.so")
+    }
+
+    $resolvedRoot = if (-not [string]::IsNullOrWhiteSpace($ConfiguredRoot)) {
+        $ConfiguredRoot
+    } else {
+        Join-Path $ScriptRoot ($vendorRootRelative -replace "/", "\")
+    }
+
+    if (-not $Enabled) {
+        return [pscustomobject]@{
+            Enabled = $false
+            SupportedAbi = $supportedAbi
+            Root = $resolvedRoot
+            AbiDirectory = $null
+            RequiredLibraries = @($requiredLibraries)
+        }
+    }
+
+    if ($Abi -ne $supportedAbi) {
+        throw "LiteRT-LM packaging is currently limited to ABI '$supportedAbi'. Requested ABI: $Abi"
+    }
+    if (-not (Test-Path $resolvedRoot)) {
+        throw "LiteRT-LM vendor root was not found: $resolvedRoot"
+    }
+
+    $prebuiltRoot = Join-Path $resolvedRoot ($androidPrebuiltSubdir -replace "/", "\")
+    $abiDirectory = Join-Path $prebuiltRoot $Abi
+    if (-not (Test-Path $abiDirectory)) {
+        throw "LiteRT-LM Android prebuilt directory was not found: $abiDirectory"
+    }
+
+    foreach ($libraryName in $requiredLibraries) {
+        $libraryPath = Join-Path $abiDirectory $libraryName
+        if (-not (Test-Path $libraryPath)) {
+            throw "Missing required LiteRT-LM library: $libraryPath"
+        }
+    }
+
+    return [pscustomobject]@{
+        Enabled = $true
+        SupportedAbi = $supportedAbi
+        Root = $resolvedRoot
+        AbiDirectory = $abiDirectory
+        RequiredLibraries = @($requiredLibraries)
+    }
 }
 
 function Find-LatestVersionDirectory {
@@ -262,6 +344,12 @@ Push-Location $ScriptRoot
 try {
     $RuntimeContractPath = Join-Path $ScriptRoot "runtime_contract.json"
     $RuntimeContract = Get-NativeRuntimeContract -ContractPath $RuntimeContractPath
+    $LiteRtLmConfig = Get-LiteRtLmPackageConfiguration `
+        -RuntimeContract $RuntimeContract `
+        -ScriptRoot $ScriptRoot `
+        -Abi $ABI `
+        -Enabled $EnableLiteRtLm.IsPresent `
+        -ConfiguredRoot $LiteRtLmRoot
     if ([string]::IsNullOrWhiteSpace($NativeBuildStamp)) {
         $NativeBuildStamp = $RuntimeContract.nativeBuildStamp
     }
@@ -287,21 +375,31 @@ try {
     Write-Host "Preparing native Android build for $ABI..."
     Write-Host "Native build stamp: $NativeBuildStamp"
     Write-Host "Runtime compatibility version: $RuntimeCompatibilityVersion"
+    Write-Host "LiteRT-LM packaging enabled: $($LiteRtLmConfig.Enabled)"
+    if ($LiteRtLmConfig.Enabled) {
+        Write-Host "LiteRT-LM vendor root: $($LiteRtLmConfig.Root)"
+        Write-Host "LiteRT-LM ABI directory: $($LiteRtLmConfig.AbiDirectory)"
+    }
     $ForceClean = $false
     if ($Incremental -and (Test-Path $CachePath)) {
         $CachedVulkan = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_VULKAN"
         $CachedHexagon = Get-CMakeCacheValue -CachePath $CachePath -Key "GGML_HEXAGON"
+        $CachedLiteRtLm = Get-CMakeCacheValue -CachePath $CachePath -Key "MINDFLOW_ENABLE_LITERT_LM"
         $DesiredVulkan = $EnableVulkan.ToString().ToUpperInvariant()
         $DesiredHexagon = $EnableHexagon.ToString().ToUpperInvariant()
+        $DesiredLiteRtLm = $LiteRtLmConfig.Enabled.ToString().ToUpperInvariant()
         $NormalizedCachedVulkan = Normalize-CMakeBool $CachedVulkan
         $NormalizedCachedHexagon = Normalize-CMakeBool $CachedHexagon
+        $NormalizedCachedLiteRtLm = Normalize-CMakeBool $CachedLiteRtLm
         $NormalizedDesiredVulkan = Normalize-CMakeBool $DesiredVulkan
         $NormalizedDesiredHexagon = Normalize-CMakeBool $DesiredHexagon
+        $NormalizedDesiredLiteRtLm = Normalize-CMakeBool $DesiredLiteRtLm
 
         if (($null -ne $NormalizedCachedVulkan -and $NormalizedCachedVulkan -ne $NormalizedDesiredVulkan) -or
-            ($null -ne $NormalizedCachedHexagon -and $NormalizedCachedHexagon -ne $NormalizedDesiredHexagon)) {
+            ($null -ne $NormalizedCachedHexagon -and $NormalizedCachedHexagon -ne $NormalizedDesiredHexagon) -or
+            ($null -ne $NormalizedCachedLiteRtLm -and $NormalizedCachedLiteRtLm -ne $NormalizedDesiredLiteRtLm)) {
             $ForceClean = $true
-            Write-Host "Detected backend configuration change (cached Vulkan=$CachedVulkan, cached Hexagon=$CachedHexagon; desired Vulkan=$DesiredVulkan, desired Hexagon=$DesiredHexagon)."
+            Write-Host "Detected backend configuration change (cached Vulkan=$CachedVulkan, cached Hexagon=$CachedHexagon, cached LiteRT-LM=$CachedLiteRtLm; desired Vulkan=$DesiredVulkan, desired Hexagon=$DesiredHexagon, desired LiteRT-LM=$DesiredLiteRtLm)."
             Write-Host "Cleaning incremental build directory once so CMake can regenerate native targets safely..."
         }
 
@@ -392,9 +490,13 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         "-DCMAKE_CXX_COMPILER_RANLIB=$LLVM_RANLIB_PATH",
         "-DGGML_VULKAN=$($EnableVulkan.ToString().ToUpperInvariant())",
         "-DGGML_HEXAGON=$($EnableHexagon.ToString().ToUpperInvariant())",
+        "-DMINDFLOW_ENABLE_LITERT_LM=$($LiteRtLmConfig.Enabled.ToString().ToUpperInvariant())",
         "-DMINDFLOW_NATIVE_BUILD_STAMP=$NativeBuildStamp",
         "-DMINDFLOW_RUNTIME_COMPATIBILITY_VERSION=$RuntimeCompatibilityVersion"
     )
+    if ($LiteRtLmConfig.Enabled) {
+        $CmakeArgs += "-DMINDFLOW_LITERT_LM_ROOT=$($LiteRtLmConfig.Root)"
+    }
     if ($EnableVulkan) {
         $CmakeArgs += "-DVulkan_GLSLC_EXECUTABLE=$GLSLC_PATH"
         $CmakeArgs += "-DVulkan_LIBRARY=$VulkanLibraryPath"
@@ -443,9 +545,21 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         $ErrorActionPreference = $PreviousErrorActionPreference
     }
 
+    $ExpectedPackagedRuntimeDir = Join-Path $ResolvedBuildDir "expected-packaged-runtime-libs"
+    if (Test-Path $ExpectedPackagedRuntimeDir) {
+        Remove-DirectoryRobustly -Path $ExpectedPackagedRuntimeDir
+    }
+
     Write-Host "Copying all native libraries to staging jniLibs/$ABI..."
     New-Item -ItemType Directory -Force -Path $STAGING_JNILIBS_DIR | Out-Null
     Get-ChildItem -Path "$ResolvedBuildDir" -Filter "*.so" -Recurse | Copy-Item -Destination $STAGING_JNILIBS_DIR -Force
+    if ($LiteRtLmConfig.Enabled) {
+        New-Item -ItemType Directory -Force -Path $ExpectedPackagedRuntimeDir | Out-Null
+        Get-ChildItem -Path $LiteRtLmConfig.AbiDirectory -File -Filter "*.so" | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $STAGING_JNILIBS_DIR -Force
+            Copy-Item -Path $_.FullName -Destination $ExpectedPackagedRuntimeDir -Force
+        }
+    }
 
     foreach ($Library in $RequiredLibraries) {
         $LibraryPath = Join-Path $STAGING_JNILIBS_DIR $Library
@@ -467,6 +581,14 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         $HtpLibraries = Get-ChildItem -Path $STAGING_JNILIBS_DIR -Filter "libggml-htp-v*.so" -ErrorAction SilentlyContinue
         if (-not $HtpLibraries) {
             throw "Missing Hexagon HTP runtime libraries after copy."
+        }
+    }
+    if ($LiteRtLmConfig.Enabled) {
+        foreach ($Library in $LiteRtLmConfig.RequiredLibraries) {
+            $LibraryPath = Join-Path $STAGING_JNILIBS_DIR $Library
+            if (-not (Test-Path $LibraryPath)) {
+                throw "Missing LiteRT-LM runtime library after copy: $LibraryPath"
+            }
         }
     }
 

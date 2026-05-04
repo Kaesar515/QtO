@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
@@ -1337,7 +1338,8 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      final expectedModel = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
+      final expectedModel =
+          await repository.getModelById('gemma-4-e2b-it-q4_k_m');
       expect(expectedModel, isNotNull);
       final downloader = _RecordingManagedModelDownloader();
       final manager = AiRuntimeManager(
@@ -1396,6 +1398,114 @@ void main() {
       final model = await repository.getModelById('gemma-4-e2b-it-q4_k_m');
       expect(model, isNotNull);
       expect(model!.installState, AiModelInstallState.failed);
+    });
+
+    test('installModel rejects LiteRT-LM before any download starts', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_unsupported_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final downloader = _RecordingManagedModelDownloader();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: downloader,
+      );
+
+      await expectLater(
+        manager.installModel('gemma-4-e2b-it-litert-lm'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains(
+                'LiteRT-LM is not packaged/implemented in this repo snapshot.'),
+          ),
+        ),
+      );
+
+      expect(downloader.calls, 0);
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.notDownloaded);
+    });
+
+    test('calibration selects LiteRT-LM when native support is explicit',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_supported_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(16),
+        ),
+      );
+
+      final localModelPath = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await localModelPath.parent.create(recursive: true);
+      final sink = await localModelPath.open(mode: FileMode.writeOnly);
+      try {
+        await sink.truncate(16);
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        targetModelId: 'gemma-4-e2b-it-litert-lm',
+        allowFullBenchmark: true,
+      );
+
+      final selection = await repository.getSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+      final profiles = await repository.getProfiles(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+
+      expect(selection, isNotNull);
+      expect(selection!.selectedBackend, AiBackendType.androidLiteRtLm.value);
+      expect(
+        profiles.map((item) => item.backendType).toList(growable: false),
+        <String>[AiBackendType.androidLiteRtLm.value],
+      );
     });
   });
 
@@ -1737,7 +1847,7 @@ Future<void> _cleanupTempDir(Directory tempDir) async {
     try {
       await tempDir.delete(recursive: true);
       return;
-    } on PathAccessException {
+    } on FileSystemException {
       await Future<void>.delayed(Duration(milliseconds: 25 * (attempt + 1)));
     }
   }

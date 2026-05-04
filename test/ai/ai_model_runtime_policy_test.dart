@@ -1,0 +1,191 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
+
+void main() {
+  group('runtime family catalog', () {
+    test('registers both Gemma artifacts', () {
+      expect(runtimeFamilyForModelId('gemma-4-e2b-it-q4_k_m'),
+          aiRuntimeFamilyLlamaCppGguf);
+      expect(runtimeFamilyForModelId('gemma-4-e2b-it-litert-lm'),
+          aiRuntimeFamilyLiteRtLm);
+      expect(runtimeFamilyForFileName(aiGemma4GgufModelName),
+          aiRuntimeFamilyLlamaCppGguf);
+      expect(runtimeFamilyForFileName(aiGemma4LiteRtModelName),
+          aiRuntimeFamilyLiteRtLm);
+    });
+  });
+
+  group('compatibleBackendsForRuntimeFamily', () {
+    test('returns llama-family backends for GGUF', () {
+      expect(
+        compatibleBackendsForRuntimeFamily(aiRuntimeFamilyLlamaCppGguf),
+        const <AiBackendType>[
+          AiBackendType.llamaVulkan,
+          AiBackendType.llamaCpu,
+          AiBackendType.androidQnnNpu,
+        ],
+      );
+    });
+
+    test('returns LiteRT backend only for LiteRT runtime family', () {
+      expect(
+        compatibleBackendsForRuntimeFamily(aiRuntimeFamilyLiteRtLm),
+        const <AiBackendType>[AiBackendType.androidLiteRtLm],
+      );
+    });
+
+    test('rejects unknown runtime families', () {
+      expect(
+        () => compatibleBackendsForRuntimeFamily('mystery_runtime'),
+        throwsA(isA<AiModelRuntimePolicyError>()),
+      );
+    });
+  });
+
+  group('backend/model pairing guards', () {
+    test('accepts matching GGUF and LiteRT pairings', () {
+      expect(
+        () => ensureBackendMatchesModelId(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          backend: AiBackendType.llamaCpu,
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => ensureBackendMatchesModelFileName(
+          modelFileName: aiGemma4LiteRtModelName,
+          backend: AiBackendType.androidLiteRtLm,
+        ),
+        returnsNormally,
+      );
+    });
+
+    test('rejects wrong backend for model family', () {
+      expect(
+        () => ensureBackendMatchesModelId(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          backend: AiBackendType.llamaCpu,
+        ),
+        throwsA(isA<AiModelRuntimePolicyError>()),
+      );
+      expect(
+        () => ensureBackendMatchesModelFileName(
+          modelFileName: aiGemma4GgufModelName,
+          backend: AiBackendType.androidLiteRtLm,
+        ),
+        throwsA(isA<AiModelRuntimePolicyError>()),
+      );
+    });
+
+    test('rejects unknown model ids and file names', () {
+      expect(
+        () => runtimeFamilyForModelIdOrThrow('unknown-model'),
+        throwsA(isA<AiModelRuntimePolicyError>()),
+      );
+      expect(
+        () => runtimeFamilyForModelFileNameOrThrow('unknown-model.bin'),
+        throwsA(isA<AiModelRuntimePolicyError>()),
+      );
+    });
+  });
+
+  group('runtime capability gating', () {
+    test('fails closed for LiteRT-LM when native runtime does not support it',
+        () {
+      expect(
+        unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{
+            'supportsLiteRtLmRuntime': false,
+            'liteRtLmRuntimeUnavailableReason':
+                'LiteRT-LM is not packaged/implemented in this repo snapshot.',
+          },
+        ),
+        'LiteRT-LM is not packaged/implemented in this repo snapshot.',
+      );
+    });
+
+    test('fails closed for LiteRT-LM when native capability signal is absent',
+        () {
+      expect(
+        unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{},
+        ),
+        aiLiteRtLmUnsupportedReason,
+      );
+    });
+
+    test('allows LiteRT-LM when native runtime support is explicit', () {
+      expect(
+        unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{
+            'supportsLiteRtLmRuntime': true,
+          },
+        ),
+        isNull,
+      );
+    });
+
+    test('does not block GGUF models on the LiteRT capability signal alone',
+        () {
+      expect(
+        unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          nativeRuntimeInfo: const <String, Object?>{
+            'supportsLiteRtLmRuntime': false,
+          },
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('model-aware backend visibility', () {
+    test('shows only the LiteRT backend for supported LiteRT models', () {
+      expect(
+        backendsForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{
+            'supportsLiteRtLmRuntime': true,
+          },
+          isAndroidPlatform: true,
+        ),
+        const <AiBackendType>[AiBackendType.androidLiteRtLm],
+      );
+    });
+
+    test('hides LiteRT backend when the native runtime does not support it',
+        () {
+      expect(
+        backendsForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{
+            'supportsLiteRtLmRuntime': false,
+          },
+          isAndroidPlatform: true,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('keeps GGUF backends for the GGUF model family', () {
+      expect(
+        backendsForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-q4_k_m',
+          nativeRuntimeInfo: const <String, Object?>{},
+          isAndroidPlatform: true,
+        ),
+        const <AiBackendType>[
+          AiBackendType.llamaCpu,
+          AiBackendType.llamaVulkan,
+          AiBackendType.androidQnnNpu,
+        ],
+      );
+    });
+  });
+}

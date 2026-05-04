@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include "../include/ai_api.h"
 #include "llama.h"
-#include "engine/llama_adapter.h"
+#include "engine/mindflow_ai_engine.h"
 
 namespace ai_core {
 bool configure_native_log_file(const char* log_file_path);
@@ -112,39 +112,19 @@ using namespace ai_core;
 
 extern "C" {
 
-static std::string ai_escape_json(const std::string& input) {
-    std::string output;
-    output.reserve(input.size() + 8);
-    for (const char ch : input) {
-        switch (ch) {
-            case '\\':
-                output += "\\\\";
-                break;
-            case '"':
-                output += "\\\"";
-                break;
-            case '\n':
-                output += "\\n";
-                break;
-            case '\r':
-                output += "\\r";
-                break;
-            case '\t':
-                output += "\\t";
-                break;
-            default:
-                output += ch;
-                break;
-        }
-    }
-    return output;
-}
-
 AI_API const char* ai_runtime_info(void) {
 #if defined(MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED) && MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED
     static constexpr const char* k_android_vulkan_bf16_shaders_enabled = "true";
 #else
     static constexpr const char* k_android_vulkan_bf16_shaders_enabled = "false";
+#endif
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+    static constexpr const char* k_supports_litert_lm_runtime = "true";
+    static constexpr const char* k_litert_lm_runtime_unavailable_reason = "";
+#else
+    static constexpr const char* k_supports_litert_lm_runtime = "false";
+    static constexpr const char* k_litert_lm_runtime_unavailable_reason =
+        "LiteRT-LM is not packaged/implemented in this repo snapshot.";
 #endif
     static const std::string payload =
         std::string("{")
@@ -157,6 +137,8 @@ AI_API const char* ai_runtime_info(void) {
         + "\"gemma4GenerationPrompt\":\"model_turn_only\","
         + "\"gemma4AddsThoughtChannel\":false,"
         + "\"androidVulkanBf16ShadersEnabled\":" + k_android_vulkan_bf16_shaders_enabled + ","
+        + "\"supportsLiteRtLmRuntime\":" + k_supports_litert_lm_runtime + ","
+        + "\"liteRtLmRuntimeUnavailableReason\":\"" + k_litert_lm_runtime_unavailable_reason + "\","
         + "\"supportsBackendProfile\":true,"
         + "\"supportsStreamingChat\":true,"
         + "\"supportsBackendProbe\":true,"
@@ -170,21 +152,21 @@ AI_API int ai_init(ai_handle_t* out_handle) {
 #ifdef __ANDROID__
     llama_log_set(llama_log_callback, nullptr);
 #endif
-    *out_handle = create_llama_adapter();
+    *out_handle = create_mindflow_ai_engine();
     return 0;
 }
 
 AI_API int ai_shutdown(ai_handle_t handle) {
     if (handle) {
-        destroy_llama_adapter(static_cast<LlamaAdapter*>(handle));
+        destroy_mindflow_ai_engine(static_cast<MindFlowAiEngine*>(handle));
     }
     return 0;
 }
 
 AI_API int ai_load_model(ai_handle_t handle, const char* model_path) {
     if (!handle) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    return llama_adapter_load_model(adapter, model_path, "llama_cpu") ? 0 : -2;
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    return engine->load_model(model_path, "llama_cpu") ? 0 : -2;
 }
 
 AI_API int ai_load_model_with_backend(
@@ -193,8 +175,8 @@ AI_API int ai_load_model_with_backend(
     const char* backend_type
 ) {
     if (!handle || !model_path || !backend_type) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    return llama_adapter_load_model(adapter, model_path, backend_type, "standard")
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    return engine->load_model(model_path, backend_type, "standard")
         ? 0
         : -2;
 }
@@ -206,8 +188,8 @@ AI_API int ai_load_model_with_backend_profile(
     const char* runtime_profile
 ) {
     if (!handle || !model_path || !backend_type || !runtime_profile) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    return llama_adapter_load_model(adapter, model_path, backend_type, runtime_profile)
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    return engine->load_model(model_path, backend_type, runtime_profile)
         ? 0
         : -2;
 }
@@ -217,14 +199,14 @@ AI_API int ai_set_runtime_profile(
     const char* runtime_profile
 ) {
     if (!handle || !runtime_profile) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    return llama_adapter_set_runtime_profile(adapter, runtime_profile) ? 0 : -2;
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    return engine->set_runtime_profile(runtime_profile) ? 0 : -2;
 }
 
 AI_API int ai_unload_model(ai_handle_t handle) {
     if (!handle) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    llama_adapter_unload_model(adapter);
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    engine->unload_model();
     return 0;
 }
 
@@ -234,8 +216,8 @@ AI_API int ai_process_note(
     char** output_json
 ) {
     if (!handle || !input_text) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = llama_adapter_infer_note(adapter, input_text);
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::string result = engine->infer_note(input_text);
     *output_json = strdup(result.c_str());
     return 0;
 }
@@ -246,8 +228,8 @@ AI_API int ai_process_chat(
     char** output_text
 ) {
     if (!handle || !prompt_text) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = llama_adapter_infer_chat(adapter, prompt_text);
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::string result = engine->infer_chat(prompt_text);
     *output_text = strdup(result.c_str());
     return 0;
 }
@@ -260,9 +242,8 @@ AI_API int ai_process_chat_stream(
     char** output_text
 ) {
     if (!handle || !prompt_text || !output_text) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = llama_adapter_infer_chat_stream(
-        adapter,
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::string result = engine->infer_chat_stream(
         prompt_text,
         [callback, user_data](const std::string& piece) {
             if (callback) {
@@ -281,8 +262,8 @@ AI_API int ai_probe_backend(
     char** output_json
 ) {
     if (!handle || !model_path || !backend_type || !output_json) return -1;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    std::string result = llama_adapter_probe_backend(adapter, model_path, backend_type);
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::string result = engine->probe_backend(model_path, backend_type);
     *output_json = strdup(result.c_str());
     return 0;
 }
@@ -299,20 +280,10 @@ AI_API int ai_benchmark_backend(
     if (!handle || !model_path || !backend_type || !prompt_text || !operation_mode || !output_json) {
         return -1;
     }
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    if (!llama_adapter_load_model(adapter, model_path, backend_type, "standard")) {
-        std::string error = llama_adapter_last_error(adapter)
-            ? llama_adapter_last_error(adapter)
-            : "Failed to load model for benchmark";
-        std::string payload =
-            std::string("{\"success\":false,\"error\":\"") +
-            ai_escape_json(error) +
-            "\"}";
-        *output_json = strdup(payload.c_str());
-        return 0;
-    }
-    std::string result = llama_adapter_benchmark_backend(
-        adapter,
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::string result = engine->benchmark_backend(
+        model_path,
+        backend_type,
         prompt_text,
         operation_mode,
         max_gen_tokens
@@ -322,14 +293,14 @@ AI_API int ai_benchmark_backend(
 }
 
 AI_API int ai_cancel_active_inference(void) {
-    llama_adapter_request_global_cancel();
+    mindflow_ai_engine_request_global_cancel();
     return 0;
 }
 
 AI_API const char* ai_last_error(ai_handle_t handle) {
     if (!handle) return nullptr;
-    auto adapter = static_cast<LlamaAdapter*>(handle);
-    return llama_adapter_last_error(adapter);
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    return engine->last_error_c_str();
 }
 
 AI_API void ai_free_string(char* str) {

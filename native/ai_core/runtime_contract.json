@@ -1,4 +1,15 @@
 {
   "runtimeCompatibilityVersion": "phase8-gemma-v4",
-  "nativeBuildStamp": "phase8-gemma4-turn-v4-native-log-sink"
+  "nativeBuildStamp": "phase8-gemma4-turn-v4-native-log-sink",
+  "optionalRuntimePackaging": {
+    "litertLm": {
+      "defaultEnabled": false,
+      "firstSupportedAbi": "arm64-v8a",
+      "vendorRoot": "third_party/litert_lm",
+      "androidPrebuiltSubdir": "prebuilt/android",
+      "requiredLibraries": [
+        "liblitert_lm_c_api.so"
+      ]
+    }
+  }
 }

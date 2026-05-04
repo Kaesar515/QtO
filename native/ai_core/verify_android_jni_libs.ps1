@@ -169,6 +169,21 @@ foreach ($abiName in $Abi) {
     if ($null -eq $manifestAbi) {
         throw "Manifest does not contain ABI entry: $abiName"
     }
+    $manifestLiteRtEnabled = $false
+    if ($null -ne $manifestAbi.PSObject.Properties['litertLmEnabled']) {
+        $manifestLiteRtEnabled = [bool]$manifestAbi.litertLmEnabled
+    }
+    if ($manifestLiteRtEnabled -and $abiName -ne "arm64-v8a") {
+        throw "Manifest claims LiteRT-LM is enabled for unsupported ABI: $abiName"
+    }
+    $packagedHasLiteRtLm = $packagedManifest.ContainsKey("liblitert_lm_c_api.so")
+    if ($manifestLiteRtEnabled -and -not $packagedHasLiteRtLm) {
+        throw "Manifest claims LiteRT-LM is enabled for $abiName, but liblitert_lm_c_api.so is missing from packaged jniLibs."
+    }
+    if (-not $manifestLiteRtEnabled -and $packagedHasLiteRtLm) {
+        throw "Packaged jniLibs for $abiName include liblitert_lm_c_api.so, but the manifest does not mark LiteRT-LM as enabled."
+    }
+    Write-Host "  LiteRT-LM : $manifestLiteRtEnabled"
     $manifestLookup = Convert-ManifestLibrariesToLookup -Libraries @($manifestAbi.libraries) -AbiName $abiName
 
     $results = Compare-LibraryManifest `

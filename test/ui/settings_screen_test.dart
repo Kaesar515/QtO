@@ -500,6 +500,282 @@ void main() {
     );
   });
 
+  testWidgets('settings screen marks LiteRT-LM model as unsupported', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 3, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B',
+      modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
+      quantization: 'Q4_K_M',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'manual_local_file',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 3427873312,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final liteRtModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2583085056,
+      installState: 'not_downloaded',
+      isActive: false,
+      isPreinstalled: false,
+      installedPath: null,
+      installedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel, liteRtModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => const AsyncValue.data(
+              AiBenchmarkSummary(
+                selectedBackend: null,
+                selectedProfile: null,
+                benchmarkWinner: null,
+                benchmarkWinnerBackend: null,
+                benchmarkedBackends: <AiBackendType>[],
+                compatibleWithoutBenchmarkBackends: <AiBackendType>[],
+                selectedTimingStatus: 'No current row',
+                selectedCompatibleWithoutBenchmark: false,
+                visibleProfileRows: 0,
+                totalProfileRows: 0,
+                staleProfileRows: 0,
+                missingRowReason: null,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Gemma 4 E2B LiteRT-LM'), findsOneWidget);
+    expect(
+        find.textContaining('Unsupported in current engine'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'LiteRT-LM is not packaged/implemented in this repo snapshot.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'settings screen shows only LiteRT backend choices for LiteRT models', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 4, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final liteRtModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2583085056,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: 'device',
+      modelId: liteRtModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'LiteRT benchmark won.',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+    final liteRtProfile = AiRuntimeProfileRecord(
+      id: 1,
+      deviceKey: 'device',
+      modelId: liteRtModel.modelId,
+      appRuntimeVersion: aiRuntimeCalibrationVersion,
+      osVersion: runtimeManager.osVersion,
+      backendType: AiBackendType.androidLiteRtLm.value,
+      available: true,
+      compatible: true,
+      successful: true,
+      loadMs: 200,
+      promptMs: 300,
+      firstTokenMs: 120,
+      decodeMsPerToken: 18,
+      realisticCaseMs: 450,
+      memoryMb: 1200,
+      stabilityPenalty: 0,
+      thermalPenalty: 0,
+      score: 1,
+      failureReason: null,
+      lastBenchAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith(
+            (ref) => 'Gemma 4 E2B LiteRT-LM',
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[liteRtModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(liteRtModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(<AiRuntimeProfileRecord>[liteRtProfile]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(<AiRuntimeProfileRecord>[liteRtProfile]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: <AiRuntimeProfileRecord>[liteRtProfile],
+                allProfiles: <AiRuntimeProfileRecord>[liteRtProfile],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Choose backend'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose backend'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LiteRT-LM (Android C++)'), findsOneWidget);
+    expect(find.text('CPU (llama.cpp)'), findsNothing);
+    expect(find.text('GPU (Vulkan)'), findsNothing);
+    expect(find.text('NPU (QNN)'), findsNothing);
+  });
+
   testWidgets('settings screen uses three responsive columns on wide tablets', (
     tester,
   ) async {

@@ -5,6 +5,12 @@ import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 
+const aiRuntimeCompatibilityVersion = 'phase8-gemma-v4';
+const aiRuntimeFamilyLlamaCppGguf = 'llama_cpp_gguf';
+const aiRuntimeFamilyLiteRtLm = 'litert_lm';
+const aiLiteRtLmUnsupportedReason =
+    'LiteRT-LM is not packaged/implemented in this repo snapshot.';
+
 class AiManagedModelDefinition {
   const AiManagedModelDefinition({
     required this.modelId,
@@ -12,6 +18,7 @@ class AiManagedModelDefinition {
     required this.fileName,
     required this.quantization,
     required this.runtimeCompatibilityVersion,
+    required this.runtimeFamily,
     required this.preinstalled,
     required this.defaultActive,
     required this.installSource,
@@ -27,6 +34,7 @@ class AiManagedModelDefinition {
   final String fileName;
   final String quantization;
   final String runtimeCompatibilityVersion;
+  final String runtimeFamily;
   final bool preinstalled;
   final bool defaultActive;
   final String installSource;
@@ -46,24 +54,48 @@ class AiManagedModelDefinition {
   }
 }
 
-const aiRuntimeCompatibilityVersion = 'phase8-gemma-v4';
-
 const aiBundledModelDefinitions = <AiManagedModelDefinition>[];
 
 const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
   AiManagedModelDefinition(
     modelId: 'gemma-4-e2b-it-q4_k_m',
-    displayName: aiActiveModelLabel,
-    fileName: aiActiveModelName,
+    displayName: aiGemma4GgufModelLabel,
+    fileName: aiGemma4GgufModelName,
     quantization: 'Q4_K_M',
     runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+    runtimeFamily: aiRuntimeFamilyLlamaCppGguf,
     preinstalled: false,
     defaultActive: true,
-    installSource: AiModelInstallSource.appManagedDownload,
+    installSource: AiModelInstallSource.manualLocalFile,
     expectedSizeBytes: 3427873312,
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,
+      AiBackendType.androidLiteRtLm: null,
+      AiBackendType.androidQnnNpu: null,
+      AiBackendType.iosCoreMlCpuOnly: null,
+      AiBackendType.iosCoreMlCpuGpu: null,
+      AiBackendType.iosCoreMlCpuNe: null,
+      AiBackendType.iosCoreMlAll: null,
+    },
+  ),
+  AiManagedModelDefinition(
+    modelId: 'gemma-4-e2b-it-litert-lm',
+    displayName: aiGemma4LiteRtModelLabel,
+    fileName: aiGemma4LiteRtModelName,
+    quantization: 'LiteRT-LM',
+    runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+    runtimeFamily: aiRuntimeFamilyLiteRtLm,
+    preinstalled: false,
+    defaultActive: false,
+    installSource: AiModelInstallSource.appManagedDownload,
+    expectedSizeBytes: 2583085056,
+    checksum:
+        'sha256:ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
+    artifactAssetByBackend: <AiBackendType, String?>{
+      AiBackendType.llamaCpu: null,
+      AiBackendType.llamaVulkan: null,
+      AiBackendType.androidLiteRtLm: null,
       AiBackendType.androidQnnNpu: null,
       AiBackendType.iosCoreMlCpuOnly: null,
       AiBackendType.iosCoreMlCpuGpu: null,
@@ -102,6 +134,18 @@ AiManagedModelDefinition? managedModelDefinitionByFileName(String fileName) {
     }
   }
   return null;
+}
+
+String runtimeFamilyForManagedModel(AiManagedModelDefinition definition) {
+  return definition.runtimeFamily;
+}
+
+String? runtimeFamilyForModelId(String modelId) {
+  return managedModelDefinitionById(modelId)?.runtimeFamily;
+}
+
+String? runtimeFamilyForFileName(String fileName) {
+  return managedModelDefinitionByFileName(fileName)?.runtimeFamily;
 }
 
 String? unsupportedReasonForManagedModelId(String modelId) {

@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(MINDFLOW_NATIVE_BUILD_STAMP "local-dev-native" CACHE STRING "Native runtime build stamp")
 set(MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "phase8-gemma-v4" CACHE STRING "Native runtime compatibility version")
+option(MINDFLOW_ENABLE_LITERT_LM "Enable LiteRT-LM native runtime packaging hooks" OFF)
+set(MINDFLOW_LITERT_LM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/litert_lm" CACHE PATH "Path to the vendored LiteRT-LM package root")
 
 # Optimization flags for Gemma on Android
 if(ANDROID_ABI STREQUAL "arm64-v8a")
@@ -38,6 +40,8 @@ add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
 add_library(mindflow_ai SHARED
     src/ai_api.cpp
     src/engine/llama_adapter.cpp
+    src/engine/litert_lm_adapter.cpp
+    src/engine/mindflow_ai_engine.cpp
 )
 
 # Include directories
@@ -53,6 +57,37 @@ if(DEFINED Vulkan_INCLUDE_DIR AND EXISTS "${Vulkan_INCLUDE_DIR}")
     target_include_directories(mindflow_ai PRIVATE "${Vulkan_INCLUDE_DIR}")
 endif()
 
+if(MINDFLOW_ENABLE_LITERT_LM)
+    if(NOT ANDROID)
+        message(FATAL_ERROR "LiteRT-LM packaging is currently supported only on Android builds.")
+    endif()
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "LiteRT-LM packaging is currently limited to Android arm64-v8a.")
+    endif()
+
+    set(MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR
+        "${MINDFLOW_LITERT_LM_ROOT}/prebuilt/android/${ANDROID_ABI}"
+    )
+    set(MINDFLOW_LITERT_LM_C_API_LIB
+        "${MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR}/liblitert_lm_c_api.so"
+    )
+
+    if(NOT EXISTS "${MINDFLOW_LITERT_LM_C_API_LIB}")
+        message(FATAL_ERROR "LiteRT-LM C API library was not found at ${MINDFLOW_LITERT_LM_C_API_LIB}")
+    endif()
+
+    add_library(litert_lm_c_api SHARED IMPORTED)
+    set_target_properties(litert_lm_c_api PROPERTIES
+        IMPORTED_LOCATION "${MINDFLOW_LITERT_LM_C_API_LIB}"
+    )
+
+    target_include_directories(mindflow_ai PRIVATE
+        "${MINDFLOW_LITERT_LM_ROOT}"
+        "${MINDFLOW_LITERT_LM_ROOT}/include"
+        "${MINDFLOW_LITERT_LM_ROOT}/c"
+    )
+endif()
+
 if(ANDROID AND MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED)
     target_compile_definitions(mindflow_ai PRIVATE MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED=1)
 else()
@@ -66,7 +101,39 @@ else()
     target_link_libraries(mindflow_ai PRIVATE llama common)
 endif()
 
+if(MINDFLOW_ENABLE_LITERT_LM)
+    target_link_libraries(mindflow_ai PRIVATE litert_lm_c_api)
+endif()
+
 target_compile_definitions(mindflow_ai PRIVATE
     MINDFLOW_NATIVE_BUILD_STAMP="${MINDFLOW_NATIVE_BUILD_STAMP}"
     MINDFLOW_RUNTIME_COMPATIBILITY_VERSION="${MINDFLOW_RUNTIME_COMPATIBILITY_VERSION}"
+    MINDFLOW_ENABLE_LITERT_LM=$<IF:$<BOOL:${MINDFLOW_ENABLE_LITERT_LM}>,1,0>
 )
+
+if(NOT ANDROID)
+    add_executable(mindflow_ai_native_smoke_test
+        test_main.cpp
+        src/ai_api.cpp
+        src/engine/llama_adapter.cpp
+        src/engine/litert_lm_adapter.cpp
+        src/engine/mindflow_ai_engine.cpp
+    )
+
+    target_include_directories(mindflow_ai_native_smoke_test PRIVATE
+        include
+        third_party/llama.cpp/include
+        third_party/llama.cpp/ggml/include
+        third_party/llama.cpp/common
+        third_party/llama.cpp/vendor
+    )
+
+    target_link_libraries(mindflow_ai_native_smoke_test PRIVATE llama common)
+
+    target_compile_definitions(mindflow_ai_native_smoke_test PRIVATE
+        MINDFLOW_NATIVE_BUILD_STAMP="${MINDFLOW_NATIVE_BUILD_STAMP}"
+        MINDFLOW_RUNTIME_COMPATIBILITY_VERSION="${MINDFLOW_RUNTIME_COMPATIBILITY_VERSION}"
+        MINDFLOW_ENABLE_LITERT_LM=$<IF:$<BOOL:${MINDFLOW_ENABLE_LITERT_LM}>,1,0>
+        MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED=0
+    )
+endif()
