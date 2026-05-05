@@ -698,9 +698,7 @@ class NotesRepository {
         );
     await (db.update(db.aiSuggestions)
           ..where(
-            (t) =>
-                t.sourceNoteId.equals(id) &
-                t.status.equals('pending'),
+            (t) => t.sourceNoteId.equals(id) & t.status.equals('pending'),
           ))
         .write(
       AiSuggestionsCompanion(
@@ -728,8 +726,26 @@ class NotesRepository {
             .toList(growable: false)
         : const <String>[];
 
-    final deletedCount =
-        await (db.delete(db.notes)..where((t) => t.id.equals(id))).go();
+    var deletedCount = 0;
+    await db.transaction(() async {
+      await (db.update(db.tasks)..where((t) => t.sourceNoteId.equals(id)))
+          .write(const TasksCompanion(sourceNoteId: Value(null)));
+      await (db.update(
+        db.routineItems,
+      )..where((t) => t.sourceNoteId.equals(id)))
+          .write(
+        const RoutineItemsCompanion(sourceNoteId: Value(null)),
+      );
+      await (db.delete(db.eventSuggestions)
+            ..where((t) => t.sourceNoteId.equals(id)))
+          .go();
+      await (db.delete(db.aiSuggestions)
+            ..where((t) => t.sourceNoteId.equals(id)))
+          .go();
+      await (db.delete(db.aiJobs)..where((t) => t.noteId.equals(id))).go();
+      deletedCount =
+          await (db.delete(db.notes)..where((t) => t.id.equals(id))).go();
+    });
     if (deletedCount > 0 && deleteFiles && attachmentPaths.isNotEmpty) {
       await deleteAttachmentFiles(attachmentPaths);
     }

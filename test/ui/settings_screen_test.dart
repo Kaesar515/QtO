@@ -787,6 +787,183 @@ void main() {
     expect(find.text('GPU'), findsAtLeastNWidgets(1));
   });
 
+  testWidgets('settings screen shows LiteRT CPU and GPU benchmark rows', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 5, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final liteRtModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2583085056,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: 'device',
+      modelId: liteRtModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: 'gpu',
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'LiteRT quick benchmark complete.',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+    final cpuProfile = AiRuntimeProfileRecord(
+      id: 11,
+      deviceKey: 'device',
+      modelId: liteRtModel.modelId,
+      appRuntimeVersion: aiRuntimeCalibrationVersion,
+      osVersion: runtimeManager.osVersion,
+      backendType: AiBackendType.androidLiteRtLm.value,
+      runtimeExecutor: 'cpu',
+      runtimeProfile: 'standard;litert_executor=cpu',
+      requestedRuntimeExecutor: 'cpu',
+      actualRuntimeExecutor: 'cpu',
+      available: true,
+      compatible: true,
+      successful: true,
+      loadMs: 120,
+      promptMs: 21,
+      firstTokenMs: 11,
+      decodeMsPerToken: 2,
+      realisticCaseMs: 21,
+      memoryMb: 1200,
+      stabilityPenalty: 0,
+      thermalPenalty: 0,
+      score: 9,
+      failureReason: null,
+      lastBenchAt: now,
+    );
+    final gpuProfile = AiRuntimeProfileRecord(
+      id: 12,
+      deviceKey: 'device',
+      modelId: liteRtModel.modelId,
+      appRuntimeVersion: aiRuntimeCalibrationVersion,
+      osVersion: runtimeManager.osVersion,
+      backendType: AiBackendType.androidLiteRtLm.value,
+      runtimeExecutor: 'gpu',
+      runtimeProfile: 'standard;litert_executor=gpu',
+      requestedRuntimeExecutor: 'gpu',
+      actualRuntimeExecutor: 'gpu',
+      available: true,
+      compatible: true,
+      successful: true,
+      loadMs: 95,
+      promptMs: 12,
+      firstTokenMs: 6,
+      decodeMsPerToken: 1,
+      realisticCaseMs: 12,
+      memoryMb: 1200,
+      stabilityPenalty: 0,
+      thermalPenalty: 0,
+      score: 4,
+      failureReason: null,
+      lastBenchAt: now,
+    );
+    final profiles = <AiRuntimeProfileRecord>[cpuProfile, gpuProfile];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith(
+            (ref) => 'Gemma 4 E2B LiteRT-LM',
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[liteRtModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(liteRtModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith((ref) => Stream.value(profiles)),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(profiles),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: profiles,
+                allProfiles: profiles,
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: AiSettingsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('LiteRT benchmark:'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('View backend details'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('View backend details'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LiteRT CPU'), findsOneWidget);
+    expect(find.text('LiteRT GPU'), findsOneWidget);
+    expect(find.textContaining('short chat ~31 ms'), findsOneWidget);
+    expect(find.textContaining('short chat ~16 ms'), findsOneWidget);
+  });
+
   testWidgets(
       'settings screen requires a real manual file before Gemma 3 LiteRT-LM can be used',
       (

@@ -427,10 +427,17 @@ void main() {
   });
 
   group('shouldForceSingleLaneGemmaRuntime', () {
-    test('keeps Gemma Android runtime single-lane', () {
+    test('keeps Android Gemma runtimes single-lane', () {
       expect(
         shouldForceSingleLaneGemmaRuntime(
           modelId: 'gemma-4-e2b-it-q4_k_m',
+          isAndroidPlatform: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldForceSingleLaneGemmaRuntime(
+          modelId: 'gemma-3-1b-it-litert-lm',
           isAndroidPlatform: true,
         ),
         isTrue,
@@ -1342,7 +1349,8 @@ void main() {
       expect(model.isPreinstalled, isFalse);
     });
 
-    test('initialize defers warmup when downloadable LiteRT Gemma is not present',
+    test(
+        'initialize defers warmup when downloadable LiteRT Gemma is not present',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_init_',
@@ -1379,7 +1387,8 @@ void main() {
       expect(activeModel!.installState, AiModelInstallState.notDownloaded);
     });
 
-    test('installModel downloads LiteRT Gemma into app storage when a source exists',
+    test(
+        'installModel downloads LiteRT Gemma into app storage when a source exists',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_install_',
@@ -1567,9 +1576,312 @@ void main() {
       expect(selection, isNotNull);
       expect(selection!.selectedBackend, AiBackendType.androidLiteRtLm.value);
       expect(
-        profiles.map((item) => item.backendType).toList(growable: false),
-        <String>[AiBackendType.androidLiteRtLm.value],
+        profiles.map((item) => item.backendType).toSet(),
+        <String>{AiBackendType.androidLiteRtLm.value},
       );
+      expect(
+        profiles
+            .map((item) => item.runtimeExecutor)
+            .whereType<String>()
+            .toSet(),
+        {'cpu', 'gpu'},
+      );
+    });
+
+    test('LiteRT quick benchmark records separate CPU and GPU executor rows',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_quick_benchmark_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(2583085056),
+          installState: Value(AiModelInstallState.ready),
+          installedPath: Value('/tmp/gemma-4-E2B-it.litertlm'),
+        ),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        manualLocalModelDetector: (model) async {
+          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
+            return '/tmp/gemma3-1b-it-int4.litertlm';
+          }
+          return null;
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runSpeedBenchmarkNow();
+
+      final profiles = await repository.getProfiles(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+
+      expect(engine.benchmarkRuntimeProfiles, hasLength(2));
+      expect(
+        engine.benchmarkRuntimeProfiles,
+        containsAll(<String>[
+          'standard;litert_executor=cpu',
+          'standard;litert_executor=gpu',
+        ]),
+      );
+      expect(
+        profiles
+            .map((profile) => profile.runtimeExecutor)
+            .whereType<String>()
+            .toSet(),
+        {'cpu', 'gpu'},
+      );
+    });
+
+    test('Gemma 3 LiteRT quick benchmark stays CPU-only in safe mode',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_gemma3_litert_quick_benchmark_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-3-1b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-3-1b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(584417280),
+          installState: Value(AiModelInstallState.ready),
+          installedPath: Value('/tmp/gemma3-1b-it-int4.litertlm'),
+        ),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        manualLocalModelDetector: (model) async {
+          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
+            return '/tmp/gemma3-1b-it-int4.litertlm';
+          }
+          return null;
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runSpeedBenchmarkNow();
+
+      final profiles = await repository.getProfiles(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-3-1b-it-litert-lm',
+      );
+
+      expect(engine.benchmarkRuntimeProfiles, hasLength(1));
+      expect(
+        engine.benchmarkRuntimeProfiles.single,
+        'standard;litert_executor=cpu',
+      );
+      expect(
+        profiles
+            .map((profile) => profile.runtimeExecutor)
+            .whereType<String>()
+            .toSet(),
+        {'cpu'},
+      );
+    });
+
+    test('clearAcceleratorLock unloads runtimes before probe-only rerun',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_clear_accelerator_lock_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+      await manager.clearAcceleratorLock();
+
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      final selection = await repository.getSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+      expect(selection, isNotNull);
+      expect(selection!.selectedBackend, AiBackendType.androidLiteRtLm.value);
+      expect(selection.calibrationState, AiCalibrationState.ready.value);
+      expect(engine.lastProbeBackendType, AiBackendType.androidLiteRtLm);
+    });
+
+    test('setManualOverride unloads runtimes before warming chosen backend',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_manual_override_switch_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      await repository.upsertProfile(
+        AiRuntimeProfilesCompanion.insert(
+          deviceKey: manager.deviceKey,
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          appRuntimeVersion: aiRuntimeCalibrationVersion,
+          osVersion: manager.osVersion,
+          backendType: AiBackendType.androidLiteRtLm.value,
+          available: const Value(true),
+          compatible: const Value(true),
+          successful: const Value(true),
+          loadMs: const Value(100),
+          promptMs: const Value(1000),
+          firstTokenMs: const Value(500),
+          decodeMsPerToken: const Value(12.0),
+          realisticCaseMs: const Value(1600),
+          memoryMb: const Value(2400),
+          score: const Value(4),
+          runtimeExecutor: const Value('gpu'),
+          runtimeProfile: const Value('standard;litert_executor=gpu'),
+          requestedRuntimeExecutor: const Value('gpu'),
+          actualRuntimeExecutor: const Value('gpu'),
+        ),
+      );
+
+      await manager.initialize();
+      await manager.setManualOverride(AiBackendType.androidLiteRtLm);
+
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(engine.lastWarmBackendType, AiBackendType.androidLiteRtLm);
+    });
+
+    test('switchActiveModel unloads runtimes before warming the target model',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_switch_active_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-3-1b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma3-1b-it-int4.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+      await manager.switchActiveModel('gemma-4-e2b-it-litert-lm');
+
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(engine.lastWarmBackendType, AiBackendType.androidLiteRtLm);
+      expect(engine.lastWarmModelFileName, 'gemma-4-E2B-it.litertlm');
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-litert-lm');
     });
 
     test('installModel verifies Gemma 3 LiteRT-LM from a manual local file',
@@ -1674,7 +1986,8 @@ void main() {
       );
     });
 
-    test('processChat routes the active LiteRT-LM model through LiteRT', () async {
+    test('processChat routes the active LiteRT-LM model through LiteRT',
+        () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_litert_chat_route_',
       );
@@ -1912,7 +2225,8 @@ void main() {
       );
     });
 
-    test('setActiveModel rejects a missing model without clearing the active one',
+    test(
+        'setActiveModel rejects a missing model without clearing the active one',
         () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
@@ -2012,6 +2326,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   bool localModelAvailable = false;
   int ensureModelIsLocalCalls = 0;
   int warmModelCalls = 0;
+  int unloadCurrentModelCalls = 0;
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
   AiBackendType? lastProcessChatStreamBackendType;
@@ -2022,6 +2337,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   String? lastProbeModelFileName;
   AiBackendType? lastBenchmarkBackendType;
   String? lastBenchmarkModelFileName;
+  final List<String?> warmRuntimeProfiles = <String?>[];
+  final List<String?> benchmarkRuntimeProfiles = <String?>[];
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -2041,6 +2358,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     warmModelCalls++;
     lastWarmModelFileName = modelFileName;
     lastWarmBackendType = backendType;
+    warmRuntimeProfiles.add(runtimeProfileOverride);
     return true;
   }
 
@@ -2093,6 +2411,10 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
       'available': true,
       'compatible': true,
       'successful': false,
+      'selectedRuntimeBackend':
+          runtimeProfileOverride?.contains('litert_executor=cpu') == true
+              ? 'cpu'
+              : 'gpu',
     };
   }
 
@@ -2107,10 +2429,22 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   }) async {
     lastBenchmarkModelFileName = modelFileName;
     lastBenchmarkBackendType = backendType;
+    benchmarkRuntimeProfiles.add(runtimeProfileOverride);
+    final executor =
+        runtimeProfileOverride?.contains('litert_executor=cpu') == true
+            ? 'cpu'
+            : runtimeProfileOverride?.contains('litert_executor=gpu') == true
+                ? 'gpu'
+                : 'gpu';
     return <String, dynamic>{
       'success': true,
-      'elapsedMs': 1,
-      'generatedTokens': 1,
+      'elapsedMs': executor == 'cpu' ? 21 : 12,
+      'promptMs': executor == 'cpu' ? 21 : 12,
+      'firstTokenMs': executor == 'cpu' ? 11 : 6,
+      'decodeMsPerToken': executor == 'cpu' ? 2.0 : 1.0,
+      'generatedTokens': 4,
+      'totalMs': executor == 'cpu' ? 21 : 12,
+      'selectedRuntimeBackend': executor,
     };
   }
 
@@ -2125,7 +2459,9 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   }
 
   @override
-  Future<void> unloadCurrentModel() async {}
+  Future<void> unloadCurrentModel() async {
+    unloadCurrentModelCalls++;
+  }
 }
 
 class _ThrowingManagedModelDownloader implements AiManagedModelDownloader {

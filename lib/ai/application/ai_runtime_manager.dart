@@ -533,6 +533,19 @@ String? liteRtRuntimeExecutorFromProfile({
   return normalizeLiteRtRuntimeExecutor(rawValue);
 }
 
+String overrideLiteRtExecutorInRuntimeProfile(
+  String runtimeProfile,
+  AiLiteRtExecutorPreference executor,
+) {
+  final segments = runtimeProfile
+      .split(';')
+      .where((segment) => segment.isNotEmpty)
+      .where((segment) => !segment.startsWith('litert_executor='))
+      .toList(growable: true);
+  segments.add('litert_executor=${executor.value}');
+  return segments.join(';');
+}
+
 AiRuntimeProfileRecord? _selectProfileForBackend({
   required AiBackendType? selectedBackend,
   required AiRuntimeSelectionRecord? selection,
@@ -1232,6 +1245,9 @@ const _chatFirstTokenBenchmarkCase = AiRuntimeBenchmarkCase(
       'Reply to this chat with one short friendly answer: I just dumped a messy note into the app. Can you tell me if it is still working in the background?',
   maxGenTokens: 24,
 );
+
+const _liteRtQuickBenchmarkPrompt = 'Say OK.';
+const _liteRtQuickBenchmarkMaxTokens = 8;
 final _actionExtractBenchmarkCase = AiRuntimeBenchmarkCase(
   id: 'action_extract',
   operationMode: 'extract_actions',
@@ -1610,6 +1626,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Future<void>? _initializeFuture;
   Future<void>? _calibrationFuture;
+  int _runtimeJobGeneration = 0;
+  Future<void> _manualRuntimeOperationTail = Future<void>.value();
   int _activeInferenceCount = 0;
   int _activeBackgroundInferenceCount = 0;
   int _activeInteractiveInferenceCount = 0;
@@ -1640,6 +1658,51 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   AiBackgroundPauseHandle pauseBackgroundRefinement(String reason) {
     return _workScheduler.pauseBackground(reason);
+  }
+
+  int _bumpRuntimeJobGeneration() {
+    _runtimeJobGeneration += 1;
+    return _runtimeJobGeneration;
+  }
+
+  bool _isRuntimeJobStale(int generation) {
+    return generation != _runtimeJobGeneration;
+  }
+
+  Future<T> _runManualRuntimeOperation<T>({
+    required String reason,
+    required Future<T> Function(int generation) operation,
+  }) async {
+    final previousOperation = _manualRuntimeOperationTail;
+    final tailCompleter = Completer<void>();
+    _manualRuntimeOperationTail = tailCompleter.future;
+
+    await previousOperation.catchError((_) {
+      // A previous manual runtime operation already reported its own failure.
+    });
+
+    await initialize();
+    final pauseHandle = pauseBackgroundRefinement(reason);
+    final generation = _bumpRuntimeJobGeneration();
+    await requestBackgroundRefinementYield(reason);
+    FfiBridge.requestActiveInferenceCancel();
+    final inFlightCalibration = _calibrationFuture;
+    try {
+      await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
+      if (inFlightCalibration != null) {
+        try {
+          await inFlightCalibration;
+        } catch (_) {
+          // The new manual operation is authoritative. Ignore the stale run.
+        }
+      }
+      return await operation(generation);
+    } finally {
+      pauseHandle.release();
+      if (!tailCompleter.isCompleted) {
+        tailCompleter.complete();
+      }
+    }
   }
 
   Future<bool> requestBackgroundRefinementYield(String reason) async {
@@ -1975,65 +2038,68 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> switchActiveModel(String modelId) async {
-    await initialize();
-    final currentModel = await repository.getActiveModel();
-    if (currentModel?.modelId == modelId) {
-      return;
-    }
-    final model = await _ensureInstalledModelById(modelId);
-    final previousSelection = currentModel == null
-        ? null
-        : await repository.getSelection(
-            deviceKey: deviceKey,
-            modelId: currentModel.modelId,
-          );
-    final existingTargetSelection = await repository.getSelection(
-      deviceKey: deviceKey,
-      modelId: modelId,
-    );
-    final carriedPerformanceMode = previousSelection == null
-        ? AiPerformanceMode.balanced
-        : AiPerformanceMode.fromValue(previousSelection.performanceMode);
-
-    await repository.setActiveModel(modelId);
-
-    if (existingTargetSelection == null) {
-      final selectedBackend = _defaultBackendForModelId(modelId);
-      await _persistSelection(
-        modelId: modelId,
-        selectedBackend: selectedBackend,
-        rankedBackends: <AiBackendType>[selectedBackend],
-        selectionReason: 'Selected backend matches model runtime family.',
-        calibrationState: AiCalibrationState.ready,
-        performanceMode: carriedPerformanceMode,
-        manualOverrideBackend: null,
-      );
-    } else {
-      final selectedBackend = _repairBackendForModelId(
-        modelId,
-        AiBackendType.fromValue(existingTargetSelection.selectedBackend),
-      );
-      final rankedBackends = _repairRankedBackendsForModel(
-        modelId,
-        _decodeRankedBackends(existingTargetSelection.rankedBackendsJson),
-      );
-      final manualOverrideBackend = _repairManualOverrideForModel(
-        modelId,
-        existingTargetSelection.manualOverrideBackend == null
+    await _runManualRuntimeOperation(
+      reason:
+          'AI model switch is running. Background note refinement is paused temporarily.',
+      operation: (_) async {
+        final currentModel = await repository.getActiveModel();
+        if (currentModel?.modelId == modelId) {
+          return;
+        }
+        final model = await _ensureInstalledModelById(modelId);
+        final previousSelection = currentModel == null
             ? null
-            : AiBackendType.fromValue(
-                existingTargetSelection.manualOverrideBackend!,
-              ),
-      );
-      final selectedRuntimeExecutor = !_isLiteRtModelId(modelId)
-          ? null
-          : _decodeLiteRtExecutorOrDefault(
-              modelId: modelId,
-              rawValue: existingTargetSelection.selectedRuntimeExecutor,
-              event: 'invalid_selected_runtime_executor_value',
-            );
-      final reusedSelectionReason =
-          selectedBackend.value == existingTargetSelection.selectedBackend &&
+            : await repository.getSelection(
+                deviceKey: deviceKey,
+                modelId: currentModel.modelId,
+              );
+        final existingTargetSelection = await repository.getSelection(
+          deviceKey: deviceKey,
+          modelId: modelId,
+        );
+        final carriedPerformanceMode = previousSelection == null
+            ? AiPerformanceMode.balanced
+            : AiPerformanceMode.fromValue(previousSelection.performanceMode);
+
+        await repository.setActiveModel(modelId);
+
+        if (existingTargetSelection == null) {
+          final selectedBackend = _defaultBackendForModelId(modelId);
+          await _persistSelection(
+            modelId: modelId,
+            selectedBackend: selectedBackend,
+            rankedBackends: <AiBackendType>[selectedBackend],
+            selectionReason: 'Selected backend matches model runtime family.',
+            calibrationState: AiCalibrationState.ready,
+            performanceMode: carriedPerformanceMode,
+            manualOverrideBackend: null,
+          );
+        } else {
+          final selectedBackend = _repairBackendForModelId(
+            modelId,
+            AiBackendType.fromValue(existingTargetSelection.selectedBackend),
+          );
+          final rankedBackends = _repairRankedBackendsForModel(
+            modelId,
+            _decodeRankedBackends(existingTargetSelection.rankedBackendsJson),
+          );
+          final manualOverrideBackend = _repairManualOverrideForModel(
+            modelId,
+            existingTargetSelection.manualOverrideBackend == null
+                ? null
+                : AiBackendType.fromValue(
+                    existingTargetSelection.manualOverrideBackend!,
+                  ),
+          );
+          final selectedRuntimeExecutor = !_isLiteRtModelId(modelId)
+              ? null
+              : _decodeLiteRtExecutorOrDefault(
+                  modelId: modelId,
+                  rawValue: existingTargetSelection.selectedRuntimeExecutor,
+                  event: 'invalid_selected_runtime_executor_value',
+                );
+          final reusedSelectionReason = selectedBackend.value ==
+                      existingTargetSelection.selectedBackend &&
                   selectedRuntimeExecutor?.value ==
                       existingTargetSelection.selectedRuntimeExecutor &&
                   manualOverrideBackend?.value ==
@@ -2046,222 +2112,234 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                       existingTargetSelection.rankedBackendsJson
               ? 'Reusing the saved runtime choice for a fast model switch. Benchmarking stays manual until you rerun it from AI Settings.'
               : 'Repaired incompatible saved backend selection.';
-      await _persistSelection(
-        modelId: modelId,
-        selectedBackend: selectedBackend,
-        rankedBackends: rankedBackends,
-        selectionReason: reusedSelectionReason,
-        calibrationState: AiCalibrationState.ready,
-        performanceMode: AiPerformanceMode.fromValue(
-          existingTargetSelection.performanceMode,
-        ),
-        manualOverrideBackend: manualOverrideBackend,
-        selectedRuntimeExecutor: selectedRuntimeExecutor,
-        lastFallbackReason: existingTargetSelection.lastFallbackReason,
-        lastBenchAt: existingTargetSelection.lastBenchAt,
-        lastWarmAt: existingTargetSelection.lastWarmAt,
-      );
-    }
-
-    await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
-
-    final targetSelection = await repository.getSelection(
-      deviceKey: deviceKey,
-      modelId: modelId,
-    );
-    final selectedBackend = targetSelection == null
-        ? _defaultBackendForModelId(modelId)
-        : _repairBackendForModelId(
-            modelId,
-            AiBackendType.fromValue(targetSelection.selectedBackend),
+          await _persistSelection(
+            modelId: modelId,
+            selectedBackend: selectedBackend,
+            rankedBackends: rankedBackends,
+            selectionReason: reusedSelectionReason,
+            calibrationState: AiCalibrationState.ready,
+            performanceMode: AiPerformanceMode.fromValue(
+              existingTargetSelection.performanceMode,
+            ),
+            manualOverrideBackend: manualOverrideBackend,
+            selectedRuntimeExecutor: selectedRuntimeExecutor,
+            lastFallbackReason: existingTargetSelection.lastFallbackReason,
+            lastBenchAt: existingTargetSelection.lastBenchAt,
+            lastWarmAt: existingTargetSelection.lastWarmAt,
           );
-    await _updateParallelSupport(model, selectedBackend);
-    final warmed = await _warmBackend(
-      modelFileName: model.modelFileName,
-      backendType: selectedBackend,
+        }
+
+        await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
+
+        final targetSelection = await repository.getSelection(
+          deviceKey: deviceKey,
+          modelId: modelId,
+        );
+        final selectedBackend = targetSelection == null
+            ? _defaultBackendForModelId(modelId)
+            : _repairBackendForModelId(
+                modelId,
+                AiBackendType.fromValue(targetSelection.selectedBackend),
+              );
+        await _updateParallelSupport(model, selectedBackend);
+        final warmed = await _warmBackend(
+          modelFileName: model.modelFileName,
+          backendType: selectedBackend,
+        );
+        if (!warmed && !selectedBackend.isCpuFallback) {
+          final fallbackRankedBackends = existingTargetSelection == null
+              ? _defaultRankedBackendsForModel(modelId)
+              : _repairRankedBackendsForModel(
+                  modelId,
+                  _decodeRankedBackends(targetSelection!.rankedBackendsJson),
+                );
+          final fallbackBackend = _defaultBackendForModelId(modelId);
+          await _persistSelection(
+            modelId: modelId,
+            selectedBackend: fallbackBackend,
+            rankedBackends: fallbackRankedBackends,
+            selectionReason:
+                'Fell back to ${fallbackBackend.label} while switching models because ${selectedBackend.label} failed to warm.',
+            calibrationState: AiCalibrationState.ready,
+            performanceMode: targetSelection == null
+                ? carriedPerformanceMode
+                : AiPerformanceMode.fromValue(targetSelection.performanceMode),
+            manualOverrideBackend: null,
+            lastFallbackReason:
+                'Failed to warm ${selectedBackend.label} during fast model switch.',
+            lastBenchAt: targetSelection?.lastBenchAt,
+          );
+          await _warmBackend(
+            modelFileName: model.modelFileName,
+            backendType: fallbackBackend,
+          );
+          await _updateParallelSupport(model, fallbackBackend);
+        }
+      },
     );
-    if (!warmed && !selectedBackend.isCpuFallback) {
-      final fallbackRankedBackends = existingTargetSelection == null
-          ? _defaultRankedBackendsForModel(modelId)
-          : _repairRankedBackendsForModel(
-              modelId,
-              _decodeRankedBackends(targetSelection!.rankedBackendsJson),
-            );
-      final fallbackBackend = _defaultBackendForModelId(modelId);
-      await _persistSelection(
-        modelId: modelId,
-        selectedBackend: fallbackBackend,
-        rankedBackends: fallbackRankedBackends,
-        selectionReason:
-            'Fell back to ${fallbackBackend.label} while switching models because ${selectedBackend.label} failed to warm.',
-        calibrationState: AiCalibrationState.ready,
-        performanceMode: targetSelection == null
-            ? carriedPerformanceMode
-            : AiPerformanceMode.fromValue(targetSelection.performanceMode),
-        manualOverrideBackend: null,
-        lastFallbackReason:
-            'Failed to warm ${selectedBackend.label} during fast model switch.',
-        lastBenchAt: targetSelection?.lastBenchAt,
-      );
-      await _warmBackend(
-        modelFileName: model.modelFileName,
-        backendType: fallbackBackend,
-      );
-      await _updateParallelSupport(model, fallbackBackend);
-    }
   }
 
-  Future<void> setPerformanceMode(AiPerformanceMode mode) async {
-    await initialize();
-    final activeModel = await _ensureActiveModelInstalled();
-    final selection = await _getOrCreateSelection(activeModel.modelId);
-    final profiles = await _currentProfiles(activeModel.modelId);
-    if (profiles.isEmpty) {
-      final selectedBackend = _defaultBackendForModelId(activeModel.modelId);
-      await _persistSelection(
-        modelId: activeModel.modelId,
-        selectedBackend: selectedBackend,
-        rankedBackends: <AiBackendType>[selectedBackend],
-        selectionReason:
-            'Using ${selectedBackend.label} until benchmark data is available.',
-        calibrationState: AiCalibrationState.running,
-        performanceMode: mode,
-        manualOverrideBackend: null,
-        lastBenchAt: selection.lastBenchAt,
-        lastWarmAt: selection.lastWarmAt,
-      );
-      await _updateParallelSupport(activeModel, selectedBackend);
-      unawaited(
-        runCalibration(
-          trigger: AiCalibrationTrigger.manualRerun,
-          probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
-        ),
-      );
-      return;
-    }
+  Future<void> setPerformanceMode(AiPerformanceMode mode) {
+    return _runManualRuntimeOperation(
+      reason:
+          'Manual performance mode change is running. Background note refinement is paused temporarily.',
+      operation: (generation) async {
+        final activeModel = await _ensureActiveModelInstalled();
+        final selection = await _getOrCreateSelection(activeModel.modelId);
+        final profiles = await _currentProfiles(activeModel.modelId);
+        if (profiles.isEmpty) {
+          final selectedBackend =
+              _defaultBackendForModelId(activeModel.modelId);
+          await _persistSelection(
+            modelId: activeModel.modelId,
+            selectedBackend: selectedBackend,
+            rankedBackends: <AiBackendType>[selectedBackend],
+            selectionReason:
+                'Using ${selectedBackend.label} until benchmark data is available.',
+            calibrationState: AiCalibrationState.running,
+            performanceMode: mode,
+            manualOverrideBackend: null,
+            lastBenchAt: selection.lastBenchAt,
+            lastWarmAt: selection.lastWarmAt,
+          );
+          await _updateParallelSupport(activeModel, selectedBackend);
+          await runCalibration(
+            trigger: AiCalibrationTrigger.manualRerun,
+            probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
+            jobGeneration: generation,
+          );
+          return;
+        }
 
-    final rescored = await _rescoreProfiles(
-      modelId: activeModel.modelId,
-      profiles: profiles,
-      performanceMode: mode,
-    );
-    final decision = _chooseBackend(
-      modelId: activeModel.modelId,
-      profiles: rescored,
-      performanceMode: mode,
-      manualOverride: selection.manualOverrideBackend == null
-          ? null
-          : AiBackendType.fromValue(selection.manualOverrideBackend!),
-    );
-    await _persistSelection(
-      modelId: activeModel.modelId,
-      selectedBackend: decision.selectedBackend,
-      rankedBackends: decision.rankedBackends,
-      selectionReason: decision.reason,
-      calibrationState: AiCalibrationState.ready,
-      performanceMode: mode,
-      manualOverrideBackend: decision.manualOverrideBackend,
-      lastBenchAt: selection.lastBenchAt ?? DateTime.now(),
-      lastWarmAt: selection.lastWarmAt,
-    );
-    await _updateParallelSupport(activeModel, decision.selectedBackend);
-    if (_activeInferenceCount == 0) {
-      await _warmBackend(
-        modelFileName: activeModel.modelFileName,
-        backendType: decision.selectedBackend,
-      );
-    }
-  }
-
-  Future<void> setManualOverride(AiBackendType? backendType) async {
-    await initialize();
-    final activeModel = await _ensureActiveModelInstalled();
-    final selection = await _getOrCreateSelection(activeModel.modelId);
-    final profiles = await _currentProfiles(activeModel.modelId);
-    final mode = AiPerformanceMode.fromValue(selection.performanceMode);
-
-    if (backendType == null) {
-      final decision = _chooseBackend(
-        modelId: activeModel.modelId,
-        profiles: profiles,
-        performanceMode: mode,
-        manualOverride: null,
-      );
-      await _persistSelection(
-        modelId: activeModel.modelId,
-        selectedBackend: decision.selectedBackend,
-        rankedBackends: decision.rankedBackends,
-        selectionReason: decision.reason,
-        calibrationState: AiCalibrationState.fromValue(
-          selection.calibrationState,
-        ),
-        performanceMode: mode,
-        manualOverrideBackend: null,
-        lastBenchAt: selection.lastBenchAt,
-        lastWarmAt: selection.lastWarmAt,
-      );
-      await _clearPersistedNoteRoutePolicy(
-        modelId: activeModel.modelId,
-        reason: 'Manual runtime selection returned to automatic mode.',
-      );
-      await _updateParallelSupport(activeModel, decision.selectedBackend);
-      return;
-    }
-
-    final blockedReason = _blockedBackendReason(
-      modelId: activeModel.modelId,
-      backendType: backendType,
-    );
-    if (blockedReason != null) {
-      throw StateError(blockedReason);
-    }
-
-    _ProfileSnapshot? matchingProfile;
-    for (final profile in profiles) {
-      if (profile.backendType == backendType) {
-        matchingProfile = profile;
-        break;
-      }
-    }
-    if (matchingProfile == null ||
-        !isBackendUsableFromCompatibilityCheck(
+        final rescored = await _rescoreProfiles(
           modelId: activeModel.modelId,
-          isAndroidPlatform: Platform.isAndroid,
-          backendType: backendType,
-          available: matchingProfile.available,
-          compatible: matchingProfile.compatible,
-          successful: matchingProfile.successful,
-        )) {
-      throw StateError(
-        'The selected backend is not compatible with this model.',
-      );
-    }
+          profiles: profiles,
+          performanceMode: mode,
+        );
+        final decision = _chooseBackend(
+          modelId: activeModel.modelId,
+          profiles: rescored,
+          performanceMode: mode,
+          manualOverride: selection.manualOverrideBackend == null
+              ? null
+              : AiBackendType.fromValue(selection.manualOverrideBackend!),
+        );
+        await _persistSelection(
+          modelId: activeModel.modelId,
+          selectedBackend: decision.selectedBackend,
+          rankedBackends: decision.rankedBackends,
+          selectionReason: decision.reason,
+          calibrationState: AiCalibrationState.ready,
+          performanceMode: mode,
+          manualOverrideBackend: decision.manualOverrideBackend,
+          lastBenchAt: selection.lastBenchAt ?? DateTime.now(),
+          lastWarmAt: selection.lastWarmAt,
+        );
+        await _updateParallelSupport(activeModel, decision.selectedBackend);
+        if (_activeInferenceCount == 0) {
+          await _warmBackend(
+            modelFileName: activeModel.modelFileName,
+            backendType: decision.selectedBackend,
+          );
+        }
+      },
+    );
+  }
 
-    final ranked = _rankBackends(activeModel.modelId, profiles);
-    await _persistSelection(
-      modelId: activeModel.modelId,
-      selectedBackend: backendType,
-      rankedBackends: ranked,
-      selectionReason: 'Manual override keeps ${backendType.label} active.',
-      calibrationState: AiCalibrationState.fromValue(
-        selection.calibrationState,
-      ),
-      performanceMode: mode,
-      manualOverrideBackend: backendType,
-      lastBenchAt: selection.lastBenchAt,
-      lastWarmAt: selection.lastWarmAt,
+  Future<void> setManualOverride(AiBackendType? backendType) {
+    return _runManualRuntimeOperation(
+      reason:
+          'Manual backend selection is running. Background note refinement is paused temporarily.',
+      operation: (_) async {
+        final activeModel = await _ensureActiveModelInstalled();
+        final selection = await _getOrCreateSelection(activeModel.modelId);
+        final profiles = await _currentProfiles(activeModel.modelId);
+        final mode = AiPerformanceMode.fromValue(selection.performanceMode);
+
+        if (backendType == null) {
+          final decision = _chooseBackend(
+            modelId: activeModel.modelId,
+            profiles: profiles,
+            performanceMode: mode,
+            manualOverride: null,
+          );
+          await _persistSelection(
+            modelId: activeModel.modelId,
+            selectedBackend: decision.selectedBackend,
+            rankedBackends: decision.rankedBackends,
+            selectionReason: decision.reason,
+            calibrationState: AiCalibrationState.fromValue(
+              selection.calibrationState,
+            ),
+            performanceMode: mode,
+            manualOverrideBackend: null,
+            lastBenchAt: selection.lastBenchAt,
+            lastWarmAt: selection.lastWarmAt,
+          );
+          await _clearPersistedNoteRoutePolicy(
+            modelId: activeModel.modelId,
+            reason: 'Manual runtime selection returned to automatic mode.',
+          );
+          await _updateParallelSupport(activeModel, decision.selectedBackend);
+          return;
+        }
+
+        final blockedReason = _blockedBackendReason(
+          modelId: activeModel.modelId,
+          backendType: backendType,
+        );
+        if (blockedReason != null) {
+          throw StateError(blockedReason);
+        }
+
+        _ProfileSnapshot? matchingProfile;
+        for (final profile in profiles) {
+          if (profile.backendType == backendType) {
+            matchingProfile = profile;
+            break;
+          }
+        }
+        if (matchingProfile == null ||
+            !isBackendUsableFromCompatibilityCheck(
+              modelId: activeModel.modelId,
+              isAndroidPlatform: Platform.isAndroid,
+              backendType: backendType,
+              available: matchingProfile.available,
+              compatible: matchingProfile.compatible,
+              successful: matchingProfile.successful,
+            )) {
+          throw StateError(
+            'The selected backend is not compatible with this model.',
+          );
+        }
+
+        final ranked = _rankBackends(activeModel.modelId, profiles);
+        await _persistSelection(
+          modelId: activeModel.modelId,
+          selectedBackend: backendType,
+          rankedBackends: ranked,
+          selectionReason: 'Manual override keeps ${backendType.label} active.',
+          calibrationState: AiCalibrationState.fromValue(
+            selection.calibrationState,
+          ),
+          performanceMode: mode,
+          manualOverrideBackend: backendType,
+          lastBenchAt: selection.lastBenchAt,
+          lastWarmAt: selection.lastWarmAt,
+        );
+        await _clearPersistedNoteRoutePolicy(
+          modelId: activeModel.modelId,
+          reason: 'Manual runtime selection changed.',
+        );
+        await _updateParallelSupport(activeModel, backendType);
+        if (_activeInferenceCount == 0) {
+          await _warmBackend(
+            modelFileName: activeModel.modelFileName,
+            backendType: backendType,
+          );
+        }
+      },
     );
-    await _clearPersistedNoteRoutePolicy(
-      modelId: activeModel.modelId,
-      reason: 'Manual runtime selection changed.',
-    );
-    await _updateParallelSupport(activeModel, backendType);
-    if (_activeInferenceCount == 0) {
-      await _warmBackend(
-        modelFileName: activeModel.modelFileName,
-        backendType: backendType,
-      );
-    }
   }
 
   Future<void> resetToAuto() {
@@ -2271,154 +2349,190 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void> setLiteRtExecutorPreference(
     AiLiteRtExecutorPreference preference,
   ) async {
-    await initialize();
-    final activeModel = await _ensureActiveModelInstalled();
-    if (!_isLiteRtModelId(activeModel.modelId)) {
-      return;
-    }
-    final selection = await _getOrCreateSelection(activeModel.modelId);
-    final selectedBackend = _repairBackendForModelId(
-      activeModel.modelId,
-      AiBackendType.fromValue(selection.selectedBackend),
+    await _runManualRuntimeOperation(
+      reason:
+          'Manual LiteRT executor change is running. Background note refinement is paused temporarily.',
+      operation: (_) async {
+        final activeModel = await _ensureActiveModelInstalled();
+        if (!_isLiteRtModelId(activeModel.modelId)) {
+          return;
+        }
+        final selection = await _getOrCreateSelection(activeModel.modelId);
+        final selectedBackend = _repairBackendForModelId(
+          activeModel.modelId,
+          AiBackendType.fromValue(selection.selectedBackend),
+        );
+        final rankedBackends = _repairRankedBackendsForModel(
+          activeModel.modelId,
+          _decodeRankedBackends(selection.rankedBackendsJson),
+        );
+        final effectivePreference = _effectiveLiteRtExecutorForBaseProfile(
+          modelId: activeModel.modelId,
+          baseProfile: _standardRuntimeProfile,
+          preference: preference,
+        );
+        await _persistSelection(
+          modelId: activeModel.modelId,
+          selectedBackend: selectedBackend,
+          rankedBackends: rankedBackends,
+          selectionReason:
+              'LiteRT executor set to ${effectivePreference.value.toUpperCase()}.',
+          calibrationState: AiCalibrationState.fromValue(
+            selection.calibrationState,
+          ),
+          performanceMode:
+              AiPerformanceMode.fromValue(selection.performanceMode),
+          manualOverrideBackend: selection.manualOverrideBackend == null
+              ? null
+              : AiBackendType.fromValue(selection.manualOverrideBackend!),
+          selectedRuntimeExecutor: effectivePreference,
+          lastFallbackReason: selection.lastFallbackReason,
+          lastBenchAt: selection.lastBenchAt,
+          lastWarmAt: selection.lastWarmAt,
+        );
+        if (_activeInferenceCount == 0) {
+          await _warmBackend(
+            modelFileName: activeModel.modelFileName,
+            backendType: selectedBackend,
+          );
+        }
+      },
     );
-    final rankedBackends = _repairRankedBackendsForModel(
-      activeModel.modelId,
-      _decodeRankedBackends(selection.rankedBackendsJson),
-    );
-    final effectivePreference = _effectiveLiteRtExecutorForBaseProfile(
-      modelId: activeModel.modelId,
-      baseProfile: _standardRuntimeProfile,
-      preference: preference,
-    );
-    await _persistSelection(
-      modelId: activeModel.modelId,
-      selectedBackend: selectedBackend,
-      rankedBackends: rankedBackends,
-      selectionReason:
-          'LiteRT executor set to ${effectivePreference.value.toUpperCase()}.',
-      calibrationState: AiCalibrationState.fromValue(
-        selection.calibrationState,
-      ),
-      performanceMode: AiPerformanceMode.fromValue(selection.performanceMode),
-      manualOverrideBackend: selection.manualOverrideBackend == null
-          ? null
-          : AiBackendType.fromValue(selection.manualOverrideBackend!),
-      selectedRuntimeExecutor: effectivePreference,
-      lastFallbackReason: selection.lastFallbackReason,
-      lastBenchAt: selection.lastBenchAt,
-      lastWarmAt: selection.lastWarmAt,
-    );
-    if (_activeInferenceCount == 0) {
-      await _warmBackend(
-        modelFileName: activeModel.modelFileName,
-        backendType: selectedBackend,
-      );
-    }
   }
 
-  Future<void> clearAcceleratorLock() async {
-    await initialize();
-    final activeModelRecord = await repository.getActiveModel();
-    if (activeModelRecord == null) {
-      throw StateError('No active AI model is configured.');
-    }
-    final activeModel = await _ensureInstalledModelById(
-      activeModelRecord.modelId,
-    );
-    final existingSelection = await repository.getSelection(
-      deviceKey: deviceKey,
-      modelId: activeModel.modelId,
-    );
-    final performanceMode = existingSelection == null
-        ? AiPerformanceMode.balanced
-        : AiPerformanceMode.fromValue(existingSelection.performanceMode);
-    final previousState = await _readExperimentalGemmaVulkanState(
-      activeModel.modelId,
-    );
-    final clearedState = resetRiskyBackendRecoveryState(
-      previousState,
-      updatedAt: DateTime.now().toIso8601String(),
-    );
-    await _writeExperimentalGemmaVulkanState(activeModel.modelId, clearedState);
-    _autoDisabledRiskyBackendsCache[activeModel.modelId] = <AiBackendType>{};
-    _experimentalGemmaVulkanEnabledCache[activeModel.modelId] =
-        clearedState['allowExperimentalGemmaVulkan'] == true;
+  Future<void> clearAcceleratorLock() {
+    return _runManualRuntimeOperation(
+      reason:
+          'Accelerator lock reset is running. Background note refinement is paused temporarily.',
+      operation: (generation) async {
+        final activeModelRecord = await repository.getActiveModel();
+        if (activeModelRecord == null) {
+          throw StateError('No active AI model is configured.');
+        }
+        final activeModel = await _ensureInstalledModelById(
+          activeModelRecord.modelId,
+        );
+        final existingSelection = await repository.getSelection(
+          deviceKey: deviceKey,
+          modelId: activeModel.modelId,
+        );
+        final performanceMode = existingSelection == null
+            ? AiPerformanceMode.balanced
+            : AiPerformanceMode.fromValue(existingSelection.performanceMode);
+        final previousState = await _readExperimentalGemmaVulkanState(
+          activeModel.modelId,
+        );
+        final clearedState = resetRiskyBackendRecoveryState(
+          previousState,
+          updatedAt: DateTime.now().toIso8601String(),
+        );
+        await _writeExperimentalGemmaVulkanState(
+          activeModel.modelId,
+          clearedState,
+        );
+        _autoDisabledRiskyBackendsCache[activeModel.modelId] =
+            <AiBackendType>{};
+        _experimentalGemmaVulkanEnabledCache[activeModel.modelId] =
+            clearedState['allowExperimentalGemmaVulkan'] == true;
 
-    await repository.deleteProfilesForModel(
-      deviceKey: deviceKey,
-      modelId: activeModel.modelId,
-    );
-    await _unloadAllRuntimeModels();
+        await repository.deleteProfilesForModel(
+          deviceKey: deviceKey,
+          modelId: activeModel.modelId,
+        );
 
-    const resetReason =
-        'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
-    final resetBackend = _defaultBackendForModelId(activeModel.modelId);
-    await _persistSelection(
-      modelId: activeModel.modelId,
-      selectedBackend: resetBackend,
-      rankedBackends: <AiBackendType>[resetBackend],
-      selectionReason: resetReason,
-      calibrationState: AiCalibrationState.neverRun,
-      performanceMode: performanceMode,
-      manualOverrideBackend: null,
-      lastBenchAt: null,
-      lastWarmAt: existingSelection?.lastWarmAt,
-    );
-    await _clearPersistedNoteRoutePolicy(
-      modelId: activeModel.modelId,
-      reason: resetReason,
-    );
-    await _updateParallelSupport(activeModel, resetBackend);
-    await repository.recordEvent(
-      deviceKey: deviceKey,
-      modelId: activeModel.modelId,
-      backendType: resetBackend,
-      eventType: 'accelerator_lock_cleared',
-      details: resetReason,
-    );
-    unawaited(
-      AppDiagnosticsService.instance.logEvent(
-        scope: 'ai.runtime',
-        event: 'accelerator_lock_cleared',
-        data: <String, Object?>{
-          'modelId': activeModel.modelId,
-          'backend': resetBackend.value,
-          'selectionReason': resetReason,
-        },
-      ),
-    );
-    await runCalibration(
-      trigger: AiCalibrationTrigger.manualRerun,
-      targetModelId: activeModel.modelId,
-      probeOnly: true,
+        const resetReason =
+            'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
+        final resetBackend = _defaultBackendForModelId(activeModel.modelId);
+        await _persistSelection(
+          modelId: activeModel.modelId,
+          selectedBackend: resetBackend,
+          rankedBackends: <AiBackendType>[resetBackend],
+          selectionReason: resetReason,
+          calibrationState: AiCalibrationState.neverRun,
+          performanceMode: performanceMode,
+          manualOverrideBackend: null,
+          lastBenchAt: null,
+          lastWarmAt: existingSelection?.lastWarmAt,
+        );
+        await _clearPersistedNoteRoutePolicy(
+          modelId: activeModel.modelId,
+          reason: resetReason,
+        );
+        await _updateParallelSupport(activeModel, resetBackend);
+        await repository.recordEvent(
+          deviceKey: deviceKey,
+          modelId: activeModel.modelId,
+          backendType: resetBackend,
+          eventType: 'accelerator_lock_cleared',
+          details: resetReason,
+        );
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.runtime',
+            event: 'accelerator_lock_cleared',
+            data: <String, Object?>{
+              'modelId': activeModel.modelId,
+              'backend': resetBackend.value,
+              'selectionReason': resetReason,
+            },
+          ),
+        );
+        await runCalibration(
+          trigger: AiCalibrationTrigger.manualRerun,
+          targetModelId: activeModel.modelId,
+          probeOnly: true,
+          jobGeneration: generation,
+        );
+      },
     );
   }
 
   Future<void> runBenchmarkNow() {
-    return runCalibration(trigger: AiCalibrationTrigger.manualRerun);
+    return _runManualRuntimeOperation(
+      reason:
+          'Manual benchmark is running. Background note refinement is paused temporarily.',
+      operation: (generation) => runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        jobGeneration: generation,
+      ),
+    );
   }
 
   Future<void> runSpeedBenchmarkNow() {
-    return runCalibration(
-      trigger: AiCalibrationTrigger.manualRerun,
-      allowFullBenchmark: true,
-      benchmarkScope: AiRuntimeBenchmarkScope.quick,
+    return _runManualRuntimeOperation(
+      reason:
+          'Manual LiteRT speed benchmark is running. Background note refinement is paused temporarily.',
+      operation: (generation) => runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        allowFullBenchmark: true,
+        benchmarkScope: AiRuntimeBenchmarkScope.quick,
+        jobGeneration: generation,
+      ),
     );
   }
 
   Future<void> runDeepBenchmarkNow() {
-    return runCalibration(
-      trigger: AiCalibrationTrigger.manualRerun,
-      allowFullBenchmark: true,
-      benchmarkScope: AiRuntimeBenchmarkScope.deep,
+    return _runManualRuntimeOperation(
+      reason:
+          'Manual deep benchmark is running. Background note refinement is paused temporarily.',
+      operation: (generation) => runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        allowFullBenchmark: true,
+        benchmarkScope: AiRuntimeBenchmarkScope.deep,
+        jobGeneration: generation,
+      ),
     );
   }
 
   Future<void> recheckCompatibility() async {
-    await initialize();
-    await runCalibration(
-      trigger: AiCalibrationTrigger.manualRerun,
-      probeOnly: true,
+    await _runManualRuntimeOperation(
+      reason:
+          'Manual LiteRT compatibility recheck is running. Background note refinement is paused temporarily.',
+      operation: (generation) => runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        probeOnly: true,
+        jobGeneration: generation,
+      ),
     );
   }
 
@@ -2428,6 +2542,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     bool probeOnly = false,
     bool allowFullBenchmark = false,
     AiRuntimeBenchmarkScope benchmarkScope = AiRuntimeBenchmarkScope.quick,
+    int? jobGeneration,
   }) {
     return _calibrationFuture ??= _runCalibrationInternal(
       trigger: trigger,
@@ -2435,6 +2550,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       probeOnly: probeOnly,
       allowFullBenchmark: allowFullBenchmark,
       benchmarkScope: benchmarkScope,
+      jobGeneration: jobGeneration,
     ).whenComplete(() {
       _calibrationFuture = null;
     });
@@ -2465,10 +2581,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           : await _getOrCreateSelection(route.modelId);
       final standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
-        baseProfile: _standardRuntimeProfile,
-        modelFileName: route.modelFileName,
-        selection: selection,
-      );
+            baseProfile: _standardRuntimeProfile,
+            modelFileName: route.modelFileName,
+            selection: selection,
+          );
       final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
@@ -2614,10 +2730,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           : await _getOrCreateSelection(route.modelId);
       final standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
-        baseProfile: _standardRuntimeProfile,
-        modelFileName: route.modelFileName,
-        selection: selection,
-      );
+            baseProfile: _standardRuntimeProfile,
+            modelFileName: route.modelFileName,
+            selection: selection,
+          );
       final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
@@ -2748,10 +2864,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           : await _getOrCreateSelection(route.modelId);
       final standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
-        baseProfile: _standardRuntimeProfile,
-        modelFileName: route.modelFileName,
-        selection: selection,
-      );
+            baseProfile: _standardRuntimeProfile,
+            modelFileName: route.modelFileName,
+            selection: selection,
+          );
       final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
@@ -3789,11 +3905,16 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required bool probeOnly,
     required bool allowFullBenchmark,
     required AiRuntimeBenchmarkScope benchmarkScope,
+    int? jobGeneration,
   }) async {
+    final calibrationGeneration = jobGeneration ?? _runtimeJobGeneration;
     await repository.ensureBundledModelsSeeded();
     final activeModel = targetModelId == null
         ? await _ensureActiveModelInstalled()
         : await _ensureInstalledModelById(targetModelId);
+    if (_isRuntimeJobStale(calibrationGeneration)) {
+      return;
+    }
     final selection = await _getOrCreateSelection(activeModel.modelId);
     final performanceMode = AiPerformanceMode.fromValue(
       selection.performanceMode,
@@ -3923,6 +4044,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           runtimeProfileOverride: standardRuntimeProfile,
         ),
       );
+      if (_isRuntimeJobStale(calibrationGeneration)) {
+        return;
+      }
       unawaited(
         AppDiagnosticsService.instance.logEvent(
           scope: 'ai.calibration',
@@ -4028,7 +4152,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         final existing = currentProfiles[backend];
         final profile = _ProfileSnapshot(
           backendType: backend,
-          runtimeExecutor: existing?.runtimeExecutor ?? requestedRuntimeExecutor,
+          runtimeExecutor:
+              existing?.runtimeExecutor ?? requestedRuntimeExecutor,
           runtimeProfile: existing?.runtimeProfile ?? profileRuntimeProfile,
           requestedRuntimeExecutor:
               existing?.requestedRuntimeExecutor ?? requestedRuntimeExecutor,
@@ -4056,6 +4181,36 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         continue;
       }
 
+      if (backend == AiBackendType.androidLiteRtLm &&
+          benchmarkScope == AiRuntimeBenchmarkScope.quick) {
+        for (final executor in _liteRtBenchmarkExecutorsForModel(
+          activeModel.modelId,
+        )) {
+          final executorRuntimeProfile = overrideLiteRtExecutorInRuntimeProfile(
+            standardRuntimeProfile,
+            executor,
+          );
+          final measured = await _benchmarkCandidate(
+            modelId: activeModel.modelId,
+            modelFileName: artifactFileName,
+            backendType: backend,
+            performanceMode: performanceMode,
+            runtimeProfileOverride: executorRuntimeProfile,
+            probeMemoryMb: _asDouble(probe['memoryMb']),
+            expectedModelSizeBytes: activeModel.expectedSizeBytes,
+            benchmarkScope: benchmarkScope,
+            bestSuccessfulProfileSoFar: _bestSuccessfulProfileFromSnapshots(
+              profiles,
+            ),
+          );
+          if (_isRuntimeJobStale(calibrationGeneration)) {
+            return;
+          }
+          profiles.add(measured);
+        }
+        continue;
+      }
+
       final measured = await _benchmarkCandidate(
         modelId: activeModel.modelId,
         modelFileName: artifactFileName,
@@ -4069,7 +4224,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           profiles,
         ),
       );
+      if (_isRuntimeJobStale(calibrationGeneration)) {
+        return;
+      }
       profiles.add(measured);
+    }
+
+    if (_isRuntimeJobStale(calibrationGeneration)) {
+      return;
     }
 
     final decision = _chooseBackend(
@@ -4127,7 +4289,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       ),
     );
 
-    if (_activeInferenceCount == 0) {
+    if (_activeInferenceCount == 0 &&
+        !_isRuntimeJobStale(calibrationGeneration)) {
       await _warmBackend(
         modelFileName: activeModel.modelFileName,
         backendType: decision.selectedBackend,
@@ -4199,6 +4362,19 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       await _persistProfile(modelId, failedProfile);
       return failedProfile;
+    }
+
+    if (backendType == AiBackendType.androidLiteRtLm &&
+        benchmarkScope == AiRuntimeBenchmarkScope.quick) {
+      return _benchmarkLiteRtQuickCandidate(
+        modelId: modelId,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        performanceMode: performanceMode,
+        runtimeProfileOverride: runtimeProfileOverride,
+        probeMemoryMb: probeMemoryMb,
+        loadMs: loadWatch.elapsedMilliseconds,
+      );
     }
 
     final tinyRefineMaxTokens = _benchmarkMaxTokens(
@@ -4586,6 +4762,146 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       benchmarkPlan: benchmarkPlan,
       timingSource: timingSource,
       timingGeneratedTokens: benchmarkGeneratedTokenCount(timingResult),
+    );
+    await _persistProfile(modelId, rescored);
+    return rescored;
+  }
+
+  List<AiLiteRtExecutorPreference> _liteRtBenchmarkExecutorsForModel(
+    String modelId,
+  ) {
+    if (modelId == 'gemma-3-1b-it-litert-lm') {
+      return const <AiLiteRtExecutorPreference>[
+        AiLiteRtExecutorPreference.cpu,
+      ];
+    }
+    return const <AiLiteRtExecutorPreference>[
+      AiLiteRtExecutorPreference.cpu,
+      AiLiteRtExecutorPreference.gpu,
+    ];
+  }
+
+  Future<_ProfileSnapshot> _benchmarkLiteRtQuickCandidate({
+    required String modelId,
+    required String modelFileName,
+    required AiBackendType backendType,
+    required AiPerformanceMode performanceMode,
+    required String runtimeProfileOverride,
+    required double probeMemoryMb,
+    required int loadMs,
+  }) async {
+    final requestedRuntimeExecutor = liteRtRuntimeExecutorFromProfile(
+      backendType: backendType,
+      runtimeProfile: runtimeProfileOverride,
+    );
+    final chatResult = await _runWithExperimentalGpuGuard(
+      modelId: modelId,
+      backendType: backendType,
+      operation: () => _runMaintenance(
+        AiWorkType.benchmark,
+        () => orchestrator.benchmarkBackend(
+          modelFileName: modelFileName,
+          backendType: backendType,
+          operationMode: 'chat',
+          prompt: _liteRtQuickBenchmarkPrompt,
+          maxGenTokens: _liteRtQuickBenchmarkMaxTokens,
+          runtimeProfileOverride: runtimeProfileOverride,
+        ),
+      ),
+    );
+    final actualRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+      chatResult['selectedRuntimeBackend'],
+    );
+    final totalMs = _asInt(chatResult['totalMs']);
+    final promptMs = _asInt(chatResult['promptMs']);
+    final firstTokenMs = _asInt(chatResult['firstTokenMs']);
+    final decodeMsPerToken = _asDouble(chatResult['decodeMsPerToken']);
+    final success = chatResult['success'] == true;
+    final generatedTokens = benchmarkGeneratedTokenCount(chatResult);
+
+    if (!success) {
+      final failedProfile = _ProfileSnapshot(
+        backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: runtimeProfileOverride,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: actualRuntimeExecutor,
+        available: true,
+        compatible: true,
+        successful: false,
+        loadMs: loadMs,
+        promptMs: promptMs > 0 ? promptMs : totalMs,
+        firstTokenMs: firstTokenMs,
+        decodeMsPerToken: decodeMsPerToken,
+        realisticCaseMs: totalMs,
+        memoryMb: _largestDouble(<double>[
+          probeMemoryMb,
+          _asDouble(chatResult['memoryMb']),
+        ]),
+        stabilityPenalty: 1,
+        thermalPenalty: 0,
+        score: _unusableBackendScore,
+        failureReason:
+            chatResult['error']?.toString() ?? 'Benchmark execution failed.',
+      );
+      await _persistProfile(modelId, failedProfile);
+      return failedProfile;
+    }
+
+    if (generatedTokens <= 0 || (firstTokenMs <= 0 && decodeMsPerToken <= 0)) {
+      final invalidProfile = _ProfileSnapshot(
+        backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: runtimeProfileOverride,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: actualRuntimeExecutor,
+        available: true,
+        compatible: true,
+        successful: false,
+        loadMs: loadMs,
+        promptMs: promptMs > 0 ? promptMs : totalMs,
+        firstTokenMs: firstTokenMs,
+        decodeMsPerToken: decodeMsPerToken,
+        realisticCaseMs: totalMs,
+        memoryMb: _largestDouble(<double>[
+          probeMemoryMb,
+          _asDouble(chatResult['memoryMb']),
+        ]),
+        stabilityPenalty: 1,
+        thermalPenalty: 0,
+        score: _unusableBackendScore,
+        failureReason:
+            'Benchmark finished without usable timing tokens for the LiteRT quick chat case.',
+      );
+      await _persistProfile(modelId, invalidProfile);
+      return invalidProfile;
+    }
+
+    final profile = _ProfileSnapshot(
+      backendType: backendType,
+      runtimeExecutor: requestedRuntimeExecutor,
+      runtimeProfile: runtimeProfileOverride,
+      requestedRuntimeExecutor: requestedRuntimeExecutor,
+      actualRuntimeExecutor: actualRuntimeExecutor,
+      available: true,
+      compatible: true,
+      successful: true,
+      loadMs: loadMs,
+      promptMs: promptMs > 0 ? promptMs : totalMs,
+      firstTokenMs: firstTokenMs,
+      decodeMsPerToken: decodeMsPerToken,
+      realisticCaseMs: totalMs,
+      memoryMb: _largestDouble(<double>[
+        probeMemoryMb,
+        _asDouble(chatResult['memoryMb']),
+      ]),
+      stabilityPenalty: 0,
+      thermalPenalty: 0,
+      score: 0,
+      failureReason: null,
+    );
+    final rescored = profile.copyWith(
+      score: _scoreProfile(profile, performanceMode),
     );
     await _persistProfile(modelId, rescored);
     return rescored;
@@ -5326,10 +5642,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           _nativeRuntimeInfo,
         ),
       );
-      final shouldWarmBackground = await _supportsParallelRuntime(
-        activeModel,
-        backgroundBackend,
-      );
+      final shouldWarmBackground =
+          activeModel.modelId != _gemma3LiteRtModelId &&
+              await _supportsParallelRuntime(
+                activeModel,
+                backgroundBackend,
+              );
       if (shouldWarmBackground) {
         await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
         unawaited(

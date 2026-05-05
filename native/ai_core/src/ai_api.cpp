@@ -272,18 +272,21 @@ AI_API int ai_benchmark_backend(
     ai_handle_t handle,
     const char* model_path,
     const char* backend_type,
+    const char* runtime_profile,
     const char* prompt_text,
     const char* operation_mode,
     int max_gen_tokens,
     char** output_json
 ) {
-    if (!handle || !model_path || !backend_type || !prompt_text || !operation_mode || !output_json) {
+    if (!handle || !model_path || !backend_type || !runtime_profile ||
+        !prompt_text || !operation_mode || !output_json) {
         return -1;
     }
     auto engine = static_cast<MindFlowAiEngine*>(handle);
     std::string result = engine->benchmark_backend(
         model_path,
         backend_type,
+        runtime_profile,
         prompt_text,
         operation_mode,
         max_gen_tokens

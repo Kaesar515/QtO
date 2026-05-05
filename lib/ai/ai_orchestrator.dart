@@ -139,6 +139,8 @@ class AiOrchestrator implements AiRuntimeEngine {
   final Map<String, Future<String>> _localModelPreparationFutures =
       <String, Future<String>>{};
 
+  static const _defaultCancelDrainTimeout = Duration(seconds: 20);
+
   Future<Duration> _timeoutForModelPath(
     String modelPath,
     _AiRequestKind requestKind,
@@ -267,6 +269,41 @@ class AiOrchestrator implements AiRuntimeEngine {
     _initCompleter = null;
   }
 
+  String _buildRequestRuntimeProfile({
+    required String baseRuntimeProfile,
+    Duration? requestTimeout,
+  }) {
+    final segments = baseRuntimeProfile
+        .split(';')
+        .map((segment) => segment.trim())
+        .where((segment) => segment.isNotEmpty)
+        .where((segment) => !segment.startsWith('litert_timeout_ms='))
+        .toList(growable: true);
+    if (requestTimeout != null) {
+      final boundedMs = requestTimeout.inMilliseconds.clamp(30000, 240000);
+      segments.add('litert_timeout_ms=$boundedMs');
+    }
+    return segments.join(';');
+  }
+
+  Future<void> _cancelActiveWorkAndKillIsolateIfNeeded({
+    Future<Object?>? drainFuture,
+    Duration cancelDrainTimeout = _defaultCancelDrainTimeout,
+  }) async {
+    FfiBridge.requestActiveInferenceCancel();
+    if (drainFuture != null) {
+      try {
+        await drainFuture.timeout(cancelDrainTimeout);
+        return;
+      } on TimeoutException {
+        // Fall through to the hard-kill path below.
+      } catch (_) {
+        return;
+      }
+    }
+    _resetIsolateState(killIsolate: true);
+  }
+
   static void _aiIsolateEntryPoint(SendPort mainSendPort) {
     final isolateReceivePort = ReceivePort();
     mainSendPort.send(isolateReceivePort.sendPort);
@@ -359,6 +396,7 @@ class AiOrchestrator implements AiRuntimeEngine {
                   operationMode: operationMode,
                   prompt: text,
                   maxGenTokens: maxGenTokens,
+                  runtimeProfile: runtimeProfile,
                 ),
               ),
             _AiRequestKind.setRuntimeProfile => jsonEncode(<String, Object?>{
@@ -627,11 +665,15 @@ class AiOrchestrator implements AiRuntimeEngine {
           );
       final effectiveCancelDrainTimeout =
           cancelDrainTimeout ?? const Duration(seconds: 30);
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: effectiveRequestTimeout,
+      );
       final modelLogContext = await _buildModelLogContext(
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
-        runtimeProfileOverride: runtimeProfileOverride,
+        runtimeProfileOverride: effectiveRuntimeProfile,
         requestTimeout: effectiveRequestTimeout,
       );
       unawaited(
@@ -653,7 +695,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+        'runtimeProfile': effectiveRuntimeProfile,
       });
 
       debugPrint(
@@ -823,11 +865,15 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelPath,
         _AiRequestKind.chat,
       );
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: requestTimeout,
+      );
       final modelLogContext = await _buildModelLogContext(
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
-        runtimeProfileOverride: runtimeProfileOverride,
+        runtimeProfileOverride: effectiveRuntimeProfile,
         requestTimeout: requestTimeout,
       );
       unawaited(
@@ -843,21 +889,23 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
       final replyPort = ReceivePort();
 
+      final replyFuture = replyPort.first;
       _sendPort!.send(<String, Object?>{
         'kind': _AiRequestKind.chat.name,
         'text': prompt,
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+        'runtimeProfile': effectiveRuntimeProfile,
       });
 
       Object? result;
       try {
-        result = await replyPort.first.timeout(requestTimeout);
+        result = await replyFuture.timeout(requestTimeout);
       } on TimeoutException {
-        FfiBridge.requestActiveInferenceCancel();
-        _resetIsolateState(killIsolate: true);
+        await _cancelActiveWorkAndKillIsolateIfNeeded(
+          drainFuture: replyFuture,
+        );
         rethrow;
       }
       replyPort.close();
@@ -927,11 +975,15 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelPath,
         _AiRequestKind.chatStream,
       );
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: requestTimeout,
+      );
       final modelLogContext = await _buildModelLogContext(
         modelFileName: resolvedModelFileName,
         modelPath: modelPath,
         backendType: resolvedBackendType,
-        runtimeProfileOverride: runtimeProfileOverride,
+        runtimeProfileOverride: effectiveRuntimeProfile,
         requestTimeout: requestTimeout,
       );
       unawaited(
@@ -953,7 +1005,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+        'runtimeProfile': effectiveRuntimeProfile,
       });
 
       var yieldedAnyChunk = false;
@@ -1011,8 +1063,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       }
     } catch (e) {
       debugPrint("[ORCHESTRATOR][$_debugLabel] Error streaming chat: $e");
-      FfiBridge.requestActiveInferenceCancel();
-      _resetIsolateState(killIsolate: true);
+      await _cancelActiveWorkAndKillIsolateIfNeeded();
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
@@ -1069,20 +1120,26 @@ class AiOrchestrator implements AiRuntimeEngine {
         modelPath,
         _AiRequestKind.warm,
       );
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: requestTimeout,
+      );
       final replyPort = ReceivePort();
+      final replyFuture = replyPort.first;
       _sendPort!.send(<String, Object?>{
         'kind': _AiRequestKind.warm.name,
         'modelPath': modelPath,
         'backendType': resolvedBackendType.value,
         'replyPort': replyPort.sendPort,
-        'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+        'runtimeProfile': effectiveRuntimeProfile,
       });
       Object? result;
       try {
-        result = await replyPort.first.timeout(requestTimeout);
+        result = await replyFuture.timeout(requestTimeout);
       } on TimeoutException {
-        FfiBridge.requestActiveInferenceCancel();
-        _resetIsolateState(killIsolate: true);
+        await _cancelActiveWorkAndKillIsolateIfNeeded(
+          drainFuture: replyFuture,
+        );
         rethrow;
       }
       replyPort.close();
@@ -1105,8 +1162,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
       return decoded['success'] == true;
     } catch (_) {
-      FfiBridge.requestActiveInferenceCancel();
-      _resetIsolateState(killIsolate: true);
+      await _cancelActiveWorkAndKillIsolateIfNeeded();
       return false;
     }
   }
@@ -1128,20 +1184,26 @@ class AiOrchestrator implements AiRuntimeEngine {
       modelPath,
       _AiRequestKind.benchmark,
     );
+    final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+      baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+      requestTimeout: requestTimeout,
+    );
     final replyPort = ReceivePort();
+    final replyFuture = replyPort.first;
     _sendPort!.send(<String, Object?>{
       'kind': _AiRequestKind.probe.name,
       'modelPath': modelPath,
       'backendType': resolvedBackendType.value,
       'replyPort': replyPort.sendPort,
-      'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+      'runtimeProfile': effectiveRuntimeProfile,
     });
     Object? result;
     try {
-      result = await replyPort.first.timeout(requestTimeout);
+      result = await replyFuture.timeout(requestTimeout);
     } on TimeoutException {
-      FfiBridge.requestActiveInferenceCancel();
-      _resetIsolateState(killIsolate: true);
+      await _cancelActiveWorkAndKillIsolateIfNeeded(
+        drainFuture: replyFuture,
+      );
       rethrow;
     }
     replyPort.close();
@@ -1184,13 +1246,23 @@ class AiOrchestrator implements AiRuntimeEngine {
       currentBackend: backendType,
     );
     final modelPath = await ensureModelIsLocal(modelFileName);
+    final requestTimeout = await _timeoutForModelPath(
+      modelPath,
+      _AiRequestKind.benchmark,
+    );
+    final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+      baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+      requestTimeout: requestTimeout,
+    );
     final modelLogContext = await _buildModelLogContext(
       modelFileName: modelFileName,
       modelPath: modelPath,
       backendType: resolvedBackendType,
-      runtimeProfileOverride: runtimeProfileOverride,
+      runtimeProfileOverride: effectiveRuntimeProfile,
+      requestTimeout: requestTimeout,
     );
     final replyPort = ReceivePort();
+    final replyFuture = replyPort.first;
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.orchestrator',
@@ -1212,14 +1284,15 @@ class AiOrchestrator implements AiRuntimeEngine {
       'operationMode': operationMode,
       'maxGenTokens': maxGenTokens,
       'replyPort': replyPort.sendPort,
-      'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
+      'runtimeProfile': effectiveRuntimeProfile,
     });
     Object? result;
     try {
-      result = await replyPort.first.timeout(const Duration(minutes: 2));
+      result = await replyFuture.timeout(requestTimeout);
     } on TimeoutException {
-      FfiBridge.requestActiveInferenceCancel();
-      _resetIsolateState(killIsolate: true);
+      await _cancelActiveWorkAndKillIsolateIfNeeded(
+        drainFuture: replyFuture,
+      );
       rethrow;
     }
     replyPort.close();
@@ -1283,11 +1356,19 @@ class AiOrchestrator implements AiRuntimeEngine {
       return;
     }
     final replyPort = ReceivePort();
+    final replyFuture = replyPort.first;
+    FfiBridge.requestActiveInferenceCancel();
     _sendPort!.send(<String, Object?>{
       'kind': _AiRequestKind.unload.name,
       'replyPort': replyPort.sendPort,
     });
-    await replyPort.first.timeout(const Duration(minutes: 2));
+    try {
+      await replyFuture.timeout(_defaultCancelDrainTimeout);
+    } on TimeoutException {
+      await _cancelActiveWorkAndKillIsolateIfNeeded(
+        drainFuture: replyFuture,
+      );
+    }
     replyPort.close();
     unawaited(
       AppDiagnosticsService.instance.logEvent(

@@ -5,6 +5,14 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def releaseStoreFilePath = project.findProperty("MINDFLOW_RELEASE_STORE_FILE") ?: System.getenv("MINDFLOW_RELEASE_STORE_FILE")
+def releaseStorePassword = project.findProperty("MINDFLOW_RELEASE_STORE_PASSWORD") ?: System.getenv("MINDFLOW_RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = project.findProperty("MINDFLOW_RELEASE_KEY_ALIAS") ?: System.getenv("MINDFLOW_RELEASE_KEY_ALIAS")
+def releaseKeyPassword = project.findProperty("MINDFLOW_RELEASE_KEY_PASSWORD") ?: System.getenv("MINDFLOW_RELEASE_KEY_PASSWORD")
+def hasReleaseSigning = releaseStoreFilePath && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+def isReleaseTaskRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+def includeX8664 = ((project.findProperty("MINDFLOW_INCLUDE_X86_64") ?: System.getenv("MINDFLOW_INCLUDE_X86_64")) ?: "false").toString().toBoolean()
+
 android {
     namespace = "com.mindflow.mind_flow"
     compileSdk = 36
@@ -31,7 +39,22 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         ndk {
-            abiFilters "arm64-v8a","x86_64"
+            if (includeX8664) {
+                abiFilters "arm64-v8a", "x86_64"
+            } else {
+                abiFilters "arm64-v8a"
+            }
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
 
@@ -39,10 +62,15 @@ android {
         debug {
         }
         release {
-
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.release
+            } else if (isReleaseTaskRequested) {
+                throw new GradleException(
+                    "Release signing is not configured. Set MINDFLOW_RELEASE_STORE_FILE, " +
+                    "MINDFLOW_RELEASE_STORE_PASSWORD, MINDFLOW_RELEASE_KEY_ALIAS, and " +
+                    "MINDFLOW_RELEASE_KEY_PASSWORD before building a release artifact."
+                )
+            }
         }
     }
 

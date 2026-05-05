@@ -293,6 +293,7 @@ std::string MindFlowAiEngine::probe_backend(
 std::string MindFlowAiEngine::benchmark_backend(
     const char* model_path,
     const char* backend_type,
+    const char* runtime_profile,
     const char* prompt_text,
     const char* operation_mode,
     int max_gen_tokens
@@ -301,6 +302,16 @@ std::string MindFlowAiEngine::benchmark_backend(
         if (litert_lm_ == nullptr) {
             last_error_ = "LiteRT-LM runtime is not initialized.";
             return "{\"success\":false,\"error\":\"Engine not initialized\"}";
+        }
+        if (runtime_profile != nullptr && runtime_profile[0] != '\0' &&
+            !litert_lm_adapter_set_runtime_profile(litert_lm_, runtime_profile)) {
+            const char* error = litert_lm_adapter_last_error(litert_lm_);
+            last_error_ = error != nullptr
+                ? error
+                : "Failed to set LiteRT-LM runtime profile for benchmark.";
+            return std::string("{\"success\":false,\"error\":\"") +
+                   escape_json(last_error_) +
+                   "\"}";
         }
         const std::string result = litert_lm_adapter_benchmark_backend(
             litert_lm_,
@@ -319,7 +330,15 @@ std::string MindFlowAiEngine::benchmark_backend(
         last_error_ = "Llama runtime is not initialized.";
         return "{\"success\":false,\"error\":\"Engine not initialized\"}";
     }
-    if (!llama_adapter_load_model(llama_, model_path, backend_type, "standard")) {
+    const char* effective_runtime_profile =
+        (runtime_profile != nullptr && runtime_profile[0] != '\0')
+        ? runtime_profile
+        : "standard";
+    if (!llama_adapter_load_model(
+            llama_,
+            model_path,
+            backend_type,
+            effective_runtime_profile)) {
         const char* error = llama_adapter_last_error(llama_);
         last_error_ = error != nullptr ? error : "Failed to load model for benchmark.";
         return std::string("{\"success\":false,\"error\":\"") +

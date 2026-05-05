@@ -111,6 +111,7 @@ typedef AiBenchmarkBackendNative = Int32 Function(
   Pointer<Void> handle,
   Pointer<Utf8> modelPath,
   Pointer<Utf8> backendType,
+  Pointer<Utf8> runtimeProfile,
   Pointer<Utf8> promptText,
   Pointer<Utf8> operationMode,
   Int32 maxGenTokens,
@@ -120,6 +121,7 @@ typedef AiBenchmarkBackend = int Function(
   Pointer<Void> handle,
   Pointer<Utf8> modelPath,
   Pointer<Utf8> backendType,
+  Pointer<Utf8> runtimeProfile,
   Pointer<Utf8> promptText,
   Pointer<Utf8> operationMode,
   int maxGenTokens,
@@ -708,6 +710,7 @@ class FfiBridge {
     required String prompt,
     String operationMode = 'chat',
     required int maxGenTokens,
+    String runtimeProfile = 'standard',
   }) {
     if (_aiBenchmarkBackend == null) {
       if (!backendType.isCpuFallback) {
@@ -736,6 +739,7 @@ class FfiBridge {
       action: (outputPtr) {
         final pathPtr = modelPath.toNativeUtf8();
         final backendPtr = backendType.value.toNativeUtf8();
+        final runtimeProfilePtr = runtimeProfile.toNativeUtf8();
         final promptPtr = prompt.toNativeUtf8();
         final operationModePtr = operationMode.toNativeUtf8();
         try {
@@ -743,6 +747,7 @@ class FfiBridge {
             _handle!,
             pathPtr,
             backendPtr,
+            runtimeProfilePtr,
             promptPtr,
             operationModePtr,
             maxGenTokens,
@@ -751,6 +756,7 @@ class FfiBridge {
         } finally {
           calloc.free(pathPtr);
           calloc.free(backendPtr);
+          calloc.free(runtimeProfilePtr);
           calloc.free(promptPtr);
           calloc.free(operationModePtr);
         }

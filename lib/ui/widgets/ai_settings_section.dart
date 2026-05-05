@@ -72,6 +72,24 @@ class AiSettingsSection extends ConsumerWidget {
           for (final profile in profiles)
             AiBackendType.fromValue(profile.backendType): profile,
         };
+        final liteRtProfiles = profiles
+            .where(
+              (profile) =>
+                  profile.backendType == AiBackendType.androidLiteRtLm.value,
+            )
+            .toList(growable: false);
+        final liteRtProfilesByExecutor = <String, AiRuntimeProfileRecord>{};
+        for (final profile in liteRtProfiles) {
+          final executor =
+              normalizeLiteRtRuntimeExecutor(profile.runtimeExecutor) ??
+                  normalizeLiteRtRuntimeExecutor(
+                    profile.requestedRuntimeExecutor,
+                  ) ??
+                  normalizeLiteRtRuntimeExecutor(profile.actualRuntimeExecutor);
+          if (executor != null && !liteRtProfilesByExecutor.containsKey(executor)) {
+            liteRtProfilesByExecutor[executor] = profile;
+          }
+        }
         final selectedBackend = selection == null
             ? null
             : AiBackendType.fromValue(selection.selectedBackend);
@@ -670,15 +688,43 @@ class AiSettingsSection extends ConsumerWidget {
                           ),
                         ],
                         const SizedBox(height: 8),
-                        ...visibleBackends.map(
-                          (backend) => _BenchmarkTile(
-                            backend: backend,
-                            record: profileByBackend[backend],
-                            isSelected: selectedBackend == backend,
-                            isBest: bestBenchmarkProfile?.backendType ==
-                                backend.value,
+                        if (activeRuntimeFamily == aiRuntimeFamilyLiteRtLm) ...[
+                          _LiteRtExecutorBenchmarkTile(
+                            label: 'LiteRT CPU',
+                            record: liteRtProfilesByExecutor['cpu'],
+                            isSelected:
+                                liteRtExecutorPreference ==
+                                AiLiteRtExecutorPreference.cpu,
+                            isBest:
+                                bestBenchmarkProfile?.runtimeExecutor == 'cpu' ||
+                                bestBenchmarkProfile
+                                        ?.actualRuntimeExecutor ==
+                                    'cpu',
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          _LiteRtExecutorBenchmarkTile(
+                            label: 'LiteRT GPU',
+                            record: liteRtProfilesByExecutor['gpu'],
+                            isSelected:
+                                liteRtExecutorPreference ==
+                                AiLiteRtExecutorPreference.gpu,
+                            isBest:
+                                bestBenchmarkProfile?.runtimeExecutor == 'gpu' ||
+                                bestBenchmarkProfile
+                                        ?.actualRuntimeExecutor ==
+                                    'gpu',
+                          ),
+                        ] else ...[
+                          ...visibleBackends.map(
+                            (backend) => _BenchmarkTile(
+                              backend: backend,
+                              record: profileByBackend[backend],
+                              isSelected: selectedBackend == backend,
+                              isBest: bestBenchmarkProfile?.backendType ==
+                                  backend.value,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1111,6 +1157,9 @@ class _StatusCard extends StatelessWidget {
     final isPreparingRuntime = selection == null ||
         activeModelId == null ||
         calibrationState == AiCalibrationState.running;
+    final activeRuntimeFamily = activeModel == null
+        ? null
+        : runtimeFamilyForModelIdOrThrow(activeModel!.modelId);
     final selectedBackendLabel = selection == null
         ? 'CPU (llama.cpp)'
         : AiBackendType.fromValue(selection!.selectedBackend).label;
@@ -1133,6 +1182,17 @@ class _StatusCard extends StatelessWidget {
             normalizeLiteRtRuntimeExecutor(right.runtimeExecutor) ?? '';
         return leftExecutor.compareTo(rightExecutor);
       });
+    final liteRtBestProfile = liteRtExecutorProfiles
+        .where((profile) => profile.successful)
+        .fold<AiRuntimeProfileRecord?>(null, (best, current) {
+      if (best == null) {
+        return current;
+      }
+      if (current.score < best.score) {
+        return current;
+      }
+      return best;
+    });
     final noteBackend = chatBackend == null
         ? null
         : backgroundNoteBackendForSelection(
@@ -1360,6 +1420,21 @@ class _StatusCard extends StatelessWidget {
                 ar: 'يوجد طابع زمني لفحص الواجهة، لكن لا توجد صفوف واجهات ظاهرة بعد لملف التشغيل الحالي. شغّل فحص الواجهة مرة أخرى لتحديث التفاصيل هنا.',
                 de: 'Es gibt einen Zeitstempel für die Backend-Prüfung, aber noch keine sichtbaren Backend-Zeilen für das aktuelle Laufzeitprofil. Führe die Backend-Prüfung erneut aus, um die Details hier zu aktualisieren.',
                 ru: 'Есть отметка времени проверки бэкенда, но строки бэкендов для текущего профиля выполнения ещё не видны. Запустите проверку бэкенда снова, чтобы обновить детали здесь.',
+              ),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+          if (!isPreparingRuntime &&
+              activeRuntimeFamily == aiRuntimeFamilyLiteRtLm &&
+              liteRtExecutorProfiles.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _liteRtBenchmarkHeadline(
+                profiles: liteRtExecutorProfiles,
+                selectedExecutor: normalizeLiteRtRuntimeExecutor(
+                  selection?.selectedRuntimeExecutor,
+                ),
+                bestProfile: liteRtBestProfile,
               ),
               style: theme.textTheme.bodySmall,
             ),
@@ -1955,6 +2030,68 @@ class _BenchmarkTile extends StatelessWidget {
   }
 }
 
+class _LiteRtExecutorBenchmarkTile extends StatelessWidget {
+  const _LiteRtExecutorBenchmarkTile({
+    required this.label,
+    required this.record,
+    required this.isSelected,
+    required this.isBest,
+  });
+
+  final String label;
+  final AiRuntimeProfileRecord? record;
+  final bool isSelected;
+  final bool isBest;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final subtitle = switch (record) {
+      null => 'No saved timing row yet. Run speed benchmark to measure it.',
+      _ when !record!.available => record!.failureReason ?? 'Unavailable',
+      _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
+      _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
+      _ when !_hasTokenTiming(record!) =>
+        'Timing incomplete. The executor finished without enough generated tokens to trust the numbers.',
+      _ =>
+        'Chat starts ${record!.firstTokenMs} ms | short chat ~${record!.firstTokenMs + (record!.decodeMsPerToken * 10).round()} ms | total ${record!.realisticCaseMs > 0 ? record!.realisticCaseMs : record!.promptMs} ms${_liteRtExecutorActualSuffix(record!)}',
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: Text(label, style: theme.textTheme.titleSmall)),
+              if (isBest) ...[
+                const SizedBox(width: 8),
+                _BenchmarkBadge(
+                  label: 'Winner',
+                  backgroundColor: theme.colorScheme.primaryContainer,
+                  foregroundColor: theme.colorScheme.onPrimaryContainer,
+                ),
+              ],
+              if (isSelected) ...[
+                const SizedBox(width: 8),
+                _BenchmarkBadge(
+                  label: 'Selected',
+                  backgroundColor: theme.colorScheme.secondaryContainer,
+                  foregroundColor: theme.colorScheme.onSecondaryContainer,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(subtitle, style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
 class _BenchmarkBadge extends StatelessWidget {
   const _BenchmarkBadge({
     required this.label,
@@ -2231,6 +2368,82 @@ String _liteRtExecutorProfileLine(AiRuntimeProfileRecord record) {
           ? 'chat ${record.firstTokenMs} ms / ${record.decodeMsPerToken.toStringAsFixed(1)} ms-token'
           : 'chat timing unavailable';
   return '$baseLabel$actualSuffix: $status | refine ${record.promptMs} ms | $chatSummary';
+}
+
+String _liteRtBenchmarkHeadline({
+  required List<AiRuntimeProfileRecord> profiles,
+  required String? selectedExecutor,
+  required AiRuntimeProfileRecord? bestProfile,
+}) {
+  AiRuntimeProfileRecord? cpu;
+  AiRuntimeProfileRecord? gpu;
+  for (final profile in profiles) {
+    final executor =
+        normalizeLiteRtRuntimeExecutor(profile.runtimeExecutor) ??
+            normalizeLiteRtRuntimeExecutor(profile.requestedRuntimeExecutor);
+    if (executor == 'cpu' && cpu == null) {
+      cpu = profile;
+    } else if (executor == 'gpu' && gpu == null) {
+      gpu = profile;
+    }
+  }
+  final parts = <String>[];
+  if (cpu != null) {
+    parts.add('CPU ${_liteRtExecutorTimingSummary(cpu)}');
+  }
+  if (gpu != null) {
+    parts.add('GPU ${_liteRtExecutorTimingSummary(gpu)}');
+  }
+  final winnerExecutor = bestProfile == null
+      ? null
+      : normalizeLiteRtRuntimeExecutor(bestProfile.runtimeExecutor) ??
+          normalizeLiteRtRuntimeExecutor(bestProfile.actualRuntimeExecutor);
+  if (winnerExecutor != null) {
+    parts.add('winner ${_liteRtExecutorDisplayLabel(winnerExecutor)}');
+  }
+  if (selectedExecutor != null && selectedExecutor.isNotEmpty) {
+    parts.add('selected ${_liteRtExecutorDisplayLabel(selectedExecutor)}');
+  }
+  return parts.isEmpty
+      ? 'Run speed benchmark to measure LiteRT CPU and GPU timing.'
+      : 'LiteRT benchmark: ${parts.join(' | ')}';
+}
+
+String _liteRtExecutorTimingSummary(AiRuntimeProfileRecord record) {
+  if (!record.available) {
+    return 'unavailable';
+  }
+  if (!record.compatible) {
+    return 'incompatible';
+  }
+  if (!record.successful) {
+    return record.failureReason ?? 'failed';
+  }
+  if (!_hasTokenTiming(record)) {
+    return 'timing incomplete';
+  }
+  final shortChatMs =
+      record.firstTokenMs + (record.decodeMsPerToken * 10).round();
+  final actual = normalizeLiteRtRuntimeExecutor(record.actualRuntimeExecutor);
+  final requested =
+      normalizeLiteRtRuntimeExecutor(record.requestedRuntimeExecutor) ??
+          normalizeLiteRtRuntimeExecutor(record.runtimeExecutor);
+  final actualSuffix =
+      actual == null || requested == actual
+          ? ''
+          : ' actual ${_liteRtExecutorDisplayLabel(actual)}';
+  return '~$shortChatMs ms short chat$actualSuffix';
+}
+
+String _liteRtExecutorActualSuffix(AiRuntimeProfileRecord record) {
+  final actual = normalizeLiteRtRuntimeExecutor(record.actualRuntimeExecutor);
+  final requested =
+      normalizeLiteRtRuntimeExecutor(record.requestedRuntimeExecutor) ??
+          normalizeLiteRtRuntimeExecutor(record.runtimeExecutor);
+  if (actual == null || requested == null || actual == requested) {
+    return '';
+  }
+  return ' | actual ${_liteRtExecutorDisplayLabel(actual)} fallback';
 }
 
 List<AiBackendType> _visibleBackendsForCurrentPlatform() {

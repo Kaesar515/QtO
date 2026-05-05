@@ -379,6 +379,9 @@ try {
     if ($LiteRtLmConfig.Enabled) {
         Write-Host "LiteRT-LM vendor root: $($LiteRtLmConfig.Root)"
         Write-Host "LiteRT-LM ABI directory: $($LiteRtLmConfig.AbiDirectory)"
+        Write-Host "LiteRT-LM build contract: rerun this script with -EnableLiteRtLm whenever the app build must package LiteRT-LM for Android."
+    } elseif ($ABI -eq $LiteRtLmConfig.SupportedAbi) {
+        Write-Host "LiteRT-LM build contract: run .\\build_native.ps1 -ABI $ABI -EnableLiteRtLm to package LiteRT-LM into Android jniLibs for this ABI."
     }
     $ForceClean = $false
     if ($Incremental -and (Test-Path $CachePath)) {

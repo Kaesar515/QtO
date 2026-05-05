@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -167,6 +168,20 @@ std::string basename_from_path(const std::string& path) {
     return path.substr(separator + 1);
 }
 
+std::string lowercase_copy(const std::string& value) {
+    std::string lowered = value;
+    for (char& ch : lowered) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return lowered;
+}
+
+bool is_gemma3_model_name(const std::string& model_name) {
+    const std::string lowered = lowercase_copy(model_name);
+    return lowered.find("gemma3") != std::string::npos ||
+        lowered.find("gemma-3") != std::string::npos;
+}
+
 int default_context_tokens_for_model(
     const std::string& model_path,
     const std::string& runtime_profile
@@ -182,12 +197,30 @@ int default_context_tokens_for_model(
     }
 
     const std::string name = basename_from_path(model_path);
-    if (name.find("gemma3") != std::string::npos ||
-        name.find("Gemma3") != std::string::npos) {
+    if (is_gemma3_model_name(name)) {
         return 1536;
     }
 
     return 2048;
+}
+
+int stream_timeout_ms_for_runtime_profile(
+    const std::string& runtime_profile,
+    int fallback_ms
+) {
+    const std::string raw_timeout =
+        runtime_profile_value(runtime_profile, "litert_timeout_ms");
+    if (raw_timeout.empty()) {
+        return fallback_ms;
+    }
+    const int parsed = std::atoi(raw_timeout.c_str());
+    if (parsed < 30000) {
+        return 30000;
+    }
+    if (parsed > 240000) {
+        return 240000;
+    }
+    return parsed;
 }
 
 bool prompt_likely_exceeds_context(
@@ -282,11 +315,31 @@ bool parse_chat_payload(const std::string& input, ParsedChatPayload& payload) {
     }
 }
 
-std::string flatten_chat_payload(const ParsedChatPayload& payload) {
-    std::ostringstream buffer;
-    if (!payload.system_prompt.empty()) {
-        buffer << "System:\n" << payload.system_prompt << "\n\n";
+std::string default_chat_system_prompt_for_model(const std::string& model_name) {
+    if (is_gemma3_model_name(model_name)) {
+        return "You are QtO, an offline productivity assistant. "
+               "Reply only to the latest user message in plain text. "
+               "For short greetings or simple questions, answer in one short sentence. "
+               "Do not emit code, markdown fences, role labels, or synthetic multi-turn transcripts "
+               "unless the user explicitly asks for them.";
     }
+    return "You are QtO, an offline productivity assistant. "
+           "Reply directly to the latest user message in plain text. "
+           "Keep answers concise unless the user asks for more detail. "
+           "Do not emit code, role labels, or synthetic multi-turn transcripts "
+           "unless the user explicitly asks for them.";
+}
+
+std::string flatten_chat_payload(
+    const ParsedChatPayload& payload,
+    const std::string& model_name
+) {
+    std::ostringstream buffer;
+    buffer << "System:\n"
+           << (payload.system_prompt.empty()
+                   ? default_chat_system_prompt_for_model(model_name)
+                   : payload.system_prompt)
+           << "\n\n";
     for (const auto& message : payload.conversation) {
         if (message.role == "assistant") {
             buffer << "Assistant:\n";
@@ -313,12 +366,15 @@ std::string build_note_prompt(
            JSON_RESPONSE_PREFIX;
 }
 
-std::string build_chat_prompt(const std::string& input_text) {
+std::string build_chat_prompt(
+    const std::string& input_text,
+    const std::string& model_name
+) {
     ParsedChatPayload payload;
     if (!parse_chat_payload(input_text, payload)) {
         return input_text;
     }
-    return flatten_chat_payload(payload);
+    return flatten_chat_payload(payload, model_name);
 }
 
 std::string ensure_note_json_prefix(const std::string& response_text) {
@@ -389,6 +445,168 @@ LiteRtLmSamplerParams sampler_for_chat() {
     params.temperature = 0.20f;
     params.seed = 7;
     return params;
+}
+
+LiteRtLmSamplerParams sampler_for_chat_model(const std::string& model_name) {
+    if (!is_gemma3_model_name(model_name)) {
+        return sampler_for_chat();
+    }
+
+    LiteRtLmSamplerParams params{};
+    params.type = kLiteRtLmSamplerTypeTopP;
+    params.top_k = 4;
+    params.top_p = 0.65f;
+    params.temperature = 0.03f;
+    params.seed = 7;
+    return params;
+}
+
+int chat_max_output_tokens_for_model(const std::string& model_name) {
+    return is_gemma3_model_name(model_name) ? 48 : 192;
+}
+
+bool prompt_requests_code(const std::string& prompt_text) {
+    const std::string lowered = lowercase_copy(prompt_text);
+    return lowered.find("```") != std::string::npos ||
+        lowered.find(" code") != std::string::npos ||
+        lowered.find("python") != std::string::npos ||
+        lowered.find("script") != std::string::npos ||
+        lowered.find("function") != std::string::npos ||
+        lowered.find("class ") != std::string::npos;
+}
+
+bool starts_with(const std::string& text, const std::string& prefix) {
+    return text.size() >= prefix.size() &&
+        text.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool is_probable_code_line(const std::string& line) {
+    const std::string trimmed = trim_copy(line);
+    if (trimmed.empty()) {
+        return false;
+    }
+
+    const std::string lowered = lowercase_copy(trimmed);
+    return starts_with(lowered, "```") ||
+        starts_with(lowered, "import ") ||
+        starts_with(lowered, "from ") ||
+        starts_with(lowered, "def ") ||
+        starts_with(lowered, "class ") ||
+        starts_with(lowered, "if __name__") ||
+        starts_with(lowered, "sys.exit") ||
+        starts_with(lowered, "print(") ||
+        starts_with(lowered, "function ") ||
+        starts_with(lowered, "const ") ||
+        starts_with(lowered, "let ") ||
+        starts_with(lowered, "var ") ||
+        starts_with(lowered, "#include ");
+}
+
+bool prompt_is_brief_greeting(const std::string& prompt_text) {
+    const std::string lowered = lowercase_copy(trim_copy(prompt_text));
+    return lowered == "hi" ||
+        lowered == "hi!" ||
+        lowered == "hello" ||
+        lowered == "hello!" ||
+        lowered == "hey" ||
+        lowered == "hey!" ||
+        lowered == "good morning" ||
+        lowered == "good evening";
+}
+
+std::string strip_leading_role_label(const std::string& response_text) {
+    const std::array<std::string, 3> role_prefixes = {
+        "Assistant:",
+        "assistant:",
+        "Reply:",
+    };
+    for (const auto& prefix : role_prefixes) {
+        if (starts_with(response_text, prefix)) {
+            return trim_copy(response_text.substr(prefix.size()));
+        }
+    }
+    return response_text;
+}
+
+std::string truncate_to_sentence_budget(
+    const std::string& response_text,
+    size_t max_chars
+) {
+    if (response_text.size() <= max_chars) {
+        return response_text;
+    }
+    size_t sentence_end = std::string::npos;
+    for (size_t i = 0; i < response_text.size() && i < max_chars; ++i) {
+        const char ch = response_text[i];
+        if (ch == '.' || ch == '!' || ch == '?') {
+            sentence_end = i + 1;
+            break;
+        }
+    }
+    if (sentence_end != std::string::npos) {
+        return trim_copy(response_text.substr(0, sentence_end));
+    }
+    return trim_copy(response_text.substr(0, max_chars));
+}
+
+std::string strip_unrequested_code_tail(const std::string& response_text) {
+    std::istringstream input(response_text);
+    std::ostringstream kept;
+    std::string line;
+    bool has_kept_natural_line = false;
+    bool wrote_any_line = false;
+    while (std::getline(input, line)) {
+        if (is_probable_code_line(line) && has_kept_natural_line) {
+            break;
+        }
+        if (wrote_any_line) {
+            kept << "\n";
+        }
+        kept << line;
+        wrote_any_line = true;
+        if (!trim_copy(line).empty() && !is_probable_code_line(line)) {
+            has_kept_natural_line = true;
+        }
+    }
+    return trim_copy(kept.str());
+}
+
+std::string sanitize_chat_response(
+    const std::string& model_name,
+    const std::string& prompt_text,
+    const std::string& response_text
+) {
+    std::string sanitized = trim_copy(response_text);
+    if (sanitized.empty()) {
+        return sanitized;
+    }
+    sanitized = strip_leading_role_label(sanitized);
+
+    const std::array<std::string, 3> synthetic_turn_markers = {
+        "\nUser:",
+        "\nAssistant:",
+        "\nSystem:",
+    };
+    for (const auto& marker : synthetic_turn_markers) {
+        const size_t marker_pos = sanitized.find(marker);
+        if (marker_pos != std::string::npos) {
+            sanitized = sanitized.substr(0, marker_pos);
+        }
+    }
+
+    if (!prompt_requests_code(prompt_text)) {
+        const size_t code_fence_pos = sanitized.find("```");
+        if (code_fence_pos != std::string::npos) {
+            sanitized = sanitized.substr(0, code_fence_pos);
+        }
+        sanitized = strip_unrequested_code_tail(sanitized);
+    }
+
+    if (is_gemma3_model_name(model_name) && prompt_is_brief_greeting(prompt_text)) {
+        sanitized = truncate_to_sentence_budget(sanitized, 120);
+    }
+
+    return trim_copy(sanitized);
 }
 
 using EngineSettingsPtr = std::unique_ptr<
@@ -613,7 +831,8 @@ GenerationResult run_generation_stream_collect(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
     int max_output_tokens,
-    const LiteRtLmSamplerParams& sampler_params
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile
 ) {
     GenerationResult result;
     if (engine == nullptr) {
@@ -663,7 +882,9 @@ GenerationResult run_generation_stream_collect(
         std::unique_lock<std::mutex> lock(state.mutex);
         const bool completed = state.condition.wait_for(
             lock,
-            std::chrono::seconds(90),
+            std::chrono::milliseconds(
+                stream_timeout_ms_for_runtime_profile(runtime_profile, 90000)
+            ),
             [&state]() { return state.done; }
         );
         if (!completed) {
@@ -700,7 +921,8 @@ GenerationResult run_generation(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
     int max_output_tokens,
-    const LiteRtLmSamplerParams& sampler_params
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile
 ) {
     GenerationResult result;
     if (engine == nullptr) {
@@ -750,7 +972,8 @@ GenerationResult run_generation(
             engine,
             prompt_text,
             max_output_tokens,
-            sampler_params
+            sampler_params,
+            runtime_profile
         );
     }
 
@@ -775,7 +998,8 @@ GenerationResult run_generation(
             engine,
             prompt_text,
             max_output_tokens,
-            sampler_params
+            sampler_params,
+            runtime_profile
         );
     }
 
@@ -1026,7 +1250,8 @@ public:
             engine_,
             prompt,
             max_output_tokens,
-            primary_sampler
+            primary_sampler,
+            loaded_runtime_profile_
         );
         if (!result.success &&
             operation_mode == "refine_only_note" &&
@@ -1043,7 +1268,8 @@ public:
                 engine_,
                 prompt,
                 max_output_tokens,
-                conservative_refine_note_sampler()
+                conservative_refine_note_sampler(),
+                loaded_runtime_profile_
             );
         }
         if (!result.success) {
@@ -1081,11 +1307,14 @@ public:
             return "{\"error\":\"Engine not initialized\"}";
         }
 
+        const std::string built_prompt =
+            build_chat_prompt(prompt_text, loaded_model_basename_);
         GenerationResult result = run_generation(
             engine_,
-            build_chat_prompt(prompt_text),
-            192,
-            sampler_for_chat()
+            built_prompt,
+            chat_max_output_tokens_for_model(loaded_model_basename_),
+            sampler_for_chat_model(loaded_model_basename_),
+            loaded_runtime_profile_
         );
         if (!result.success) {
             last_error_ = result.error;
@@ -1105,7 +1334,11 @@ public:
             " executor=" + loaded_executor_backend_ +
             " response_chars=" + std::to_string(result.text.size())
         );
-        return trim_copy(result.text);
+        return sanitize_chat_response(
+            loaded_model_basename_,
+            prompt_text,
+            result.text
+        );
 #else
         (void)prompt_text;
         last_error_ = kLiteRtLmUnavailableReason;
@@ -1236,7 +1469,7 @@ public:
         const std::string input =
             prompt_text != nullptr ? prompt_text : std::string();
         const std::string prompt = operation == "chat"
-            ? build_chat_prompt(input)
+            ? build_chat_prompt(input, loaded_model_basename_)
             : build_note_prompt(input, operation);
 
         ai_core_info(
@@ -1259,13 +1492,14 @@ public:
         }
 
         const LiteRtLmSamplerParams sampler = operation == "chat"
-            ? sampler_for_chat()
+            ? sampler_for_chat_model(loaded_model_basename_)
             : sampler_for_note_operation(operation);
         GenerationResult result = run_generation(
             engine_,
             prompt,
             max_gen_tokens,
-            sampler
+            sampler,
+            loaded_runtime_profile_
         );
         if (!result.success) {
             last_error_ = result.error;

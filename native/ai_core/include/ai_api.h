@@ -61,6 +61,7 @@ AI_API int ai_benchmark_backend(
     ai_handle_t handle,
     const char* model_path,
     const char* backend_type,
+    const char* runtime_profile,
     const char* prompt_text,
     const char* operation_mode,
     int max_gen_tokens,

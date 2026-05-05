@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/database/tasks_repository.dart';
 
 void main() {
   group('NotesRepository attachments', () {
@@ -31,9 +34,11 @@ void main() {
     });
 
     test('schema includes note_attachments table', () async {
-      final rows = await db.customSelect(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'note_attachments'",
-      ).get();
+      final rows = await db
+          .customSelect(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'note_attachments'",
+          )
+          .get();
 
       expect(rows.single.read<String>('name'), 'note_attachments');
     });
@@ -56,7 +61,8 @@ void main() {
       expect(await File(attachments.single.filePath).exists(), isTrue);
     });
 
-    test('appendTextToNote can append attachments without losing text', () async {
+    test('appendTextToNote can append attachments without losing text',
+        () async {
       final firstFile = File('${tempDirectory.path}/first.png');
       final secondFile = File('${tempDirectory.path}/second.png');
       await firstFile.writeAsBytes(<int>[1, 2, 3]);
@@ -83,5 +89,93 @@ void main() {
       );
       expect(attachments, hasLength(2));
     });
+
+    test(
+      'permanentlyDeleteNote preserves applied tasks and routines but clears note links',
+      () async {
+        final noteId = await repository.addNote(
+          'Linked note',
+          'Buy milk and stretch',
+          aiStatus: AiNoteStatus.succeeded,
+        );
+        final tasksRepository = TasksRepository(db);
+        final routinesRepository = RoutinesRepository(db);
+        final taskId = await tasksRepository.addTask(
+          sourceNoteId: noteId,
+          title: 'Buy milk',
+        );
+        final routineId = await routinesRepository.addRoutine(
+          sourceNoteId: noteId,
+          title: 'Stretch',
+        );
+        await db.into(db.routineLogs).insert(
+              RoutineLogsCompanion.insert(
+                routineItemId: routineId,
+                dayKey: '2026-05-05',
+              ),
+            );
+        await db.into(db.eventSuggestions).insert(
+              EventSuggestionsCompanion.insert(
+                sourceNoteId: noteId,
+                title: 'Milk run',
+              ),
+            );
+        await db.into(db.aiJobs).insert(
+              AiJobsCompanion.insert(
+                noteId: noteId,
+                noteRevision: 1,
+              ),
+            );
+        await db.into(db.aiSuggestions).insert(
+              AiSuggestionsCompanion.insert(
+                sourceNoteId: noteId,
+                noteRevision: 1,
+                kind: 'task',
+                title: 'Buy milk',
+                status: const Value('pending'),
+              ),
+            );
+
+        final deleted = await repository.permanentlyDeleteNote(
+          noteId,
+          deleteFiles: false,
+        );
+
+        expect(deleted, 1);
+        expect(await repository.getNoteById(noteId), isNull);
+
+        final task = await (db.select(
+          db.tasks,
+        )..where((t) => t.id.equals(taskId)))
+            .getSingle();
+        final routine = await (db.select(
+          db.routineItems,
+        )..where((t) => t.id.equals(routineId)))
+            .getSingle();
+        final routineLogs = await (db.select(
+          db.routineLogs,
+        )..where((t) => t.routineItemId.equals(routineId)))
+            .get();
+        final eventSuggestions = await (db.select(
+          db.eventSuggestions,
+        )..where((t) => t.sourceNoteId.equals(noteId)))
+            .get();
+        final aiJobs = await (db.select(
+          db.aiJobs,
+        )..where((t) => t.noteId.equals(noteId)))
+            .get();
+        final aiSuggestions = await (db.select(
+          db.aiSuggestions,
+        )..where((t) => t.sourceNoteId.equals(noteId)))
+            .get();
+
+        expect(task.sourceNoteId, isNull);
+        expect(routine.sourceNoteId, isNull);
+        expect(routineLogs, hasLength(1));
+        expect(eventSuggestions, isEmpty);
+        expect(aiJobs, isEmpty);
+        expect(aiSuggestions, isEmpty);
+      },
+    );
   });
 }
