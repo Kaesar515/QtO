@@ -6861,6 +6861,30 @@ class $AiRuntimeProfilesTable extends AiRuntimeProfiles
   late final GeneratedColumn<String> backendType = GeneratedColumn<String>(
       'backend_type', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _runtimeExecutorMeta =
+      const VerificationMeta('runtimeExecutor');
+  @override
+  late final GeneratedColumn<String> runtimeExecutor = GeneratedColumn<String>(
+      'runtime_executor', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _runtimeProfileMeta =
+      const VerificationMeta('runtimeProfile');
+  @override
+  late final GeneratedColumn<String> runtimeProfile = GeneratedColumn<String>(
+      'runtime_profile', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _requestedRuntimeExecutorMeta =
+      const VerificationMeta('requestedRuntimeExecutor');
+  @override
+  late final GeneratedColumn<String> requestedRuntimeExecutor =
+      GeneratedColumn<String>('requested_runtime_executor', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _actualRuntimeExecutorMeta =
+      const VerificationMeta('actualRuntimeExecutor');
+  @override
+  late final GeneratedColumn<String> actualRuntimeExecutor =
+      GeneratedColumn<String>('actual_runtime_executor', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _availableMeta =
       const VerificationMeta('available');
   @override
@@ -6983,6 +7007,10 @@ class $AiRuntimeProfilesTable extends AiRuntimeProfiles
         appRuntimeVersion,
         osVersion,
         backendType,
+        runtimeExecutor,
+        runtimeProfile,
+        requestedRuntimeExecutor,
+        actualRuntimeExecutor,
         available,
         compatible,
         successful,
@@ -7045,6 +7073,31 @@ class $AiRuntimeProfilesTable extends AiRuntimeProfiles
               data['backend_type']!, _backendTypeMeta));
     } else if (isInserting) {
       context.missing(_backendTypeMeta);
+    }
+    if (data.containsKey('runtime_executor')) {
+      context.handle(
+          _runtimeExecutorMeta,
+          runtimeExecutor.isAcceptableOrUnknown(
+              data['runtime_executor']!, _runtimeExecutorMeta));
+    }
+    if (data.containsKey('runtime_profile')) {
+      context.handle(
+          _runtimeProfileMeta,
+          runtimeProfile.isAcceptableOrUnknown(
+              data['runtime_profile']!, _runtimeProfileMeta));
+    }
+    if (data.containsKey('requested_runtime_executor')) {
+      context.handle(
+          _requestedRuntimeExecutorMeta,
+          requestedRuntimeExecutor.isAcceptableOrUnknown(
+              data['requested_runtime_executor']!,
+              _requestedRuntimeExecutorMeta));
+    }
+    if (data.containsKey('actual_runtime_executor')) {
+      context.handle(
+          _actualRuntimeExecutorMeta,
+          actualRuntimeExecutor.isAcceptableOrUnknown(
+              data['actual_runtime_executor']!, _actualRuntimeExecutorMeta));
     }
     if (data.containsKey('available')) {
       context.handle(_availableMeta,
@@ -7141,6 +7194,16 @@ class $AiRuntimeProfilesTable extends AiRuntimeProfiles
           .read(DriftSqlType.string, data['${effectivePrefix}os_version'])!,
       backendType: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}backend_type'])!,
+      runtimeExecutor: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}runtime_executor']),
+      runtimeProfile: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}runtime_profile']),
+      requestedRuntimeExecutor: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}requested_runtime_executor']),
+      actualRuntimeExecutor: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}actual_runtime_executor']),
       available: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}available'])!,
       compatible: attachedDatabase.typeMapping
@@ -7186,6 +7249,10 @@ class AiRuntimeProfileRecord extends DataClass
   final String appRuntimeVersion;
   final String osVersion;
   final String backendType;
+  final String? runtimeExecutor;
+  final String? runtimeProfile;
+  final String? requestedRuntimeExecutor;
+  final String? actualRuntimeExecutor;
   final bool available;
   final bool compatible;
   final bool successful;
@@ -7207,6 +7274,10 @@ class AiRuntimeProfileRecord extends DataClass
       required this.appRuntimeVersion,
       required this.osVersion,
       required this.backendType,
+      this.runtimeExecutor,
+      this.runtimeProfile,
+      this.requestedRuntimeExecutor,
+      this.actualRuntimeExecutor,
       required this.available,
       required this.compatible,
       required this.successful,
@@ -7230,6 +7301,19 @@ class AiRuntimeProfileRecord extends DataClass
     map['app_runtime_version'] = Variable<String>(appRuntimeVersion);
     map['os_version'] = Variable<String>(osVersion);
     map['backend_type'] = Variable<String>(backendType);
+    if (!nullToAbsent || runtimeExecutor != null) {
+      map['runtime_executor'] = Variable<String>(runtimeExecutor);
+    }
+    if (!nullToAbsent || runtimeProfile != null) {
+      map['runtime_profile'] = Variable<String>(runtimeProfile);
+    }
+    if (!nullToAbsent || requestedRuntimeExecutor != null) {
+      map['requested_runtime_executor'] =
+          Variable<String>(requestedRuntimeExecutor);
+    }
+    if (!nullToAbsent || actualRuntimeExecutor != null) {
+      map['actual_runtime_executor'] = Variable<String>(actualRuntimeExecutor);
+    }
     map['available'] = Variable<bool>(available);
     map['compatible'] = Variable<bool>(compatible);
     map['successful'] = Variable<bool>(successful);
@@ -7257,6 +7341,18 @@ class AiRuntimeProfileRecord extends DataClass
       appRuntimeVersion: Value(appRuntimeVersion),
       osVersion: Value(osVersion),
       backendType: Value(backendType),
+      runtimeExecutor: runtimeExecutor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(runtimeExecutor),
+      runtimeProfile: runtimeProfile == null && nullToAbsent
+          ? const Value.absent()
+          : Value(runtimeProfile),
+      requestedRuntimeExecutor: requestedRuntimeExecutor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestedRuntimeExecutor),
+      actualRuntimeExecutor: actualRuntimeExecutor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(actualRuntimeExecutor),
       available: Value(available),
       compatible: Value(compatible),
       successful: Value(successful),
@@ -7286,6 +7382,12 @@ class AiRuntimeProfileRecord extends DataClass
       appRuntimeVersion: serializer.fromJson<String>(json['appRuntimeVersion']),
       osVersion: serializer.fromJson<String>(json['osVersion']),
       backendType: serializer.fromJson<String>(json['backendType']),
+      runtimeExecutor: serializer.fromJson<String?>(json['runtimeExecutor']),
+      runtimeProfile: serializer.fromJson<String?>(json['runtimeProfile']),
+      requestedRuntimeExecutor:
+          serializer.fromJson<String?>(json['requestedRuntimeExecutor']),
+      actualRuntimeExecutor:
+          serializer.fromJson<String?>(json['actualRuntimeExecutor']),
       available: serializer.fromJson<bool>(json['available']),
       compatible: serializer.fromJson<bool>(json['compatible']),
       successful: serializer.fromJson<bool>(json['successful']),
@@ -7312,6 +7414,12 @@ class AiRuntimeProfileRecord extends DataClass
       'appRuntimeVersion': serializer.toJson<String>(appRuntimeVersion),
       'osVersion': serializer.toJson<String>(osVersion),
       'backendType': serializer.toJson<String>(backendType),
+      'runtimeExecutor': serializer.toJson<String?>(runtimeExecutor),
+      'runtimeProfile': serializer.toJson<String?>(runtimeProfile),
+      'requestedRuntimeExecutor':
+          serializer.toJson<String?>(requestedRuntimeExecutor),
+      'actualRuntimeExecutor':
+          serializer.toJson<String?>(actualRuntimeExecutor),
       'available': serializer.toJson<bool>(available),
       'compatible': serializer.toJson<bool>(compatible),
       'successful': serializer.toJson<bool>(successful),
@@ -7336,6 +7444,10 @@ class AiRuntimeProfileRecord extends DataClass
           String? appRuntimeVersion,
           String? osVersion,
           String? backendType,
+          Value<String?> runtimeExecutor = const Value.absent(),
+          Value<String?> runtimeProfile = const Value.absent(),
+          Value<String?> requestedRuntimeExecutor = const Value.absent(),
+          Value<String?> actualRuntimeExecutor = const Value.absent(),
           bool? available,
           bool? compatible,
           bool? successful,
@@ -7357,6 +7469,17 @@ class AiRuntimeProfileRecord extends DataClass
         appRuntimeVersion: appRuntimeVersion ?? this.appRuntimeVersion,
         osVersion: osVersion ?? this.osVersion,
         backendType: backendType ?? this.backendType,
+        runtimeExecutor: runtimeExecutor.present
+            ? runtimeExecutor.value
+            : this.runtimeExecutor,
+        runtimeProfile:
+            runtimeProfile.present ? runtimeProfile.value : this.runtimeProfile,
+        requestedRuntimeExecutor: requestedRuntimeExecutor.present
+            ? requestedRuntimeExecutor.value
+            : this.requestedRuntimeExecutor,
+        actualRuntimeExecutor: actualRuntimeExecutor.present
+            ? actualRuntimeExecutor.value
+            : this.actualRuntimeExecutor,
         available: available ?? this.available,
         compatible: compatible ?? this.compatible,
         successful: successful ?? this.successful,
@@ -7384,6 +7507,18 @@ class AiRuntimeProfileRecord extends DataClass
       osVersion: data.osVersion.present ? data.osVersion.value : this.osVersion,
       backendType:
           data.backendType.present ? data.backendType.value : this.backendType,
+      runtimeExecutor: data.runtimeExecutor.present
+          ? data.runtimeExecutor.value
+          : this.runtimeExecutor,
+      runtimeProfile: data.runtimeProfile.present
+          ? data.runtimeProfile.value
+          : this.runtimeProfile,
+      requestedRuntimeExecutor: data.requestedRuntimeExecutor.present
+          ? data.requestedRuntimeExecutor.value
+          : this.requestedRuntimeExecutor,
+      actualRuntimeExecutor: data.actualRuntimeExecutor.present
+          ? data.actualRuntimeExecutor.value
+          : this.actualRuntimeExecutor,
       available: data.available.present ? data.available.value : this.available,
       compatible:
           data.compatible.present ? data.compatible.value : this.compatible,
@@ -7425,6 +7560,10 @@ class AiRuntimeProfileRecord extends DataClass
           ..write('appRuntimeVersion: $appRuntimeVersion, ')
           ..write('osVersion: $osVersion, ')
           ..write('backendType: $backendType, ')
+          ..write('runtimeExecutor: $runtimeExecutor, ')
+          ..write('runtimeProfile: $runtimeProfile, ')
+          ..write('requestedRuntimeExecutor: $requestedRuntimeExecutor, ')
+          ..write('actualRuntimeExecutor: $actualRuntimeExecutor, ')
           ..write('available: $available, ')
           ..write('compatible: $compatible, ')
           ..write('successful: $successful, ')
@@ -7444,27 +7583,32 @@ class AiRuntimeProfileRecord extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(
-      id,
-      deviceKey,
-      modelId,
-      appRuntimeVersion,
-      osVersion,
-      backendType,
-      available,
-      compatible,
-      successful,
-      loadMs,
-      promptMs,
-      firstTokenMs,
-      decodeMsPerToken,
-      realisticCaseMs,
-      memoryMb,
-      stabilityPenalty,
-      thermalPenalty,
-      score,
-      failureReason,
-      lastBenchAt);
+  int get hashCode => Object.hashAll([
+        id,
+        deviceKey,
+        modelId,
+        appRuntimeVersion,
+        osVersion,
+        backendType,
+        runtimeExecutor,
+        runtimeProfile,
+        requestedRuntimeExecutor,
+        actualRuntimeExecutor,
+        available,
+        compatible,
+        successful,
+        loadMs,
+        promptMs,
+        firstTokenMs,
+        decodeMsPerToken,
+        realisticCaseMs,
+        memoryMb,
+        stabilityPenalty,
+        thermalPenalty,
+        score,
+        failureReason,
+        lastBenchAt
+      ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -7475,6 +7619,10 @@ class AiRuntimeProfileRecord extends DataClass
           other.appRuntimeVersion == this.appRuntimeVersion &&
           other.osVersion == this.osVersion &&
           other.backendType == this.backendType &&
+          other.runtimeExecutor == this.runtimeExecutor &&
+          other.runtimeProfile == this.runtimeProfile &&
+          other.requestedRuntimeExecutor == this.requestedRuntimeExecutor &&
+          other.actualRuntimeExecutor == this.actualRuntimeExecutor &&
           other.available == this.available &&
           other.compatible == this.compatible &&
           other.successful == this.successful &&
@@ -7499,6 +7647,10 @@ class AiRuntimeProfilesCompanion
   final Value<String> appRuntimeVersion;
   final Value<String> osVersion;
   final Value<String> backendType;
+  final Value<String?> runtimeExecutor;
+  final Value<String?> runtimeProfile;
+  final Value<String?> requestedRuntimeExecutor;
+  final Value<String?> actualRuntimeExecutor;
   final Value<bool> available;
   final Value<bool> compatible;
   final Value<bool> successful;
@@ -7520,6 +7672,10 @@ class AiRuntimeProfilesCompanion
     this.appRuntimeVersion = const Value.absent(),
     this.osVersion = const Value.absent(),
     this.backendType = const Value.absent(),
+    this.runtimeExecutor = const Value.absent(),
+    this.runtimeProfile = const Value.absent(),
+    this.requestedRuntimeExecutor = const Value.absent(),
+    this.actualRuntimeExecutor = const Value.absent(),
     this.available = const Value.absent(),
     this.compatible = const Value.absent(),
     this.successful = const Value.absent(),
@@ -7542,6 +7698,10 @@ class AiRuntimeProfilesCompanion
     required String appRuntimeVersion,
     required String osVersion,
     required String backendType,
+    this.runtimeExecutor = const Value.absent(),
+    this.runtimeProfile = const Value.absent(),
+    this.requestedRuntimeExecutor = const Value.absent(),
+    this.actualRuntimeExecutor = const Value.absent(),
     this.available = const Value.absent(),
     this.compatible = const Value.absent(),
     this.successful = const Value.absent(),
@@ -7568,6 +7728,10 @@ class AiRuntimeProfilesCompanion
     Expression<String>? appRuntimeVersion,
     Expression<String>? osVersion,
     Expression<String>? backendType,
+    Expression<String>? runtimeExecutor,
+    Expression<String>? runtimeProfile,
+    Expression<String>? requestedRuntimeExecutor,
+    Expression<String>? actualRuntimeExecutor,
     Expression<bool>? available,
     Expression<bool>? compatible,
     Expression<bool>? successful,
@@ -7590,6 +7754,12 @@ class AiRuntimeProfilesCompanion
       if (appRuntimeVersion != null) 'app_runtime_version': appRuntimeVersion,
       if (osVersion != null) 'os_version': osVersion,
       if (backendType != null) 'backend_type': backendType,
+      if (runtimeExecutor != null) 'runtime_executor': runtimeExecutor,
+      if (runtimeProfile != null) 'runtime_profile': runtimeProfile,
+      if (requestedRuntimeExecutor != null)
+        'requested_runtime_executor': requestedRuntimeExecutor,
+      if (actualRuntimeExecutor != null)
+        'actual_runtime_executor': actualRuntimeExecutor,
       if (available != null) 'available': available,
       if (compatible != null) 'compatible': compatible,
       if (successful != null) 'successful': successful,
@@ -7614,6 +7784,10 @@ class AiRuntimeProfilesCompanion
       Value<String>? appRuntimeVersion,
       Value<String>? osVersion,
       Value<String>? backendType,
+      Value<String?>? runtimeExecutor,
+      Value<String?>? runtimeProfile,
+      Value<String?>? requestedRuntimeExecutor,
+      Value<String?>? actualRuntimeExecutor,
       Value<bool>? available,
       Value<bool>? compatible,
       Value<bool>? successful,
@@ -7635,6 +7809,12 @@ class AiRuntimeProfilesCompanion
       appRuntimeVersion: appRuntimeVersion ?? this.appRuntimeVersion,
       osVersion: osVersion ?? this.osVersion,
       backendType: backendType ?? this.backendType,
+      runtimeExecutor: runtimeExecutor ?? this.runtimeExecutor,
+      runtimeProfile: runtimeProfile ?? this.runtimeProfile,
+      requestedRuntimeExecutor:
+          requestedRuntimeExecutor ?? this.requestedRuntimeExecutor,
+      actualRuntimeExecutor:
+          actualRuntimeExecutor ?? this.actualRuntimeExecutor,
       available: available ?? this.available,
       compatible: compatible ?? this.compatible,
       successful: successful ?? this.successful,
@@ -7672,6 +7852,20 @@ class AiRuntimeProfilesCompanion
     }
     if (backendType.present) {
       map['backend_type'] = Variable<String>(backendType.value);
+    }
+    if (runtimeExecutor.present) {
+      map['runtime_executor'] = Variable<String>(runtimeExecutor.value);
+    }
+    if (runtimeProfile.present) {
+      map['runtime_profile'] = Variable<String>(runtimeProfile.value);
+    }
+    if (requestedRuntimeExecutor.present) {
+      map['requested_runtime_executor'] =
+          Variable<String>(requestedRuntimeExecutor.value);
+    }
+    if (actualRuntimeExecutor.present) {
+      map['actual_runtime_executor'] =
+          Variable<String>(actualRuntimeExecutor.value);
     }
     if (available.present) {
       map['available'] = Variable<bool>(available.value);
@@ -7727,6 +7921,10 @@ class AiRuntimeProfilesCompanion
           ..write('appRuntimeVersion: $appRuntimeVersion, ')
           ..write('osVersion: $osVersion, ')
           ..write('backendType: $backendType, ')
+          ..write('runtimeExecutor: $runtimeExecutor, ')
+          ..write('runtimeProfile: $runtimeProfile, ')
+          ..write('requestedRuntimeExecutor: $requestedRuntimeExecutor, ')
+          ..write('actualRuntimeExecutor: $actualRuntimeExecutor, ')
           ..write('available: $available, ')
           ..write('compatible: $compatible, ')
           ..write('successful: $successful, ')
@@ -13313,6 +13511,10 @@ typedef $$AiRuntimeProfilesTableCreateCompanionBuilder
   required String appRuntimeVersion,
   required String osVersion,
   required String backendType,
+  Value<String?> runtimeExecutor,
+  Value<String?> runtimeProfile,
+  Value<String?> requestedRuntimeExecutor,
+  Value<String?> actualRuntimeExecutor,
   Value<bool> available,
   Value<bool> compatible,
   Value<bool> successful,
@@ -13336,6 +13538,10 @@ typedef $$AiRuntimeProfilesTableUpdateCompanionBuilder
   Value<String> appRuntimeVersion,
   Value<String> osVersion,
   Value<String> backendType,
+  Value<String?> runtimeExecutor,
+  Value<String?> runtimeProfile,
+  Value<String?> requestedRuntimeExecutor,
+  Value<String?> actualRuntimeExecutor,
   Value<bool> available,
   Value<bool> compatible,
   Value<bool> successful,
@@ -13379,6 +13585,22 @@ class $$AiRuntimeProfilesTableFilterComposer
 
   ColumnFilters<String> get backendType => $composableBuilder(
       column: $table.backendType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get runtimeExecutor => $composableBuilder(
+      column: $table.runtimeExecutor,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get runtimeProfile => $composableBuilder(
+      column: $table.runtimeProfile,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get requestedRuntimeExecutor => $composableBuilder(
+      column: $table.requestedRuntimeExecutor,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get actualRuntimeExecutor => $composableBuilder(
+      column: $table.actualRuntimeExecutor,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get available => $composableBuilder(
       column: $table.available, builder: (column) => ColumnFilters(column));
@@ -13455,6 +13677,22 @@ class $$AiRuntimeProfilesTableOrderingComposer
   ColumnOrderings<String> get backendType => $composableBuilder(
       column: $table.backendType, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get runtimeExecutor => $composableBuilder(
+      column: $table.runtimeExecutor,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get runtimeProfile => $composableBuilder(
+      column: $table.runtimeProfile,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get requestedRuntimeExecutor => $composableBuilder(
+      column: $table.requestedRuntimeExecutor,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get actualRuntimeExecutor => $composableBuilder(
+      column: $table.actualRuntimeExecutor,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<bool> get available => $composableBuilder(
       column: $table.available, builder: (column) => ColumnOrderings(column));
 
@@ -13530,6 +13768,18 @@ class $$AiRuntimeProfilesTableAnnotationComposer
 
   GeneratedColumn<String> get backendType => $composableBuilder(
       column: $table.backendType, builder: (column) => column);
+
+  GeneratedColumn<String> get runtimeExecutor => $composableBuilder(
+      column: $table.runtimeExecutor, builder: (column) => column);
+
+  GeneratedColumn<String> get runtimeProfile => $composableBuilder(
+      column: $table.runtimeProfile, builder: (column) => column);
+
+  GeneratedColumn<String> get requestedRuntimeExecutor => $composableBuilder(
+      column: $table.requestedRuntimeExecutor, builder: (column) => column);
+
+  GeneratedColumn<String> get actualRuntimeExecutor => $composableBuilder(
+      column: $table.actualRuntimeExecutor, builder: (column) => column);
 
   GeneratedColumn<bool> get available =>
       $composableBuilder(column: $table.available, builder: (column) => column);
@@ -13609,6 +13859,10 @@ class $$AiRuntimeProfilesTableTableManager extends RootTableManager<
             Value<String> appRuntimeVersion = const Value.absent(),
             Value<String> osVersion = const Value.absent(),
             Value<String> backendType = const Value.absent(),
+            Value<String?> runtimeExecutor = const Value.absent(),
+            Value<String?> runtimeProfile = const Value.absent(),
+            Value<String?> requestedRuntimeExecutor = const Value.absent(),
+            Value<String?> actualRuntimeExecutor = const Value.absent(),
             Value<bool> available = const Value.absent(),
             Value<bool> compatible = const Value.absent(),
             Value<bool> successful = const Value.absent(),
@@ -13631,6 +13885,10 @@ class $$AiRuntimeProfilesTableTableManager extends RootTableManager<
             appRuntimeVersion: appRuntimeVersion,
             osVersion: osVersion,
             backendType: backendType,
+            runtimeExecutor: runtimeExecutor,
+            runtimeProfile: runtimeProfile,
+            requestedRuntimeExecutor: requestedRuntimeExecutor,
+            actualRuntimeExecutor: actualRuntimeExecutor,
             available: available,
             compatible: compatible,
             successful: successful,
@@ -13653,6 +13911,10 @@ class $$AiRuntimeProfilesTableTableManager extends RootTableManager<
             required String appRuntimeVersion,
             required String osVersion,
             required String backendType,
+            Value<String?> runtimeExecutor = const Value.absent(),
+            Value<String?> runtimeProfile = const Value.absent(),
+            Value<String?> requestedRuntimeExecutor = const Value.absent(),
+            Value<String?> actualRuntimeExecutor = const Value.absent(),
             Value<bool> available = const Value.absent(),
             Value<bool> compatible = const Value.absent(),
             Value<bool> successful = const Value.absent(),
@@ -13675,6 +13937,10 @@ class $$AiRuntimeProfilesTableTableManager extends RootTableManager<
             appRuntimeVersion: appRuntimeVersion,
             osVersion: osVersion,
             backendType: backendType,
+            runtimeExecutor: runtimeExecutor,
+            runtimeProfile: runtimeProfile,
+            requestedRuntimeExecutor: requestedRuntimeExecutor,
+            actualRuntimeExecutor: actualRuntimeExecutor,
             available: available,
             compatible: compatible,
             successful: successful,

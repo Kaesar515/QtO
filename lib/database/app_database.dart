@@ -203,6 +203,10 @@ class AiRuntimeProfiles extends Table {
   TextColumn get appRuntimeVersion => text()();
   TextColumn get osVersion => text()();
   TextColumn get backendType => text()();
+  TextColumn get runtimeExecutor => text().nullable()();
+  TextColumn get runtimeProfile => text().nullable()();
+  TextColumn get requestedRuntimeExecutor => text().nullable()();
+  TextColumn get actualRuntimeExecutor => text().nullable()();
   BoolColumn get available => boolean().withDefault(const Constant(false))();
   BoolColumn get compatible => boolean().withDefault(const Constant(false))();
   BoolColumn get successful => boolean().withDefault(const Constant(false))();
@@ -278,12 +282,13 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+          await _ensureAiRuntimeIndexes();
           await _createCustomTablesIfNeeded();
         },
         onUpgrade: (m, from, to) async {
@@ -627,24 +632,7 @@ class AppDatabase extends _$AppDatabase {
             if (!await _hasTable('ai_runtime_events')) {
               await m.createTable(aiRuntimeEvents);
             }
-            await customStatement(
-              '''
-              CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_profiles_identity
-              ON ai_runtime_profiles (device_key, model_id, app_runtime_version, os_version, backend_type)
-              ''',
-            );
-            await customStatement(
-              '''
-              CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_selections_identity
-              ON ai_runtime_selections (device_key, model_id)
-              ''',
-            );
-            await customStatement(
-              '''
-              CREATE INDEX IF NOT EXISTS idx_ai_runtime_events_lookup
-              ON ai_runtime_events (device_key, model_id, created_at DESC)
-              ''',
-            );
+            await _ensureAiRuntimeIndexes();
           }
           if (from < 23) {
             await _createCustomTablesIfNeeded();
@@ -665,8 +653,73 @@ class AppDatabase extends _$AppDatabase {
               );
             }
           }
+          if (from < 26) {
+            if (!await _hasColumn('ai_runtime_profiles', 'runtime_executor')) {
+              await m.addColumn(
+                aiRuntimeProfiles,
+                aiRuntimeProfiles.runtimeExecutor,
+              );
+            }
+            if (!await _hasColumn('ai_runtime_profiles', 'runtime_profile')) {
+              await m.addColumn(
+                aiRuntimeProfiles,
+                aiRuntimeProfiles.runtimeProfile,
+              );
+            }
+            if (!await _hasColumn(
+              'ai_runtime_profiles',
+              'requested_runtime_executor',
+            )) {
+              await m.addColumn(
+                aiRuntimeProfiles,
+                aiRuntimeProfiles.requestedRuntimeExecutor,
+              );
+            }
+            if (!await _hasColumn(
+              'ai_runtime_profiles',
+              'actual_runtime_executor',
+            )) {
+              await m.addColumn(
+                aiRuntimeProfiles,
+                aiRuntimeProfiles.actualRuntimeExecutor,
+              );
+            }
+            await customStatement(
+              'DROP INDEX IF EXISTS idx_ai_runtime_profiles_identity',
+            );
+            await _ensureAiRuntimeIndexes();
+          }
         },
       );
+
+  Future<void> _ensureAiRuntimeIndexes() async {
+    await customStatement(
+      '''
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_profiles_identity
+      ON ai_runtime_profiles (
+        device_key,
+        model_id,
+        app_runtime_version,
+        os_version,
+        backend_type,
+        COALESCE(runtime_executor, ''),
+        COALESCE(runtime_profile, '')
+      )
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runtime_selections_identity
+      ON ai_runtime_selections (device_key, model_id)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_ai_runtime_events_lookup
+      ON ai_runtime_events (device_key, model_id, created_at DESC)
+      ''',
+    );
+  }
 
   Future<void> _createCustomTablesIfNeeded() async {
     await customStatement('''

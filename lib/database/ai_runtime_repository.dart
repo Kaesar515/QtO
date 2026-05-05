@@ -194,6 +194,11 @@ class AiRuntimeRepository {
   }
 
   Future<void> setActiveModel(String modelId) async {
+    final targetModel = await getModelById(modelId);
+    if (targetModel == null) {
+      throw StateError('Cannot activate missing AI model: $modelId');
+    }
+
     await db.transaction(() async {
       await db.update(db.aiModelLibrary).write(
             const AiModelLibraryCompanion(
@@ -219,7 +224,17 @@ class AiRuntimeRepository {
                 t.modelId.equals(companion.modelId.value) &
                 t.appRuntimeVersion.equals(companion.appRuntimeVersion.value) &
                 t.osVersion.equals(companion.osVersion.value) &
-                t.backendType.equals(companion.backendType.value),
+                t.backendType.equals(companion.backendType.value) &
+                t.runtimeExecutor.equalsNullable(
+                  companion.runtimeExecutor.present
+                      ? companion.runtimeExecutor.value
+                      : null,
+                ) &
+                t.runtimeProfile.equalsNullable(
+                  companion.runtimeProfile.present
+                      ? companion.runtimeProfile.value
+                      : null,
+                ),
           ))
         .getSingleOrNull();
 
@@ -244,6 +259,7 @@ class AiRuntimeRepository {
           ..orderBy([
             (t) => OrderingTerm.asc(t.score),
             (t) => OrderingTerm.asc(t.backendType),
+            (t) => OrderingTerm.asc(t.runtimeExecutor),
           ]))
         .watch();
   }
@@ -259,6 +275,7 @@ class AiRuntimeRepository {
           ..orderBy([
             (t) => OrderingTerm.asc(t.score),
             (t) => OrderingTerm.asc(t.backendType),
+            (t) => OrderingTerm.asc(t.runtimeExecutor),
           ]))
         .get();
   }

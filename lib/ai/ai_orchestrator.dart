@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
@@ -124,6 +126,7 @@ class AiOrchestrator implements AiRuntimeEngine {
   final String _runtimeProfile;
 
   bool _isIsolateInitialized = false;
+  Isolate? _aiIsolate;
   SendPort? _sendPort;
   Completer<void>? _initCompleter;
 
@@ -202,8 +205,11 @@ class AiOrchestrator implements AiRuntimeEngine {
 
     debugPrint("[ORCHESTRATOR][$_debugLabel] Spawning AI Isolate...");
     final receivePort = ReceivePort();
-    await Isolate.spawn(_aiIsolateEntryPoint, receivePort.sendPort,
-        debugName: "AiEngineIsolate");
+    _aiIsolate = await Isolate.spawn(
+      _aiIsolateEntryPoint,
+      receivePort.sendPort,
+      debugName: "AiEngineIsolate",
+    );
 
     receivePort.listen((message) {
       if (message is SendPort) {
@@ -221,8 +227,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         );
       } else if (message == "error") {
         debugPrint("[ORCHESTRATOR][$_debugLabel] AI Isolate reported error.");
-        _isIsolateInitialized = false;
-        _sendPort = null;
+        _resetIsolateState(killIsolate: true);
         unawaited(
           AppDiagnosticsService.instance.logEvent(
             scope: 'ai.orchestrator',
@@ -235,6 +240,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       }
     }, onDone: () {
       debugPrint("[ORCHESTRATOR][$_debugLabel] AI Isolate terminated.");
+      _aiIsolate = null;
       _isIsolateInitialized = false;
       _sendPort = null;
       unawaited(
@@ -249,6 +255,16 @@ class AiOrchestrator implements AiRuntimeEngine {
     });
 
     return _initCompleter!.future;
+  }
+
+  void _resetIsolateState({bool killIsolate = false}) {
+    if (killIsolate) {
+      _aiIsolate?.kill(priority: Isolate.immediate);
+    }
+    _aiIsolate = null;
+    _isIsolateInitialized = false;
+    _sendPort = null;
+    _initCompleter = null;
   }
 
   static void _aiIsolateEntryPoint(SendPort mainSendPort) {
@@ -511,6 +527,15 @@ class AiOrchestrator implements AiRuntimeEngine {
       ),
     );
 
+    final managedDefinition = managedModelDefinitionByFileName(modelFileName);
+    if (managedDefinition != null &&
+        managedDefinition.installSource != AiModelInstallSource.bundledAsset) {
+      throw StateError(
+        'Local model file not found for ${managedDefinition.displayName}. '
+        'Copy ${managedDefinition.fileName} into ${docDir.path}${Platform.pathSeparator}models and verify it before loading.',
+      );
+    }
+
     if (Platform.isAndroid) {
       final copiedPath = await _bundledModelAssetChannel.invokeMethod<String>(
         'copyBundledAssetToFile',
@@ -655,9 +680,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         try {
           result = await replyFuture.timeout(effectiveCancelDrainTimeout);
         } on TimeoutException {
-          _isIsolateInitialized = false;
-          _sendPort = null;
-          _initCompleter = null;
+          _resetIsolateState(killIsolate: true);
           replyPort.close();
           return AiProcessResult.failure(
             stage: 'timeout',
@@ -736,10 +759,8 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
     } catch (e) {
       debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing note: $e");
-      // Recover isolate state if it crashed
-      _isIsolateInitialized = false;
-      _sendPort = null;
-      _initCompleter = null;
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
@@ -831,7 +852,14 @@ class AiOrchestrator implements AiRuntimeEngine {
         'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
 
-      final result = await replyPort.first.timeout(requestTimeout);
+      Object? result;
+      try {
+        result = await replyPort.first.timeout(requestTimeout);
+      } on TimeoutException {
+        FfiBridge.requestActiveInferenceCancel();
+        _resetIsolateState(killIsolate: true);
+        rethrow;
+      }
       replyPort.close();
 
       if (result is! String) {
@@ -852,9 +880,8 @@ class AiOrchestrator implements AiRuntimeEngine {
       return result;
     } catch (e) {
       debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing chat: $e");
-      _isIsolateInitialized = false;
-      _sendPort = null;
-      _initCompleter = null;
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
@@ -984,9 +1011,8 @@ class AiOrchestrator implements AiRuntimeEngine {
       }
     } catch (e) {
       debugPrint("[ORCHESTRATOR][$_debugLabel] Error streaming chat: $e");
-      _isIsolateInitialized = false;
-      _sendPort = null;
-      _initCompleter = null;
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
@@ -1015,15 +1041,14 @@ class AiOrchestrator implements AiRuntimeEngine {
         "[ORCHESTRATOR][$_debugLabel] Idle timeout reached. Shutting down AI engine to save battery.",
       );
       _sendPort?.send("shutdown");
-      _isIsolateInitialized = false;
-      _sendPort = null;
-      _initCompleter = null;
+      _resetIsolateState();
     });
   }
 
   void dispose() {
     _idleTimer?.cancel();
     _sendPort?.send("shutdown");
+    _resetIsolateState();
   }
 
   @override
@@ -1052,7 +1077,14 @@ class AiOrchestrator implements AiRuntimeEngine {
         'replyPort': replyPort.sendPort,
         'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
       });
-      final result = await replyPort.first.timeout(requestTimeout);
+      Object? result;
+      try {
+        result = await replyPort.first.timeout(requestTimeout);
+      } on TimeoutException {
+        FfiBridge.requestActiveInferenceCancel();
+        _resetIsolateState(killIsolate: true);
+        rethrow;
+      }
       replyPort.close();
       if (result is! String) {
         return false;
@@ -1073,9 +1105,8 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
       return decoded['success'] == true;
     } catch (_) {
-      _isIsolateInitialized = false;
-      _sendPort = null;
-      _initCompleter = null;
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
       return false;
     }
   }
@@ -1105,7 +1136,14 @@ class AiOrchestrator implements AiRuntimeEngine {
       'replyPort': replyPort.sendPort,
       'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
     });
-    final result = await replyPort.first.timeout(requestTimeout);
+    Object? result;
+    try {
+      result = await replyPort.first.timeout(requestTimeout);
+    } on TimeoutException {
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
+      rethrow;
+    }
     replyPort.close();
     if (result is! String) {
       return <String, dynamic>{
@@ -1176,7 +1214,14 @@ class AiOrchestrator implements AiRuntimeEngine {
       'replyPort': replyPort.sendPort,
       'runtimeProfile': runtimeProfileOverride ?? _runtimeProfile,
     });
-    final result = await replyPort.first.timeout(const Duration(minutes: 2));
+    Object? result;
+    try {
+      result = await replyPort.first.timeout(const Duration(minutes: 2));
+    } on TimeoutException {
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
+      rethrow;
+    }
     replyPort.close();
     if (result is! String) {
       return <String, dynamic>{

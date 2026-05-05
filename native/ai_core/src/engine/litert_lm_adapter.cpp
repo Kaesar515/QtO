@@ -371,6 +371,16 @@ LiteRtLmSamplerParams sampler_for_note_operation(
     return params;
 }
 
+LiteRtLmSamplerParams conservative_refine_note_sampler() {
+    LiteRtLmSamplerParams params{};
+    params.type = kLiteRtLmSamplerTypeTopP;
+    params.top_k = 16;
+    params.top_p = 0.90f;
+    params.temperature = 0.05f;
+    params.seed = 7;
+    return params;
+}
+
 LiteRtLmSamplerParams sampler_for_chat() {
     LiteRtLmSamplerParams params{};
     params.type = kLiteRtLmSamplerTypeTopP;
@@ -1010,12 +1020,32 @@ public:
                 escape_json(last_error_) +
                 "\"}";
         }
+        const LiteRtLmSamplerParams primary_sampler =
+            sampler_for_note_operation(operation_mode);
         GenerationResult result = run_generation(
             engine_,
             prompt,
             max_output_tokens,
-            sampler_for_note_operation(operation_mode)
+            primary_sampler
         );
+        if (!result.success &&
+            operation_mode == "refine_only_note" &&
+            loaded_executor_backend_ == "cpu" &&
+            result.error == "Failed to create LiteRT-LM session.") {
+            ai_core_warn(
+                "LiteRT-LM refine_only_note session creation failed on CPU. "
+                "Retrying with conservative sampler file=" +
+                loaded_model_basename_ +
+                " prompt_chars=" + std::to_string(prompt.size()) +
+                " max_output_tokens=" + std::to_string(max_output_tokens)
+            );
+            result = run_generation(
+                engine_,
+                prompt,
+                max_output_tokens,
+                conservative_refine_note_sampler()
+            );
+        }
         if (!result.success) {
             last_error_ = result.error;
             ai_core_warn(

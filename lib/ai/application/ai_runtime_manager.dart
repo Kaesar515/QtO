@@ -347,7 +347,17 @@ bool shouldForceSingleLaneGemmaRuntime({
   bool? isAndroidPlatform,
 }) {
   final isAndroid = isAndroidPlatform ?? Platform.isAndroid;
-  return isAndroid && modelId == _gemma4ModelId;
+  if (!isAndroid) {
+    return false;
+  }
+  if (modelId == _gemma4ModelId) {
+    return true;
+  }
+  try {
+    return runtimeFamilyForModelIdOrThrow(modelId) == aiRuntimeFamilyLiteRtLm;
+  } catch (_) {
+    return false;
+  }
 }
 
 bool shouldIgnoreStaleSelectionForRouting({
@@ -491,6 +501,78 @@ String? aiRuntimeProfileBenchmarkNote(AiRuntimeProfileRecord record) {
     return null;
   }
   return reason.substring(_quickBenchmarkShortenedPrefix.length).trim();
+}
+
+String? normalizeLiteRtRuntimeExecutor(Object? value) {
+  final normalized = value?.toString().trim().toLowerCase();
+  return switch (normalized) {
+    'auto' => 'auto',
+    'cpu' => 'cpu',
+    'gpu' => 'gpu',
+    _ => null,
+  };
+}
+
+String? liteRtRuntimeExecutorFromProfile({
+  required AiBackendType backendType,
+  String? runtimeProfile,
+}) {
+  if (backendType != AiBackendType.androidLiteRtLm || runtimeProfile == null) {
+    return null;
+  }
+  const marker = 'litert_executor=';
+  final start = runtimeProfile.indexOf(marker);
+  if (start == -1) {
+    return null;
+  }
+  final valueStart = start + marker.length;
+  final valueEnd = runtimeProfile.indexOf(';', valueStart);
+  final rawValue = valueEnd == -1
+      ? runtimeProfile.substring(valueStart)
+      : runtimeProfile.substring(valueStart, valueEnd);
+  return normalizeLiteRtRuntimeExecutor(rawValue);
+}
+
+AiRuntimeProfileRecord? _selectProfileForBackend({
+  required AiBackendType? selectedBackend,
+  required AiRuntimeSelectionRecord? selection,
+  required List<AiRuntimeProfileRecord> profiles,
+}) {
+  if (selectedBackend == null) {
+    return null;
+  }
+  final matching = profiles
+      .where((profile) => profile.backendType == selectedBackend.value)
+      .toList(growable: false);
+  if (matching.isEmpty) {
+    return null;
+  }
+  if (selectedBackend == AiBackendType.androidLiteRtLm) {
+    final selectedExecutor = normalizeLiteRtRuntimeExecutor(
+      selection?.selectedRuntimeExecutor,
+    );
+    if (selectedExecutor != null) {
+      for (final profile in matching) {
+        if (profile.runtimeExecutor == selectedExecutor ||
+            profile.requestedRuntimeExecutor == selectedExecutor) {
+          return profile;
+        }
+      }
+    }
+  }
+  matching.sort((left, right) {
+    final successComparison =
+        (right.successful ? 1 : 0).compareTo(left.successful ? 1 : 0);
+    if (successComparison != 0) {
+      return successComparison;
+    }
+    final scoreComparison = left.score.compareTo(right.score);
+    if (scoreComparison != 0) {
+      return scoreComparison;
+    }
+    return right.lastBenchAt.compareTo(left.lastBenchAt);
+  });
+  return matching.first;
 }
 
 double scoreRuntimeMeasurements({
@@ -683,12 +765,11 @@ AiBenchmarkSummary buildAiBenchmarkSummary({
   final selectedBackend = selection == null
       ? null
       : AiBackendType.fromValue(selection.selectedBackend);
-  final profileByBackend = <AiBackendType, AiRuntimeProfileRecord>{
-    for (final profile in profiles)
-      AiBackendType.fromValue(profile.backendType): profile,
-  };
-  final selectedProfile =
-      selectedBackend == null ? null : profileByBackend[selectedBackend];
+  final selectedProfile = _selectProfileForBackend(
+    selectedBackend: selectedBackend,
+    selection: selection,
+    profiles: profiles,
+  );
   final benchmarkWinner = pickBestSuccessfulBenchmarkProfile(profiles);
   final benchmarkWinnerBackend = benchmarkWinner == null
       ? null
@@ -3294,6 +3375,16 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
     }
 
+    try {
+      final installedFile = File(installedPath);
+      if (await installedFile.exists() &&
+          p.basename(installedPath) == model.modelFileName) {
+        return installedPath;
+      }
+    } catch (_) {
+      return null;
+    }
+
     return null;
   }
 
@@ -3851,10 +3942,24 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         backendType: backend,
         probe: probe,
       );
+      final requestedRuntimeExecutor = liteRtRuntimeExecutorFromProfile(
+        backendType: backend,
+        runtimeProfile: standardRuntimeProfile,
+      );
+      final profileRuntimeProfile = backend == AiBackendType.androidLiteRtLm
+          ? standardRuntimeProfile
+          : null;
+      final actualRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+        probe['selectedRuntimeBackend'],
+      );
 
       if (!available || !compatible) {
         final profile = _ProfileSnapshot(
           backendType: backend,
+          runtimeExecutor: requestedRuntimeExecutor,
+          runtimeProfile: profileRuntimeProfile,
+          requestedRuntimeExecutor: requestedRuntimeExecutor,
+          actualRuntimeExecutor: actualRuntimeExecutor,
           available: available,
           compatible: compatible,
           successful: false,
@@ -3882,6 +3987,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       if (probeBlockedReason != null) {
         final profile = _ProfileSnapshot(
           backendType: backend,
+          runtimeExecutor: requestedRuntimeExecutor,
+          runtimeProfile: profileRuntimeProfile,
+          requestedRuntimeExecutor: requestedRuntimeExecutor,
+          actualRuntimeExecutor: actualRuntimeExecutor,
           available: true,
           compatible: false,
           successful: false,
@@ -3919,6 +4028,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         final existing = currentProfiles[backend];
         final profile = _ProfileSnapshot(
           backendType: backend,
+          runtimeExecutor: existing?.runtimeExecutor ?? requestedRuntimeExecutor,
+          runtimeProfile: existing?.runtimeProfile ?? profileRuntimeProfile,
+          requestedRuntimeExecutor:
+              existing?.requestedRuntimeExecutor ?? requestedRuntimeExecutor,
+          actualRuntimeExecutor:
+              actualRuntimeExecutor ?? existing?.actualRuntimeExecutor,
           available: true,
           compatible: true,
           successful: existing?.successful ?? false,
@@ -4035,6 +4150,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       expectedModelSizeBytes: expectedModelSizeBytes,
       scope: benchmarkScope,
     );
+    final requestedRuntimeExecutor = liteRtRuntimeExecutorFromProfile(
+      backendType: backendType,
+      runtimeProfile: runtimeProfileOverride,
+    );
+    final profileRuntimeProfile = backendType == AiBackendType.androidLiteRtLm
+        ? runtimeProfileOverride
+        : null;
     final skippedBenchmarkReason = benchmarkPlan.kind ==
             AiRuntimeBenchmarkPlanKind.core
         ? 'Skipped in the quick speed benchmark plan for very large models.'
@@ -4057,6 +4179,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (!warmed) {
       final failedProfile = _ProfileSnapshot(
         backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: profileRuntimeProfile,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: null,
         available: true,
         compatible: true,
         successful: false,
@@ -4316,6 +4442,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       ocrActionExtractResult,
     );
     if (failedPayload != null) {
+      final failedActualRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+        failedPayload['selectedRuntimeBackend'],
+      );
       await _recordBenchmarkCaseSummary(
         modelId: modelId,
         backendType: backendType,
@@ -4334,6 +4463,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       final failedTimingResult = timingResult ?? chatFirstTokenResult;
       return _ProfileSnapshot(
         backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: profileRuntimeProfile,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: failedActualRuntimeExecutor,
         available: true,
         compatible: true,
         successful: false,
@@ -4375,6 +4508,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       final profile = _ProfileSnapshot(
         backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: profileRuntimeProfile,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: null,
         available: true,
         compatible: true,
         successful: false,
@@ -4402,8 +4539,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       return profile;
     }
 
+    final successfulActualRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+      timingResult['selectedRuntimeBackend'],
+    );
     final profile = _ProfileSnapshot(
       backendType: backendType,
+      runtimeExecutor: requestedRuntimeExecutor,
+      runtimeProfile: profileRuntimeProfile,
+      requestedRuntimeExecutor: requestedRuntimeExecutor,
+      actualRuntimeExecutor: successfulActualRuntimeExecutor,
       available: true,
       compatible: true,
       successful: true,
@@ -4565,6 +4709,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         appRuntimeVersion: aiRuntimeCalibrationVersion,
         osVersion: osVersion,
         backendType: profile.backendType.value,
+        runtimeExecutor: Value(profile.runtimeExecutor),
+        runtimeProfile: Value(profile.runtimeProfile),
+        requestedRuntimeExecutor: Value(profile.requestedRuntimeExecutor),
+        actualRuntimeExecutor: Value(profile.actualRuntimeExecutor),
         available: Value(profile.available),
         compatible: Value(profile.compatible),
         successful: Value(profile.successful),
@@ -6011,6 +6159,10 @@ class _ScenarioNoteBackendLock {
 class _ProfileSnapshot {
   const _ProfileSnapshot({
     required this.backendType,
+    this.runtimeExecutor,
+    this.runtimeProfile,
+    this.requestedRuntimeExecutor,
+    this.actualRuntimeExecutor,
     required this.available,
     required this.compatible,
     required this.successful,
@@ -6029,6 +6181,10 @@ class _ProfileSnapshot {
   factory _ProfileSnapshot.fromRecord(AiRuntimeProfileRecord record) {
     return _ProfileSnapshot(
       backendType: AiBackendType.fromValue(record.backendType),
+      runtimeExecutor: record.runtimeExecutor,
+      runtimeProfile: record.runtimeProfile,
+      requestedRuntimeExecutor: record.requestedRuntimeExecutor,
+      actualRuntimeExecutor: record.actualRuntimeExecutor,
       available: record.available,
       compatible: record.compatible,
       successful: record.successful,
@@ -6046,6 +6202,10 @@ class _ProfileSnapshot {
   }
 
   final AiBackendType backendType;
+  final String? runtimeExecutor;
+  final String? runtimeProfile;
+  final String? requestedRuntimeExecutor;
+  final String? actualRuntimeExecutor;
   final bool available;
   final bool compatible;
   final bool successful;
@@ -6077,6 +6237,10 @@ class _ProfileSnapshot {
   }) {
     return _ProfileSnapshot(
       backendType: backendType,
+      runtimeExecutor: runtimeExecutor,
+      runtimeProfile: runtimeProfile,
+      requestedRuntimeExecutor: requestedRuntimeExecutor,
+      actualRuntimeExecutor: actualRuntimeExecutor,
       available: available ?? this.available,
       compatible: compatible ?? this.compatible,
       successful: successful ?? this.successful,

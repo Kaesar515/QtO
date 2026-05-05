@@ -122,6 +122,7 @@ class AiSettingsSection extends ConsumerWidget {
               selectedBackend: selectedBackend,
               effectiveBackend: effectiveBackend,
               benchmarkSummary: benchmarkSummary,
+              profiles: profiles,
               workStatus: workStatus,
               androidBackendPlan: androidBackendPlan,
               activeModel: activeModel,
@@ -1075,6 +1076,7 @@ class _StatusCard extends StatelessWidget {
     required this.selectedBackend,
     required this.effectiveBackend,
     required this.benchmarkSummary,
+    required this.profiles,
     required this.workStatus,
     required this.androidBackendPlan,
     required this.activeModel,
@@ -1092,6 +1094,7 @@ class _StatusCard extends StatelessWidget {
   final AiBackendType? selectedBackend;
   final AiBackendType? effectiveBackend;
   final AiBenchmarkSummary benchmarkSummary;
+  final List<AiRuntimeProfileRecord> profiles;
   final AiWorkSchedulerStatus? workStatus;
   final AiAndroidBackendPlan? androidBackendPlan;
   final AiManagedModel? activeModel;
@@ -1114,6 +1117,22 @@ class _StatusCard extends StatelessWidget {
     final effectiveBackendLabel =
         effectiveBackend?.label ?? selectedBackendLabel;
     final chatBackend = effectiveBackend;
+    final liteRtExecutorProfiles = profiles
+        .where(
+          (profile) =>
+              profile.backendType == AiBackendType.androidLiteRtLm.value &&
+              (profile.runtimeExecutor != null ||
+                  profile.actualRuntimeExecutor != null ||
+                  profile.runtimeProfile != null),
+        )
+        .toList(growable: false)
+      ..sort((left, right) {
+        final leftExecutor =
+            normalizeLiteRtRuntimeExecutor(left.runtimeExecutor) ?? '';
+        final rightExecutor =
+            normalizeLiteRtRuntimeExecutor(right.runtimeExecutor) ?? '';
+        return leftExecutor.compareTo(rightExecutor);
+      });
     final noteBackend = chatBackend == null
         ? null
         : backgroundNoteBackendForSelection(
@@ -1463,6 +1482,20 @@ class _StatusCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text('Selected timing row: $selectedTimingStatus'),
+                if (liteRtExecutorProfiles.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'LiteRT executor rows:',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  for (final profile in liteRtExecutorProfiles) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _liteRtExecutorProfileLine(profile),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ],
                 if (selectedCompatibleWithoutBenchmark) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -2169,6 +2202,35 @@ bool _hasTokenTiming(AiRuntimeProfileRecord record) {
 
 bool _isCompatibleWithoutBenchmark(AiRuntimeProfileRecord record) {
   return aiRuntimeProfileIsCompatibleWithoutBenchmark(record);
+}
+
+String _liteRtExecutorDisplayLabel(String? executor) {
+  return switch (normalizeLiteRtRuntimeExecutor(executor)) {
+    'cpu' => 'CPU',
+    'gpu' => 'GPU',
+    _ => 'Auto',
+  };
+}
+
+String _liteRtExecutorProfileLine(AiRuntimeProfileRecord record) {
+  final requested =
+      normalizeLiteRtRuntimeExecutor(record.requestedRuntimeExecutor) ??
+          normalizeLiteRtRuntimeExecutor(record.runtimeExecutor);
+  final actual = normalizeLiteRtRuntimeExecutor(record.actualRuntimeExecutor);
+  final baseLabel = _liteRtExecutorDisplayLabel(requested);
+  final actualSuffix =
+      actual == null || actual == requested
+          ? ''
+          : ' -> actual ${_liteRtExecutorDisplayLabel(actual)}';
+  final status = aiRuntimeProfileTimingStatusLabel(record);
+  if (!aiRuntimeProfileHasBenchmarkResult(record)) {
+    return '$baseLabel$actualSuffix: $status';
+  }
+  final chatSummary =
+      record.firstTokenMs > 0 || record.decodeMsPerToken > 0
+          ? 'chat ${record.firstTokenMs} ms / ${record.decodeMsPerToken.toStringAsFixed(1)} ms-token'
+          : 'chat timing unavailable';
+  return '$baseLabel$actualSuffix: $status | refine ${record.promptMs} ms | $chatSummary';
 }
 
 List<AiBackendType> _visibleBackendsForCurrentPlatform() {

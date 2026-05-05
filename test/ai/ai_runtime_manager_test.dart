@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
@@ -922,6 +923,49 @@ void main() {
       expect(summary.selectedHasSuccessfulBenchmark, isFalse);
       expect(summary.missingRowReason, contains('no successful speed result'));
     });
+
+    test(
+        'selects the matching LiteRT executor row when one backend has CPU and GPU benchmark rows',
+        () {
+      final cpu = _runtimeProfile(
+        backend: AiBackendType.androidLiteRtLm,
+        runtimeExecutor: 'cpu',
+        requestedRuntimeExecutor: 'cpu',
+        actualRuntimeExecutor: 'cpu',
+        successful: true,
+        loadMs: 110,
+        promptMs: 1900,
+        firstTokenMs: 700,
+        decodeMsPerToken: 31,
+        score: 18,
+      );
+      final gpu = _runtimeProfile(
+        backend: AiBackendType.androidLiteRtLm,
+        runtimeExecutor: 'gpu',
+        requestedRuntimeExecutor: 'gpu',
+        actualRuntimeExecutor: 'gpu',
+        successful: true,
+        loadMs: 90,
+        promptMs: 1100,
+        firstTokenMs: 420,
+        decodeMsPerToken: 15,
+        score: 10,
+      );
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(
+          selectedBackend: AiBackendType.androidLiteRtLm,
+          selectedRuntimeExecutor: AiLiteRtExecutorPreference.cpu,
+        ),
+        profiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        allProfiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.selectedProfile, isNotNull);
+      expect(summary.selectedProfile!.runtimeExecutor, 'cpu');
+      expect(summary.benchmarkWinner, isNotNull);
+      expect(summary.benchmarkWinner!.runtimeExecutor, 'gpu');
+    });
   });
 
   group('gemma4AndroidVulkanFamilyBlockReason', () {
@@ -1821,10 +1865,78 @@ void main() {
       expect(policy, isNull);
     });
   });
+
+  group('AiRuntimeRepository runtime profile identity', () {
+    test('keeps distinct LiteRT rows for CPU and GPU executor variants',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.upsertProfile(
+        AiRuntimeProfilesCompanion.insert(
+          deviceKey: 'device',
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          appRuntimeVersion: aiRuntimeCalibrationVersion,
+          osVersion: 'android-test',
+          backendType: AiBackendType.androidLiteRtLm.value,
+          runtimeExecutor: const Value('cpu'),
+          runtimeProfile: const Value('standard;litert_executor=cpu'),
+          requestedRuntimeExecutor: const Value('cpu'),
+          actualRuntimeExecutor: const Value('cpu'),
+        ),
+      );
+      await repository.upsertProfile(
+        AiRuntimeProfilesCompanion.insert(
+          deviceKey: 'device',
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          appRuntimeVersion: aiRuntimeCalibrationVersion,
+          osVersion: 'android-test',
+          backendType: AiBackendType.androidLiteRtLm.value,
+          runtimeExecutor: const Value('gpu'),
+          runtimeProfile: const Value('standard;litert_executor=gpu'),
+          requestedRuntimeExecutor: const Value('gpu'),
+          actualRuntimeExecutor: const Value('gpu'),
+        ),
+      );
+
+      final profiles = await repository.getProfiles(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+
+      expect(profiles, hasLength(2));
+      expect(
+        profiles.map((profile) => profile.runtimeExecutor).toSet(),
+        {'cpu', 'gpu'},
+      );
+    });
+
+    test('setActiveModel rejects a missing model without clearing the active one',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final before = await repository.getActiveModel();
+      expect(before, isNotNull);
+
+      expect(
+        () => repository.setActiveModel('missing-model-id'),
+        throwsStateError,
+      );
+
+      final after = await repository.getActiveModel();
+      expect(after, isNotNull);
+      expect(after!.modelId, before!.modelId);
+    });
+  });
 }
 
 AiRuntimeSelectionRecord _runtimeSelection({
   required AiBackendType selectedBackend,
+  AiLiteRtExecutorPreference? selectedRuntimeExecutor,
   DateTime? lastBenchAt,
 }) {
   return AiRuntimeSelectionRecord(
@@ -1832,6 +1944,7 @@ AiRuntimeSelectionRecord _runtimeSelection({
     deviceKey: 'device',
     modelId: 'gemma-4-e2b-it-q4_k_m',
     selectedBackend: selectedBackend.value,
+    selectedRuntimeExecutor: selectedRuntimeExecutor?.value,
     rankedBackendsJson: '[]',
     selectionReason: 'Test selection.',
     calibrationState: AiCalibrationState.ready.value,
@@ -1856,14 +1969,28 @@ AiRuntimeProfileRecord _runtimeProfile({
   int realisticCaseMs = 0,
   double score = 0,
   String? failureReason,
+  String? runtimeExecutor,
+  String? runtimeProfile,
+  String? requestedRuntimeExecutor,
+  String? actualRuntimeExecutor,
 }) {
   return AiRuntimeProfileRecord(
-    id: backend.index + 1,
+    id: Object.hash(
+      backend,
+      runtimeExecutor,
+      runtimeProfile,
+      requestedRuntimeExecutor,
+      actualRuntimeExecutor,
+    ),
     deviceKey: 'device',
     modelId: 'gemma-4-e2b-it-q4_k_m',
     appRuntimeVersion: appRuntimeVersion,
     osVersion: osVersion,
     backendType: backend.value,
+    runtimeExecutor: runtimeExecutor,
+    runtimeProfile: runtimeProfile,
+    requestedRuntimeExecutor: requestedRuntimeExecutor,
+    actualRuntimeExecutor: actualRuntimeExecutor,
     available: available,
     compatible: compatible,
     successful: successful,
