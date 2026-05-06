@@ -1500,8 +1500,7 @@ void main() {
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            contains(
-                'LiteRT-LM is not packaged/implemented in this repo snapshot.'),
+            contains('LiteRT-LM'),
           ),
         ),
       );
@@ -1588,7 +1587,7 @@ void main() {
       );
     });
 
-    test('LiteRT quick benchmark records separate CPU and GPU executor rows',
+    test('LiteRT speed benchmark is disabled while mixed-device safety is hardened',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_litert_quick_benchmark_',
@@ -1632,34 +1631,24 @@ void main() {
         isAndroidRuntimeOverride: true,
       );
 
-      await manager.runSpeedBenchmarkNow();
-
-      final profiles = await repository.getProfiles(
-        deviceKey: manager.deviceKey,
-        modelId: 'gemma-4-e2b-it-litert-lm',
+      await expectLater(
+        manager.runSpeedBenchmarkNow(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('LiteRT-LM speed benchmark is temporarily disabled'),
+          ),
+        ),
       );
 
-      expect(engine.benchmarkRuntimeProfiles, hasLength(2));
-      expect(
-        engine.benchmarkRuntimeProfiles,
-        containsAll(<String>[
-          'standard;litert_executor=cpu',
-          'standard;litert_executor=gpu',
-        ]),
-      );
-      expect(
-        profiles
-            .map((profile) => profile.runtimeExecutor)
-            .whereType<String>()
-            .toSet(),
-        {'cpu', 'gpu'},
-      );
+      expect(engine.benchmarkRuntimeProfiles, isEmpty);
     });
 
-    test('Gemma 3 LiteRT quick benchmark stays CPU-only in safe mode',
+    test('LiteRT deep benchmark is disabled while mixed-device safety is hardened',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
-        'mindflow_runtime_gemma3_litert_quick_benchmark_',
+        'mindflow_runtime_litert_deep_benchmark_disabled_',
       );
       _mockPathProvider(tempDir.path);
       addTearDown(() async {
@@ -1671,14 +1660,14 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      await repository.setActiveModel('gemma-3-1b-it-litert-lm');
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
-            ..where((t) => t.modelId.equals('gemma-3-1b-it-litert-lm')))
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
           .write(
         const AiModelLibraryCompanion(
-          expectedSizeBytes: Value(584417280),
+          expectedSizeBytes: Value(2583085056),
           installState: Value(AiModelInstallState.ready),
-          installedPath: Value('/tmp/gemma3-1b-it-int4.litertlm'),
+          installedPath: Value('/tmp/gemma-4-E2B-it.litertlm'),
         ),
       );
 
@@ -1699,25 +1688,18 @@ void main() {
         isAndroidRuntimeOverride: true,
       );
 
-      await manager.runSpeedBenchmarkNow();
-
-      final profiles = await repository.getProfiles(
-        deviceKey: manager.deviceKey,
-        modelId: 'gemma-3-1b-it-litert-lm',
+      await expectLater(
+        manager.runDeepBenchmarkNow(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('LiteRT-LM deep benchmark is temporarily disabled'),
+          ),
+        ),
       );
 
-      expect(engine.benchmarkRuntimeProfiles, hasLength(1));
-      expect(
-        engine.benchmarkRuntimeProfiles.single,
-        'standard;litert_executor=cpu',
-      );
-      expect(
-        profiles
-            .map((profile) => profile.runtimeExecutor)
-            .whereType<String>()
-            .toSet(),
-        {'cpu'},
-      );
+      expect(engine.benchmarkRuntimeProfiles, isEmpty);
     });
 
     test('clearAcceleratorLock unloads runtimes before probe-only rerun',

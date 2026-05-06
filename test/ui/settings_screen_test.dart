@@ -374,6 +374,12 @@ void main() {
       repository: AiRuntimeRepository(runtimeDb),
       orchestrator: _FakeRuntimeEngine(),
       managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': false,
+        'liteRtLmRuntimeUnavailableReason':
+            'LiteRT-LM runtime failed to load: unresolved native dependency.',
+      },
+      isAndroidRuntimeOverride: true,
     );
     final activeModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-q4_k_m',
@@ -623,14 +629,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Gemma 4 E2B LiteRT-LM'), findsOneWidget);
-    expect(
-        find.textContaining('Unsupported in current engine'), findsOneWidget);
-    expect(
-      find.textContaining(
-        'LiteRT-LM is not packaged/implemented in this repo snapshot.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Unsupported in current engine'), findsOneWidget);
   });
 
   testWidgets(
@@ -962,6 +961,139 @@ void main() {
     expect(find.text('LiteRT GPU'), findsOneWidget);
     expect(find.textContaining('short chat ~31 ms'), findsOneWidget);
     expect(find.textContaining('short chat ~16 ms'), findsOneWidget);
+  });
+
+  testWidgets('settings screen disables LiteRT speed and deep benchmarks', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 5, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2583085056,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: 'device',
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: 'auto',
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'LiteRT active.',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      manualOverrideBackend: null,
+      lastFallbackReason: null,
+      lastBenchAt: null,
+      lastWarmAt: null,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith(
+            (ref) => 'Gemma 4 E2B LiteRT-LM',
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: AiSettingsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        'LiteRT speed benchmarks are paused on current builds while mixed-device safety is being hardened.',
+      ),
+      findsOneWidget,
+    );
+
+    final speedButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Run speed benchmark'),
+    );
+    final deepButton = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'Run deep benchmark'),
+    );
+
+    expect(speedButton.onPressed, isNull);
+    expect(deepButton.onPressed, isNull);
   });
 
   testWidgets(

@@ -9,7 +9,7 @@ const aiRuntimeCompatibilityVersion = 'phase8-gemma-v4';
 const aiRuntimeFamilyLlamaCppGguf = 'llama_cpp_gguf';
 const aiRuntimeFamilyLiteRtLm = 'litert_lm';
 const aiLiteRtLmUnsupportedReason =
-    'LiteRT-LM is not packaged/implemented in this repo snapshot.';
+    'LiteRT-LM is not available in this native runtime.';
 
 class AiManagedModelDefinition {
   const AiManagedModelDefinition({

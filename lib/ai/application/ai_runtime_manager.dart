@@ -2499,26 +2499,34 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> runSpeedBenchmarkNow() {
-    return _runManualRuntimeOperation(
-      reason:
-          'Manual LiteRT speed benchmark is running. Background note refinement is paused temporarily.',
-      operation: (generation) => runCalibration(
-        trigger: AiCalibrationTrigger.manualRerun,
-        allowFullBenchmark: true,
-        benchmarkScope: AiRuntimeBenchmarkScope.quick,
-        jobGeneration: generation,
-      ),
-    );
+    return _assertLiteRtManualBenchmarkAllowed(deep: false);
   }
 
   Future<void> runDeepBenchmarkNow() {
+    return _assertLiteRtManualBenchmarkAllowed(deep: true);
+  }
+
+  Future<void> _assertLiteRtManualBenchmarkAllowed({
+    required bool deep,
+  }) async {
+    final activeModel = await _ensureActiveModelInstalled();
+    if (_isLiteRtModelId(activeModel.modelId)) {
+      throw StateError(
+        deep
+            ? 'LiteRT-LM deep benchmark is temporarily disabled while mixed-device safety is being hardened. Use Run backend check and manual CPU/GPU selection for now.'
+            : 'LiteRT-LM speed benchmark is temporarily disabled while mixed-device safety is being hardened. Use Run backend check and manual CPU/GPU selection for now.',
+      );
+    }
     return _runManualRuntimeOperation(
       reason:
-          'Manual deep benchmark is running. Background note refinement is paused temporarily.',
+          deep
+              ? 'Manual deep benchmark is running. Background note refinement is paused temporarily.'
+              : 'Manual benchmark is running. Background note refinement is paused temporarily.',
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         allowFullBenchmark: true,
-        benchmarkScope: AiRuntimeBenchmarkScope.deep,
+        benchmarkScope:
+            deep ? AiRuntimeBenchmarkScope.deep : AiRuntimeBenchmarkScope.quick,
         jobGeneration: generation,
       ),
     );

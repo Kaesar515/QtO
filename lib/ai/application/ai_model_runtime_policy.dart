@@ -188,6 +188,10 @@ String? unsupportedReasonForModelIdInCurrentRuntime({
   if (explicitReason != null && explicitReason.isNotEmpty) {
     return explicitReason;
   }
+  final bridgeError = nativeRuntimeInfo['error']?.toString().trim();
+  if (bridgeError != null && bridgeError.isNotEmpty) {
+    return bridgeError;
+  }
   return aiLiteRtLmUnsupportedReason;
 }
 

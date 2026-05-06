@@ -5,6 +5,7 @@
 
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
 #include "../../third_party/litert_lm/c/engine.h"
+#include <dlfcn.h>
 #endif
 
 #ifdef __ANDROID__
@@ -36,7 +37,7 @@ namespace {
 
 constexpr const char* kLiteRtLmBackendType = "android_litert_lm";
 constexpr const char* kLiteRtLmUnavailableReason =
-    "LiteRT-LM is not packaged/implemented in this repo snapshot.";
+    "LiteRT-LM is not enabled in this native build.";
 
 std::string escape_json(const std::string& input) {
     std::string output;
@@ -78,6 +79,220 @@ using json = nlohmann::json;
 
 std::mutex g_active_session_mutex;
 LiteRtLmSession* g_active_session = nullptr;
+
+struct LiteRtLmApi {
+    std::mutex mutex;
+    void* handle = nullptr;
+    bool load_attempted = false;
+    bool available = false;
+    std::string unavailable_reason;
+
+    using SetMinLogLevelFn = void (*)(int);
+    using EngineSettingsCreateFn = LiteRtLmEngineSettings* (*)(const char*, const char*, const char*, const char*);
+    using EngineSettingsDeleteFn = void (*)(LiteRtLmEngineSettings*);
+    using EngineSettingsSetMaxNumTokensFn = void (*)(LiteRtLmEngineSettings*, int);
+    using EngineSettingsSetParallelFileSectionLoadingFn = void (*)(LiteRtLmEngineSettings*, bool);
+    using EngineCreateFn = LiteRtLmEngine* (*)(const LiteRtLmEngineSettings*);
+    using EngineDeleteFn = void (*)(LiteRtLmEngine*);
+    using EngineCreateSessionFn = LiteRtLmSession* (*)(LiteRtLmEngine*, LiteRtLmSessionConfig*);
+    using SessionConfigCreateFn = LiteRtLmSessionConfig* (*)();
+    using SessionConfigDeleteFn = void (*)(LiteRtLmSessionConfig*);
+    using SessionConfigSetApplyPromptTemplateFn = void (*)(LiteRtLmSessionConfig*, bool);
+    using SessionConfigSetMaxOutputTokensFn = void (*)(LiteRtLmSessionConfig*, int);
+    using SessionConfigSetSamplerParamsFn = void (*)(LiteRtLmSessionConfig*, const LiteRtLmSamplerParams*);
+    using SessionDeleteFn = void (*)(LiteRtLmSession*);
+    using SessionGenerateContentStreamFn = int (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t, LiteRtLmStreamCallback, void*);
+    using SessionRunPrefillFn = int (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t);
+    using SessionRunDecodeFn = LiteRtLmResponses* (*)(LiteRtLmSession*);
+    using SessionCancelProcessFn = void (*)(LiteRtLmSession*);
+    using SessionGetBenchmarkInfoFn = LiteRtLmBenchmarkInfo* (*)(LiteRtLmSession*);
+    using ResponsesDeleteFn = void (*)(LiteRtLmResponses*);
+    using ResponsesGetNumCandidatesFn = int (*)(const LiteRtLmResponses*);
+    using ResponsesGetResponseTextAtFn = const char* (*)(const LiteRtLmResponses*, int);
+    using BenchmarkInfoDeleteFn = void (*)(LiteRtLmBenchmarkInfo*);
+    using BenchmarkInfoGetTimeToFirstTokenFn = double (*)(const LiteRtLmBenchmarkInfo*);
+    using BenchmarkInfoGetTotalInitTimeInSecondFn = double (*)(const LiteRtLmBenchmarkInfo*);
+    using BenchmarkInfoGetNumPrefillTurnsFn = int (*)(const LiteRtLmBenchmarkInfo*);
+    using BenchmarkInfoGetNumDecodeTurnsFn = int (*)(const LiteRtLmBenchmarkInfo*);
+    using BenchmarkInfoGetPrefillTokenCountAtFn = int (*)(const LiteRtLmBenchmarkInfo*, int);
+    using BenchmarkInfoGetPrefillTokensPerSecAtFn = double (*)(const LiteRtLmBenchmarkInfo*, int);
+    using BenchmarkInfoGetDecodeTokenCountAtFn = int (*)(const LiteRtLmBenchmarkInfo*, int);
+    using BenchmarkInfoGetDecodeTokensPerSecAtFn = double (*)(const LiteRtLmBenchmarkInfo*, int);
+
+    SetMinLogLevelFn set_min_log_level = nullptr;
+    EngineSettingsCreateFn engine_settings_create = nullptr;
+    EngineSettingsDeleteFn engine_settings_delete = nullptr;
+    EngineSettingsSetMaxNumTokensFn engine_settings_set_max_num_tokens = nullptr;
+    EngineSettingsSetParallelFileSectionLoadingFn engine_settings_set_parallel_file_section_loading = nullptr;
+    EngineCreateFn engine_create = nullptr;
+    EngineDeleteFn engine_delete = nullptr;
+    EngineCreateSessionFn engine_create_session = nullptr;
+    SessionConfigCreateFn session_config_create = nullptr;
+    SessionConfigDeleteFn session_config_delete = nullptr;
+    SessionConfigSetApplyPromptTemplateFn session_config_set_apply_prompt_template = nullptr;
+    SessionConfigSetMaxOutputTokensFn session_config_set_max_output_tokens = nullptr;
+    SessionConfigSetSamplerParamsFn session_config_set_sampler_params = nullptr;
+    SessionDeleteFn session_delete = nullptr;
+    SessionGenerateContentStreamFn session_generate_content_stream = nullptr;
+    SessionRunPrefillFn session_run_prefill = nullptr;
+    SessionRunDecodeFn session_run_decode = nullptr;
+    SessionCancelProcessFn session_cancel_process = nullptr;
+    SessionGetBenchmarkInfoFn session_get_benchmark_info = nullptr;
+    ResponsesDeleteFn responses_delete = nullptr;
+    ResponsesGetNumCandidatesFn responses_get_num_candidates = nullptr;
+    ResponsesGetResponseTextAtFn responses_get_response_text_at = nullptr;
+    BenchmarkInfoDeleteFn benchmark_info_delete = nullptr;
+    BenchmarkInfoGetTimeToFirstTokenFn benchmark_info_get_time_to_first_token = nullptr;
+    BenchmarkInfoGetTotalInitTimeInSecondFn benchmark_info_get_total_init_time_in_second = nullptr;
+    BenchmarkInfoGetNumPrefillTurnsFn benchmark_info_get_num_prefill_turns = nullptr;
+    BenchmarkInfoGetNumDecodeTurnsFn benchmark_info_get_num_decode_turns = nullptr;
+    BenchmarkInfoGetPrefillTokenCountAtFn benchmark_info_get_prefill_token_count_at = nullptr;
+    BenchmarkInfoGetPrefillTokensPerSecAtFn benchmark_info_get_prefill_tokens_per_sec_at = nullptr;
+    BenchmarkInfoGetDecodeTokenCountAtFn benchmark_info_get_decode_token_count_at = nullptr;
+    BenchmarkInfoGetDecodeTokensPerSecAtFn benchmark_info_get_decode_tokens_per_sec_at = nullptr;
+};
+
+LiteRtLmApi& litert_api() {
+    static LiteRtLmApi api;
+    return api;
+}
+
+bool resolve_litert_symbol(
+    void* handle,
+    const char* symbol_name,
+    void** target,
+    std::string* error
+) {
+    dlerror();
+    *target = dlsym(handle, symbol_name);
+    const char* resolved_error = dlerror();
+    if (resolved_error != nullptr || *target == nullptr) {
+        if (error != nullptr) {
+            *error = std::string("Failed to resolve LiteRT-LM symbol ") +
+                symbol_name + ": " +
+                (resolved_error != nullptr ? resolved_error : "unknown error");
+        }
+        return false;
+    }
+    return true;
+}
+
+bool ensure_litert_api_loaded(std::string* error) {
+    auto& api = litert_api();
+    std::lock_guard<std::mutex> lock(api.mutex);
+    if (api.available) {
+        if (error != nullptr) {
+            error->clear();
+        }
+        return true;
+    }
+    if (api.load_attempted) {
+        if (error != nullptr) {
+            *error = api.unavailable_reason;
+        }
+        return false;
+    }
+
+    api.load_attempted = true;
+    api.handle = dlopen("liblitert_lm_c_api.so", RTLD_NOW | RTLD_LOCAL);
+    if (api.handle == nullptr) {
+        const char* loader_error = dlerror();
+        api.unavailable_reason = std::string("LiteRT-LM runtime failed to load: ") +
+            (loader_error != nullptr ? loader_error : "unknown loader error");
+        if (error != nullptr) {
+            *error = api.unavailable_reason;
+        }
+        return false;
+    }
+
+    struct SymbolBinding {
+        const char* name;
+        void** target;
+    };
+    SymbolBinding bindings[] = {
+        {"litert_lm_set_min_log_level", reinterpret_cast<void**>(&api.set_min_log_level)},
+        {"litert_lm_engine_settings_create", reinterpret_cast<void**>(&api.engine_settings_create)},
+        {"litert_lm_engine_settings_delete", reinterpret_cast<void**>(&api.engine_settings_delete)},
+        {"litert_lm_engine_settings_set_max_num_tokens", reinterpret_cast<void**>(&api.engine_settings_set_max_num_tokens)},
+        {"litert_lm_engine_settings_set_parallel_file_section_loading", reinterpret_cast<void**>(&api.engine_settings_set_parallel_file_section_loading)},
+        {"litert_lm_engine_create", reinterpret_cast<void**>(&api.engine_create)},
+        {"litert_lm_engine_delete", reinterpret_cast<void**>(&api.engine_delete)},
+        {"litert_lm_engine_create_session", reinterpret_cast<void**>(&api.engine_create_session)},
+        {"litert_lm_session_config_create", reinterpret_cast<void**>(&api.session_config_create)},
+        {"litert_lm_session_config_delete", reinterpret_cast<void**>(&api.session_config_delete)},
+        {"litert_lm_session_config_set_apply_prompt_template", reinterpret_cast<void**>(&api.session_config_set_apply_prompt_template)},
+        {"litert_lm_session_config_set_max_output_tokens", reinterpret_cast<void**>(&api.session_config_set_max_output_tokens)},
+        {"litert_lm_session_config_set_sampler_params", reinterpret_cast<void**>(&api.session_config_set_sampler_params)},
+        {"litert_lm_session_delete", reinterpret_cast<void**>(&api.session_delete)},
+        {"litert_lm_session_generate_content_stream", reinterpret_cast<void**>(&api.session_generate_content_stream)},
+        {"litert_lm_session_run_prefill", reinterpret_cast<void**>(&api.session_run_prefill)},
+        {"litert_lm_session_run_decode", reinterpret_cast<void**>(&api.session_run_decode)},
+        {"litert_lm_session_cancel_process", reinterpret_cast<void**>(&api.session_cancel_process)},
+        {"litert_lm_session_get_benchmark_info", reinterpret_cast<void**>(&api.session_get_benchmark_info)},
+        {"litert_lm_responses_delete", reinterpret_cast<void**>(&api.responses_delete)},
+        {"litert_lm_responses_get_num_candidates", reinterpret_cast<void**>(&api.responses_get_num_candidates)},
+        {"litert_lm_responses_get_response_text_at", reinterpret_cast<void**>(&api.responses_get_response_text_at)},
+        {"litert_lm_benchmark_info_delete", reinterpret_cast<void**>(&api.benchmark_info_delete)},
+        {"litert_lm_benchmark_info_get_time_to_first_token", reinterpret_cast<void**>(&api.benchmark_info_get_time_to_first_token)},
+        {"litert_lm_benchmark_info_get_total_init_time_in_second", reinterpret_cast<void**>(&api.benchmark_info_get_total_init_time_in_second)},
+        {"litert_lm_benchmark_info_get_num_prefill_turns", reinterpret_cast<void**>(&api.benchmark_info_get_num_prefill_turns)},
+        {"litert_lm_benchmark_info_get_num_decode_turns", reinterpret_cast<void**>(&api.benchmark_info_get_num_decode_turns)},
+        {"litert_lm_benchmark_info_get_prefill_token_count_at", reinterpret_cast<void**>(&api.benchmark_info_get_prefill_token_count_at)},
+        {"litert_lm_benchmark_info_get_prefill_tokens_per_sec_at", reinterpret_cast<void**>(&api.benchmark_info_get_prefill_tokens_per_sec_at)},
+        {"litert_lm_benchmark_info_get_decode_token_count_at", reinterpret_cast<void**>(&api.benchmark_info_get_decode_token_count_at)},
+        {"litert_lm_benchmark_info_get_decode_tokens_per_sec_at", reinterpret_cast<void**>(&api.benchmark_info_get_decode_tokens_per_sec_at)},
+    };
+
+    for (const auto& binding : bindings) {
+        if (!resolve_litert_symbol(api.handle, binding.name, binding.target, &api.unavailable_reason)) {
+            dlclose(api.handle);
+            api.handle = nullptr;
+            if (error != nullptr) {
+                *error = api.unavailable_reason;
+            }
+            return false;
+        }
+    }
+
+    api.available = true;
+    api.unavailable_reason.clear();
+    if (error != nullptr) {
+        error->clear();
+    }
+    return true;
+}
+
+#define litert_lm_set_min_log_level litert_api().set_min_log_level
+#define litert_lm_engine_settings_create litert_api().engine_settings_create
+#define litert_lm_engine_settings_delete litert_api().engine_settings_delete
+#define litert_lm_engine_settings_set_max_num_tokens litert_api().engine_settings_set_max_num_tokens
+#define litert_lm_engine_settings_set_parallel_file_section_loading litert_api().engine_settings_set_parallel_file_section_loading
+#define litert_lm_engine_create litert_api().engine_create
+#define litert_lm_engine_delete litert_api().engine_delete
+#define litert_lm_engine_create_session litert_api().engine_create_session
+#define litert_lm_session_config_create litert_api().session_config_create
+#define litert_lm_session_config_delete litert_api().session_config_delete
+#define litert_lm_session_config_set_apply_prompt_template litert_api().session_config_set_apply_prompt_template
+#define litert_lm_session_config_set_max_output_tokens litert_api().session_config_set_max_output_tokens
+#define litert_lm_session_config_set_sampler_params litert_api().session_config_set_sampler_params
+#define litert_lm_session_delete litert_api().session_delete
+#define litert_lm_session_generate_content_stream litert_api().session_generate_content_stream
+#define litert_lm_session_run_prefill litert_api().session_run_prefill
+#define litert_lm_session_run_decode litert_api().session_run_decode
+#define litert_lm_session_cancel_process litert_api().session_cancel_process
+#define litert_lm_session_get_benchmark_info litert_api().session_get_benchmark_info
+#define litert_lm_responses_delete litert_api().responses_delete
+#define litert_lm_responses_get_num_candidates litert_api().responses_get_num_candidates
+#define litert_lm_responses_get_response_text_at litert_api().responses_get_response_text_at
+#define litert_lm_benchmark_info_delete litert_api().benchmark_info_delete
+#define litert_lm_benchmark_info_get_time_to_first_token litert_api().benchmark_info_get_time_to_first_token
+#define litert_lm_benchmark_info_get_total_init_time_in_second litert_api().benchmark_info_get_total_init_time_in_second
+#define litert_lm_benchmark_info_get_num_prefill_turns litert_api().benchmark_info_get_num_prefill_turns
+#define litert_lm_benchmark_info_get_num_decode_turns litert_api().benchmark_info_get_num_decode_turns
+#define litert_lm_benchmark_info_get_prefill_token_count_at litert_api().benchmark_info_get_prefill_token_count_at
+#define litert_lm_benchmark_info_get_prefill_tokens_per_sec_at litert_api().benchmark_info_get_prefill_tokens_per_sec_at
+#define litert_lm_benchmark_info_get_decode_token_count_at litert_api().benchmark_info_get_decode_token_count_at
+#define litert_lm_benchmark_info_get_decode_tokens_per_sec_at litert_api().benchmark_info_get_decode_tokens_per_sec_at
 
 void ai_core_log(const char* level, const std::string& message) {
     const std::string formatted =
@@ -611,19 +826,19 @@ std::string sanitize_chat_response(
 
 using EngineSettingsPtr = std::unique_ptr<
     LiteRtLmEngineSettings,
-    decltype(&litert_lm_engine_settings_delete)>;
+    LiteRtLmApi::EngineSettingsDeleteFn>;
 using EnginePtr =
-    std::unique_ptr<LiteRtLmEngine, decltype(&litert_lm_engine_delete)>;
+    std::unique_ptr<LiteRtLmEngine, LiteRtLmApi::EngineDeleteFn>;
 using SessionConfigPtr = std::unique_ptr<
     LiteRtLmSessionConfig,
-    decltype(&litert_lm_session_config_delete)>;
+    LiteRtLmApi::SessionConfigDeleteFn>;
 using SessionPtr =
-    std::unique_ptr<LiteRtLmSession, decltype(&litert_lm_session_delete)>;
+    std::unique_ptr<LiteRtLmSession, LiteRtLmApi::SessionDeleteFn>;
 using ResponsesPtr =
-    std::unique_ptr<LiteRtLmResponses, decltype(&litert_lm_responses_delete)>;
+    std::unique_ptr<LiteRtLmResponses, LiteRtLmApi::ResponsesDeleteFn>;
 using BenchmarkInfoPtr = std::unique_ptr<
     LiteRtLmBenchmarkInfo,
-    decltype(&litert_lm_benchmark_info_delete)>;
+    LiteRtLmApi::BenchmarkInfoDeleteFn>;
 
 EngineSettingsPtr create_engine_settings(
     const char* model_path,
@@ -637,7 +852,7 @@ EngineSettingsPtr create_engine_settings(
             nullptr,
             nullptr
         ),
-        &litert_lm_engine_settings_delete
+        litert_lm_engine_settings_delete
     );
     if (!settings) {
         return settings;
@@ -657,7 +872,7 @@ SessionConfigPtr create_session_config(
 ) {
     SessionConfigPtr config(
         litert_lm_session_config_create(),
-        &litert_lm_session_config_delete
+        litert_lm_session_config_delete
     );
     if (!config) {
         return config;
@@ -710,7 +925,7 @@ BenchmarkMetrics benchmark_metrics_from_session(
 
     BenchmarkInfoPtr benchmark_info(
         litert_lm_session_get_benchmark_info(session),
-        &litert_lm_benchmark_info_delete
+        litert_lm_benchmark_info_delete
     );
     if (!benchmark_info) {
         return metrics;
@@ -849,7 +1064,7 @@ GenerationResult run_generation_stream_collect(
 
     SessionPtr session(
         litert_lm_engine_create_session(engine, config.get()),
-        &litert_lm_session_delete
+        litert_lm_session_delete
     );
     if (!session) {
         result.error = "Failed to create LiteRT-LM session.";
@@ -939,7 +1154,7 @@ GenerationResult run_generation(
 
     SessionPtr session(
         litert_lm_engine_create_session(engine, config.get()),
-        &litert_lm_session_delete
+        litert_lm_session_delete
     );
     if (!session) {
         result.error = "Failed to create LiteRT-LM session.";
@@ -979,7 +1194,7 @@ GenerationResult run_generation(
 
     ResponsesPtr responses(
         litert_lm_session_run_decode(session.get()),
-        &litert_lm_responses_delete
+        litert_lm_responses_delete
     );
     const auto finished_at = std::chrono::steady_clock::now();
 
@@ -1053,7 +1268,7 @@ EngineSelection create_engine_for_runtime_profile(
 
         EnginePtr engine(
             litert_lm_engine_create(settings.get()),
-            &litert_lm_engine_delete
+            litert_lm_engine_delete
         );
         if (engine) {
             return EngineSelection{
@@ -1071,7 +1286,7 @@ EngineSelection create_engine_for_runtime_profile(
     }
 
     return EngineSelection{
-        EnginePtr(nullptr, &litert_lm_engine_delete),
+        EnginePtr(nullptr, litert_lm_engine_delete),
         std::string(),
         combined_failure_reason.empty()
             ? "LiteRT-LM could not initialize CPU or GPU runtime."
@@ -1091,6 +1306,9 @@ public:
         const char* runtime_profile
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (!ensure_litert_api_loaded(&last_error_)) {
+            return false;
+        }
         if (!is_litert_lm_backend(backend_type)) {
             last_error_ = "LiteRT-LM adapter only supports android_litert_lm.";
             return false;
@@ -1145,6 +1363,9 @@ public:
 
     bool set_runtime_profile(const char* runtime_profile) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (!ensure_litert_api_loaded(&last_error_)) {
+            return false;
+        }
         const std::string profile =
             runtime_profile != nullptr ? runtime_profile : "standard";
         if (engine_ == nullptr) {
@@ -1443,11 +1664,16 @@ public:
     std::string benchmark_backend(
         const char* model_path,
         const char* backend_type,
-        const char* prompt_text,
-        const char* operation_mode,
-        int max_gen_tokens
+            const char* prompt_text,
+            const char* operation_mode,
+            int max_gen_tokens
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (!ensure_litert_api_loaded(&last_error_)) {
+            return std::string("{\"success\":false,\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
         const std::string basename =
             basename_from_path(model_path != nullptr ? model_path : "");
         if (!is_litert_lm_backend(backend_type)) {
@@ -1549,6 +1775,10 @@ public:
 
     static void request_global_cancel() {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        std::string ignored;
+        if (!ensure_litert_api_loaded(&ignored)) {
+            return;
+        }
         std::lock_guard<std::mutex> lock(g_active_session_mutex);
         if (g_active_session != nullptr) {
             litert_lm_session_cancel_process(g_active_session);
@@ -1595,6 +1825,31 @@ private:
 #endif
     std::string last_error_;
 };
+
+bool litert_lm_runtime_available(std::string* unavailable_reason) {
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+    std::string resolved_error;
+    const bool available = ensure_litert_api_loaded(&resolved_error);
+    if (unavailable_reason != nullptr) {
+        *unavailable_reason = available ? std::string() : resolved_error;
+    }
+    return available;
+#else
+    if (unavailable_reason != nullptr) {
+        *unavailable_reason = kLiteRtLmUnavailableReason;
+    }
+    return false;
+#endif
+}
+
+const char* litert_lm_runtime_unavailable_reason() {
+    static std::string reason;
+    const bool available = litert_lm_runtime_available(&reason);
+    if (available) {
+        reason.clear();
+    }
+    return reason.c_str();
+}
 
 LiteRtLmAdapter* create_litert_lm_adapter() {
     return new LiteRtLmAdapter();
@@ -1661,9 +1916,13 @@ std::string litert_lm_adapter_probe_backend(
     const char* model_path,
     const char* backend_type
 ) {
+    const char* unavailable_reason = litert_lm_runtime_unavailable_reason();
     return adapter == nullptr
         ? std::string("{\"available\":false,\"compatible\":false,\"reason\":\"") +
-              escape_json(kLiteRtLmUnavailableReason) +
+              escape_json(unavailable_reason != nullptr &&
+                                  unavailable_reason[0] != '\0'
+                              ? unavailable_reason
+                              : kLiteRtLmUnavailableReason) +
               "\"}"
         : adapter->probe_backend(model_path, backend_type);
 }
@@ -1676,9 +1935,13 @@ std::string litert_lm_adapter_benchmark_backend(
     const char* operation_mode,
     int max_gen_tokens
 ) {
+    const char* unavailable_reason = litert_lm_runtime_unavailable_reason();
     return adapter == nullptr
         ? std::string("{\"success\":false,\"error\":\"") +
-              escape_json(kLiteRtLmUnavailableReason) +
+              escape_json(unavailable_reason != nullptr &&
+                                  unavailable_reason[0] != '\0'
+                              ? unavailable_reason
+                              : kLiteRtLmUnavailableReason) +
               "\"}"
         : adapter->benchmark_backend(
               model_path,
@@ -1690,7 +1953,13 @@ std::string litert_lm_adapter_benchmark_backend(
 }
 
 const char* litert_lm_adapter_last_error(LiteRtLmAdapter* adapter) {
-    return adapter == nullptr ? kLiteRtLmUnavailableReason : adapter->last_error_c_str();
+    if (adapter != nullptr) {
+        return adapter->last_error_c_str();
+    }
+    const char* unavailable_reason = litert_lm_runtime_unavailable_reason();
+    return unavailable_reason != nullptr && unavailable_reason[0] != '\0'
+        ? unavailable_reason
+        : kLiteRtLmUnavailableReason;
 }
 
 void litert_lm_adapter_request_global_cancel() {

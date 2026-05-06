@@ -167,6 +167,30 @@ function Get-DynamicNeededEntries {
     return @($entries)
 }
 
+function Get-UndefinedDynamicSymbols {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    if (-not (Test-Path $ReadElfPath)) {
+        throw "llvm-readelf was not found: $ReadElfPath"
+    }
+
+    $output = & $ReadElfPath -Ws $LibraryPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "llvm-readelf failed for $LibraryPath"
+    }
+
+    $symbols = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($line in $output) {
+        if ($line -match '\bUND\b\s+([A-Za-z0-9_@.$]+)$') {
+            [void]$symbols.Add($Matches[1])
+        }
+    }
+    return @($symbols)
+}
+
 function Test-IsPlainSoname {
     param(
         [Parameter(Mandatory = $true)]
@@ -264,6 +288,45 @@ foreach ($abiName in $Abi) {
                 Status = "invalid_needed_entry"
                 BuildPath = $neededEntry
                 PackagedPath = $library.FullName
+            }
+        }
+    }
+
+    if ($packagedManifest.ContainsKey("libmindflow_ai.so")) {
+        $mindflowLibrary = $packagedManifest["libmindflow_ai.so"]
+        $mindflowNeededEntries = Get-DynamicNeededEntries -LibraryPath $mindflowLibrary.FullName
+        if ($mindflowNeededEntries -contains "liblitert_lm_c_api.so") {
+            $overallFailures += [pscustomobject]@{
+                Abi = $abiName
+                Library = "libmindflow_ai.so"
+                Status = "litert_hard_linked"
+                BuildPath = "liblitert_lm_c_api.so"
+                PackagedPath = $mindflowLibrary.FullName
+            }
+        }
+
+        $mindflowUndefinedSymbols = Get-UndefinedDynamicSymbols -LibraryPath $mindflowLibrary.FullName
+        foreach ($symbol in $mindflowUndefinedSymbols | Where-Object { $_ -like "litert_lm_*" }) {
+            $overallFailures += [pscustomobject]@{
+                Abi = $abiName
+                Library = "libmindflow_ai.so"
+                Status = "litert_symbol_import"
+                BuildPath = $symbol
+                PackagedPath = $mindflowLibrary.FullName
+            }
+        }
+    }
+
+    if ($packagedHasLiteRtLm) {
+        $liteRtLibrary = $packagedManifest["liblitert_lm_c_api.so"]
+        $liteRtUndefinedSymbols = Get-UndefinedDynamicSymbols -LibraryPath $liteRtLibrary.FullName
+        if ($liteRtUndefinedSymbols | Where-Object { $_ -like "_Unwind_Resume*" }) {
+            $overallFailures += [pscustomobject]@{
+                Abi = $abiName
+                Library = "liblitert_lm_c_api.so"
+                Status = "unresolved_unwind_symbol"
+                BuildPath = "_Unwind_Resume"
+                PackagedPath = $liteRtLibrary.FullName
             }
         }
     }

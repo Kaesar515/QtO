@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include "../include/ai_api.h"
 #include "llama.h"
+#include "engine/litert_lm_adapter.h"
 #include "engine/mindflow_ai_engine.h"
 
 namespace ai_core {
@@ -45,6 +46,34 @@ bool native_log_path_exists(const char* log_file_path) {
     }
     struct stat info {};
     return stat(log_file_path, &info) == 0;
+}
+
+std::string escape_json_text(const std::string& input) {
+    std::string output;
+    output.reserve(input.size() + 8);
+    for (const char ch : input) {
+        switch (ch) {
+            case '\\':
+                output += "\\\\";
+                break;
+            case '"':
+                output += "\\\"";
+                break;
+            case '\n':
+                output += "\\n";
+                break;
+            case '\r':
+                output += "\\r";
+                break;
+            case '\t':
+                output += "\\t";
+                break;
+            default:
+                output += ch;
+                break;
+        }
+    }
+    return output;
 }
 
 }  // namespace
@@ -118,15 +147,11 @@ AI_API const char* ai_runtime_info(void) {
 #else
     static constexpr const char* k_android_vulkan_bf16_shaders_enabled = "false";
 #endif
-#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
-    static constexpr const char* k_supports_litert_lm_runtime = "true";
-    static constexpr const char* k_litert_lm_runtime_unavailable_reason = "";
-#else
-    static constexpr const char* k_supports_litert_lm_runtime = "false";
-    static constexpr const char* k_litert_lm_runtime_unavailable_reason =
-        "LiteRT-LM is not packaged/implemented in this repo snapshot.";
-#endif
-    static const std::string payload =
+    std::string litert_unavailable_reason;
+    const bool supports_litert_lm_runtime =
+        litert_lm_runtime_available(&litert_unavailable_reason);
+    static std::string payload;
+    payload =
         std::string("{")
         + "\"nativeBuildStamp\":\"" MINDFLOW_NATIVE_BUILD_STAMP "\","
         + "\"runtimeCompatibilityVersion\":\"" MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "\","
@@ -137,8 +162,8 @@ AI_API const char* ai_runtime_info(void) {
         + "\"gemma4GenerationPrompt\":\"model_turn_only\","
         + "\"gemma4AddsThoughtChannel\":false,"
         + "\"androidVulkanBf16ShadersEnabled\":" + k_android_vulkan_bf16_shaders_enabled + ","
-        + "\"supportsLiteRtLmRuntime\":" + k_supports_litert_lm_runtime + ","
-        + "\"liteRtLmRuntimeUnavailableReason\":\"" + k_litert_lm_runtime_unavailable_reason + "\","
+        + "\"supportsLiteRtLmRuntime\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
+        + "\"liteRtLmRuntimeUnavailableReason\":\"" + escape_json_text(litert_unavailable_reason) + "\","
         + "\"supportsBackendProfile\":true,"
         + "\"supportsStreamingChat\":true,"
         + "\"supportsBackendProbe\":true,"

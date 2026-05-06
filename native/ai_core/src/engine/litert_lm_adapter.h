@@ -7,6 +7,9 @@ namespace ai_core {
 
 class LiteRtLmAdapter;
 
+bool litert_lm_runtime_available(std::string* unavailable_reason = nullptr);
+const char* litert_lm_runtime_unavailable_reason();
+
 LiteRtLmAdapter* create_litert_lm_adapter();
 void destroy_litert_lm_adapter(LiteRtLmAdapter* adapter);
 

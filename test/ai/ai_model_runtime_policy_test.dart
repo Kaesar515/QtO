@@ -187,6 +187,20 @@ void main() {
       );
     });
 
+    test('surfaces the native bridge load error for LiteRT-LM when present', () {
+      expect(
+        unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          nativeRuntimeInfo: const <String, Object?>{
+            'available': false,
+            'error':
+                'Failed to load dynamic library libmindflow_ai.so because liblitert_lm_c_api.so could not resolve _Unwind_Resume.',
+          },
+        ),
+        'Failed to load dynamic library libmindflow_ai.so because liblitert_lm_c_api.so could not resolve _Unwind_Resume.',
+      );
+    });
+
     test('allows LiteRT-LM when native runtime support is explicit', () {
       expect(
         unsupportedReasonForModelIdInCurrentRuntime(

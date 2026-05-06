@@ -76,12 +76,6 @@ if(MINDFLOW_ENABLE_LITERT_LM)
         message(FATAL_ERROR "LiteRT-LM C API library was not found at ${MINDFLOW_LITERT_LM_C_API_LIB}")
     endif()
 
-    add_library(litert_lm_c_api SHARED IMPORTED)
-    set_target_properties(litert_lm_c_api PROPERTIES
-        IMPORTED_LOCATION "${MINDFLOW_LITERT_LM_C_API_LIB}"
-        IMPORTED_NO_SONAME TRUE
-    )
-
     target_include_directories(mindflow_ai PRIVATE
         "${MINDFLOW_LITERT_LM_ROOT}"
         "${MINDFLOW_LITERT_LM_ROOT}/include"
@@ -100,10 +94,6 @@ if(ANDROID)
     target_link_libraries(mindflow_ai PRIVATE llama common log)
 else()
     target_link_libraries(mindflow_ai PRIVATE llama common)
-endif()
-
-if(MINDFLOW_ENABLE_LITERT_LM)
-    target_link_libraries(mindflow_ai PRIVATE litert_lm_c_api)
 endif()
 
 target_compile_definitions(mindflow_ai PRIVATE
