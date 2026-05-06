@@ -1334,7 +1334,7 @@ void main() {
   });
 
   group('managed model flow', () {
-    test('seeds Gemma GGUF as the manual-local active model', () async {
+    test('seeds Gemma 4 LiteRT-LM as the default active model', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
@@ -1343,10 +1343,55 @@ void main() {
       final model = await repository.getActiveModel();
 
       expect(model, isNotNull);
-      expect(model!.modelId, 'gemma-4-e2b-it-q4_k_m');
-      expect(model.installSource, AiModelInstallSource.manualLocalFile);
+      expect(model!.modelId, 'gemma-4-e2b-it-litert-lm');
+      expect(model.installSource, AiModelInstallSource.appManagedDownload);
       expect(model.installState, AiModelInstallState.notDownloaded);
       expect(model.isPreinstalled, isFalse);
+    });
+
+    test(
+        'initialize falls back to GGUF when the default LiteRT model is unsupported in the current native runtime',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_default_litert_fallback_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': false,
+          'error': 'LiteRT unavailable on this native runtime.',
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Test fallback selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.initialize();
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-q4_k_m');
     });
 
     test(
@@ -1492,6 +1537,11 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': false,
+          'error': 'LiteRT-LM is not available in this native runtime.',
+        },
+        isAndroidRuntimeOverride: true,
       );
 
       await expectLater(
@@ -1631,18 +1681,73 @@ void main() {
         isAndroidRuntimeOverride: true,
       );
 
+      await manager.runSpeedBenchmarkNow();
+
+      expect(
+        engine.benchmarkRuntimeProfiles,
+        containsAll(<String>[
+          'standard;litert_executor=cpu',
+          'standard;litert_executor=gpu',
+        ]),
+      );
+    });
+
+    test('LiteRT quick benchmark is limited to one run per app session',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_quick_benchmark_once_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(2583085056),
+          installState: Value(AiModelInstallState.ready),
+          installedPath: Value('/tmp/gemma-4-E2B-it.litertlm'),
+        ),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        manualLocalModelDetector: (model) async {
+          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
+            return '/tmp/gemma3-1b-it-int4.litertlm';
+          }
+          return null;
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runSpeedBenchmarkNow();
+
       await expectLater(
         manager.runSpeedBenchmarkNow(),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            contains('LiteRT-LM speed benchmark is temporarily disabled'),
+            contains('already ran once in this app session'),
           ),
         ),
       );
-
-      expect(engine.benchmarkRuntimeProfiles, isEmpty);
     });
 
     test('LiteRT deep benchmark is disabled while mixed-device safety is hardened',
@@ -1694,7 +1799,7 @@ void main() {
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            contains('LiteRT-LM deep benchmark is temporarily disabled'),
+            contains('LiteRT-LM deep benchmark stays disabled'),
           ),
         ),
       );

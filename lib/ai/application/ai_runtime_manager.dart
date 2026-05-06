@@ -1627,6 +1627,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void>? _initializeFuture;
   Future<void>? _calibrationFuture;
   int _runtimeJobGeneration = 0;
+  bool _liteRtQuickBenchmarkRanThisSession = false;
   Future<void> _manualRuntimeOperationTail = Future<void>.value();
   int _activeInferenceCount = 0;
   int _activeBackgroundInferenceCount = 0;
@@ -2439,6 +2440,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           deviceKey: deviceKey,
           modelId: activeModel.modelId,
         );
+        _liteRtQuickBenchmarkRanThisSession = false;
 
         const resetReason =
             'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
@@ -2499,23 +2501,29 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> runSpeedBenchmarkNow() {
-    return _assertLiteRtManualBenchmarkAllowed(deep: false);
+    return _runLiteRtAwareManualBenchmark(deep: false);
   }
 
   Future<void> runDeepBenchmarkNow() {
-    return _assertLiteRtManualBenchmarkAllowed(deep: true);
+    return _runLiteRtAwareManualBenchmark(deep: true);
   }
 
-  Future<void> _assertLiteRtManualBenchmarkAllowed({
+  Future<void> _runLiteRtAwareManualBenchmark({
     required bool deep,
   }) async {
     final activeModel = await _ensureActiveModelInstalled();
     if (_isLiteRtModelId(activeModel.modelId)) {
-      throw StateError(
-        deep
-            ? 'LiteRT-LM deep benchmark is temporarily disabled while mixed-device safety is being hardened. Use Run backend check and manual CPU/GPU selection for now.'
-            : 'LiteRT-LM speed benchmark is temporarily disabled while mixed-device safety is being hardened. Use Run backend check and manual CPU/GPU selection for now.',
-      );
+      if (deep) {
+        throw StateError(
+          'LiteRT-LM deep benchmark stays disabled on the current build to avoid the heavier mixed-device timing loop. Use the quick CPU-vs-GPU benchmark instead.',
+        );
+      }
+      if (_liteRtQuickBenchmarkRanThisSession) {
+        throw StateError(
+          'LiteRT-LM quick benchmark already ran once in this app session. Clear accelerator lock or restart the app before running it again.',
+        );
+      }
+      _liteRtQuickBenchmarkRanThisSession = true;
     }
     return _runManualRuntimeOperation(
       reason:
@@ -3094,7 +3102,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     await _refreshDownloadedManagedModels();
     var activeModel = await repository.getActiveModel();
     if (activeModel == null) {
-      final fallbackDefinition = aiDefaultManagedModelDefinition;
+      final fallbackDefinition = _bestDefaultModelDefinitionForCurrentRuntime();
       await repository.setActiveModel(fallbackDefinition.modelId);
       activeModel = await repository.getActiveModel();
     }
@@ -3106,7 +3114,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       nativeRuntimeInfo: _nativeRuntimeInfo,
     );
     if (unsupportedReason != null) {
-      final fallbackDefinition = aiDefaultManagedModelDefinition;
+      final fallbackDefinition = _bestDefaultModelDefinitionForCurrentRuntime();
       await repository.recordEvent(
         deviceKey: deviceKey,
         modelId: activeModel.modelId,
@@ -3140,6 +3148,27 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
     }
     return activeModel;
+  }
+
+  AiManagedModelDefinition _bestDefaultModelDefinitionForCurrentRuntime() {
+    final preferred = aiDefaultManagedModelDefinition;
+    if (unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: preferred.modelId,
+          nativeRuntimeInfo: _nativeRuntimeInfo,
+        ) ==
+        null) {
+      return preferred;
+    }
+    for (final definition in aiAllManagedModelDefinitions) {
+      if (unsupportedReasonForModelIdInCurrentRuntime(
+            modelId: definition.modelId,
+            nativeRuntimeInfo: _nativeRuntimeInfo,
+          ) ==
+          null) {
+        return definition;
+      }
+    }
+    return preferred;
   }
 
   Future<AiManagedModel> _ensureInstalledModelById(String modelId) async {
@@ -5957,9 +5986,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   AiLiteRtExecutorPreference _defaultLiteRtExecutorForModel(String modelId) {
-    return modelId == _gemma3LiteRtModelId
-        ? AiLiteRtExecutorPreference.cpu
-        : AiLiteRtExecutorPreference.auto;
+    return AiLiteRtExecutorPreference.cpu;
   }
 
   AiLiteRtExecutorPreference _decodeLiteRtExecutorOrDefault({

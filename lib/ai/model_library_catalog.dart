@@ -58,16 +58,18 @@ const aiBundledModelDefinitions = <AiManagedModelDefinition>[];
 
 const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
   AiManagedModelDefinition(
-    modelId: 'gemma-4-e2b-it-q4_k_m',
-    displayName: aiGemma4GgufModelLabel,
-    fileName: aiGemma4GgufModelName,
-    quantization: 'Q4_K_M',
+    modelId: 'gemma-4-e2b-it-litert-lm',
+    displayName: aiGemma4LiteRtModelLabel,
+    fileName: aiGemma4LiteRtModelName,
+    quantization: 'LiteRT-LM',
     runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
-    runtimeFamily: aiRuntimeFamilyLlamaCppGguf,
+    runtimeFamily: aiRuntimeFamilyLiteRtLm,
     preinstalled: false,
     defaultActive: true,
-    installSource: AiModelInstallSource.manualLocalFile,
-    expectedSizeBytes: 3427873312,
+    installSource: AiModelInstallSource.appManagedDownload,
+    expectedSizeBytes: 2583085056,
+    checksum:
+        'sha256:ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,
@@ -80,18 +82,16 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     },
   ),
   AiManagedModelDefinition(
-    modelId: 'gemma-4-e2b-it-litert-lm',
-    displayName: aiGemma4LiteRtModelLabel,
-    fileName: aiGemma4LiteRtModelName,
-    quantization: 'LiteRT-LM',
+    modelId: 'gemma-4-e2b-it-q4_k_m',
+    displayName: aiGemma4GgufModelLabel,
+    fileName: aiGemma4GgufModelName,
+    quantization: 'Q4_K_M',
     runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
-    runtimeFamily: aiRuntimeFamilyLiteRtLm,
+    runtimeFamily: aiRuntimeFamilyLlamaCppGguf,
     preinstalled: false,
     defaultActive: false,
-    installSource: AiModelInstallSource.appManagedDownload,
-    expectedSizeBytes: 2583085056,
-    checksum:
-        'sha256:ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
+    installSource: AiModelInstallSource.manualLocalFile,
+    expectedSizeBytes: 3427873312,
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,
@@ -132,7 +132,9 @@ const aiAllManagedModelDefinitions = <AiManagedModelDefinition>[
   ...aiOptionalModelDefinitions,
 ];
 
-final aiDefaultManagedModelDefinition = aiOptionalModelDefinitions.first;
+final aiDefaultManagedModelDefinition = aiOptionalModelDefinitions.firstWhere(
+  (definition) => definition.defaultActive,
+);
 
 String defaultInstallStateForManagedModel(AiManagedModelDefinition definition) {
   return definition.preinstalled

@@ -123,7 +123,7 @@ class AiSettingsSection extends ConsumerWidget {
           final activeRuntimeFamily = activeModel == null
               ? null
               : runtimeFamilyForModelIdOrThrow(activeModel.modelId);
-          final liteRtBenchmarksPaused =
+          final liteRtDeepBenchmarkDisabled =
               activeRuntimeFamily == aiRuntimeFamilyLiteRtLm;
           final liteRtExecutorPreference =
               activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
@@ -280,7 +280,9 @@ class AiSettingsSection extends ConsumerWidget {
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
-                  for (final model in models)
+                  for (final model in models.where(
+                    (model) => model.modelId != 'gemma-4-e2b-it-q4_k_m',
+                  ))
                     () {
                       final unsupportedReason =
                           unsupportedReasonForModelIdInCurrentRuntime(
@@ -521,15 +523,15 @@ class AiSettingsSection extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                     Text(
-                      liteRtBenchmarksPaused
-                          ? 'Backend check safely verifies CPU and accelerators. LiteRT speed benchmarks are paused on current builds while mixed-device safety is being hardened.'
+                      liteRtDeepBenchmarkDisabled
+                          ? 'Backend check safely verifies CPU and accelerators. Run speed benchmark when you want practical LiteRT CPU-vs-GPU timing numbers on this device.'
                           : 'Backend check safely verifies CPU and accelerators. Gemma on Android can choose a compatible GPU before CPU-vs-GPU speed numbers exist; run speed benchmark when you want practical timing numbers.',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      liteRtBenchmarksPaused
-                          ? 'Use Run backend check plus manual LiteRT CPU/GPU selection for now. This avoids the heavier mixed-device timing loop that can destabilize weaker phones or overheat faster ones.'
+                      liteRtDeepBenchmarkDisabled
+                          ? 'LiteRT quick benchmark stays available, but deep benchmark remains off on current builds to avoid the heavier mixed-device timing loop that can destabilize weaker phones or overheat faster ones.'
                           : 'Quick benchmark now shortens itself on heavier local models and can stop early when one backend is already losing. Use deep benchmark only for slower investigation work.',
                       style: theme.textTheme.bodySmall,
                     ),
@@ -563,9 +565,7 @@ class AiSettingsSection extends ConsumerWidget {
                         child: const Text('Run backend check'),
                       ),
                         FilledButton.tonalIcon(
-                          onPressed: liteRtBenchmarksPaused
-                              ? null
-                              : () => _runAction(
+                          onPressed: () => _runAction(
                                     context,
                                     () async {
                                       await ref
@@ -585,7 +585,7 @@ class AiSettingsSection extends ConsumerWidget {
                           label: const Text('Run speed benchmark'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: liteRtBenchmarksPaused
+                          onPressed: liteRtDeepBenchmarkDisabled
                               ? null
                               : () => _runAction(
                                     context,
@@ -649,8 +649,8 @@ class AiSettingsSection extends ConsumerWidget {
                   ),
                     const SizedBox(height: 8),
                     Text(
-                      liteRtBenchmarksPaused
-                          ? 'Benchmarks stay disabled only for LiteRT on the current build; GGUF benchmarking and compatibility checks keep their existing behavior.'
+                      liteRtDeepBenchmarkDisabled
+                          ? 'LiteRT quick benchmark is available. Deep benchmark stays disabled on the current build; compatibility checks keep their existing behavior.'
                           : 'Run speed benchmark for the normal short timing check. Run deep benchmark only for slower investigation work. On very large local models, the quick path stays practical by trimming the case list.',
                       style: theme.textTheme.bodySmall,
                     ),
@@ -1593,7 +1593,7 @@ class _StatusCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
-                        ? 'Selected from a compatibility probe. CPU-vs-GPU timing rows stay hidden until LiteRT benchmarking is re-enabled on this build.'
+                        ? 'Selected from a compatibility probe. CPU-vs-GPU timing rows are not saved yet; run speed benchmark to measure them.'
                         : 'Selected from a compatibility probe. CPU-vs-GPU timing numbers are not saved yet; run speed benchmark to measure them.',
                     style: theme.textTheme.bodySmall,
                   ),
@@ -1636,7 +1636,7 @@ class _StatusCard extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
-                            ? 'Compatibility has already been verified for LiteRT on this device. Auto mode and Choose backend can use it now without starting the heavier timing loop.'
+                            ? 'Compatibility has already been verified for LiteRT on this device. Auto mode and Choose backend can use it now; run speed benchmark for CPU-vs-GPU timing numbers.'
                             : 'Compatibility has already been verified for those backends. Auto mode and Choose backend can use them now; run speed benchmark for CPU-vs-GPU timing numbers.',
                         style: theme.textTheme.bodySmall,
                       ),
@@ -2070,7 +2070,7 @@ class _LiteRtExecutorBenchmarkTile extends StatelessWidget {
       final theme = Theme.of(context);
       final subtitle = switch (record) {
       null =>
-        'No saved timing row yet. LiteRT speed benchmark is paused while mixed-device safety is being hardened.',
+        'No saved timing row yet. Run the LiteRT quick benchmark to save CPU-vs-GPU timing here.',
         _ when !record!.available => record!.failureReason ?? 'Unavailable',
         _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
         _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
@@ -2428,7 +2428,7 @@ String _liteRtBenchmarkHeadline({
     parts.add('selected ${_liteRtExecutorDisplayLabel(selectedExecutor)}');
   }
   return parts.isEmpty
-      ? 'LiteRT speed benchmark is paused while mixed-device safety is being hardened.'
+      ? 'Run the LiteRT quick benchmark to compare CPU and GPU on this device.'
       : 'LiteRT benchmark: ${parts.join(' | ')}';
 }
 
