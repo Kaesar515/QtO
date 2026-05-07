@@ -24,6 +24,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
@@ -51,6 +52,7 @@ class MainActivity : FlutterActivity() {
     private var initialNotificationPayload: Map<String, Any>? = null
     private var initialReminderPayload: Map<String, Any>? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private val thermalGuardBridge by lazy { ThermalGuardBridge(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -153,6 +155,8 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        thermalGuardBridge.configure(flutterEngine)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -181,6 +185,11 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onDestroy() {
+        thermalGuardBridge.dispose()
+        super.onDestroy()
     }
 
     private fun openCreateEvent(

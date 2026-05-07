@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
@@ -92,6 +93,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     final conversationsAsync = ref.watch(chatConversationsProvider);
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
     final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
     final activeConversation = conversationsAsync.asData?.value
         .where((item) => item.id == _conversationId)
         .fold<AiChatConversation?>(null, (previous, item) => previous ?? item);
@@ -116,6 +118,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
             _ChatAiWorkStatus(
               queueStatus: queueStatus,
               workStatus: workStatus,
+              coolingStatus: coolingStatus,
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -1367,25 +1370,28 @@ class _ChatAiWorkStatus extends StatelessWidget {
   const _ChatAiWorkStatus({
     required this.queueStatus,
     required this.workStatus,
+    required this.coolingStatus,
   });
 
   final AiNoteQueueStatus? queueStatus;
   final AiWorkSchedulerStatus? workStatus;
+  final AiCoolingStatus coolingStatus;
 
   @override
   Widget build(BuildContext context) {
     final queued = queueStatus?.queuedCount ?? 0;
     final active = queueStatus?.activeCount ?? 0;
     final paused = workStatus?.backgroundManuallyPaused == true;
-    if (!paused && queued == 0 && active == 0) {
+    if (!coolingStatus.isVisible && !paused && queued == 0 && active == 0) {
       return const SizedBox.shrink();
     }
 
     final theme = Theme.of(context);
     final l10n = appL10n(context);
-    final statusText = paused
-        ? l10n.aiChatStatusPaused(active, queued)
-        : l10n.aiChatStatusActive(active, queued);
+    final statusText = coolingStatus.message ??
+        (paused
+            ? l10n.aiChatStatusPaused(active, queued)
+            : l10n.aiChatStatusActive(active, queued));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -1401,18 +1407,36 @@ class _ChatAiWorkStatus extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              paused ? Icons.pause_circle_outline : Icons.auto_awesome,
+              coolingStatus.isVisible
+                  ? Icons.device_thermostat_rounded
+                  : paused
+                      ? Icons.pause_circle_outline
+                      : Icons.auto_awesome,
               size: 18,
               color: AppTheme.primary,
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                statusText,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
-                  fontWeight: FontWeight.w600,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    statusText,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (coolingStatus.timerLabel != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      coolingStatus.timerLabel!,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],

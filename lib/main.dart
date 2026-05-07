@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -18,6 +19,8 @@ import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
 import 'package:mind_flow/services/task_day_rollover_service.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 
@@ -39,6 +42,8 @@ void main() async {
   );
   final initialShowPersonalScore =
       prefs.getBool(showPersonalScorePreferenceKey) ?? false;
+  final initialAiThermalOverrideEnabled =
+      prefs.getBool(aiThermalOverrideEnabledPreferenceKey) ?? false;
   final container = ProviderContainer(
     overrides: [
       databaseProvider.overrideWithValue(db),
@@ -61,6 +66,12 @@ void main() async {
       ),
       persistShowPersonalScoreProvider.overrideWithValue(
         (value) => prefs.setBool(showPersonalScorePreferenceKey, value),
+      ),
+      initialAiThermalOverrideEnabledProvider.overrideWithValue(
+        initialAiThermalOverrideEnabled,
+      ),
+      persistAiThermalOverrideEnabledProvider.overrideWithValue(
+        (value) => prefs.setBool(aiThermalOverrideEnabledPreferenceKey, value),
       ),
     ],
   );
@@ -322,8 +333,55 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
 }
 
 Widget buildFixedAppShellDirection(BuildContext context, Widget? child) {
-  return Directionality(
-    textDirection: TextDirection.ltr,
-    child: child ?? const SizedBox.shrink(),
+  return _ThermalNotificationListener(
+    child: Directionality(
+      textDirection: TextDirection.ltr,
+      child: child ?? const SizedBox.shrink(),
+    ),
   );
+}
+
+class _ThermalNotificationListener extends ConsumerStatefulWidget {
+  const _ThermalNotificationListener({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_ThermalNotificationListener> createState() =>
+      _ThermalNotificationListenerState();
+}
+
+class _ThermalNotificationListenerState
+    extends ConsumerState<_ThermalNotificationListener> {
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(aiCoolingStatusProvider, (previous, next) {
+      if (!_shouldNotify(previous, next) || next.message == null) {
+        return;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        AppTopNotification.show(
+          context,
+          message: next.message!,
+          tone: next.kind == AiCoolingStatusKind.critical
+              ? AppTopNotificationTone.error
+              : AppTopNotificationTone.warning,
+        );
+      });
+    });
+
+    return widget.child;
+  }
+
+  bool _shouldNotify(AiCoolingStatus? previous, AiCoolingStatus next) {
+    final nextNeedsNotification = next.kind == AiCoolingStatusKind.hot ||
+        next.kind == AiCoolingStatusKind.critical;
+    if (!nextNeedsNotification) {
+      return false;
+    }
+    return previous?.kind != next.kind;
+  }
 }

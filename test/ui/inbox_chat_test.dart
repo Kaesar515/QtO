@@ -27,6 +27,7 @@ class _NoopChatInference implements ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     return 'ok';
   }
@@ -36,6 +37,7 @@ class _NoopChatInference implements ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     yield 'ok';
   }

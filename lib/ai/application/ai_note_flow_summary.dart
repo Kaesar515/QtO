@@ -1,5 +1,7 @@
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -27,12 +29,14 @@ String? aiNoteBackendLabel({
 String? aiNoteFlowLabelForNote({
   required Note note,
   required AiNoteQueueStatus? queueStatus,
+  required AiThermalGuardState? thermalState,
   required String? noteBackendLabel,
 }) {
   return aiNoteFlowLabel(
     noteId: note.id,
     aiStatus: note.aiStatus,
     queueStatus: queueStatus,
+    thermalState: thermalState,
     noteBackendLabel: noteBackendLabel,
   );
 }
@@ -41,15 +45,28 @@ String? aiNoteFlowLabel({
   required int noteId,
   required String aiStatus,
   required AiNoteQueueStatus? queueStatus,
+  required AiThermalGuardState? thermalState,
   required String? noteBackendLabel,
 }) {
+  final coolingStatus = buildAiCoolingStatus(
+    thermalState: thermalState,
+    queueStatus: queueStatus,
+  );
   final activeNoteId = queueStatus?.activeNoteId;
   if (activeNoteId == noteId) {
+    final coolingLabel = _coolingLabelForNote(coolingStatus);
+    if (coolingLabel != null) {
+      return coolingLabel;
+    }
     return _stageLabel(queueStatus?.activeStage, fallbackStatus: aiStatus);
   }
 
   final queuedIds = queueStatus?.queuedNoteIds ?? const <int>[];
   if (queuedIds.contains(noteId)) {
+    final coolingLabel = _coolingLabelForNote(coolingStatus);
+    if (coolingLabel != null) {
+      return coolingLabel;
+    }
     return 'Queued';
   }
 
@@ -61,6 +78,16 @@ String? aiNoteFlowLabel({
   }
 
   return null;
+}
+
+String? _coolingLabelForNote(AiCoolingStatus coolingStatus) {
+  return switch (coolingStatus.kind) {
+    AiCoolingStatusKind.none => null,
+    AiCoolingStatusKind.quickBreak => 'Quick cool-down break',
+    AiCoolingStatusKind.warm => 'Safer AI mode',
+    AiCoolingStatusKind.hot => 'Cooling down',
+    AiCoolingStatusKind.critical => 'Cooling down',
+  };
 }
 
 String _stageLabel(String? stage, {required String fallbackStatus}) {

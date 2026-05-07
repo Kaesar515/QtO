@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
@@ -73,6 +74,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
     final notesAsync = ref.watch(inboxNotesProvider);
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -84,6 +86,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               suggestions,
               notes,
               queueStatus,
+              coolingStatus,
               l10n,
             ),
             loading: () => const Center(
@@ -112,6 +115,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     List<AiSuggestionEntry> suggestions,
     List<Note> notes,
     AiNoteQueueStatus? queueStatus,
+    AiCoolingStatus coolingStatus,
     AppLocalizations l10n,
   ) {
     final width = MediaQuery.sizeOf(context).width;
@@ -161,7 +165,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
             if (activeAiNotes.isNotEmpty)
               _HeaderBadge(
                 icon: Icons.hourglass_top_rounded,
-                label: l10n.aiInboxActiveLabel,
+                label: coolingStatus.isVisible &&
+                        coolingStatus.kind != AiCoolingStatusKind.quickBreak
+                    ? 'AI Active, ${coolingStatus.label}'
+                    : l10n.aiInboxActiveLabel,
                 color: activeBadgeColor,
               ),
             if ((queueStatus?.queuedCount ?? 0) > 0 ||
@@ -217,6 +224,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               child: _AiQueueStatusPanel(
                 queueStatus: queueStatus,
                 failedCount: retryableAiNotes,
+                coolingStatus: coolingStatus,
               ),
             ),
           ),
@@ -603,10 +611,12 @@ class _AiQueueStatusPanel extends StatelessWidget {
   const _AiQueueStatusPanel({
     required this.queueStatus,
     required this.failedCount,
+    required this.coolingStatus,
   });
 
   final AiNoteQueueStatus? queueStatus;
   final int failedCount;
+  final AiCoolingStatus coolingStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -651,6 +661,29 @@ class _AiQueueStatusPanel extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (coolingStatus.isVisible) ...[
+                  const SizedBox(height: 8),
+                  _QueueDetailChip(label: coolingStatus.label ?? 'Cooling down'),
+                  if (coolingStatus.message != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      coolingStatus.message!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color:
+                            theme.colorScheme.onSurface.withValues(alpha: 0.76),
+                      ),
+                    ),
+                  ],
+                  if (coolingStatus.timerLabel != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      coolingStatus.timerLabel!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
                 if (activeNoteId != null) ...[
                   const SizedBox(height: 8),
                   Wrap(

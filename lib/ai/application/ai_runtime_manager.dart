@@ -11,6 +11,8 @@ import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
+import 'package:mind_flow/ai/application/ai_thermal_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
@@ -26,6 +28,8 @@ import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -52,6 +56,15 @@ const _experimentalGemmaVulkanAutoDisabledReason =
     'Experimental Gemma GPU was turned off after the previous risky Vulkan session did not finish cleanly on this device.';
 const _cpuFallbackNoAcceleratorReason =
     'CPU fallback stays active because no accelerator is ready yet.';
+
+class AiThermalBlockedException implements Exception {
+  const AiThermalBlockedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'AiThermalBlockedException: $message';
+}
 
 enum AiAndroidGpuFamily { unknown, adreno, xclipse, mali, powervr, other }
 
@@ -1409,6 +1422,9 @@ final aiRuntimeManagerProvider = Provider<AiRuntimeManager>((ref) {
     repository: ref.watch(aiRuntimeRepositoryProvider),
     orchestrator: ref.watch(aiOrchestratorProvider),
     managedModelDownloader: ref.watch(aiManagedModelDownloaderProvider),
+    thermalGuard: ref.watch(aiThermalGuardProvider),
+    readThermalOverrideEnabled: () =>
+        ref.read(aiThermalOverrideEnabledProvider),
   );
 });
 
@@ -1599,13 +1615,22 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required this.repository,
     required this.orchestrator,
     required AiManagedModelDownloader managedModelDownloader,
+    AiThermalGuard? thermalGuard,
     AiRuntimeEngine? backgroundOrchestrator,
     Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
     Map<String, Object?>? nativeRuntimeInfoOverride,
     bool? isAndroidRuntimeOverride,
     bool? isIosRuntimeOverride,
+    bool Function()? readThermalOverrideEnabled,
   })  : _backgroundOrchestrator = backgroundOrchestrator,
         _managedModelDownloader = managedModelDownloader,
+        _thermalGuard =
+            thermalGuard ??
+            AiThermalGuard(
+              service: _DefaultAiThermalGuardService(),
+              policy: const AiThermalPolicy(),
+            ),
+        _readThermalOverrideEnabled = readThermalOverrideEnabled ?? (() => false),
         _manualLocalModelDetector = manualLocalModelDetector,
         _nativeRuntimeInfo = Map<String, Object?>.unmodifiable(
           nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
@@ -1617,6 +1642,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final AiRuntimeEngine orchestrator;
   AiRuntimeEngine? _backgroundOrchestrator;
   final AiManagedModelDownloader _managedModelDownloader;
+  final AiThermalGuard _thermalGuard;
+  final bool Function() _readThermalOverrideEnabled;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
   final Map<String, Object?> _nativeRuntimeInfo;
@@ -1661,6 +1688,99 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _workScheduler.pauseBackground(reason);
   }
 
+  Future<AiThermalDecision> _ensureThermalAllowed({
+    required AiThermalWorkKind workKind,
+    required bool wantsGpu,
+  }) async {
+    final decision = await _thermalGuard.getDecision(
+      workKind: workKind,
+      wantsGpu: wantsGpu,
+      overrideEnabled: _readThermalOverrideEnabled(),
+    );
+    _logThermalDecision(workKind: workKind, decision: decision);
+    if (!decision.allowed) {
+      if (decision.cancelActive) {
+        FfiBridge.requestActiveInferenceCancel();
+      }
+      if (decision.unloadModel) {
+        await _unloadAllRuntimeModels();
+      }
+      throw AiThermalBlockedException(decision.reason);
+    }
+    return decision;
+  }
+
+  void _logThermalDecision({
+    required AiThermalWorkKind workKind,
+    required AiThermalDecision decision,
+  }) {
+    final state = _thermalGuard.currentState;
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'thermal_guard_decision',
+        data: <String, Object?>{
+          'workKind': workKind.name,
+          'guardLevel': state.snapshot.level.name,
+          'thermalStatus': state.snapshot.thermalStatus,
+          'thermalStatusName': state.snapshot.thermalStatusName,
+          'batteryTempC': state.snapshot.batteryTempC,
+          'batteryLevel': state.snapshot.batteryLevel,
+          'charging': state.snapshot.charging,
+          'allowed': decision.allowed,
+          'forceCpu': decision.forceCpu,
+          'pauseBackground': decision.pauseBackground,
+          'cancelActive': decision.cancelActive,
+          'unloadModel': decision.unloadModel,
+          'reason': decision.reason,
+          'blockedUntil': state.blockedUntil?.toIso8601String(),
+        },
+      ),
+    );
+  }
+
+  bool _wantsGpuForRoute(
+    _AiRuntimeRoute route,
+    String runtimeProfileOverride,
+  ) {
+    if (route.backendType == AiBackendType.androidLiteRtLm) {
+      return liteRtRuntimeExecutorFromProfile(
+            backendType: route.backendType,
+            runtimeProfile: runtimeProfileOverride,
+          ) !=
+          'cpu';
+    }
+    return route.backendType == AiBackendType.llamaVulkan ||
+        route.backendType == AiBackendType.androidQnnNpu;
+  }
+
+  _AiRuntimeRoute _forceCpuRouteForThermal(_AiRuntimeRoute route) {
+    if (route.backendType == AiBackendType.androidLiteRtLm ||
+        route.backendType == AiBackendType.llamaCpu) {
+      return route;
+    }
+    return _AiRuntimeRoute(
+      modelId: route.modelId,
+      modelDisplayName: route.modelDisplayName,
+      modelFileName: route.modelFileName,
+      backendType: AiBackendType.llamaCpu,
+      sessionKey: '${route.modelId}:${AiBackendType.llamaCpu.value}:thermal',
+    );
+  }
+
+  String _forceCpuRuntimeProfileForThermal(
+    String runtimeProfile,
+    _AiRuntimeRoute route,
+  ) {
+    if (route.backendType != AiBackendType.androidLiteRtLm) {
+      return runtimeProfile;
+    }
+    return overrideLiteRtExecutorInRuntimeProfile(
+      runtimeProfile,
+      AiLiteRtExecutorPreference.cpu,
+    );
+  }
+
   int _bumpRuntimeJobGeneration() {
     _runtimeJobGeneration += 1;
     return _runtimeJobGeneration;
@@ -1673,6 +1793,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<T> _runManualRuntimeOperation<T>({
     required String reason,
     required Future<T> Function(int generation) operation,
+    AiThermalWorkKind? thermalWorkKind,
+    bool wantsGpu = false,
   }) async {
     final previousOperation = _manualRuntimeOperationTail;
     final tailCompleter = Completer<void>();
@@ -1683,6 +1805,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     });
 
     await initialize();
+    if (thermalWorkKind != null) {
+      await _ensureThermalAllowed(
+        workKind: thermalWorkKind,
+        wantsGpu: wantsGpu,
+      );
+    }
     final pauseHandle = pauseBackgroundRefinement(reason);
     final generation = _bumpRuntimeJobGeneration();
     await requestBackgroundRefinementYield(reason);
@@ -2042,6 +2170,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     await _runManualRuntimeOperation(
       reason:
           'AI model switch is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.modelSwitch,
       operation: (_) async {
         final currentModel = await repository.getActiveModel();
         if (currentModel?.modelId == modelId) {
@@ -2184,6 +2313,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _runManualRuntimeOperation(
       reason:
           'Manual performance mode change is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.modelSwitch,
       operation: (generation) async {
         final activeModel = await _ensureActiveModelInstalled();
         final selection = await _getOrCreateSelection(activeModel.modelId);
@@ -2251,6 +2381,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _runManualRuntimeOperation(
       reason:
           'Manual backend selection is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.executorSwitch,
       operation: (_) async {
         final activeModel = await _ensureActiveModelInstalled();
         final selection = await _getOrCreateSelection(activeModel.modelId);
@@ -2353,6 +2484,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     await _runManualRuntimeOperation(
       reason:
           'Manual LiteRT executor change is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.executorSwitch,
+      wantsGpu: preference != AiLiteRtExecutorPreference.cpu,
       operation: (_) async {
         final activeModel = await _ensureActiveModelInstalled();
         if (!_isLiteRtModelId(activeModel.modelId)) {
@@ -2405,6 +2538,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _runManualRuntimeOperation(
       reason:
           'Accelerator lock reset is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.compatibilityCheck,
       operation: (generation) async {
         final activeModelRecord = await repository.getActiveModel();
         if (activeModelRecord == null) {
@@ -2493,6 +2627,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _runManualRuntimeOperation(
       reason:
           'Manual benchmark is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.quickBenchmark,
+      wantsGpu: true,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         jobGeneration: generation,
@@ -2530,6 +2666,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           deep
               ? 'Manual deep benchmark is running. Background note refinement is paused temporarily.'
               : 'Manual benchmark is running. Background note refinement is paused temporarily.',
+      thermalWorkKind:
+          deep ? AiThermalWorkKind.deepBenchmark : AiThermalWorkKind.quickBenchmark,
+      wantsGpu: true,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         allowFullBenchmark: true,
@@ -2544,6 +2683,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     await _runManualRuntimeOperation(
       reason:
           'Manual LiteRT compatibility recheck is running. Background note refinement is paused temporarily.',
+      thermalWorkKind: AiThermalWorkKind.compatibilityCheck,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         probeOnly: true,
@@ -2584,6 +2724,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }) async {
     final permit = await _workScheduler.acquire(AiWorkType.noteRefine);
     final watch = Stopwatch()..start();
+    AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
       final selectedRoute = await _resolveRoute(
@@ -2591,21 +2732,41 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         requestedBackendType: backendType,
       );
       final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
-      final route = await _applyNoteRoutingPolicies(baseRoute);
+      var route = await _applyNoteRoutingPolicies(baseRoute);
       final selection = route.modelId == 'manual'
           ? null
           : await _getOrCreateSelection(route.modelId);
-      final standardRuntimeProfile = runtimeProfileOverride ??
+      var standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
             baseProfile: _standardRuntimeProfile,
             modelFileName: route.modelFileName,
             selection: selection,
           );
-      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+      var backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
         selection: selection,
       );
+      final thermalDecision = await _ensureThermalAllowed(
+        workKind: AiThermalWorkKind.noteRefine,
+        wantsGpu: _wantsGpuForRoute(route, standardRuntimeProfile),
+      );
+      if (thermalDecision.pauseBackground) {
+        thermalPauseHandle = pauseBackgroundRefinement(
+          'Thermal guard: ${thermalDecision.reason}',
+        );
+      }
+      if (thermalDecision.forceCpu) {
+        route = _forceCpuRouteForThermal(route);
+        standardRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          standardRuntimeProfile,
+          route,
+        );
+        backgroundRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          backgroundRuntimeProfile,
+          route,
+        );
+      }
       final engine = _engineForWork(AiWorkType.noteRefine, route);
       final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
       unawaited(
@@ -2722,6 +2883,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         }
       }
     } finally {
+      thermalPauseHandle?.release();
       permit.release();
     }
   }
@@ -2735,26 +2897,47 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }) async {
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
     final watch = Stopwatch()..start();
+    AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
-      final route = await _resolveRoute(
+      var route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
       );
       final selection = route.modelId == 'manual'
           ? null
           : await _getOrCreateSelection(route.modelId);
-      final standardRuntimeProfile = runtimeProfileOverride ??
+      var standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
             baseProfile: _standardRuntimeProfile,
             modelFileName: route.modelFileName,
             selection: selection,
           );
-      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+      var backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
         selection: selection,
       );
+      final thermalDecision = await _ensureThermalAllowed(
+        workKind: AiThermalWorkKind.chat,
+        wantsGpu: _wantsGpuForRoute(route, standardRuntimeProfile),
+      );
+      if (thermalDecision.pauseBackground) {
+        thermalPauseHandle = pauseBackgroundRefinement(
+          'Thermal guard: ${thermalDecision.reason}',
+        );
+      }
+      if (thermalDecision.forceCpu) {
+        route = _forceCpuRouteForThermal(route);
+        standardRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          standardRuntimeProfile,
+          route,
+        );
+        backgroundRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          backgroundRuntimeProfile,
+          route,
+        );
+      }
       final engine = _engineForWork(AiWorkType.chatInteractive, route);
       unawaited(
         AppDiagnosticsService.instance.logEvent(
@@ -2855,6 +3038,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         }
       }
     } finally {
+      thermalPauseHandle?.release();
       permit.release();
     }
   }
@@ -2869,26 +3053,47 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final schedulerWaitWatch = Stopwatch()..start();
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
     final watch = Stopwatch()..start();
+    AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
-      final route = await _resolveRoute(
+      var route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
       );
       final selection = route.modelId == 'manual'
           ? null
           : await _getOrCreateSelection(route.modelId);
-      final standardRuntimeProfile = runtimeProfileOverride ??
+      var standardRuntimeProfile = runtimeProfileOverride ??
           _buildRuntimeProfileForRequest(
             baseProfile: _standardRuntimeProfile,
             modelFileName: route.modelFileName,
             selection: selection,
           );
-      final backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+      var backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
         baseProfile: _backgroundLowImpactRuntimeProfile,
         modelFileName: route.modelFileName,
         selection: selection,
       );
+      final thermalDecision = await _ensureThermalAllowed(
+        workKind: AiThermalWorkKind.chat,
+        wantsGpu: _wantsGpuForRoute(route, standardRuntimeProfile),
+      );
+      if (thermalDecision.pauseBackground) {
+        thermalPauseHandle = pauseBackgroundRefinement(
+          'Thermal guard: ${thermalDecision.reason}',
+        );
+      }
+      if (thermalDecision.forceCpu) {
+        route = _forceCpuRouteForThermal(route);
+        standardRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          standardRuntimeProfile,
+          route,
+        );
+        backgroundRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          backgroundRuntimeProfile,
+          route,
+        );
+      }
       final engine = _engineForWork(AiWorkType.chatInteractive, route);
       unawaited(
         AppDiagnosticsService.instance.logEvent(
@@ -2985,6 +3190,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         }
       }
     } finally {
+      thermalPauseHandle?.release();
       permit.release();
     }
   }
@@ -6483,6 +6689,22 @@ class _AiRuntimeRoute {
   final String modelFileName;
   final AiBackendType backendType;
   final String sessionKey;
+}
+
+class _DefaultAiThermalGuardService extends ThermalGuardService {
+  static const _snapshot = DeviceThermalSnapshot(
+    level: DeviceThermalLevel.normal,
+    source: 'manager_default_fallback',
+    supportsNativeThermal: false,
+  );
+
+  @override
+  Future<DeviceThermalSnapshot> getSnapshot() async => _snapshot;
+
+  @override
+  Stream<DeviceThermalSnapshot> watch() async* {
+    yield _snapshot;
+  }
 }
 
 class _AiRuntimeDecision {

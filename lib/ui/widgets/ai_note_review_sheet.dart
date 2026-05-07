@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
@@ -55,6 +56,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     );
     final theme = Theme.of(context);
     final l10n = appL10n(context);
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
 
     return SafeArea(
       child: Padding(
@@ -96,7 +98,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                 ),
                 const SizedBox(height: 8),
                 if (shouldShowStatusBanner) ...[
-                  _buildAiStatusBanner(context),
+                  _buildAiStatusBanner(context, coolingStatus: coolingStatus),
                   const SizedBox(height: 12),
                 ],
                 _buildNoteBlock(
@@ -490,7 +492,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     return metadata['recovered_action_suggestions'] == true;
   }
 
-  Widget _buildAiStatusBanner(BuildContext context) {
+  Widget _buildAiStatusBanner(
+    BuildContext context, {
+    required AiCoolingStatus coolingStatus,
+  }) {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
     final status = widget.note.aiStatus;
@@ -514,7 +519,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
         ? widget.note.aiError!.trim()
         : isFailure
             ? l10n.aiReviewStatusFailedMessage
-            : l10n.aiReviewStatusProcessingMessage;
+            : coolingStatus.message ?? l10n.aiReviewStatusProcessingMessage;
 
     return DecoratedBox(
       decoration: BoxDecoration(

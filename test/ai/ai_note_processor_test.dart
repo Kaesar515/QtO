@@ -35,6 +35,7 @@ class _CapturingNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -58,6 +59,7 @@ class _SequencedNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -88,6 +90,7 @@ class _DelayedSequencedNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {

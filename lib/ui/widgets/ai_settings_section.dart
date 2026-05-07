@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_runtime_contract.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
@@ -21,9 +23,12 @@ import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
+import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 
 class AiSettingsSection extends ConsumerWidget {
   const AiSettingsSection({super.key});
@@ -43,6 +48,8 @@ class AiSettingsSection extends ConsumerWidget {
     final androidBackendPlanAsync = ref.watch(
       aiRuntimeAndroidBackendPlanProvider,
     );
+    final thermalStateAsync = ref.watch(aiThermalGuardStateProvider);
+    final thermalOverrideEnabled = ref.watch(aiThermalOverrideEnabledProvider);
     final runtimeManager = ref.watch(aiRuntimeManagerProvider);
 
     return modelsAsync.when(
@@ -154,6 +161,133 @@ class AiSettingsSection extends ConsumerWidget {
               latestBenchmarkLabel: latestBenchmarkEvent == null
                   ? null
                   : _benchmarkLabelForEvent(latestBenchmarkEvent),
+            ),
+            const SizedBox(height: 12),
+            _SectionCard(
+              title: 'Thermal Safety',
+              child: thermalStateAsync.when(
+                data: (thermalState) {
+                  final snapshot = thermalState.snapshot;
+                  final coolingStatus = buildAiCoolingStatus(
+                    thermalState: thermalState,
+                  );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _thermalSummaryLine(
+                          thermalState,
+                          coolingStatus: coolingStatus,
+                        ),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      if (coolingStatus.message != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          coolingStatus.message!,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                      if (coolingStatus.timerLabel != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          coolingStatus.timerLabel!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        'Battery temp: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Unavailable'} C',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Battery level: ${snapshot.batteryLevel?.toString() ?? 'Unavailable'}%',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Charging: ${snapshot.charging ? 'Yes' : 'No'}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Thermal source: ${snapshot.source}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (thermalState.blockedUntil != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Cooldown active until ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      InkWell(
+                        onTap: () => _toggleThermalOverride(
+                          context,
+                          ref,
+                          enabled: thermalOverrideEnabled,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: AppTheme.borderColorFor(
+                                context,
+                                opacity: 0.85,
+                              ),
+                            ),
+                            color: AppTheme.cardSurfaceColor(context),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Allow risky thermal override',
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Lets manual AI work ignore warm/hot throttling. Critical heat protection still stays on.',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Switch(
+                                value: thermalOverrideEnabled,
+                                onChanged: (_) => _toggleThermalOverride(
+                                  context,
+                                  ref,
+                                  enabled: thermalOverrideEnabled,
+                                ),
+                                activeThumbColor: AppTheme.primary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+                loading: () => const SizedBox(
+                  height: 48,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (_, __) => Text(
+                  'Thermal state is unavailable on this platform right now.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             ),
             if (androidBackendPlan != null) ...[
               const SizedBox(height: 12),
@@ -1064,6 +1198,79 @@ class AiSettingsSection extends ConsumerWidget {
           tone: AppTopNotificationTone.error,
         );
       }
+    }
+  }
+
+  Future<void> _toggleThermalOverride(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool enabled,
+  }) async {
+    if (enabled) {
+      await ref.read(aiThermalOverrideEnabledProvider.notifier).setValue(false);
+      if (context.mounted) {
+        AppTopNotification.show(
+          context,
+          message: 'Risky thermal override disabled.',
+        );
+      }
+      return;
+    }
+    final firstConfirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AppDialogShell(
+            title: 'Allow risky thermal override?',
+            icon: Icons.warning_amber_rounded,
+            maxWidth: 420,
+            maxHeight: 320,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'This lets manual AI work ignore warm and hot thermal throttling. Critical heat protection still stays on.',
+                  ),
+                  const SizedBox(height: 18),
+                  OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(true),
+                        child: const Text('Continue'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ) ??
+        false;
+    if (!firstConfirmed || !context.mounted) {
+      return;
+    }
+    final finalConfirmed = await showGuardedMathConfirmationDialog(
+      context,
+      message:
+          'Thermal override is for deliberate manual testing only. Critical heat protection still stays active.',
+      confirmLabel: 'Allow risky override',
+      confirmBackgroundColor: Colors.orange.shade700,
+    );
+    if (!finalConfirmed || !context.mounted) {
+      return;
+    }
+    await ref.read(aiThermalOverrideEnabledProvider.notifier).setValue(true);
+    if (context.mounted) {
+      AppTopNotification.show(
+        context,
+        message: 'Risky thermal override enabled for manual AI work.',
+      );
     }
   }
 }
@@ -2467,6 +2674,34 @@ String _liteRtExecutorActualSuffix(AiRuntimeProfileRecord record) {
     return '';
   }
   return ' | actual ${_liteRtExecutorDisplayLabel(actual)} fallback';
+}
+
+String _thermalSummaryLine(
+  AiThermalGuardState state, {
+  AiCoolingStatus? coolingStatus,
+}) {
+  final snapshot = state.snapshot;
+  final level = switch (snapshot.level) {
+    DeviceThermalLevel.normal => 'Normal',
+    DeviceThermalLevel.warm => 'Warm',
+    DeviceThermalLevel.hot => 'Hot',
+    DeviceThermalLevel.critical => 'Critical',
+    DeviceThermalLevel.shutdown => 'Shutdown',
+    DeviceThermalLevel.unknown => 'Unknown',
+  };
+  final statusName = snapshot.thermalStatusName == 'unknown'
+      ? ''
+      : ' (${snapshot.thermalStatusName})';
+  if (coolingStatus?.kind == AiCoolingStatusKind.warm) {
+    return 'Current guard level: $level$statusName. QtO is in safer AI mode.';
+  }
+  if (coolingStatus?.kind == AiCoolingStatusKind.hot) {
+    return 'Current guard level: $level$statusName. QtO is cooling down.';
+  }
+  if (coolingStatus?.kind == AiCoolingStatusKind.critical) {
+    return 'Current guard level: $level$statusName. AI is paused for safety.';
+  }
+  return 'Current guard level: $level$statusName';
 }
 
 List<AiBackendType> _visibleBackendsForCurrentPlatform() {

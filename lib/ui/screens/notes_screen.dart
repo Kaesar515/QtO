@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -73,15 +74,14 @@ final noteBackendLabelProvider = Provider.autoDispose<String?>((ref) {
 final noteAiFlowLabelProvider = Provider.autoDispose
     .family<String?, ({int noteId, String aiStatus, String? backendLabel})>(
   (ref, args) {
-    return ref.watch(
-      aiNoteQueueStatusProvider.select(
-        (value) => aiNoteFlowLabel(
-          noteId: args.noteId,
-          aiStatus: args.aiStatus,
-          queueStatus: value.valueOrNull,
-          noteBackendLabel: args.backendLabel,
-        ),
-      ),
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final thermalState = ref.watch(aiThermalGuardStateProvider).valueOrNull;
+    return aiNoteFlowLabel(
+      noteId: args.noteId,
+      aiStatus: args.aiStatus,
+      queueStatus: queueStatus,
+      thermalState: thermalState,
+      noteBackendLabel: args.backendLabel,
     );
   },
 );

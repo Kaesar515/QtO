@@ -19,6 +19,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
@@ -614,11 +615,11 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<bool> _showFinalClearDataConfirm(BuildContext context) async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (_) => const _FinalClearDataConfirmDialog(),
-        ) ??
-        false;
+    return showGuardedMathConfirmationDialog(
+      context,
+      message: appL10n(context).settingsFinalConfirmationMessage,
+      confirmLabel: appL10n(context).settingsDeleteEverythingAction,
+    );
   }
 
   void _openBackupManager(BuildContext context) {
@@ -1410,96 +1411,6 @@ class _ThemeSettingsTile extends StatelessWidget {
               selector,
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FinalClearDataConfirmDialog extends StatefulWidget {
-  const _FinalClearDataConfirmDialog();
-
-  @override
-  State<_FinalClearDataConfirmDialog> createState() =>
-      _FinalClearDataConfirmDialogState();
-}
-
-class _FinalClearDataConfirmDialogState
-    extends State<_FinalClearDataConfirmDialog> {
-  late final TextEditingController _controller;
-
-  bool get _canDelete => _controller.text.trim() == '4';
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController()..addListener(_handleChanged);
-  }
-
-  @override
-  void dispose() {
-    _controller
-      ..removeListener(_handleChanged)
-      ..dispose();
-    super.dispose();
-  }
-
-  void _handleChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AppDialogShell(
-      title: appL10n(context).settingsFinalConfirmationTitle,
-      icon: Icons.warning_amber_rounded,
-      maxWidth: 460,
-      maxHeight: 360,
-      bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(appL10n(context).settingsFinalConfirmationMessage),
-            const SizedBox(height: 12),
-            Text(
-              appL10n(context).settingsFinalConfirmationQuestion,
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                hintText: appL10n(context).settingsFinalConfirmationHint,
-              ),
-            ),
-            const SizedBox(height: 18),
-            OverflowBar(
-              alignment: MainAxisAlignment.end,
-              spacing: 8,
-              overflowSpacing: 8,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: Text(appL10n(context).commonCancel),
-                ),
-                FilledButton(
-                  onPressed:
-                      _canDelete ? () => Navigator.of(context).pop(true) : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.redAccent,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: Text(appL10n(context).settingsDeleteEverythingAction),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );

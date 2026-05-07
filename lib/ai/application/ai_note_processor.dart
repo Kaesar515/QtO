@@ -57,9 +57,9 @@ class AiNoteRuntimePressureConfig {
     this.baseRetryDelay = const Duration(seconds: 3),
     this.elevatedRetryDelay = const Duration(seconds: 7),
     this.runtimeFailureRetryDelay = const Duration(seconds: 10),
-    this.longJobCooldown = const Duration(seconds: 6),
-    this.queuePressureCooldown = const Duration(seconds: 8),
-    this.runtimeFailureCooldown = const Duration(seconds: 12),
+    this.longJobCooldown = const Duration(seconds: 4),
+    this.queuePressureCooldown = const Duration(seconds: 6),
+    this.runtimeFailureCooldown = const Duration(seconds: 10),
     this.queuePressureThreshold = 3,
     this.maxPressureLevel = 3,
   });
