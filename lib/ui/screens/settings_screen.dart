@@ -1154,20 +1154,17 @@ class SettingsScreen extends ConsumerWidget {
       }
       AppTopNotification.show(
         context,
-        message:
-            localizedText(
-              context,
-              en:
-                  'Scenario report ready: ${export.passed}/${export.scenarioCount} passed in ${export.mode}.\nReport: ${export.markdownPath}\nDiagnostics: $diagnosticsPath',
-              ar:
-                  'تقرير السيناريو جاهز: نجح ${export.passed} من ${export.scenarioCount} في ${export.mode}.\nالتقرير: ${export.markdownPath}\nالتشخيصات: $diagnosticsPath',
-              de:
-                  'Szenariobericht ist bereit: ${export.passed}/${export.scenarioCount} bestanden in ${export.mode}.\nBericht: ${export.markdownPath}\nDiagnose: $diagnosticsPath',
-              ru:
-                  'Отчёт сценария готов: ${export.passed}/${export.scenarioCount} успешно в режиме ${export.mode}.\nОтчёт: ${export.markdownPath}\nДиагностика: $diagnosticsPath',
-            ),
-        tone: AppTopNotificationTone.success,
-        duration: const Duration(seconds: 8),
+        message: _scenarioExportBannerMessage(context, export),
+        tone:
+            export.passed == export.scenarioCount
+                ? AppTopNotificationTone.success
+                : AppTopNotificationTone.warning,
+        duration: const Duration(seconds: 6),
+      );
+      await _showScenarioExportDetails(
+        context,
+        export,
+        diagnosticsPath: diagnosticsPath,
       );
     } catch (error) {
       if (!context.mounted) {
@@ -1185,6 +1182,119 @@ class SettingsScreen extends ConsumerWidget {
         tone: AppTopNotificationTone.error,
       );
     }
+  }
+
+  String _scenarioExportBannerMessage(
+    BuildContext context,
+    AiScenarioRunExport export,
+  ) {
+    final hasFailures = export.passed != export.scenarioCount;
+    return localizedText(
+      context,
+      en:
+          hasFailures
+              ? 'Scenario report exported with failures. Open details for saved file paths.'
+              : 'Scenario report exported. Open details for saved file paths.',
+      ar:
+          hasFailures
+              ? 'تم تصدير تقرير السيناريو مع حالات فشل. افتح التفاصيل لمسارات الملفات المحفوظة.'
+              : 'تم تصدير تقرير السيناريو. افتح التفاصيل لمسارات الملفات المحفوظة.',
+      de:
+          hasFailures
+              ? 'Der Szenariobericht wurde mit Fehlern exportiert. Öffne die Details für die gespeicherten Dateipfade.'
+              : 'Der Szenariobericht wurde exportiert. Öffne die Details für die gespeicherten Dateipfade.',
+      ru:
+          hasFailures
+              ? 'Отчёт сценария экспортирован с ошибками. Откройте детали, чтобы увидеть сохранённые пути файлов.'
+              : 'Отчёт сценария экспортирован. Откройте детали, чтобы увидеть сохранённые пути файлов.',
+    );
+  }
+
+  Future<void> _showScenarioExportDetails(
+    BuildContext context,
+    AiScenarioRunExport export, {
+    required String diagnosticsPath,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder:
+          (dialogContext) => AppDialogShell(
+            title: localizedText(
+              context,
+              en: 'Scenario export details',
+              ar: 'تفاصيل تصدير السيناريو',
+              de: 'Details zum Szenarioexport',
+              ru: 'Детали экспорта сценария',
+            ),
+            icon: Icons.description_outlined,
+            maxWidth: 520,
+            maxHeight: 520,
+            bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    localizedText(
+                      context,
+                      en:
+                          '${export.passed}/${export.scenarioCount} passed in ${export.mode}.',
+                      ar:
+                          'نجح ${export.passed} من ${export.scenarioCount} في ${export.mode}.',
+                      de:
+                          '${export.passed}/${export.scenarioCount} bestanden in ${export.mode}.',
+                      ru:
+                          '${export.passed}/${export.scenarioCount} успешно в режиме ${export.mode}.',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    localizedText(
+                      context,
+                      en: 'Report path',
+                      ar: 'مسار التقرير',
+                      de: 'Berichtspfad',
+                      ru: 'Путь к отчёту',
+                    ),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(export.markdownPath),
+                  const SizedBox(height: 14),
+                  Text(
+                    localizedText(
+                      context,
+                      en: 'Diagnostics path',
+                      ar: 'مسار التشخيص',
+                      de: 'Diagnosepfad',
+                      ru: 'Путь к диагностике',
+                    ),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  SelectableText(diagnosticsPath),
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(
+                        localizedText(
+                          context,
+                          en: 'Close',
+                          ar: 'إغلاق',
+                          de: 'Schließen',
+                          ru: 'Закрыть',
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+    );
   }
 
   Future<void> _clearDiagnostics(

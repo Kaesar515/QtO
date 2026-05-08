@@ -35,11 +35,13 @@ const _defaultNewNoteTitle = 'New Note';
 const _maxPromptImageAttachments = 4;
 const _maxPromptImageCharsPerAttachment = 900;
 const _maxPromptImageCharsTotal = 2400;
+const _liteRtContextTrimWarning = 'input_truncated_for_litert_context';
+const _liteRtContextOmittedMarker =
+    '[Middle of long note omitted for local AI context safety.]';
 const _maxSoftSuggestionsInternal = 6;
 const String _operationModeRefineOnly = 'refine_only_note';
 const String _operationModeActionExtract = 'extract_actions';
 const String _operationModeExplicitCommand = 'execute_command';
-const int _maxQueuedNoteJobs = 6;
 const Duration _refineOnlyWatchdog = Duration(seconds: 45);
 const Duration _largeRefineOnlyWatchdog = Duration(seconds: 90);
 const Duration _actionExtractWatchdog = Duration(seconds: 35);
@@ -49,6 +51,28 @@ const Duration _largeExplicitCommandWatchdog = Duration(minutes: 3);
 const Duration _cancelDrainGrace = Duration(seconds: 8);
 const Duration _watchdogResultSettleGrace = Duration(seconds: 2);
 const Duration _queueDiagnosticsMinInterval = Duration(milliseconds: 750);
+
+class _AiPromptBudget {
+  const _AiPromptBudget({
+    required this.maxPrimaryContentChars,
+    required this.maxImageContextChars,
+    required this.maxTotalPayloadChars,
+  });
+
+  final int maxPrimaryContentChars;
+  final int maxImageContextChars;
+  final int maxTotalPayloadChars;
+}
+
+class _PreparedAiPayload {
+  const _PreparedAiPayload({
+    required this.payload,
+    required this.reduced,
+  });
+
+  final String payload;
+  final bool reduced;
+}
 
 class AiNoteRuntimePressureConfig {
   const AiNoteRuntimePressureConfig({
@@ -150,6 +174,21 @@ class AiNoteQueueStatus {
 }
 
 class AiNoteProcessor {
+  static const _refineOnlyPromptBudget = _AiPromptBudget(
+    maxPrimaryContentChars: 2800,
+    maxImageContextChars: 700,
+    maxTotalPayloadChars: 4300,
+  );
+  static const _actionExtractPromptBudget = _AiPromptBudget(
+    maxPrimaryContentChars: 2400,
+    maxImageContextChars: 500,
+    maxTotalPayloadChars: 3600,
+  );
+  static const _explicitCommandPromptBudget = _AiPromptBudget(
+    maxPrimaryContentChars: 2600,
+    maxImageContextChars: 600,
+    maxTotalPayloadChars: 3800,
+  );
   static final RegExp _genericBulletPrefix = RegExp(r'^[\-\*\u2022\s]+');
   static final RegExp _promptLeakPrefix = RegExp(
     r'^(requested|request|requested title|title|command|command intent|prompt version|now|now iso)\s*:',
@@ -299,7 +338,7 @@ class AiNoteProcessor {
           : _resolveModelDisplayName(activeModelFileName),
       queuedNoteIds: _queuedNoteOrder.toList(growable: false),
       lastTransitionAt: activeWork?.updatedAt,
-      maxQueuedCount: _maxQueuedNoteJobs,
+      maxQueuedCount: 0,
       isPaused:
           requeuePauseActive || cooldownPauseActive || backgroundPauseActive,
       pauseReason: pauseReason,
@@ -657,7 +696,6 @@ class AiNoteProcessor {
     }
 
     _queuedWorkByNoteId[noteId] = work;
-    await _enforceQueueLimit(retainNewestNoteId: noteId);
     _emitQueueStatus();
     _logQueueStateChanged(noteId: noteId);
     _scheduleQueueDrain();
@@ -717,6 +755,16 @@ class AiNoteProcessor {
     unawaited(_drainQueue());
   }
 
+  Future<void> _requeueExistingWork(_QueuedNoteWork work) async {
+    final noteId = work.queued.note.id;
+    if (!_queuedWorkByNoteId.containsKey(noteId)) {
+      _queuedWorkByNoteId[noteId] = work;
+      _queuedNoteOrder.addFirst(noteId);
+    }
+    _emitQueueStatus();
+    _logQueueStateChanged(noteId: noteId);
+  }
+
   Future<void> _drainQueue() async {
     if (_isDrainingQueue) {
       return;
@@ -735,6 +783,10 @@ class AiNoteProcessor {
         if (work == null) {
           continue;
         }
+        var requeueExistingWork = false;
+        var requeueNewJob = false;
+        var requeueReason = '';
+        final requeueNoteId = work.queued.note.id;
 
         try {
           if (_backgroundDrainMode &&
@@ -747,6 +799,34 @@ class AiNoteProcessor {
           _emitQueueStatus();
           _logQueueStateChanged(noteId: work.queued.note.id);
           await _processQueuedNote(work, attempt: 0);
+        } on AiThermalBlockedException catch (error) {
+          work.requestRequeue(error.pauseReason);
+          work.markStage('thermal_paused');
+          _runtimeCooldownUntil =
+              error.blockedUntil ??
+              DateTime.now().add(const Duration(minutes: 1));
+          _runtimePressureReason = error.message;
+          await aiRepository.markJobQueuedForThermalPause(
+            jobId: work.queued.jobId,
+            noteId: work.queued.note.id,
+            expectedRevision: work.queued.note.aiRevision,
+            message:
+                'AI paused because the device is cooling down. It will continue automatically.',
+          );
+          _emitQueueStatus();
+          unawaited(
+            AppDiagnosticsService.instance.logEvent(
+              scope: 'ai.note',
+              event: 'thermal_pause_requeued',
+              data: <String, Object?>{
+                'noteId': work.queued.note.id,
+                'jobId': work.queued.jobId,
+                'blockedUntil': error.blockedUntil?.toIso8601String(),
+                'reason': error.message,
+                'level': error.level?.name,
+              },
+            ),
+          );
         } catch (error) {
           work.markStage('scheduler_exception');
           _emitQueueStatus();
@@ -760,25 +840,35 @@ class AiNoteProcessor {
           );
         } finally {
           final shouldRequeue = work.shouldRequeueAfterCompletion;
-          final requeueReason = work.requeueReason;
-          final requeueNoteId = work.queued.note.id;
+          requeueReason = work.requeueReason ?? '';
+          final shouldThermalRequeue =
+              shouldRequeue && requeueReason == 'thermal_cooldown';
+          requeueExistingWork = shouldThermalRequeue;
+          requeueNewJob = shouldRequeue && !shouldThermalRequeue;
           _activeWork = null;
           _activeNoteId = null;
           _emitQueueStatus();
-          work.complete();
-          if (shouldRequeue) {
-            unawaited(
-              AppDiagnosticsService.instance.logEvent(
-                scope: 'ai.note',
-                event: 'active_note_requeue_scheduled',
-                data: <String, Object?>{
-                  'noteId': requeueNoteId,
-                  'reason': requeueReason,
-                },
-              ),
-            );
-            await _queueAndSchedule(requeueNoteId, waitForCompletion: false);
+          if (!requeueExistingWork) {
+            work.complete();
           }
+        }
+        if (requeueExistingWork) {
+          work.resetForRequeue();
+          await _requeueExistingWork(work);
+          continue;
+        }
+        if (requeueNewJob) {
+          unawaited(
+            AppDiagnosticsService.instance.logEvent(
+              scope: 'ai.note',
+              event: 'active_note_requeue_scheduled',
+              data: <String, Object?>{
+                'noteId': requeueNoteId,
+                'reason': requeueReason,
+              },
+            ),
+          );
+          await _queueAndSchedule(requeueNoteId, waitForCompletion: false);
         }
       }
     } finally {
@@ -802,46 +892,6 @@ class AiNoteProcessor {
     await releaseBackgroundRuntimeResources?.call(
       _backgroundDrainReason ?? 'app_background_idle',
     );
-  }
-
-  Future<void> _enforceQueueLimit({required int retainNewestNoteId}) async {
-    while (_queuedNoteOrder.length > _maxQueuedNoteJobs) {
-      final overflowNoteId = _queuedNoteOrder.firstWhere(
-        (candidateId) => candidateId != retainNewestNoteId,
-        orElse: () => _queuedNoteOrder.first,
-      );
-      _queuedNoteOrder.remove(overflowNoteId);
-      final overflowWork = _queuedWorkByNoteId.remove(overflowNoteId);
-      if (overflowWork == null) {
-        continue;
-      }
-
-      await aiRepository.discardQueuedJob(
-        overflowWork.queued.jobId,
-        reason: 'queue_backpressure',
-      );
-      await aiRepository.markNoteRetrying(
-        noteId: overflowWork.queued.note.id,
-        expectedRevision: overflowWork.queued.note.aiRevision,
-        message:
-            'AI queue is full right now. This note was held for manual retry instead of failed.',
-      );
-      overflowWork.complete();
-      _emitQueueStatus();
-      unawaited(
-        AppDiagnosticsService.instance.logEvent(
-          scope: 'ai.note',
-          event: 'queue_job_deferred',
-          data: <String, Object?>{
-            'noteId': overflowWork.queued.note.id,
-            'jobId': overflowWork.queued.jobId,
-            'queueDepth': _queuedNoteOrder.length,
-            'maxQueueDepth': _maxQueuedNoteJobs,
-            'status': 'retryable',
-          },
-        ),
-      );
-    }
   }
 
   int? _runtimeCooldownRemainingMs([DateTime? now]) {
@@ -1154,7 +1204,7 @@ class AiNoteProcessor {
       ),
     );
     if (!commandIntent.isNone) {
-      final requestPayload = _buildAiRequestPayload(
+      var preparedPayload = _prepareAiRequestPayload(
         operationMode: _operationModeExplicitCommand,
         text: primaryContent,
         imageTextContext: imageTextContext,
@@ -1166,18 +1216,42 @@ class AiNoteProcessor {
       final watchdogTimeout = _watchdogTimeoutFor(
         operationMode: _operationModeExplicitCommand,
         inputChars: primaryContent.length + supportingImageContent.length,
-        requestPayloadChars: requestPayload.length,
+        requestPayloadChars: preparedPayload.payload.length,
       );
       work.markStage('inference', attempt: attempt);
       _emitQueueStatus();
-      final aiResult = await _runNoteInferenceWithWatchdog(
+      var aiResult = await _runNoteInferenceWithWatchdog(
         work: work,
         queued: queued,
         attempt: attempt,
-        requestPayload: requestPayload,
+        requestPayload: preparedPayload.payload,
         fallbackCommandIntent: commandIntent,
         operationMode: _operationModeExplicitCommand,
         timeout: watchdogTimeout,
+      );
+      if (_isLiteRtContextWindowOverflow(aiResult) && !preparedPayload.reduced) {
+        preparedPayload = _prepareAiRequestPayload(
+          operationMode: _operationModeExplicitCommand,
+          text: primaryContent,
+          imageTextContext: imageTextContext,
+          commandIntent: commandIntent,
+          analysis: analysis,
+          requestedTitle: queued.note.title,
+          forceReduced: true,
+        );
+        aiResult = await _runNoteInferenceWithWatchdog(
+          work: work,
+          queued: queued,
+          attempt: attempt,
+          requestPayload: preparedPayload.payload,
+          fallbackCommandIntent: commandIntent,
+          operationMode: _operationModeExplicitCommand,
+          timeout: watchdogTimeout,
+        );
+      }
+      aiResult = _withLiteRtContextTrimWarning(
+        aiResult,
+        reduced: preparedPayload.reduced,
       );
       final strictAiResult = _strictifyRecoveredSuggestionResult(
         aiResult,
@@ -1254,7 +1328,7 @@ class AiNoteProcessor {
       return;
     }
 
-    final refineRequestPayload = _buildAiRequestPayload(
+    var preparedRefinePayload = _prepareAiRequestPayload(
       operationMode: _operationModeRefineOnly,
       text: primaryContent,
       imageTextContext: imageTextContext,
@@ -1266,18 +1340,43 @@ class AiNoteProcessor {
     final refineWatchdogTimeout = _watchdogTimeoutFor(
       operationMode: _operationModeRefineOnly,
       inputChars: primaryContent.length + supportingImageContent.length,
-      requestPayloadChars: refineRequestPayload.length,
+      requestPayloadChars: preparedRefinePayload.payload.length,
     );
     work.markStage('refine_only', attempt: attempt);
     _emitQueueStatus();
-    final refineResult = await _runNoteInferenceWithWatchdog(
+    var refineResult = await _runNoteInferenceWithWatchdog(
       work: work,
       queued: queued,
       attempt: attempt,
-      requestPayload: refineRequestPayload,
+      requestPayload: preparedRefinePayload.payload,
       fallbackCommandIntent: commandIntent,
       operationMode: _operationModeRefineOnly,
       timeout: refineWatchdogTimeout,
+    );
+    if (_isLiteRtContextWindowOverflow(refineResult) &&
+        !preparedRefinePayload.reduced) {
+      preparedRefinePayload = _prepareAiRequestPayload(
+        operationMode: _operationModeRefineOnly,
+        text: primaryContent,
+        imageTextContext: imageTextContext,
+        commandIntent: commandIntent,
+        analysis: analysis,
+        requestedTitle: queued.note.title,
+        forceReduced: true,
+      );
+      refineResult = await _runNoteInferenceWithWatchdog(
+        work: work,
+        queued: queued,
+        attempt: attempt,
+        requestPayload: preparedRefinePayload.payload,
+        fallbackCommandIntent: commandIntent,
+        operationMode: _operationModeRefineOnly,
+        timeout: refineWatchdogTimeout,
+      );
+    }
+    refineResult = _withLiteRtContextTrimWarning(
+      refineResult,
+      reduced: preparedRefinePayload.reduced,
     );
     final normalizedRefineResult = _normalizeResult(
       refineResult,
@@ -1439,7 +1538,7 @@ class AiNoteProcessor {
     }
 
     final extractionSourceText = normalizedRefineResult.refinedText!;
-    final extractRequestPayload = _buildActionExtractPayload(
+    var preparedExtractPayload = _prepareActionExtractPayload(
       refinedText: extractionSourceText,
       imageTextContext: imageTextContext,
       commandIntent: commandIntent,
@@ -1451,18 +1550,43 @@ class AiNoteProcessor {
     final actionExtractWatchdogTimeout = _watchdogTimeoutFor(
       operationMode: _operationModeActionExtract,
       inputChars: extractionSourceText.length + supportingImageContent.length,
-      requestPayloadChars: extractRequestPayload.length,
+      requestPayloadChars: preparedExtractPayload.payload.length,
     );
     work.markStage('action_extract', attempt: attempt);
     _emitQueueStatus();
-    final extractResult = await _runNoteInferenceWithWatchdog(
+    var extractResult = await _runNoteInferenceWithWatchdog(
       work: work,
       queued: queued,
       attempt: attempt,
-      requestPayload: extractRequestPayload,
+      requestPayload: preparedExtractPayload.payload,
       fallbackCommandIntent: commandIntent,
       operationMode: _operationModeActionExtract,
       timeout: actionExtractWatchdogTimeout,
+    );
+    if (_isLiteRtContextWindowOverflow(extractResult) &&
+        !preparedExtractPayload.reduced) {
+      preparedExtractPayload = _prepareActionExtractPayload(
+        refinedText: extractionSourceText,
+        imageTextContext: imageTextContext,
+        commandIntent: commandIntent,
+        analysis: routingAnalysis,
+        refineResult: normalizedRefineResult,
+        requestedTitle: queued.note.title,
+        forceReduced: true,
+      );
+      extractResult = await _runNoteInferenceWithWatchdog(
+        work: work,
+        queued: queued,
+        attempt: attempt,
+        requestPayload: preparedExtractPayload.payload,
+        fallbackCommandIntent: commandIntent,
+        operationMode: _operationModeActionExtract,
+        timeout: actionExtractWatchdogTimeout,
+      );
+    }
+    extractResult = _withLiteRtContextTrimWarning(
+      extractResult,
+      reduced: preparedExtractPayload.reduced,
     );
     final strictExtractResult = _strictifyRecoveredSuggestionResult(
       extractResult,
@@ -1828,6 +1952,196 @@ class AiNoteProcessor {
       return HybridActionEvidenceStrength.weak;
     }
     return HybridActionEvidenceStrength.none;
+  }
+
+  _AiPromptBudget _promptBudgetForOperation(String operationMode) {
+    switch (operationMode) {
+      case _operationModeActionExtract:
+        return _actionExtractPromptBudget;
+      case _operationModeExplicitCommand:
+        return _explicitCommandPromptBudget;
+      case _operationModeRefineOnly:
+      default:
+        return _refineOnlyPromptBudget;
+    }
+  }
+
+  _PreparedAiPayload _prepareAiRequestPayload({
+    required String operationMode,
+    required String text,
+    required List<ExtractedNotePhotoText> imageTextContext,
+    required AiCommandIntent commandIntent,
+    required HybridSafeAnalysis analysis,
+    required String requestedTitle,
+    String? promptVersion,
+    bool forceReduced = false,
+  }) {
+    final budget = _promptBudgetForOperation(operationMode);
+    final reduced = forceReduced ||
+        _shouldReduceLiteRtPayloadImmediately(
+          text: text,
+          imageTextContext: imageTextContext,
+          budget: budget,
+        );
+    return _PreparedAiPayload(
+      payload: _buildAiRequestPayload(
+        operationMode: operationMode,
+        text: reduced
+            ? _fitTextToLiteRtBudget(
+                text,
+                maxChars: budget.maxPrimaryContentChars,
+              )
+            : text,
+        imageTextContext: reduced
+            ? _fitImageTextContextToLiteRtBudget(
+                imageTextContext,
+                maxChars: budget.maxImageContextChars,
+              )
+            : imageTextContext,
+        commandIntent: commandIntent,
+        analysis: analysis,
+        requestedTitle: requestedTitle,
+        promptVersion: promptVersion,
+      ),
+      reduced: reduced,
+    );
+  }
+
+  _PreparedAiPayload _prepareActionExtractPayload({
+    required String refinedText,
+    required List<ExtractedNotePhotoText> imageTextContext,
+    required AiCommandIntent commandIntent,
+    required HybridSafeAnalysis analysis,
+    required AiProcessResult refineResult,
+    required String requestedTitle,
+    bool forceReduced = false,
+  }) {
+    final budget = _promptBudgetForOperation(_operationModeActionExtract);
+    final reduced = forceReduced ||
+        _shouldReduceLiteRtPayloadImmediately(
+          text: refinedText,
+          imageTextContext: imageTextContext,
+          budget: budget,
+        );
+    return _PreparedAiPayload(
+      payload: _buildActionExtractPayload(
+        refinedText: reduced
+            ? _fitTextToLiteRtBudget(
+                refinedText,
+                maxChars: budget.maxPrimaryContentChars,
+              )
+            : refinedText,
+        imageTextContext: reduced
+            ? _fitImageTextContextToLiteRtBudget(
+                imageTextContext,
+                maxChars: budget.maxImageContextChars,
+              )
+            : imageTextContext,
+        commandIntent: commandIntent,
+        analysis: analysis,
+        refineResult: refineResult,
+        requestedTitle: requestedTitle,
+      ),
+      reduced: reduced,
+    );
+  }
+
+  bool _shouldReduceLiteRtPayloadImmediately({
+    required String text,
+    required List<ExtractedNotePhotoText> imageTextContext,
+    required _AiPromptBudget budget,
+  }) {
+    final normalizedText = text.trim();
+    final imageChars = imageTextContext.fold<int>(
+      0,
+      (total, item) => total + item.text.trim().length,
+    );
+    final combinedChars = normalizedText.length + imageChars;
+    return normalizedText.length > (budget.maxPrimaryContentChars * 3) ||
+        imageChars > (budget.maxImageContextChars * 3) ||
+        combinedChars > (budget.maxTotalPayloadChars * 3);
+  }
+
+  String _fitTextToLiteRtBudget(
+    String text, {
+    required int maxChars,
+  }) {
+    final normalized = text.trim();
+    if (normalized.length <= maxChars) {
+      return normalized;
+    }
+
+    final headChars = (maxChars * 0.55).floor();
+    final tailChars = (maxChars * 0.2).floor();
+    final clauseBudget = maxChars - headChars - tailChars - _liteRtContextOmittedMarker.length - 8;
+    final clauses = _extractCandidateClauses(normalized);
+    final prioritizedClauses = clauses
+        .where((clause) => clause.length <= 180)
+        .take(3)
+        .toList(growable: false);
+    final clauseText = _truncateForPrompt(
+      prioritizedClauses.join('\n'),
+      maxChars: clauseBudget > 0 ? clauseBudget : 0,
+    );
+    final head = normalized.substring(0, headChars.clamp(0, normalized.length));
+    final tailStart = normalized.length - tailChars.clamp(0, normalized.length);
+    final tail = tailStart <= 0 ? normalized : normalized.substring(tailStart);
+
+    final parts = <String>[
+      head.trimRight(),
+      _liteRtContextOmittedMarker,
+      if (clauseText.isNotEmpty) clauseText.trim(),
+      tail.trimLeft(),
+    ].where((item) => item.isNotEmpty).toList(growable: false);
+
+    return parts.join('\n\n');
+  }
+
+  List<ExtractedNotePhotoText> _fitImageTextContextToLiteRtBudget(
+    List<ExtractedNotePhotoText> imageTextContext, {
+    required int maxChars,
+  }) {
+    var remainingChars = maxChars;
+    final fitted = <ExtractedNotePhotoText>[];
+    for (final item in imageTextContext) {
+      if (remainingChars <= 0) {
+        break;
+      }
+      final trimmed = _truncateForPrompt(item.text.trim(), maxChars: remainingChars);
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      fitted.add(
+        ExtractedNotePhotoText(
+          filePath: item.filePath,
+          fileName: item.fileName,
+          text: trimmed,
+        ),
+      );
+      remainingChars -= trimmed.length;
+    }
+    return fitted;
+  }
+
+  bool _isLiteRtContextWindowOverflow(AiProcessResult result) {
+    final lowerError = result.error?.toLowerCase() ?? '';
+    return lowerError.contains('too large for current context window') ||
+        lowerError.contains('context window');
+  }
+
+  AiProcessResult _withLiteRtContextTrimWarning(
+    AiProcessResult result, {
+    required bool reduced,
+  }) {
+    if (!reduced || !result.isSuccess) {
+      return result;
+    }
+    return result.copyWith(
+      warnings: <String>{
+        ...result.warnings,
+        _liteRtContextTrimWarning,
+      }.toList(growable: false),
+    );
   }
 
   String _buildAiRequestPayload({
@@ -4450,6 +4764,15 @@ class _QueuedNoteWork {
   void requestNoRequeue() {
     _requeueAfterCompletion = false;
     _requeueReason = null;
+    updatedAt = DateTime.now();
+  }
+
+  void resetForRequeue() {
+    _requeueAfterCompletion = false;
+    _requeueReason = null;
+    stage = 'queued';
+    attempt = 0;
+    startedAt = null;
     updatedAt = DateTime.now();
   }
 

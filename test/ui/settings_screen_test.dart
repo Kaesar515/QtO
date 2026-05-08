@@ -1766,4 +1766,63 @@ void main() {
 
     expect(scenarioRunner.runCalls, 1);
   });
+
+  testWidgets(
+      'scenario run uses a short top popup and keeps export paths in a details dialog',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final scenarioRunner = _FakeScenarioRunner();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          aiNoteScenarioRunnerProvider.overrideWithValue(scenarioRunner),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+          aiRuntimeBackendUsageSnapshotProvider.overrideWith(
+            (ref) async => const AiRuntimeBackendUsageSnapshot(
+              modelId: 'gemma4-e2b',
+              modelDisplayName: 'Gemma 4 E2B',
+              selectedBackend: AiBackendType.llamaCpu,
+              manualOverrideBackend: null,
+              effectiveNoteBackend: AiBackendType.llamaCpu,
+              rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
+              selectionReason: 'auto',
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Maintenance Tools'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('AI Scenario Tools'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Run AI Scenario Smoke Test'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Scenario report exported. Open details for saved file paths.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Scenario report ready:'), findsNothing);
+    expect(find.text('Scenario export details'), findsOneWidget);
+    expect(find.textContaining('memory://scenario.md'), findsOneWidget);
+    expect(find.textContaining('memory://export.md'), findsOneWidget);
+    expect(scenarioRunner.runCalls, 1);
+  });
 }

@@ -8,7 +8,7 @@ class AppTopNotification {
   static OverlayEntry? _entry;
   static Timer? _dismissTimer;
 
-  static void show(
+  static bool show(
     BuildContext context, {
     required String message,
     AppTopNotificationTone tone = AppTopNotificationTone.info,
@@ -16,9 +16,22 @@ class AppTopNotification {
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) {
-      return;
+      return false;
     }
+    return showOnOverlay(
+      overlay,
+      message: message,
+      tone: tone,
+      duration: duration,
+    );
+  }
 
+  static bool showOnOverlay(
+    OverlayState overlay, {
+    required String message,
+    AppTopNotificationTone tone = AppTopNotificationTone.info,
+    Duration duration = const Duration(milliseconds: 2600),
+  }) {
     _dismissTimer?.cancel();
     _entry?.remove();
 
@@ -37,6 +50,7 @@ class AppTopNotification {
     if (!isTestBinding) {
       _dismissTimer = Timer(duration, dismissCurrent);
     }
+    return true;
   }
 
   static void dismissCurrent() {
@@ -122,24 +136,24 @@ class _TopNotificationBanner extends StatelessWidget {
   ) {
     switch (tone) {
       case AppTopNotificationTone.success:
-        return _NotificationColors(
-          background: const Color(0xFF13281B),
-          border: const Color(0xFF245337),
-          foreground: const Color(0xFFB8F5CC),
+        return const _NotificationColors(
+          background: Color(0xFF13281B),
+          border: Color(0xFF245337),
+          foreground: Color(0xFFB8F5CC),
           icon: Icons.check_circle_outline_rounded,
         );
       case AppTopNotificationTone.warning:
-        return _NotificationColors(
-          background: const Color(0xFF2C240E),
-          border: const Color(0xFF5F4D16),
-          foreground: const Color(0xFFFFE39B),
+        return const _NotificationColors(
+          background: Color(0xFF2C240E),
+          border: Color(0xFF5F4D16),
+          foreground: Color(0xFFFFE39B),
           icon: Icons.warning_amber_rounded,
         );
       case AppTopNotificationTone.error:
-        return _NotificationColors(
-          background: const Color(0xFF311517),
-          border: const Color(0xFF6C2B31),
-          foreground: const Color(0xFFFFC9CF),
+        return const _NotificationColors(
+          background: Color(0xFF311517),
+          border: Color(0xFF6C2B31),
+          foreground: Color(0xFFFFC9CF),
           icon: Icons.error_outline_rounded,
         );
       case AppTopNotificationTone.info:

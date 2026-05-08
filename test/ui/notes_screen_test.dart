@@ -9,11 +9,13 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/screens/notes_screen.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
@@ -135,6 +137,82 @@ class _InMemoryNotesRepository extends NotesRepository {
   Future<void> close() => db.close();
 }
 
+class _RecordingDiagnosticsService implements AppDiagnosticsService {
+  final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
+
+  @override
+  Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  Future<String> exportCombinedLog() async => 'memory://export.md';
+
+  @override
+  Future<String> getCurrentLogPath() async => 'memory://diagnostics.md';
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> logError({
+    required String scope,
+    required String event,
+    required Object error,
+    StackTrace? stackTrace,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> logEvent({
+    required String scope,
+    required String event,
+    String? message,
+    Map<String, Object?>? data,
+  }) async {
+    events.add(
+      AppDiagnosticEventRecord(
+        timestamp: DateTime(2026, 5, 8, 12),
+        scope: scope,
+        event: event,
+        data: data ?? const <String, Object?>{},
+      ),
+    );
+  }
+
+  @override
+  List<AppDiagnosticEventRecord> recentEvents({String? scope, String? event}) {
+    return events.where((record) {
+      if (scope != null && record.scope != scope) {
+        return false;
+      }
+      if (event != null && record.event != event) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
+  }
+}
+
+class _FakeNotesFrameSampler implements NotesFrameSampler {
+  final List<NotesFrameSamplesListener> _listeners =
+      <NotesFrameSamplesListener>[];
+
+  @override
+  void addListener(NotesFrameSamplesListener listener) {
+    _listeners.add(listener);
+  }
+
+  @override
+  void removeListener(NotesFrameSamplesListener listener) {
+    _listeners.remove(listener);
+  }
+
+  void emit(List<NotesFrameSample> samples) {
+    for (final listener in List<NotesFrameSamplesListener>.from(_listeners)) {
+      listener(samples);
+    }
+  }
+}
+
 void main() {
   group('NotesScreen gestures', () {
     late _InMemoryNotesRepository repository;
@@ -158,6 +236,7 @@ void main() {
       Locale? locale,
       double textScale = 1,
       Size size = const Size(800, 1280),
+      List<Override> overrides = const <Override>[],
     }) async {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
@@ -200,6 +279,7 @@ void main() {
                 ),
               ),
             ),
+            ...overrides,
           ],
           child: MaterialApp(
             locale: locale,
@@ -736,12 +816,10 @@ void main() {
 
       final cards = tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(cards, isNotEmpty);
-      expect(
-        cards.every(
-          (card) => card.performanceMode == NoteCardPerformanceMode.queueActive,
-        ),
-        isTrue,
-      );
+      expect(cards.elementAt(0).performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(2).performanceMode, NoteCardPerformanceMode.normal);
+      expect(cards.elementAt(3).performanceMode, NoteCardPerformanceMode.normal);
 
       await cleanupNotesScreen(tester);
     });
@@ -817,6 +895,86 @@ void main() {
         ),
         isTrue,
       );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'scroll diagnostics capture frame timing and queue state during a scroll window',
+        (tester) async {
+      for (var index = 0; index < 24; index++) {
+        await repository.addNote(
+          'Scroll note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      final diagnostics = _RecordingDiagnosticsService();
+      final frameSampler = _FakeNotesFrameSampler();
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(360, 640),
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          notesFrameSamplerProvider.overrideWithValue(frameSampler),
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 2,
+                activeCount: 1,
+                maxQueuedCount: 6,
+                activeNoteId: 1,
+                activeStage: 'refine_only_note',
+                activeElapsedMs: 5200,
+                queuedNoteIds: <int>[2, 3],
+              ),
+            ),
+          ),
+        ],
+      );
+
+      final scrollable = find.byType(CustomScrollView);
+      expect(scrollable, findsOneWidget);
+
+      final gesture = await tester.startGesture(tester.getCenter(scrollable));
+      await gesture.moveBy(const Offset(0, -240));
+      frameSampler.emit(const <NotesFrameSample>[
+        NotesFrameSample(
+          buildDuration: Duration(milliseconds: 8),
+          rasterDuration: Duration(milliseconds: 6),
+          totalSpan: Duration(milliseconds: 15),
+        ),
+        NotesFrameSample(
+          buildDuration: Duration(milliseconds: 12),
+          rasterDuration: Duration(milliseconds: 11),
+          totalSpan: Duration(milliseconds: 28),
+        ),
+        NotesFrameSample(
+          buildDuration: Duration(milliseconds: 18),
+          rasterDuration: Duration(milliseconds: 17),
+          totalSpan: Duration(milliseconds: 39),
+        ),
+      ]);
+      await tester.pump();
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      final events = diagnostics.recentEvents(
+        scope: 'ui.notes',
+        event: 'scroll_performance_window',
+      );
+      expect(events, isNotEmpty);
+      final data = events.last.data;
+      expect(data['queueDepth'], 3);
+      expect(data['activeStage'], 'refine_only_note');
+      expect(data['frameSampleCount'], 3);
+      expect(data['framesOver16ms'], 2);
+      expect(data['framesOver33ms'], 1);
+      expect(data['scrollUpdateCount'], greaterThan(0));
+      expect(data['noteCardBuilds'], greaterThan(0));
+      expect(data['uniqueVisibleNotes'], greaterThan(0));
 
       await cleanupNotesScreen(tester);
     });

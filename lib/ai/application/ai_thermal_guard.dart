@@ -30,6 +30,9 @@ class AiThermalGuardState {
 }
 
 class AiThermalGuard {
+  static const Duration _hotCooldownStep = Duration(minutes: 1);
+  static const Duration _criticalCooldownStep = Duration(minutes: 5);
+
   AiThermalGuard({
     required ThermalGuardService service,
     required AiThermalPolicy policy,
@@ -125,19 +128,20 @@ class AiThermalGuard {
       case DeviceThermalLevel.shutdown:
         nextState = nextState.copyWith(
           cooldownLevel: normalizedSnapshot.level,
-          blockedUntil: now.add(const Duration(minutes: 5)),
+          blockedUntil: now.add(_criticalCooldownStep),
         );
       case DeviceThermalLevel.hot:
-        final hotBlockedUntil = now.add(const Duration(minutes: 2));
         final existingBlockedUntil = _state.blockedUntil;
-        nextState = nextState.copyWith(
-          cooldownLevel: DeviceThermalLevel.hot,
-          blockedUntil:
-              existingBlockedUntil != null &&
-                  existingBlockedUntil.isAfter(hotBlockedUntil)
-              ? existingBlockedUntil
-              : hotBlockedUntil,
-        );
+        final cooldownStillActive =
+            _state.cooldownLevel == DeviceThermalLevel.hot &&
+            existingBlockedUntil != null &&
+            existingBlockedUntil.isAfter(now);
+        if (!cooldownStillActive) {
+          nextState = nextState.copyWith(
+            cooldownLevel: DeviceThermalLevel.hot,
+            blockedUntil: now.add(_hotCooldownStep),
+          );
+        }
       case DeviceThermalLevel.normal:
       case DeviceThermalLevel.warm:
       case DeviceThermalLevel.unknown:
@@ -164,7 +168,7 @@ class AiThermalGuard {
     final now = _now();
     if (level == DeviceThermalLevel.critical ||
         level == DeviceThermalLevel.shutdown) {
-      final nextBlockedUntil = now.add(const Duration(minutes: 5));
+      final nextBlockedUntil = now.add(_criticalCooldownStep);
       if (_state.blockedUntil == null ||
           nextBlockedUntil.isAfter(_state.blockedUntil!)) {
         _state = _state.copyWith(
@@ -176,12 +180,11 @@ class AiThermalGuard {
       return;
     }
     if (level == DeviceThermalLevel.hot) {
-      final nextBlockedUntil = now.add(const Duration(minutes: 2));
       if (_state.blockedUntil == null ||
-          nextBlockedUntil.isAfter(_state.blockedUntil!)) {
+          _state.cooldownLevel != DeviceThermalLevel.hot) {
         _state = _state.copyWith(
           cooldownLevel: DeviceThermalLevel.hot,
-          blockedUntil: nextBlockedUntil,
+          blockedUntil: now.add(_hotCooldownStep),
         );
         _stateController.add(_state);
       }

@@ -21,6 +21,15 @@ class DeviceThermalSnapshot {
     this.charging = false,
     this.thermalStatus,
     this.thermalStatusName = 'unknown',
+    this.manufacturer,
+    this.brand,
+    this.model,
+    this.device,
+    this.product,
+    this.hardware,
+    this.supportedAbis = const <String>[],
+    this.sdkInt,
+    this.fingerprint,
   });
 
   final DeviceThermalLevel level;
@@ -31,6 +40,15 @@ class DeviceThermalSnapshot {
   final bool supportsNativeThermal;
   final int? thermalStatus;
   final String thermalStatusName;
+  final String? manufacturer;
+  final String? brand;
+  final String? model;
+  final String? device;
+  final String? product;
+  final String? hardware;
+  final List<String> supportedAbis;
+  final int? sdkInt;
+  final String? fingerprint;
 
   static const DeviceThermalSnapshot softwareFallback =
       DeviceThermalSnapshot(
@@ -49,6 +67,18 @@ class DeviceThermalSnapshot {
       supportsNativeThermal: map['supportsNativeThermal'] == true,
       thermalStatus: (map['thermalStatus'] as num?)?.toInt(),
       thermalStatusName: map['thermalStatusName']?.toString() ?? 'unknown',
+      manufacturer: map['manufacturer']?.toString(),
+      brand: map['brand']?.toString(),
+      model: map['model']?.toString(),
+      device: map['device']?.toString(),
+      product: map['product']?.toString(),
+      hardware: map['hardware']?.toString(),
+      supportedAbis: ((map['supportedAbis'] as Iterable?) ?? const <Object?>[])
+          .map((item) => item?.toString() ?? '')
+          .where((item) => item.isNotEmpty)
+          .toList(growable: false),
+      sdkInt: (map['sdkInt'] as num?)?.toInt(),
+      fingerprint: map['fingerprint']?.toString(),
     );
   }
 
@@ -61,6 +91,15 @@ class DeviceThermalSnapshot {
     bool? supportsNativeThermal,
     int? thermalStatus,
     String? thermalStatusName,
+    String? manufacturer,
+    String? brand,
+    String? model,
+    String? device,
+    String? product,
+    String? hardware,
+    List<String>? supportedAbis,
+    int? sdkInt,
+    String? fingerprint,
   }) {
     return DeviceThermalSnapshot(
       level: level ?? this.level,
@@ -72,6 +111,15 @@ class DeviceThermalSnapshot {
           supportsNativeThermal ?? this.supportsNativeThermal,
       thermalStatus: thermalStatus ?? this.thermalStatus,
       thermalStatusName: thermalStatusName ?? this.thermalStatusName,
+      manufacturer: manufacturer ?? this.manufacturer,
+      brand: brand ?? this.brand,
+      model: model ?? this.model,
+      device: device ?? this.device,
+      product: product ?? this.product,
+      hardware: hardware ?? this.hardware,
+      supportedAbis: supportedAbis ?? this.supportedAbis,
+      sdkInt: sdkInt ?? this.sdkInt,
+      fingerprint: fingerprint ?? this.fingerprint,
     );
   }
 

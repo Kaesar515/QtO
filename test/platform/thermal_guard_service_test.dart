@@ -16,6 +16,15 @@ void main() {
         'supportsNativeThermal': true,
         'thermalStatus': 3,
         'thermalStatusName': 'severe',
+        'manufacturer': 'samsung',
+        'brand': 'Samsung',
+        'model': 'SM-S908B',
+        'device': 'b0q',
+        'product': 'b0qxeea',
+        'hardware': 'qcom',
+        'supportedAbis': <String>['arm64-v8a', 'armeabi-v7a'],
+        'sdkInt': 34,
+        'fingerprint': 'samsung/b0q/b0q:14/UP1A/test:user/release-keys',
       });
 
       expect(snapshot.level, DeviceThermalLevel.hot);
@@ -26,6 +35,18 @@ void main() {
       expect(snapshot.supportsNativeThermal, isTrue);
       expect(snapshot.thermalStatus, 3);
       expect(snapshot.thermalStatusName, 'severe');
+      expect(snapshot.manufacturer, 'samsung');
+      expect(snapshot.brand, 'Samsung');
+      expect(snapshot.model, 'SM-S908B');
+      expect(snapshot.device, 'b0q');
+      expect(snapshot.product, 'b0qxeea');
+      expect(snapshot.hardware, 'qcom');
+      expect(snapshot.supportedAbis, <String>['arm64-v8a', 'armeabi-v7a']);
+      expect(snapshot.sdkInt, 34);
+      expect(
+        snapshot.fingerprint,
+        'samsung/b0q/b0q:14/UP1A/test:user/release-keys',
+      );
     });
   });
 

@@ -785,6 +785,101 @@ void main() {
     });
 
     test(
+        'retries a borderline large note with a reduced LiteRT payload after context-window overflow',
+        () async {
+      final originalText = List<String>.filled(
+        48,
+        'The quiet library corner still feels like the right place to revisit this notebook idea because the opening paragraph should stay personal and reflective.',
+      ).join(' ');
+      final noteId = await notesRepository.addNote('Large Note', originalText);
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.failure(
+          stage: 'native',
+          error: 'LiteRT-LM note prompt is too large for current context window.',
+        ),
+        AiProcessResult.success(
+          refinedText:
+              'The quiet library corner still feels like the right place to revisit this notebook idea.',
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(2));
+      final firstPayload =
+          jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
+      final secondPayload =
+          jsonDecode(inference.requestPayloads.last) as Map<String, dynamic>;
+      final note = await notesRepository.getNoteById(noteId);
+
+      expect(firstPayload['input_text'], originalText);
+      expect(
+        secondPayload['input_text'] as String,
+        contains('[Middle of long note omitted for local AI context safety.]'),
+      );
+      expect(
+        (secondPayload['input_text'] as String).length,
+        lessThan((firstPayload['input_text'] as String).length),
+      );
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(
+        note.refinedText,
+        'The quiet library corner still feels like the right place to revisit this notebook idea.',
+      );
+    });
+
+    test(
+        'uses a reduced LiteRT payload immediately for obviously huge notes',
+        () async {
+      final originalText = List<String>.filled(
+        96,
+        'The quiet library corner still feels like the right place to revisit this notebook idea because the opening paragraph should stay personal and reflective.',
+      ).join(' ');
+      final noteId = await notesRepository.addNote('Huge Note', originalText);
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Refined huge note.'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 50),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.requestPayloads, hasLength(1));
+      final payload =
+          jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
+      final promptText = payload['input_text'] as String;
+
+      expect(
+        promptText,
+        contains('[Middle of long note omitted for local AI context safety.]'),
+      );
+      expect(promptText.length, lessThan(originalText.length));
+    });
+
+    test(
         'does not accept label-only extraction when analysis expected action kinds',
         () async {
       final noteId = await notesRepository.addNote(

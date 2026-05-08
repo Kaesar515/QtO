@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/app/app_lifecycle_policy.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -23,11 +24,14 @@ import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
+import 'package:mind_flow/platform/thermal_guard_service.dart';
 
 const _seedMockDataInDebug = bool.fromEnvironment(
   'SEED_MOCK_DATA',
   defaultValue: false,
 );
+final String _appProcessSessionId =
+    '${DateTime.now().microsecondsSinceEpoch}-$pid';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +48,8 @@ void main() async {
       prefs.getBool(showPersonalScorePreferenceKey) ?? false;
   final initialAiThermalOverrideEnabled =
       prefs.getBool(aiThermalOverrideEnabledPreferenceKey) ?? false;
+  final initialAiThermalMessagesEnabled =
+      prefs.getBool(aiThermalMessagesEnabledPreferenceKey) ?? true;
   final container = ProviderContainer(
     overrides: [
       databaseProvider.overrideWithValue(db),
@@ -73,10 +79,36 @@ void main() async {
       persistAiThermalOverrideEnabledProvider.overrideWithValue(
         (value) => prefs.setBool(aiThermalOverrideEnabledPreferenceKey, value),
       ),
+      initialAiThermalMessagesEnabledProvider.overrideWithValue(
+        initialAiThermalMessagesEnabled,
+      ),
+      persistAiThermalMessagesEnabledProvider.overrideWithValue(
+        (value) => prefs.setBool(aiThermalMessagesEnabledPreferenceKey, value),
+      ),
     ],
   );
   final diagnostics = container.read(appDiagnosticsServiceProvider);
   await diagnostics.initialize();
+  final thermalSnapshot = await ThermalGuardService().getSnapshot();
+  final deviceContext = <String, Object?>{
+    'manufacturer': thermalSnapshot.manufacturer,
+    'brand': thermalSnapshot.brand,
+    'model': thermalSnapshot.model,
+    'device': thermalSnapshot.device,
+    'product': thermalSnapshot.product,
+    'hardware': thermalSnapshot.hardware,
+    'supportedAbis': thermalSnapshot.supportedAbis,
+    'sdkInt': thermalSnapshot.sdkInt,
+    'fingerprint': thermalSnapshot.fingerprint,
+    'processId': pid,
+    'processSessionId': _appProcessSessionId,
+  };
+  diagnostics.setDeviceContext(deviceContext);
+  await diagnostics.logEvent(
+    scope: 'app',
+    event: 'device_identity',
+    data: deviceContext,
+  );
   await diagnostics.logEvent(
     scope: 'app',
     event: 'startup',
@@ -84,6 +116,8 @@ void main() async {
       'platform': Platform.operatingSystem,
       'osVersion': Platform.operatingSystemVersion,
       'processors': Platform.numberOfProcessors,
+      'processId': pid,
+      'processSessionId': _appProcessSessionId,
     },
   );
 
@@ -150,6 +184,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   StreamSubscription<Object?>? _reminderTapSubscription;
   String? _lastLoggedRoute;
   bool _uiContextCaptureScheduled = false;
+  bool _backgroundDrainEntered = false;
 
   @override
   void initState() {
@@ -191,22 +226,41 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
         event: 'lifecycle',
         data: <String, Object?>{
           'state': state.name,
+          'processId': pid,
+          'processSessionId': _appProcessSessionId,
         },
       ),
     );
-    if (state == AppLifecycleState.resumed) {
+    if (shouldResetBackgroundDrainForLifecycle(state)) {
+      _backgroundDrainEntered = false;
       unawaited(_handleAppResumed());
       return;
     }
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
+    if (shouldEnterBackgroundDrainForLifecycle(
+      state,
+      alreadyEntered: _backgroundDrainEntered,
+    )) {
+      _backgroundDrainEntered = true;
       unawaited(
         ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
               reason: 'app_${state.name}',
             ),
       );
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'app',
+        event: 'memory_pressure',
+        data: <String, Object?>{
+          'processId': pid,
+          'processSessionId': _appProcessSessionId,
+        },
+      ),
+    );
   }
 
   Future<void> _handleAppResumed() async {
@@ -355,33 +409,57 @@ class _ThermalNotificationListenerState
     extends ConsumerState<_ThermalNotificationListener> {
   @override
   Widget build(BuildContext context) {
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     ref.listen(aiCoolingStatusProvider, (previous, next) {
-      if (!_shouldNotify(previous, next) || next.message == null) {
+      final messagesEnabled = ref.read(aiThermalMessagesEnabledProvider);
+      final overlay = rootNavigatorKey.currentState?.overlay;
+      final attempt = evaluateThermalTopMessageAttempt(
+        previous,
+        next,
+        messagesEnabled: messagesEnabled,
+        hasOverlay: overlay != null,
+        queueStatus: queueStatus,
+        workStatus: workStatus,
+      );
+      final shouldLogAttempt = next.kind == AiCoolingStatusKind.warm ||
+          next.kind == AiCoolingStatusKind.hot ||
+          next.kind == AiCoolingStatusKind.critical;
+      if (shouldLogAttempt) {
+        unawaited(
+          ref.read(appDiagnosticsServiceProvider).logEvent(
+            scope: 'ui',
+            event: 'thermal_top_message',
+            data: <String, Object?>{
+              'attempt': attempt.name,
+              'kind': next.kind.name,
+              'messagesEnabled': messagesEnabled,
+              'hasOverlay': overlay != null,
+              'message': next.message,
+            },
+          ),
+        );
+      }
+      if (attempt != ThermalTopMessageAttemptResult.shown ||
+          next.message == null ||
+          overlay == null) {
         return;
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
         }
-        AppTopNotification.show(
-          context,
+        AppTopNotification.showOnOverlay(
+          overlay,
           message: next.message!,
           tone: next.kind == AiCoolingStatusKind.critical
               ? AppTopNotificationTone.error
               : AppTopNotificationTone.warning,
+          duration: thermalTopMessageDuration(next.kind),
         );
       });
     });
 
     return widget.child;
-  }
-
-  bool _shouldNotify(AiCoolingStatus? previous, AiCoolingStatus next) {
-    final nextNeedsNotification = next.kind == AiCoolingStatusKind.hot ||
-        next.kind == AiCoolingStatusKind.critical;
-    if (!nextNeedsNotification) {
-      return false;
-    }
-    return previous?.kind != next.kind;
   }
 }

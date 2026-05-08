@@ -11,6 +11,7 @@ import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_thermal_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -56,14 +57,28 @@ const _experimentalGemmaVulkanAutoDisabledReason =
     'Experimental Gemma GPU was turned off after the previous risky Vulkan session did not finish cleanly on this device.';
 const _cpuFallbackNoAcceleratorReason =
     'CPU fallback stays active because no accelerator is ready yet.';
+const _proxyTimingFailurePrefix = '[proxy-timing]';
 
 class AiThermalBlockedException implements Exception {
-  const AiThermalBlockedException(this.message);
+  const AiThermalBlockedException({
+    required this.message,
+    this.blockedUntil,
+    this.level,
+    this.pauseReason = 'thermal_cooldown',
+  });
 
   final String message;
+  final DateTime? blockedUntil;
+  final DeviceThermalLevel? level;
+  final String pauseReason;
 
   @override
-  String toString() => 'AiThermalBlockedException: $message';
+  String toString() {
+    final until = blockedUntil == null
+        ? ''
+        : ' until ${blockedUntil!.toIso8601String()}';
+    return 'AiThermalBlockedException: $message$until';
+  }
 }
 
 enum AiAndroidGpuFamily { unknown, adreno, xclipse, mali, powervr, other }
@@ -456,6 +471,19 @@ bool benchmarkHasGeneratedTokens(Map<String, dynamic> payload) {
       _benchmarkDouble(payload['decodeMsPerToken']) > 0;
 }
 
+bool benchmarkHasUsableTiming(Map<String, dynamic> payload) {
+  if (payload['success'] != true) {
+    return false;
+  }
+  if (benchmarkHasGeneratedTokens(payload)) {
+    return true;
+  }
+  return _benchmarkInt(payload['totalMs']) > 0 ||
+      _benchmarkInt(payload['promptMs']) > 0 ||
+      _benchmarkInt(payload['firstTokenMs']) > 0 ||
+      _benchmarkDouble(payload['decodeMsPerToken']) > 0;
+}
+
 Map<String, dynamic> buildSkippedBenchmarkPayload({
   required AiRuntimeBenchmarkCase benchmarkCase,
   required String reason,
@@ -687,7 +715,7 @@ Map<String, dynamic>? selectBenchmarkTimingPayloadForProfile({
     tinyRefineResult,
     chatFirstTokenResult,
   ]) {
-    if (benchmarkHasGeneratedTokens(payload)) {
+    if (benchmarkHasUsableTiming(payload)) {
       return payload;
     }
   }
@@ -860,6 +888,9 @@ int countStaleRuntimeProfiles(
 
 String aiRuntimeProfileTimingStatusLabel(AiRuntimeProfileRecord record) {
   if (aiRuntimeProfileHasBenchmarkResult(record)) {
+    if (aiRuntimeProfileUsesProxyTiming(record)) {
+      return 'Measured, proxy timing';
+    }
     return record.successful ? 'Measured' : 'Measured, failed';
   }
   if (aiRuntimeProfileIsCompatibleWithoutBenchmark(record)) {
@@ -880,7 +911,10 @@ AiRuntimeProfileRecord? pickBestSuccessfulBenchmarkProfile(
   final successfulProfiles = profiles
       .where(
         (profile) =>
-            profile.available && profile.compatible && profile.successful,
+            profile.available &&
+            profile.compatible &&
+            profile.successful &&
+            !aiRuntimeProfileUsesProxyTiming(profile),
       )
       .toList(growable: false);
   if (successfulProfiles.isEmpty) {
@@ -908,6 +942,26 @@ bool aiRuntimeProfileHasBenchmarkResult(AiRuntimeProfileRecord record) {
 
 bool aiRuntimeProfileHasTokenTiming(AiRuntimeProfileRecord record) {
   return record.firstTokenMs > 0 || record.decodeMsPerToken > 0;
+}
+
+bool aiRuntimeProfileUsesProxyTiming(AiRuntimeProfileRecord record) {
+  final reason = record.failureReason?.trim();
+  if (reason == null || reason.isEmpty) {
+    return false;
+  }
+  return reason.startsWith(_proxyTimingFailurePrefix) ||
+      reason.toLowerCase().contains('without usable timing tokens');
+}
+
+String? aiRuntimeProfileProxyTimingNote(AiRuntimeProfileRecord record) {
+  if (!aiRuntimeProfileUsesProxyTiming(record)) {
+    return null;
+  }
+  final reason = record.failureReason!.trim();
+  if (reason.startsWith(_proxyTimingFailurePrefix)) {
+    return reason.substring(_proxyTimingFailurePrefix.length).trim();
+  }
+  return reason;
 }
 
 bool aiRuntimeProfileIsCompatibleWithoutBenchmark(
@@ -1610,6 +1664,28 @@ final aiRuntimeWorkStatusProvider =
   return ref.watch(aiRuntimeManagerProvider).watchWorkStatus();
 });
 
+typedef LoadAiRuntimeControl = Future<void> Function();
+typedef UnloadAiRuntimeControl = Future<void> Function();
+typedef SetAiRuntimeQueuePausedControl = Future<void> Function(bool paused);
+
+final aiRuntimeControlStatusProvider =
+    StreamProvider.autoDispose<AiRuntimeControlStatus>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).watchRuntimeControlStatus();
+});
+
+final loadAiRuntimeControlProvider = Provider<LoadAiRuntimeControl>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).loadRuntimeNow;
+});
+
+final unloadAiRuntimeControlProvider = Provider<UnloadAiRuntimeControl>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).unloadRuntimeNow;
+});
+
+final setAiRuntimeQueuePausedControlProvider =
+    Provider<SetAiRuntimeQueuePausedControl>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).setBackgroundQueuePaused;
+});
+
 class AiRuntimeManager implements NoteInference, ChatInference {
   AiRuntimeManager({
     required this.repository,
@@ -1650,11 +1726,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final bool _isAndroidRuntime;
   final bool _isIosRuntime;
   final AiWorkScheduler _workScheduler = AiWorkScheduler();
+  final StreamController<AiRuntimeControlStatus> _runtimeControlStatusController =
+      StreamController<AiRuntimeControlStatus>.broadcast();
 
   Future<void>? _initializeFuture;
   Future<void>? _calibrationFuture;
   int _runtimeJobGeneration = 0;
-  bool _liteRtQuickBenchmarkRanThisSession = false;
   Future<void> _manualRuntimeOperationTail = Future<void>.value();
   int _activeInferenceCount = 0;
   int _activeBackgroundInferenceCount = 0;
@@ -1668,6 +1745,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final Map<String, Set<AiBackendType>> _autoDisabledRiskyBackendsCache =
       <String, Set<AiBackendType>>{};
   _ScenarioNoteBackendLock? _scenarioNoteBackendLock;
+  AiRuntimeResidency _runtimeResidency = AiRuntimeResidency.unloaded;
+  AiBackgroundPauseHandle? _manualBackgroundPauseHandle;
+  String? _manualBackgroundPauseReason;
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
@@ -1680,12 +1760,109 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return _workScheduler.watchStatus();
   }
 
+  Stream<AiRuntimeControlStatus> watchRuntimeControlStatus() async* {
+    yield currentRuntimeControlStatus;
+    yield* _runtimeControlStatusController.stream;
+  }
+
+  AiRuntimeControlStatus get currentRuntimeControlStatus =>
+      AiRuntimeControlStatus(
+        residency: _runtimeResidency,
+        backgroundQueuePaused: _manualBackgroundPauseHandle != null,
+        backgroundPauseReason: _manualBackgroundPauseReason,
+      );
+
   Map<String, Object?> nativeRuntimeInfo() {
     return _nativeRuntimeInfo;
   }
 
   AiBackgroundPauseHandle pauseBackgroundRefinement(String reason) {
     return _workScheduler.pauseBackground(reason);
+  }
+
+  Future<void> setBackgroundQueuePaused(bool paused) {
+    return paused ? pauseQueueAfterCurrent() : resumeBackgroundQueue();
+  }
+
+  Future<void> pauseQueueAfterCurrent() async {
+    if (_manualBackgroundPauseHandle != null) {
+      return;
+    }
+    _manualBackgroundPauseReason =
+        'Background AI is paused until you resume it from AI Inbox or AI Settings.';
+    _manualBackgroundPauseHandle = pauseBackgroundRefinement(
+      _manualBackgroundPauseReason!,
+    );
+    _emitRuntimeControlStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'manual_queue_pause_enabled',
+        data: <String, Object?>{
+          'reason': _manualBackgroundPauseReason,
+        },
+      ),
+    );
+  }
+
+  Future<void> resumeBackgroundQueue() async {
+    final pauseHandle = _manualBackgroundPauseHandle;
+    if (pauseHandle == null) {
+      return;
+    }
+    pauseHandle.release();
+    _manualBackgroundPauseHandle = null;
+    _manualBackgroundPauseReason = null;
+    _emitRuntimeControlStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'manual_queue_pause_disabled',
+      ),
+    );
+  }
+
+  Future<void> loadRuntimeNow() {
+    return _runManualRuntimeOperation(
+      reason:
+          'AI runtime load is running. Background note refinement is paused temporarily.',
+      operation: (_) async {
+        _setRuntimeResidency(AiRuntimeResidency.loading);
+        final activeModel = await _ensureActiveModelInstalled();
+        final selection = await _getOrCreateSelection(activeModel.modelId);
+        final selectedBackend = _repairBackendForModelId(
+          activeModel.modelId,
+          AiBackendType.fromValue(selection.selectedBackend),
+        );
+        await _ensureThermalAllowed(
+          workKind: AiThermalWorkKind.compatibilityCheck,
+          wantsGpu: _selectedBackendWantsGpu(
+            backendType: selectedBackend,
+            selection: selection,
+          ),
+        );
+        await _updateParallelSupport(activeModel, selectedBackend);
+        final warmed = await _warmBackend(
+          modelFileName: activeModel.modelFileName,
+          backendType: selectedBackend,
+        );
+        if (!warmed) {
+          _setRuntimeResidency(AiRuntimeResidency.unloaded);
+          throw StateError('Failed to load the current AI runtime.');
+        }
+      },
+    );
+  }
+
+  Future<void> unloadRuntimeNow() {
+    return _runManualRuntimeOperation(
+      reason:
+          'AI runtime unload is running. Background note refinement is paused temporarily.',
+      operation: (_) async {
+        _setRuntimeResidency(AiRuntimeResidency.unloading);
+        await _unloadAllRuntimeModels();
+      },
+    );
   }
 
   Future<AiThermalDecision> _ensureThermalAllowed({
@@ -1705,7 +1882,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       if (decision.unloadModel) {
         await _unloadAllRuntimeModels();
       }
-      throw AiThermalBlockedException(decision.reason);
+      throw AiThermalBlockedException(
+        message: decision.reason,
+        blockedUntil: _thermalGuard.currentState.blockedUntil,
+        level: _thermalGuard.currentState.snapshot.level,
+      );
     }
     return decision;
   }
@@ -1739,6 +1920,21 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     );
   }
 
+  void _emitRuntimeControlStatus() {
+    if (_runtimeControlStatusController.isClosed) {
+      return;
+    }
+    _runtimeControlStatusController.add(currentRuntimeControlStatus);
+  }
+
+  void _setRuntimeResidency(AiRuntimeResidency residency) {
+    if (_runtimeResidency == residency) {
+      return;
+    }
+    _runtimeResidency = residency;
+    _emitRuntimeControlStatus();
+  }
+
   bool _wantsGpuForRoute(
     _AiRuntimeRoute route,
     String runtimeProfileOverride,
@@ -1752,6 +1948,18 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     }
     return route.backendType == AiBackendType.llamaVulkan ||
         route.backendType == AiBackendType.androidQnnNpu;
+  }
+
+  bool _selectedBackendWantsGpu({
+    required AiBackendType backendType,
+    required AiRuntimeSelectionRecord? selection,
+  }) {
+    if (backendType == AiBackendType.androidLiteRtLm) {
+      return normalizeLiteRtRuntimeExecutor(selection?.selectedRuntimeExecutor) !=
+          'cpu';
+    }
+    return backendType == AiBackendType.llamaVulkan ||
+        backendType == AiBackendType.androidQnnNpu;
   }
 
   _AiRuntimeRoute _forceCpuRouteForThermal(_AiRuntimeRoute route) {
@@ -2574,8 +2782,6 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           deviceKey: deviceKey,
           modelId: activeModel.modelId,
         );
-        _liteRtQuickBenchmarkRanThisSession = false;
-
         const resetReason =
             'Accelerator lock cleared. Run the backend check again to recheck CPU and hardware acceleration on this device.';
         final resetBackend = _defaultBackendForModelId(activeModel.modelId);
@@ -2654,12 +2860,6 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           'LiteRT-LM deep benchmark stays disabled on the current build to avoid the heavier mixed-device timing loop. Use the quick CPU-vs-GPU benchmark instead.',
         );
       }
-      if (_liteRtQuickBenchmarkRanThisSession) {
-        throw StateError(
-          'LiteRT-LM quick benchmark already ran once in this app session. Clear accelerator lock or restart the app before running it again.',
-        );
-      }
-      _liteRtQuickBenchmarkRanThisSession = true;
     }
     return _runManualRuntimeOperation(
       reason:
@@ -2811,6 +3011,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         );
         final routedResult = _annotateRoutedNoteFailure(route, result);
         if (routedResult.isSuccess) {
+          _setRuntimeResidency(AiRuntimeResidency.loaded);
           _clearNoteFailureCounts(route.sessionKey);
           unawaited(
             AppDiagnosticsService.instance.logEvent(
@@ -2990,6 +3191,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           throw StateError('AI returned an empty reply.');
         }
         _clearFailureCounts(route.sessionKey);
+        _setRuntimeResidency(AiRuntimeResidency.loaded);
         unawaited(
           AppDiagnosticsService.instance.logEvent(
             scope: 'ai.runtime',
@@ -5091,7 +5293,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       return failedProfile;
     }
 
-    if (generatedTokens <= 0 || (firstTokenMs <= 0 && decodeMsPerToken <= 0)) {
+    if (!benchmarkHasUsableTiming(chatResult)) {
       final invalidProfile = _ProfileSnapshot(
         backendType: backendType,
         runtimeExecutor: requestedRuntimeExecutor,
@@ -5118,6 +5320,44 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       );
       await _persistProfile(modelId, invalidProfile);
       return invalidProfile;
+    }
+
+    if (generatedTokens <= 0) {
+      final proxyProfile = _ProfileSnapshot(
+        backendType: backendType,
+        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeProfile: runtimeProfileOverride,
+        requestedRuntimeExecutor: requestedRuntimeExecutor,
+        actualRuntimeExecutor: actualRuntimeExecutor,
+        available: true,
+        compatible: true,
+        successful: true,
+        loadMs: loadMs,
+        promptMs: promptMs > 0 ? promptMs : totalMs,
+        firstTokenMs: firstTokenMs > 0 ? firstTokenMs : totalMs,
+        decodeMsPerToken:
+            decodeMsPerToken > 0
+                ? decodeMsPerToken
+                : totalMs <= 0
+                ? 0
+                : totalMs.toDouble() /
+                    _liteRtQuickBenchmarkMaxTokens.clamp(1, 999),
+        realisticCaseMs: totalMs,
+        memoryMb: _largestDouble(<double>[
+          probeMemoryMb,
+          _asDouble(chatResult['memoryMb']),
+        ]),
+        stabilityPenalty: 0.35,
+        thermalPenalty: 0,
+        score: 0,
+        failureReason:
+            '${_proxyTimingFailurePrefix}LiteRT quick chat finished without generated token telemetry. Timing is approximate.',
+      );
+      final rescored = proxyProfile.copyWith(
+        score: _scoreProfile(proxyProfile, performanceMode),
+      );
+      await _persistProfile(modelId, rescored);
+      return rescored;
     }
 
     final profile = _ProfileSnapshot(
@@ -5891,7 +6131,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 activeModel,
                 backgroundBackend,
               );
-      if (shouldWarmBackground) {
+    if (shouldWarmBackground) {
         await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
         unawaited(
           _backgroundEngine.warmModel(
@@ -5932,6 +6172,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           lastWarmAt: DateTime.now(),
         );
       }
+    }
+    if (warmed) {
+      _setRuntimeResidency(AiRuntimeResidency.loaded);
+    } else {
+      _setRuntimeResidency(AiRuntimeResidency.unloaded);
     }
     return warmed;
   }
@@ -6276,6 +6521,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     if (background != null) {
       await background.unloadCurrentModel();
     }
+    _setRuntimeResidency(AiRuntimeResidency.unloaded);
   }
 
   Future<void> _persistSelection({

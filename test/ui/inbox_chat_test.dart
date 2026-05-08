@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
@@ -102,6 +103,11 @@ const _idleWorkStatus = AiWorkSchedulerStatus(
   backgroundManuallyPaused: false,
 );
 
+const _loadedRuntimeControlStatus = AiRuntimeControlStatus(
+  residency: AiRuntimeResidency.loaded,
+  backgroundQueuePaused: false,
+);
+
 List<Override> _aiStatusOverrides() {
   return [
     aiNoteQueueStatusProvider.overrideWith(
@@ -109,6 +115,9 @@ List<Override> _aiStatusOverrides() {
     ),
     aiRuntimeWorkStatusProvider.overrideWith(
       (ref) => Stream.value(_idleWorkStatus),
+    ),
+    aiRuntimeControlStatusProvider.overrideWith(
+      (ref) => Stream.value(_loadedRuntimeControlStatus),
     ),
   ];
 }
@@ -446,6 +455,79 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('inbox header can pause the queue after the current note', (
+    tester,
+  ) async {
+    var pauseRequested = false;
+    final activeNote = _testNote(
+      id: 30,
+      title: 'Queue is active',
+      originalText: 'Body text',
+      aiStatus: AiNoteStatus.processing,
+      aiRevision: 1,
+    );
+    final queueStatus = AiNoteQueueStatus(
+      queuedCount: 2,
+      activeCount: 1,
+      maxQueuedCount: 32,
+      activeNoteId: activeNote.id,
+      queuedNoteIds: const <int>[31, 32],
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        setAiRuntimeQueuePausedControlProvider.overrideWithValue((
+          paused,
+        ) async {
+          if (paused) {
+            pauseRequested = true;
+          }
+        }),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(queueStatus),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(
+            const AiWorkSchedulerStatus(
+              parallelSupported: false,
+              activeWorkTypes: <AiWorkType>[AiWorkType.noteRefine],
+              pendingInteractive: 0,
+              pendingBackground: 0,
+              pendingMaintenance: 0,
+              backgroundPausedForInteractive: false,
+              backgroundManuallyPaused: false,
+            ),
+          ),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_loadedRuntimeControlStatus),
+        ),
+        ..._inboxContentOverrides(notes: [activeNote]),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Pause after current'), findsOneWidget);
+
+    await tester.tap(find.text('Pause after current'));
+    await tester.pump();
+
+    expect(pauseRequested, isTrue);
+
+    await cleanup();
+  });
+
   testWidgets('pending suggestions use confirm action instead of add', (
     tester,
   ) async {
@@ -523,11 +605,11 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          locale: const Locale('ru'),
+        child: const MaterialApp(
+          locale: Locale('ru'),
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: const InboxScreen(),
+          home: InboxScreen(),
         ),
       ),
     );

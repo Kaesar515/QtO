@@ -649,6 +649,18 @@ void main() {
       );
       expect(benchmarkHasGeneratedTokens(chat), isFalse);
     });
+
+    test('accepts proxy timing payloads when total timing exists', () {
+      final proxy = <String, dynamic>{
+        'success': true,
+        'generatedTokens': 0,
+        'totalMs': 920,
+        'promptMs': 920,
+      };
+
+      expect(benchmarkHasGeneratedTokens(proxy), isFalse);
+      expect(benchmarkHasUsableTiming(proxy), isTrue);
+    });
   });
 
   group('AiRuntimeBenchmarkPlan', () {
@@ -929,6 +941,82 @@ void main() {
       expect(summary.selectedTimingStatus, 'Measured, failed');
       expect(summary.selectedHasSuccessfulBenchmark, isFalse);
       expect(summary.missingRowReason, contains('no successful speed result'));
+    });
+
+    test('marks selected backend with incomplete timing as measured proxy', () {
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(selectedBackend: AiBackendType.llamaCpu),
+        profiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaCpu,
+            available: true,
+            compatible: true,
+            successful: false,
+            loadMs: 60,
+            promptMs: 920,
+            realisticCaseMs: 920,
+            failureReason:
+                'Benchmark finished without usable timing tokens for the LiteRT quick chat case.',
+          ),
+        ],
+        allProfiles: <AiRuntimeProfileRecord>[
+          _runtimeProfile(
+            backend: AiBackendType.llamaCpu,
+            available: true,
+            compatible: true,
+            successful: false,
+            loadMs: 60,
+            promptMs: 920,
+            realisticCaseMs: 920,
+            failureReason:
+                'Benchmark finished without usable timing tokens for the LiteRT quick chat case.',
+          ),
+        ],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.selectedTimingStatus, 'Measured, proxy timing');
+      expect(summary.selectedHasSuccessfulBenchmark, isFalse);
+    });
+
+    test('does not certify a benchmark winner when all timing rows are proxy-only',
+        () {
+      final cpu = _runtimeProfile(
+        backend: AiBackendType.androidLiteRtLm,
+        runtimeExecutor: 'cpu',
+        requestedRuntimeExecutor: 'cpu',
+        actualRuntimeExecutor: 'cpu',
+        successful: true,
+        promptMs: 1570,
+        realisticCaseMs: 1570,
+        score: 1570,
+        failureReason:
+            '[proxy-timing]LiteRT quick chat finished without generated token telemetry. Timing is approximate.',
+      );
+      final gpu = _runtimeProfile(
+        backend: AiBackendType.androidLiteRtLm,
+        runtimeExecutor: 'gpu',
+        requestedRuntimeExecutor: 'gpu',
+        actualRuntimeExecutor: 'gpu',
+        successful: true,
+        promptMs: 486,
+        realisticCaseMs: 486,
+        score: 486,
+        failureReason:
+            '[proxy-timing]LiteRT quick chat finished without generated token telemetry. Timing is approximate.',
+      );
+      final summary = buildAiBenchmarkSummary(
+        selection: _runtimeSelection(
+          selectedBackend: AiBackendType.androidLiteRtLm,
+          selectedRuntimeExecutor: AiLiteRtExecutorPreference.cpu,
+        ),
+        profiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        allProfiles: <AiRuntimeProfileRecord>[cpu, gpu],
+        osVersion: 'android-test',
+      );
+
+      expect(summary.benchmarkWinner, isNull);
+      expect(summary.benchmarkWinnerBackend, isNull);
     });
 
     test(
@@ -1692,10 +1780,9 @@ void main() {
       );
     });
 
-    test('LiteRT quick benchmark is limited to one run per app session',
-        () async {
+    test('LiteRT quick benchmark can rerun in the same app session', () async {
       final tempDir = Directory.systemTemp.createTempSync(
-        'mindflow_runtime_litert_quick_benchmark_once_',
+        'mindflow_runtime_litert_quick_benchmark_repeat_',
       );
       _mockPathProvider(tempDir.path);
       addTearDown(() async {
@@ -1737,17 +1824,16 @@ void main() {
       );
 
       await manager.runSpeedBenchmarkNow();
+      await manager.runSpeedBenchmarkNow();
 
-      await expectLater(
-        manager.runSpeedBenchmarkNow(),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            contains('already ran once in this app session'),
-          ),
-        ),
+      expect(
+        engine.benchmarkRuntimeProfiles,
+        containsAll(<String>[
+          'standard;litert_executor=cpu',
+          'standard;litert_executor=gpu',
+        ]),
       );
+      expect(engine.benchmarkRuntimeProfiles.length, greaterThanOrEqualTo(4));
     });
 
     test('LiteRT deep benchmark is disabled while mixed-device safety is hardened',

@@ -234,6 +234,53 @@ class AiRepository {
     );
   }
 
+  Future<bool> markJobQueuedForThermalPause({
+    required int jobId,
+    required int noteId,
+    required int expectedRevision,
+    required String message,
+  }) async {
+    final now = DateTime.now();
+
+    return db.transaction(() async {
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
+          .getSingleOrNull();
+
+      if (note == null || note.trashedAt != null) {
+        await _discardJob(jobId, 'thermal_pause_missing_or_trashed_note');
+        return false;
+      }
+      if (note.aiRevision != expectedRevision) {
+        await _discardJob(jobId, 'thermal_pause_stale_revision');
+        return false;
+      }
+
+      await (db.update(db.notes)
+            ..where(
+              (t) => t.id.equals(noteId) & t.aiRevision.equals(expectedRevision),
+            ))
+          .write(
+        NotesCompanion(
+          aiStatus: const Value(AiNoteStatus.queued),
+          aiError: Value(message),
+          updatedAt: Value(now),
+        ),
+      );
+
+      await (db.update(db.aiJobs)..where((t) => t.id.equals(jobId))).write(
+        AiJobsCompanion(
+          status: Value(AiJobStatus.queued.value),
+          errorStage: const Value('thermal_pause'),
+          errorMessage: Value(message),
+          finishedAt: const Value(null),
+        ),
+      );
+
+      return true;
+    });
+  }
+
   Future<bool> persistSuccess({
     required int jobId,
     required int noteId,

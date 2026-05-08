@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
@@ -10,6 +12,7 @@ import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/ai_repository.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -75,6 +78,13 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     final notesAsync = ref.watch(inboxNotesProvider);
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
 
     return Scaffold(
       body: SafeArea(
@@ -87,6 +97,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               notes,
               queueStatus,
               coolingStatus,
+              workStatus,
+              runtimeControlStatus,
               l10n,
             ),
             loading: () => const Center(
@@ -116,6 +128,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     List<Note> notes,
     AiNoteQueueStatus? queueStatus,
     AiCoolingStatus coolingStatus,
+    AiWorkSchedulerStatus? workStatus,
+    AiRuntimeControlStatus runtimeControlStatus,
     AppLocalizations l10n,
   ) {
     final width = MediaQuery.sizeOf(context).width;
@@ -141,6 +155,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               note.aiStatus == AiNoteStatus.retrying,
         )
         .length;
+    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
+      controlStatus: runtimeControlStatus,
+      coolingStatus: coolingStatus,
+      queueStatus: queueStatus,
+      workStatus: workStatus,
+    );
     final heroSummary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -197,20 +217,55 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
             padding: EdgeInsets.all(horizontalInset),
             child: GlassCard(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: heroSummary),
-                  const SizedBox(width: 12),
-                  const AppIconActionButton(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compactHeader = constraints.maxWidth < 360;
+                  final runtimeControl = _InboxRuntimeControl(
+                    presentation: runtimeControlPresentation,
+                    onPressed: runtimeControlPresentation.hasAction
+                        ? () => _handleRuntimeControlAction(
+                              context,
+                              ref,
+                              runtimeControlPresentation.action,
+                            )
+                        : null,
+                  );
+                  const menuButton = AppIconActionButton(
                     icon: Icons.menu_rounded,
                     onTap: openAppShellSettingsPanel,
                     surface: false,
                     size: 36,
                     iconSize: 30,
                     borderRadius: 14,
-                  ),
-                ],
+                  );
+                  if (compactHeader) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        heroSummary,
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: runtimeControl),
+                            const SizedBox(width: 12),
+                            menuButton,
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: heroSummary),
+                      const SizedBox(width: 12),
+                      runtimeControl,
+                      const SizedBox(width: 12),
+                      menuButton,
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -567,6 +622,36 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       );
     });
   }
+
+  Future<void> _handleRuntimeControlAction(
+    BuildContext context,
+    WidgetRef ref,
+    AiRuntimeControlAction action,
+  ) async {
+    try {
+      switch (action) {
+        case AiRuntimeControlAction.load:
+          return await ref.read(loadAiRuntimeControlProvider)();
+        case AiRuntimeControlAction.unload:
+          return await ref.read(unloadAiRuntimeControlProvider)();
+        case AiRuntimeControlAction.pauseQueue:
+          return await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
+        case AiRuntimeControlAction.resumeQueue:
+          return await ref.read(setAiRuntimeQueuePausedControlProvider)(false);
+        case AiRuntimeControlAction.none:
+          return;
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      AppTopNotification.show(
+        context,
+        message: '$error',
+        tone: AppTopNotificationTone.warning,
+      );
+    }
+  }
 }
 
 Color _aiActiveBadgeColor(BuildContext context) {
@@ -771,6 +856,57 @@ class _HeaderBadge extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _InboxRuntimeControl extends StatelessWidget {
+  const _InboxRuntimeControl({
+    required this.presentation,
+    this.onPressed,
+  });
+
+  final AiRuntimeControlPresentation presentation;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppTheme.softSurfaceColor(context),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.86),
+            ),
+          ),
+          child: Text(
+            presentation.statusLabel,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (presentation.hasAction) ...[
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            onPressed: onPressed,
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: Text(
+              presentation.actionLabel!,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

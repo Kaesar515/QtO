@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'dart:async';
 
 enum AiCoolingStatusKind {
   none,
@@ -9,6 +11,14 @@ enum AiCoolingStatusKind {
   warm,
   hot,
   critical,
+}
+
+enum ThermalTopMessageAttemptResult {
+  shown,
+  skippedDisabled,
+  skippedNoAffectedWork,
+  skippedDuplicate,
+  skippedNoOverlay,
 }
 
 class AiCoolingStatus {
@@ -102,9 +112,127 @@ String? _timerLabel(DateTime? blockedUntil, DateTime now) {
   return 'Cooling down: $minutes:$secondsLabel remaining';
 }
 
+Duration thermalTopMessageDuration(AiCoolingStatusKind kind) {
+  switch (kind) {
+    case AiCoolingStatusKind.warm:
+      return const Duration(seconds: 5);
+    case AiCoolingStatusKind.hot:
+      return const Duration(seconds: 8);
+    case AiCoolingStatusKind.critical:
+      return const Duration(seconds: 10);
+    case AiCoolingStatusKind.none:
+    case AiCoolingStatusKind.quickBreak:
+      return const Duration(milliseconds: 2600);
+  }
+}
+
+bool shouldSurfaceThermalTopMessage({
+  required AiCoolingStatus next,
+  AiNoteQueueStatus? queueStatus,
+  AiWorkSchedulerStatus? workStatus,
+}) {
+  if (next.kind == AiCoolingStatusKind.critical) {
+    return true;
+  }
+
+  final hasQueuedOrActiveNoteWork =
+      (queueStatus?.activeNoteId != null) ||
+      ((queueStatus?.queuedCount ?? 0) > 0);
+  if (hasQueuedOrActiveNoteWork) {
+    return true;
+  }
+
+  final activeTypes = workStatus?.activeWorkTypes ?? const <AiWorkType>[];
+  if (activeTypes.contains(AiWorkType.benchmark)) {
+    return false;
+  }
+
+  return activeTypes.contains(AiWorkType.chatInteractive) ||
+      activeTypes.contains(AiWorkType.noteRefine) ||
+      activeTypes.contains(AiWorkType.noteRetry);
+}
+
+bool shouldShowThermalTopMessage(
+  AiCoolingStatus? previous,
+  AiCoolingStatus next, {
+  required bool messagesEnabled,
+  AiNoteQueueStatus? queueStatus,
+  AiWorkSchedulerStatus? workStatus,
+}) {
+  return evaluateThermalTopMessageAttempt(
+        previous,
+        next,
+        messagesEnabled: messagesEnabled,
+        hasOverlay: true,
+        queueStatus: queueStatus,
+        workStatus: workStatus,
+      ) ==
+      ThermalTopMessageAttemptResult.shown;
+}
+
+ThermalTopMessageAttemptResult evaluateThermalTopMessageAttempt(
+  AiCoolingStatus? previous,
+  AiCoolingStatus next, {
+  required bool messagesEnabled,
+  required bool hasOverlay,
+  AiNoteQueueStatus? queueStatus,
+  AiWorkSchedulerStatus? workStatus,
+}) {
+  final nextNeedsNotification =
+      next.kind == AiCoolingStatusKind.warm ||
+      next.kind == AiCoolingStatusKind.hot ||
+      next.kind == AiCoolingStatusKind.critical;
+  if (!nextNeedsNotification) {
+    return ThermalTopMessageAttemptResult.skippedDuplicate;
+  }
+  if (next.kind != AiCoolingStatusKind.critical && !messagesEnabled) {
+    return ThermalTopMessageAttemptResult.skippedDisabled;
+  }
+  if (!shouldSurfaceThermalTopMessage(
+    next: next,
+    queueStatus: queueStatus,
+    workStatus: workStatus,
+  )) {
+    return ThermalTopMessageAttemptResult.skippedNoAffectedWork;
+  }
+  if (previous?.kind == next.kind) {
+    return ThermalTopMessageAttemptResult.skippedDuplicate;
+  }
+  if (!hasOverlay) {
+    return ThermalTopMessageAttemptResult.skippedNoOverlay;
+  }
+  return ThermalTopMessageAttemptResult.shown;
+}
+
+final aiCoolingTickerProvider = StreamProvider.autoDispose<int>((ref) {
+  final controller = StreamController<int>();
+  var tick = 0;
+  controller.add(tick);
+  final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    if (!controller.isClosed) {
+      controller.add(++tick);
+    }
+  });
+  ref.onDispose(() {
+    timer.cancel();
+    controller.close();
+  });
+  return controller.stream;
+});
+
 final aiCoolingStatusProvider = Provider.autoDispose<AiCoolingStatus>((ref) {
   final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
   final thermalState = ref.watch(aiThermalGuardStateProvider).valueOrNull;
+  final preview = buildAiCoolingStatus(
+    thermalState: thermalState,
+    queueStatus: queueStatus,
+  );
+  final hasLiveTimer =
+      preview.timerLabel != null ||
+      ((queueStatus?.runtimeCooldownRemainingMs ?? 0) > 0);
+  if (hasLiveTimer) {
+    ref.watch(aiCoolingTickerProvider);
+  }
   return buildAiCoolingStatus(
     thermalState: thermalState,
     queueStatus: queueStatus,

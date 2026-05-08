@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_contract.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
@@ -45,11 +46,13 @@ class AiSettingsSection extends ConsumerWidget {
     final benchmarkSummaryAsync = ref.watch(aiRuntimeBenchmarkSummaryProvider);
     final eventsAsync = ref.watch(aiRuntimeEventsProvider);
     final workStatusAsync = ref.watch(aiRuntimeWorkStatusProvider);
+    final runtimeControlStatusAsync = ref.watch(aiRuntimeControlStatusProvider);
     final androidBackendPlanAsync = ref.watch(
       aiRuntimeAndroidBackendPlanProvider,
     );
     final thermalStateAsync = ref.watch(aiThermalGuardStateProvider);
     final thermalOverrideEnabled = ref.watch(aiThermalOverrideEnabledProvider);
+    final thermalMessagesEnabled = ref.watch(aiThermalMessagesEnabledProvider);
     final runtimeManager = ref.watch(aiRuntimeManagerProvider);
 
     return modelsAsync.when(
@@ -63,6 +66,12 @@ class AiSettingsSection extends ConsumerWidget {
             eventsAsync.valueOrNull ?? const <AiRuntimeEventRecord>[];
         final latestBenchmarkEvent = _latestBenchmarkEvent(events);
         final workStatus = workStatusAsync.valueOrNull;
+        final runtimeControlStatus =
+            runtimeControlStatusAsync.valueOrNull ??
+                const AiRuntimeControlStatus(
+                  residency: AiRuntimeResidency.unloaded,
+                  backgroundQueuePaused: false,
+                );
         final androidBackendPlan = androidBackendPlanAsync.valueOrNull;
         final nativeRuntimeInfo = runtimeManager.nativeRuntimeInfo();
         final backendModelId = activeModel?.modelId ??
@@ -132,12 +141,22 @@ class AiSettingsSection extends ConsumerWidget {
               : runtimeFamilyForModelIdOrThrow(activeModel.modelId);
           final liteRtDeepBenchmarkDisabled =
               activeRuntimeFamily == aiRuntimeFamilyLiteRtLm;
-          final liteRtExecutorPreference =
+        final liteRtExecutorPreference =
               activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
                   ? AiLiteRtExecutorPreferenceX.fromValue(
                     selection?.selectedRuntimeExecutor,
                   )
                 : null;
+        final coolingStatus = thermalStateAsync.valueOrNull == null
+            ? AiCoolingStatus.none
+            : buildAiCoolingStatus(
+                thermalState: thermalStateAsync.valueOrNull,
+              );
+        final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
+          controlStatus: runtimeControlStatus,
+          coolingStatus: coolingStatus,
+          workStatus: workStatus,
+        );
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -274,6 +293,55 @@ class AiSettingsSection extends ConsumerWidget {
                               ),
                             ],
                           ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: AppTheme.borderColorFor(
+                              context,
+                              opacity: 0.85,
+                            ),
+                          ),
+                          color: AppTheme.cardSurfaceColor(context),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Show thermal messages',
+                                    style: theme.textTheme.titleSmall,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Shows a short top message when local AI makes the device warm or pauses for cooling.',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Switch(
+                              value: thermalMessagesEnabled,
+                              onChanged: (value) {
+                                unawaited(
+                                  ref
+                                      .read(
+                                        aiThermalMessagesEnabledProvider
+                                            .notifier,
+                                      )
+                                      .setValue(value),
+                                );
+                              },
+                              activeThumbColor: AppTheme.primary,
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -681,6 +749,31 @@ class AiSettingsSection extends ConsumerWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (runtimeControlPresentation.hasAction)
+                        OutlinedButton.icon(
+                          onPressed: () => _runAction(
+                            context,
+                            () => _runRuntimeControlAction(
+                              ref,
+                              runtimeControlPresentation.action,
+                            ),
+                            pendingMessage: _runtimeActionPendingMessage(
+                              runtimeControlPresentation.action,
+                            ),
+                            successMessage: _runtimeActionSuccessMessage(
+                              runtimeControlPresentation.action,
+                            ),
+                            allowDismissWhileRunning: true,
+                          ),
+                          icon: Icon(
+                            _runtimeActionIcon(runtimeControlPresentation.action),
+                          ),
+                          label: Text(
+                            _runtimeActionLabelForSettings(
+                              runtimeControlPresentation,
+                            ),
+                          ),
+                        ),
                       FilledButton.tonal(
                         onPressed: () => _runAction(
                           context,
@@ -1273,6 +1366,70 @@ class AiSettingsSection extends ConsumerWidget {
       );
     }
   }
+
+  Future<void> _runRuntimeControlAction(
+    WidgetRef ref,
+    AiRuntimeControlAction action,
+  ) {
+    switch (action) {
+      case AiRuntimeControlAction.load:
+        return ref.read(loadAiRuntimeControlProvider)();
+      case AiRuntimeControlAction.unload:
+        return ref.read(unloadAiRuntimeControlProvider)();
+      case AiRuntimeControlAction.pauseQueue:
+        return ref.read(setAiRuntimeQueuePausedControlProvider)(true);
+      case AiRuntimeControlAction.resumeQueue:
+        return ref.read(setAiRuntimeQueuePausedControlProvider)(false);
+      case AiRuntimeControlAction.none:
+        return Future<void>.value();
+    }
+  }
+}
+
+String _runtimeActionLabelForSettings(
+  AiRuntimeControlPresentation presentation,
+) {
+  final actionLabel = presentation.actionLabel;
+  if (actionLabel == null) {
+    return presentation.statusLabel;
+  }
+  return switch (presentation.action) {
+    AiRuntimeControlAction.load => 'Load AI runtime',
+    AiRuntimeControlAction.unload => 'Unload AI runtime',
+    _ => actionLabel,
+  };
+}
+
+String _runtimeActionPendingMessage(AiRuntimeControlAction action) {
+  return switch (action) {
+    AiRuntimeControlAction.load => 'Loading the current AI runtime...',
+    AiRuntimeControlAction.unload => 'Unloading the current AI runtime...',
+    AiRuntimeControlAction.pauseQueue =>
+      'Pausing background AI after the current note finishes...',
+    AiRuntimeControlAction.resumeQueue => 'Resuming the background AI queue...',
+    AiRuntimeControlAction.none => 'Updating AI runtime control...',
+  };
+}
+
+String _runtimeActionSuccessMessage(AiRuntimeControlAction action) {
+  return switch (action) {
+    AiRuntimeControlAction.load => 'AI runtime loaded.',
+    AiRuntimeControlAction.unload => 'AI runtime unloaded.',
+    AiRuntimeControlAction.pauseQueue =>
+      'Background AI will pause after the current note.',
+    AiRuntimeControlAction.resumeQueue => 'Background AI queue resumed.',
+    AiRuntimeControlAction.none => 'AI runtime control updated.',
+  };
+}
+
+IconData _runtimeActionIcon(AiRuntimeControlAction action) {
+  return switch (action) {
+    AiRuntimeControlAction.load => Icons.play_arrow_rounded,
+    AiRuntimeControlAction.unload => Icons.stop_rounded,
+    AiRuntimeControlAction.pauseQueue => Icons.pause_circle_outline_rounded,
+    AiRuntimeControlAction.resumeQueue => Icons.play_circle_outline_rounded,
+    AiRuntimeControlAction.none => Icons.settings_ethernet_rounded,
+  };
 }
 
 AiRuntimeEventRecord? _latestBenchmarkEvent(List<AiRuntimeEventRecord> events) {
@@ -2206,6 +2363,8 @@ class _BenchmarkTile extends StatelessWidget {
         : record!.firstTokenMs + (record!.decodeMsPerToken * 10).round();
     final benchmarkNote =
         record == null ? null : aiRuntimeProfileBenchmarkNote(record!);
+    final proxyTimingNote =
+        record == null ? null : aiRuntimeProfileProxyTimingNote(record!);
     final subtitle = switch (record) {
       null =>
         'Run backend check to see whether this phone exposes this backend.',
@@ -2213,14 +2372,20 @@ class _BenchmarkTile extends StatelessWidget {
         'Compatible on this device. AI can use it now. Run speed benchmark to measure timing here.',
       _ when !record!.available => record!.failureReason ?? 'Unavailable',
       _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
+      _ when aiRuntimeProfileUsesProxyTiming(record!) =>
+        'Timing is approximate. Refine ${record!.promptMs} ms | action extract ${record!.realisticCaseMs} ms',
       _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
       _ when !_hasTokenTiming(record!) =>
         'Timing incomplete. This benchmark generated no timing tokens, so zero chat/decode values are ignored. Refine ${record!.promptMs} ms | action extract ${record!.realisticCaseMs} ms',
       _ =>
         'Backend score ${record!.score.toStringAsFixed(1)} | refine ${record!.promptMs} ms | chat starts ${record!.firstTokenMs} ms | short chat ~$estimatedShortChatMs ms | action extract ${record!.realisticCaseMs} ms',
     };
-    final displaySubtitle =
-        benchmarkNote == null ? subtitle : '$subtitle\n$benchmarkNote';
+    final displaySubtitle = [
+      subtitle,
+      if (proxyTimingNote != null && proxyTimingNote.isNotEmpty)
+        proxyTimingNote,
+      if (benchmarkNote != null && benchmarkNote.isNotEmpty) benchmarkNote,
+    ].join('\n');
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -2275,11 +2440,15 @@ class _LiteRtExecutorBenchmarkTile extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
       final theme = Theme.of(context);
+      final proxyTimingNote =
+          record == null ? null : aiRuntimeProfileProxyTimingNote(record!);
       final subtitle = switch (record) {
       null =>
         'No saved timing row yet. Run the LiteRT quick benchmark to save CPU-vs-GPU timing here.',
         _ when !record!.available => record!.failureReason ?? 'Unavailable',
         _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
+        _ when aiRuntimeProfileUsesProxyTiming(record!) =>
+          'Timing is approximate. Total ${record!.realisticCaseMs > 0 ? record!.realisticCaseMs : record!.promptMs} ms${_liteRtExecutorActualSuffix(record!)}',
         _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
       _ when !_hasTokenTiming(record!) =>
         'Timing incomplete. The executor finished without enough generated tokens to trust the numbers.',
@@ -2315,7 +2484,14 @@ class _LiteRtExecutorBenchmarkTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Text(subtitle, style: theme.textTheme.bodySmall),
+          Text(
+            [
+              subtitle,
+              if (proxyTimingNote != null && proxyTimingNote.isNotEmpty)
+                proxyTimingNote,
+            ].join('\n'),
+            style: theme.textTheme.bodySmall,
+          ),
         ],
       ),
     );

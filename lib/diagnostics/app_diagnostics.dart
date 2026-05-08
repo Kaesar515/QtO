@@ -152,6 +152,7 @@ class AppDiagnosticsService {
     final appLogBytes = appLogExists ? await appLogFile.length() : 0;
     final nativeAiLogBytes =
         nativeAiLogExists ? await nativeAiLogFile.length() : 0;
+    final deviceContext = deviceContextSnapshot();
 
     final timestamp = DateTime.now()
         .toIso8601String()
@@ -174,6 +175,17 @@ class AppDiagnosticsService {
       ..writeln()
       ..writeln('## Export Snapshot')
       ..writeln()
+      ..writeln('- Device manufacturer: ${deviceContext['manufacturer'] ?? 'unknown'}')
+      ..writeln('- Device brand: ${deviceContext['brand'] ?? 'unknown'}')
+      ..writeln('- Device model: ${deviceContext['model'] ?? 'unknown'}')
+      ..writeln('- Device codename: ${deviceContext['device'] ?? 'unknown'}')
+      ..writeln('- Device product: ${deviceContext['product'] ?? 'unknown'}')
+      ..writeln('- Device hardware: ${deviceContext['hardware'] ?? 'unknown'}')
+      ..writeln('- Android SDK: ${deviceContext['sdkInt'] ?? 'unknown'}')
+      ..writeln('- Supported ABIs: ${((deviceContext['supportedAbis'] as List?) ?? const <Object>[]).join(', ')}')
+      ..writeln('- Build fingerprint: ${deviceContext['fingerprint'] ?? 'unknown'}')
+      ..writeln('- Process session: ${deviceContext['processSessionId'] ?? 'unknown'}')
+      ..writeln('- Process ID: ${deviceContext['processId'] ?? 'unknown'}')
       ..writeln('- App log exists: ${appLogExists ? 'yes' : 'no'}')
       ..writeln('- App log bytes: $appLogBytes')
       ..writeln('- Native AI log exists: ${nativeAiLogExists ? 'yes' : 'no'}')
@@ -371,6 +383,8 @@ class AppDiagnosticsService {
 
 final Expando<Map<String, Object?>> _uiContextExpando =
     Expando<Map<String, Object?>>('app_diagnostics_ui_context');
+final Expando<Map<String, Object?>> _deviceContextExpando =
+    Expando<Map<String, Object?>>('app_diagnostics_device_context');
 
 extension AppDiagnosticsUiContextSnapshot on AppDiagnosticsService {
   void setUiContext(Map<String, Object?> data) {
@@ -383,6 +397,25 @@ extension AppDiagnosticsUiContextSnapshot on AppDiagnosticsService {
     Map<String, Object?>? fallbackData,
   }) {
     final stored = _uiContextExpando[this] ?? const <String, Object?>{};
+    final fallback = fallbackData == null
+        ? const <String, Object?>{}
+        : _sanitizeMap(fallbackData);
+    return Map<String, Object?>.unmodifiable(<String, Object?>{
+      ...fallback,
+      ...stored,
+    });
+  }
+
+  void setDeviceContext(Map<String, Object?> data) {
+    _deviceContextExpando[this] = Map<String, Object?>.unmodifiable(
+      _sanitizeMap(data),
+    );
+  }
+
+  Map<String, Object?> deviceContextSnapshot({
+    Map<String, Object?>? fallbackData,
+  }) {
+    final stored = _deviceContextExpando[this] ?? const <String, Object?>{};
     final fallback = fallbackData == null
         ? const <String, Object?>{}
         : _sanitizeMap(fallbackData);

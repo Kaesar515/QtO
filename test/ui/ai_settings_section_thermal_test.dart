@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
@@ -72,6 +73,8 @@ void main() {
           persistAiThermalOverrideEnabledProvider.overrideWithValue((value) async {
             persistedValue = value;
           }),
+          initialAiThermalMessagesEnabledProvider.overrideWithValue(true),
+          persistAiThermalMessagesEnabledProvider.overrideWithValue((_) async {}),
           aiThermalGuardStateProvider.overrideWith(
             (ref) => Stream.value(
               AiThermalGuardState(
@@ -155,6 +158,7 @@ void main() {
     );
     expect(find.textContaining('Cooling down:'), findsOneWidget);
     expect(find.text('Allow risky thermal override'), findsOneWidget);
+    expect(find.text('Show thermal messages'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Allow risky thermal override'),
@@ -181,6 +185,295 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(persistedValue, isTrue);
+  });
+
+  testWidgets('AI settings persists the thermal message preference',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(db),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+    );
+    var persistedValue = true;
+    final now = DateTime(2026, 5, 6, 12, 0);
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'int4',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'bundled_asset',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 100,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: runtimeManager.deviceKey,
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: AiLiteRtExecutorPreference.cpu.value,
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'test',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialAiThermalOverrideEnabledProvider.overrideWithValue(false),
+          persistAiThermalOverrideEnabledProvider.overrideWithValue((_) async {}),
+          initialAiThermalMessagesEnabledProvider.overrideWithValue(true),
+          persistAiThermalMessagesEnabledProvider.overrideWithValue((value) async {
+            persistedValue = value;
+          }),
+          aiThermalGuardStateProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiThermalGuardState(
+                snapshot: DeviceThermalSnapshot(
+                  level: DeviceThermalLevel.warm,
+                  batteryTempC: 39.6,
+                  batteryLevel: 63,
+                  charging: false,
+                  source: 'android',
+                  supportsNativeThermal: true,
+                  thermalStatusName: 'moderate',
+                ),
+              ),
+            ),
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: AiSettingsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final switchFinder = find.descendant(
+      of: find.ancestor(
+        of: find.text('Show thermal messages'),
+        matching: find.byType(Row),
+      ),
+      matching: find.byType(Switch),
+    );
+    expect(switchFinder, findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Show thermal messages'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(switchFinder);
+    await tester.pumpAndSettle();
+
+    expect(persistedValue, isFalse);
+  });
+
+  testWidgets('AI settings can load the AI runtime from the Actions section',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(db),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+    );
+    var loadRequested = false;
+    final now = DateTime(2026, 5, 6, 12, 0);
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'int4',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'bundled_asset',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 100,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: runtimeManager.deviceKey,
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: AiLiteRtExecutorPreference.cpu.value,
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'test',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialAiThermalOverrideEnabledProvider.overrideWithValue(false),
+          persistAiThermalOverrideEnabledProvider.overrideWithValue((_) async {}),
+          initialAiThermalMessagesEnabledProvider.overrideWithValue(true),
+          persistAiThermalMessagesEnabledProvider.overrideWithValue((_) async {}),
+          aiThermalGuardStateProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiThermalGuardState(
+                snapshot: DeviceThermalSnapshot(
+                  level: DeviceThermalLevel.normal,
+                  batteryTempC: 30.1,
+                  batteryLevel: 68,
+                  charging: false,
+                  source: 'android',
+                  supportsNativeThermal: true,
+                  thermalStatusName: 'none',
+                ),
+              ),
+            ),
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeControlStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiRuntimeControlStatus(
+                residency: AiRuntimeResidency.unloaded,
+                backgroundQueuePaused: false,
+              ),
+            ),
+          ),
+          loadAiRuntimeControlProvider.overrideWithValue(() async {
+            loadRequested = true;
+          }),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: AiSettingsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Load AI runtime'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    final loadButton = find.widgetWithText(
+      OutlinedButton,
+      'Load AI runtime',
+    );
+    expect(loadButton, findsOneWidget);
+
+    await tester.tap(loadButton);
+    await tester.pumpAndSettle();
+
+    expect(loadRequested, isTrue);
   });
 }
 

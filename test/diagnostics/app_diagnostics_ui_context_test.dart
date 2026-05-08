@@ -52,4 +52,26 @@ void main() {
     expect(snapshot['viewportWidth'], 390);
     expect(snapshot['viewportHeight'], 844);
   });
+
+  test('deviceContextSnapshot merges fallback data and prefers stored device identity',
+      () {
+    final diagnostics = AppDiagnosticsService.instance;
+    diagnostics.setDeviceContext(
+      const <String, Object?>{
+        'manufacturer': 'Samsung',
+        'model': 'SM-S908B',
+      },
+    );
+
+    final snapshot = diagnostics.deviceContextSnapshot(
+      fallbackData: const <String, Object?>{
+        'model': 'fallback-model',
+        'sdkInt': 34,
+      },
+    );
+
+    expect(snapshot['manufacturer'], 'Samsung');
+    expect(snapshot['model'], 'SM-S908B');
+    expect(snapshot['sdkInt'], 34);
+  });
 }

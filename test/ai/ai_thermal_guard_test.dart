@@ -113,9 +113,31 @@ void main() {
       );
 
       expect(blockedDecision.allowed, isFalse);
-      expect(guard.currentState.blockedUntil, DateTime(2026, 5, 6, 11, 2));
+      expect(guard.currentState.blockedUntil, DateTime(2026, 5, 6, 11, 1));
 
-      now = DateTime(2026, 5, 6, 11, 2, 1);
+      now = DateTime(2026, 5, 6, 11, 1, 1);
+      service.emit(
+        const DeviceThermalSnapshot(
+          level: DeviceThermalLevel.hot,
+          batteryTempC: 42.1,
+          source: 'android',
+          supportsNativeThermal: true,
+          thermalStatus: 3,
+          thermalStatusName: 'severe',
+        ),
+      );
+      await pumpEventQueue();
+
+      final extendedDecision = await guard.getDecision(
+        workKind: AiThermalWorkKind.chat,
+        wantsGpu: true,
+        overrideEnabled: false,
+      );
+
+      expect(extendedDecision.allowed, isFalse);
+      expect(guard.currentState.blockedUntil, DateTime(2026, 5, 6, 11, 2, 1));
+
+      now = DateTime(2026, 5, 6, 11, 2, 2);
       service.emit(
         const DeviceThermalSnapshot(
           level: DeviceThermalLevel.warm,

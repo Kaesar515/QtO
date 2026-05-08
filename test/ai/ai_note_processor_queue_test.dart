@@ -7,6 +7,7 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -42,6 +43,7 @@ class _BlockingNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -72,10 +74,41 @@ class _ThrowingNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
     throw StateError('queue exploded');
+  }
+}
+
+class _ThermalPauseThenSuccessNoteInference implements NoteInference {
+  _ThermalPauseThenSuccessNoteInference({
+    required this.blockedUntil,
+  });
+
+  final DateTime blockedUntil;
+  int callCount = 0;
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    callCount++;
+    if (callCount == 1) {
+      throw AiThermalBlockedException(
+        message: 'Device is cooling down until ${blockedUntil.toIso8601String()}.',
+        blockedUntil: blockedUntil,
+        pauseReason: 'thermal_cooldown',
+      );
+    }
+    return AiProcessResult.success(refinedText: 'Call Sara tomorrow');
   }
 }
 
@@ -89,6 +122,7 @@ class _YieldingNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -121,6 +155,7 @@ class _RouteTimeoutNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -146,6 +181,7 @@ class _DelayedSuccessNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -168,6 +204,7 @@ class _TimeoutThenSuccessNoteInference implements NoteInference {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
@@ -336,7 +373,7 @@ void main() {
       await allowQueueToAdvance();
     });
 
-    test('keeps overflowed queued notes retryable when the queue gets too deep',
+    test('keeps deeply queued notes alive instead of pushing them to manual retry',
         () async {
       final blockerNoteId =
           await notesRepository.addNote('Blocker', 'block me');
@@ -357,16 +394,17 @@ void main() {
       final firstQueued =
           await notesRepository.getNoteById(queuedNoteIds.first);
       expect(firstQueued, isNotNull);
-      expect(firstQueued!.aiStatus, AiNoteStatus.retrying);
-      expect(firstQueued.aiError, contains('AI queue is full right now'));
+      expect(firstQueued!.aiStatus, AiNoteStatus.queued);
+      expect(firstQueued.aiError, isNull);
 
       final firstJob = await aiRepository.getJobForNoteRevision(
         noteId: queuedNoteIds.first,
         noteRevision: firstQueued.aiRevision,
       );
       expect(firstJob, isNotNull);
-      expect(firstJob!.status, AiJobStatus.discarded.value);
-      expect(firstJob.errorStage, 'queue_backpressure');
+      expect(firstJob!.status, AiJobStatus.queued.value);
+      expect(firstJob.errorStage, isNull);
+      expect(processor.currentQueueStatus.queuedCount, greaterThan(6));
 
       inference.releaseNext();
       await allowQueueToAdvance();
@@ -433,6 +471,80 @@ void main() {
       expect(job, isNotNull);
       expect(job!.status, AiJobStatus.failed.value);
       expect(job.errorStage, 'scheduler_exception');
+    });
+
+    test('pauses a thermally blocked note and resumes the same queued job later',
+        () async {
+      final blockedUntil =
+          DateTime.now().add(const Duration(milliseconds: 700));
+      final thermalInference = _ThermalPauseThenSuccessNoteInference(
+        blockedUntil: blockedUntil,
+      );
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: thermalInference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          longJobThreshold: Duration(milliseconds: 100),
+          fastRecoveryThreshold: Duration(milliseconds: 100),
+          longJobCooldown: Duration(milliseconds: 1),
+          queuePressureCooldown: Duration(milliseconds: 1),
+          runtimeFailureCooldown: Duration(milliseconds: 1),
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 3),
+          queuePressureThreshold: 3,
+        ),
+      );
+      final noteId = await notesRepository.addNote(
+        'Thermal pause',
+        'call Sara tomorrow',
+      );
+
+      final completion =
+          processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      await _waitForCondition(
+        () =>
+            thermalInference.callCount == 1 &&
+            processor.currentQueueStatus.isPaused,
+        timeout: const Duration(milliseconds: 450),
+      );
+
+      final pausedNote = await notesRepository.getNoteById(noteId);
+      expect(pausedNote, isNotNull);
+      expect(pausedNote!.aiStatus, AiNoteStatus.queued);
+      expect(
+        pausedNote.aiError,
+        contains('It will continue automatically'),
+      );
+
+      final pausedJobs = await (db.select(db.aiJobs)
+            ..where((t) => t.noteId.equals(noteId))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+      expect(pausedJobs, hasLength(1));
+      expect(pausedJobs.single.status, AiJobStatus.queued.value);
+      expect(pausedJobs.single.errorStage, 'thermal_pause');
+      expect(pausedJobs.single.noteRevision, pausedNote.aiRevision);
+
+      await completion;
+      expect(thermalInference.callCount, greaterThanOrEqualTo(2));
+
+      final note = await notesRepository.getNoteById(noteId);
+      final jobs = await (db.select(db.aiJobs)
+            ..where((t) => t.noteId.equals(noteId))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+
+      expect(thermalInference.callCount, 2);
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(note.aiRevision, pausedNote.aiRevision);
+      expect(jobs, hasLength(1));
+      expect(jobs.single.status, AiJobStatus.succeeded.value);
     });
 
     test('yields an active note for chat and requeues it', () async {

@@ -139,7 +139,16 @@ class ThermalGuardBridge(
             "source" to "android",
             "supportsNativeThermal" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q),
             "thermalStatus" to latestThermalStatus,
-            "thermalStatusName" to thermalStatusName(latestThermalStatus)
+            "thermalStatusName" to thermalStatusName(latestThermalStatus),
+            "manufacturer" to Build.MANUFACTURER,
+            "brand" to Build.BRAND,
+            "model" to Build.MODEL,
+            "device" to Build.DEVICE,
+            "product" to Build.PRODUCT,
+            "hardware" to Build.HARDWARE,
+            "supportedAbis" to Build.SUPPORTED_ABIS.toList(),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "fingerprint" to Build.FINGERPRINT,
         )
     }
 

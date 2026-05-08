@@ -53,17 +53,33 @@ String? aiNoteFlowLabel({
     queueStatus: queueStatus,
   );
   final activeNoteId = queueStatus?.activeNoteId;
-  if (activeNoteId == noteId) {
-    final coolingLabel = _coolingLabelForNote(coolingStatus);
+  final queuedIds = queueStatus?.queuedNoteIds ?? const <int>[];
+  return aiNoteFlowLabelForState(
+    aiStatus: aiStatus,
+    isActive: activeNoteId == noteId,
+    isQueued: queuedIds.contains(noteId),
+    activeStage: queueStatus?.activeStage,
+    coolingStatus: coolingStatus,
+  );
+}
+
+String? aiNoteFlowLabelForState({
+  required String aiStatus,
+  required bool isActive,
+  required bool isQueued,
+  required String? activeStage,
+  required AiCoolingStatus coolingStatus,
+}) {
+  if (isActive) {
+    final coolingLabel = aiNoteCoolingLabel(coolingStatus);
     if (coolingLabel != null) {
       return coolingLabel;
     }
-    return _stageLabel(queueStatus?.activeStage, fallbackStatus: aiStatus);
+    return aiNoteStageLabel(activeStage, fallbackStatus: aiStatus);
   }
 
-  final queuedIds = queueStatus?.queuedNoteIds ?? const <int>[];
-  if (queuedIds.contains(noteId)) {
-    final coolingLabel = _coolingLabelForNote(coolingStatus);
+  if (isQueued) {
+    final coolingLabel = aiNoteCoolingLabel(coolingStatus);
     if (coolingLabel != null) {
       return coolingLabel;
     }
@@ -74,13 +90,13 @@ String? aiNoteFlowLabel({
       aiStatus == AiNoteStatus.processing ||
       aiStatus == AiNoteStatus.retrying ||
       aiStatus == AiNoteStatus.failed) {
-    return _stageLabel(null, fallbackStatus: aiStatus);
+    return aiNoteStageLabel(null, fallbackStatus: aiStatus);
   }
 
   return null;
 }
 
-String? _coolingLabelForNote(AiCoolingStatus coolingStatus) {
+String? aiNoteCoolingLabel(AiCoolingStatus coolingStatus) {
   return switch (coolingStatus.kind) {
     AiCoolingStatusKind.none => null,
     AiCoolingStatusKind.quickBreak => 'Quick cool-down break',
@@ -90,7 +106,7 @@ String? _coolingLabelForNote(AiCoolingStatus coolingStatus) {
   };
 }
 
-String _stageLabel(String? stage, {required String fallbackStatus}) {
+String aiNoteStageLabel(String? stage, {required String fallbackStatus}) {
   final normalizedStage = stage?.trim().toLowerCase();
   if (normalizedStage != null && normalizedStage.isNotEmpty) {
     return switch (normalizedStage) {

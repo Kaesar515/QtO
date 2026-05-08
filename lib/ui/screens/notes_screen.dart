@@ -9,10 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_note_flow_summary.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
-import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -29,6 +29,7 @@ import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
@@ -74,14 +75,24 @@ final noteBackendLabelProvider = Provider.autoDispose<String?>((ref) {
 final noteAiFlowLabelProvider = Provider.autoDispose
     .family<String?, ({int noteId, String aiStatus, String? backendLabel})>(
   (ref, args) {
-    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
-    final thermalState = ref.watch(aiThermalGuardStateProvider).valueOrNull;
-    return aiNoteFlowLabel(
-      noteId: args.noteId,
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final queueState = ref.watch(
+      aiNoteQueueStatusProvider.select((value) {
+        final status = value.valueOrNull;
+        return (
+          isActive: status?.activeNoteId == args.noteId,
+          isQueued: status?.queuedNoteIds.contains(args.noteId) ?? false,
+          activeStage:
+              status?.activeNoteId == args.noteId ? status?.activeStage : null,
+        );
+      }),
+    );
+    return aiNoteFlowLabelForState(
       aiStatus: args.aiStatus,
-      queueStatus: queueStatus,
-      thermalState: thermalState,
-      noteBackendLabel: args.backendLabel,
+      isActive: queueState.isActive,
+      isQueued: queueState.isQueued,
+      activeStage: queueState.activeStage,
+      coolingStatus: coolingStatus,
     );
   },
 );
@@ -108,6 +119,29 @@ final noteCardAiIndicatorModeProvider = Provider.autoDispose
         };
       }),
     );
+  },
+);
+
+final noteCardPerformanceModeProvider = Provider.autoDispose
+    .family<NoteCardPerformanceMode, ({int noteId, String aiStatus, _NotesRenderMode renderMode})>(
+  (ref, args) {
+    if (args.renderMode == _NotesRenderMode.normal) {
+      return NoteCardPerformanceMode.normal;
+    }
+    final indicatorMode = ref.watch(
+      noteCardAiIndicatorModeProvider(
+        (
+          noteId: args.noteId,
+          aiStatus: args.aiStatus,
+        ),
+      ),
+    );
+    if (indicatorMode == NoteCardAiIndicatorMode.idle) {
+      return NoteCardPerformanceMode.normal;
+    }
+    return args.renderMode == _NotesRenderMode.queueHot
+        ? NoteCardPerformanceMode.queueHot
+        : NoteCardPerformanceMode.queueActive;
   },
 );
 
@@ -189,9 +223,24 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   int _maxActiveElapsedMsSeen = 0;
   final Set<int> _rebuiltNoteIds = <int>{};
   String? _lastRoutePolicySignature;
+  DateTime? _scrollDiagnosticsStartedAt;
+  int _scrollUpdateCount = 0;
+  double _scrollDistancePx = 0;
+  double _maxScrollDeltaPx = 0;
+  String _lastScrollDirection = 'idle';
+  final _NotesFrameStats _scrollFrameStats = _NotesFrameStats();
+  late final NotesFrameSampler _frameSampler;
+
+  @override
+  void initState() {
+    super.initState();
+    _frameSampler = ref.read(notesFrameSamplerProvider);
+    _frameSampler.addListener(_handleFrameSamples);
+  }
 
   @override
   void dispose() {
+    _frameSampler.removeListener(_handleFrameSamples);
     _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -273,7 +322,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         return;
       }
       unawaited(
-        AppDiagnosticsService.instance.logEvent(
+        ref.read(appDiagnosticsServiceProvider).logEvent(
           scope: 'ui.notes',
           event: 'note_route_policy_cleared_visible',
           data: <String, Object?>{
@@ -289,7 +338,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     unawaited(
-      AppDiagnosticsService.instance.logEvent(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
         scope: 'ui.notes',
         event: 'note_route_policy_visible',
         data: <String, Object?>{
@@ -309,7 +358,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _recordScreenBuild() {
-    if (!_queueIsBusy(_lastQueueStatus)) {
+    if (!_shouldCollectBuildDiagnostics()) {
       return;
     }
     _ensureRebuildWindow(_lastQueueStatus);
@@ -317,7 +366,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _recordNoteCardBuild(int noteId) {
-    if (!_queueIsBusy(_lastQueueStatus)) {
+    if (!_shouldCollectBuildDiagnostics()) {
       return;
     }
     _ensureRebuildWindow(_lastQueueStatus);
@@ -345,6 +394,113 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
   }
 
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) {
+      return false;
+    }
+
+    if (notification is ScrollStartNotification) {
+      _scrollDiagnosticsStartedAt ??= DateTime.now();
+      _ensureRebuildWindow(_lastQueueStatus);
+      _lastScrollDirection = 'start';
+      return false;
+    }
+
+    if (notification is UserScrollNotification) {
+      _lastScrollDirection = notification.direction.name;
+      return false;
+    }
+
+    if (notification is ScrollUpdateNotification) {
+      _scrollDiagnosticsStartedAt ??= DateTime.now();
+      _ensureRebuildWindow(_lastQueueStatus);
+      _scrollUpdateCount += 1;
+      final delta = (notification.scrollDelta ?? 0).abs();
+      _scrollDistancePx += delta;
+      if (delta > _maxScrollDeltaPx) {
+        _maxScrollDeltaPx = delta;
+      }
+      _flushScrollDiagnostics(reason: 'scroll_window_rollover');
+      return false;
+    }
+
+    if (notification is ScrollEndNotification) {
+      _flushScrollDiagnostics(reason: 'scroll_end', force: true);
+      return false;
+    }
+
+    return false;
+  }
+
+  void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (_scrollDiagnosticsStartedAt == null || samples.isEmpty) {
+      return;
+    }
+    _scrollFrameStats.addAll(samples);
+    _flushScrollDiagnostics(reason: 'frame_window_rollover');
+  }
+
+  void _flushScrollDiagnostics({
+    required String reason,
+    bool force = false,
+  }) {
+    final startedAt = _scrollDiagnosticsStartedAt;
+    if (startedAt == null) {
+      return;
+    }
+    final now = DateTime.now();
+    final elapsed = now.difference(startedAt);
+    if (!force && elapsed < _rebuildDiagnosticsWindow) {
+      return;
+    }
+
+    final status = _lastQueueStatus;
+    final mediaQuery = MediaQuery.maybeOf(context);
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'ui.notes',
+        event: 'scroll_performance_window',
+        data: <String, Object?>{
+          'reason': reason,
+          'windowMs': elapsed.inMilliseconds,
+          'viewMode': _viewMode.name,
+          'renderMode': _renderMode.name,
+          'scrollUpdateCount': _scrollUpdateCount,
+          'scrollDistancePx': _scrollDistancePx.round(),
+          'maxScrollDeltaPx': _maxScrollDeltaPx.round(),
+          'scrollDirection': _lastScrollDirection,
+          'screenBuilds': _screenBuildCount,
+          'noteCardBuilds': _noteCardBuildCount,
+          'uniqueVisibleNotes': _rebuiltNoteIds.length,
+          'queueDepth': _queueDepth(status),
+          'activeStage': status?.activeStage,
+          'activeElapsedMs': status?.activeElapsedMs,
+          'frameSampleCount': _scrollFrameStats.frameCount,
+          'framesOver16ms': _scrollFrameStats.framesOver16ms,
+          'framesOver33ms': _scrollFrameStats.framesOver33ms,
+          'avgBuildMs': _scrollFrameStats.averageBuildMs,
+          'maxBuildMs': _scrollFrameStats.maxBuildMs,
+          'avgRasterMs': _scrollFrameStats.averageRasterMs,
+          'maxRasterMs': _scrollFrameStats.maxRasterMs,
+          'avgFrameMs': _scrollFrameStats.averageFrameMs,
+          'maxFrameMs': _scrollFrameStats.maxFrameMs,
+          if (mediaQuery != null) 'viewportWidth': mediaQuery.size.width.round(),
+          if (mediaQuery != null)
+            'viewportHeight': mediaQuery.size.height.round(),
+          if (mediaQuery != null)
+            'widthClass': appLayoutSizeForWidth(mediaQuery.size.width).name,
+        },
+      ),
+    );
+
+    _scrollDiagnosticsStartedAt = null;
+    _scrollUpdateCount = 0;
+    _scrollDistancePx = 0;
+    _maxScrollDeltaPx = 0;
+    _lastScrollDirection = 'idle';
+    _scrollFrameStats.reset();
+  }
+
   void _flushRebuildDiagnostics({
     required String reason,
     bool force = false,
@@ -365,7 +521,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
     final status = _lastQueueStatus;
     unawaited(
-      AppDiagnosticsService.instance.logEvent(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
         scope: 'ui.notes',
         event: 'rebuild_pressure_window',
         data: <String, Object?>{
@@ -394,6 +550,10 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   bool _queueIsBusy(AiNoteQueueStatus? status) => _queueDepth(status) > 0;
+
+  bool _shouldCollectBuildDiagnostics() {
+    return _queueIsBusy(_lastQueueStatus) || _scrollDiagnosticsStartedAt != null;
+  }
 
   int _queueDepth(AiNoteQueueStatus? status) =>
       (status?.queuedCount ?? 0) + (status?.activeCount ?? 0);
@@ -487,45 +647,49 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         );
                       }
 
-                      return CustomScrollView(
-                        cacheExtent: _cacheExtentForRenderMode(),
-                        slivers: [
-                          if (pinnedNotes.isNotEmpty)
-                            ..._buildNoteSectionSlivers(
-                              context: context,
-                              screenPadding: screenPadding,
-                              allNotes: notes,
-                              sectionNotes: pinnedNotes,
-                              labelColorDefaults: labelColorDefaults,
-                              noteBackendLabel: noteBackendLabel,
-                              renderMode: renderMode,
-                            ),
-                          if (pinnedNotes.isNotEmpty && regularNotes.isNotEmpty)
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                screenPadding.left,
-                                20,
-                                screenPadding.right,
-                                20,
+                      return NotificationListener<ScrollNotification>(
+                        onNotification: _handleScrollNotification,
+                        child: CustomScrollView(
+                          cacheExtent: _cacheExtentForRenderMode(),
+                          slivers: [
+                            if (pinnedNotes.isNotEmpty)
+                              ..._buildNoteSectionSlivers(
+                                context: context,
+                                screenPadding: screenPadding,
+                                allNotes: notes,
+                                sectionNotes: pinnedNotes,
+                                labelColorDefaults: labelColorDefaults,
+                                noteBackendLabel: noteBackendLabel,
+                                renderMode: renderMode,
                               ),
-                              sliver: const SliverToBoxAdapter(
-                                child: _PinnedDivider(),
+                            if (pinnedNotes.isNotEmpty &&
+                                regularNotes.isNotEmpty)
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  screenPadding.left,
+                                  20,
+                                  screenPadding.right,
+                                  20,
+                                ),
+                                sliver: const SliverToBoxAdapter(
+                                  child: _PinnedDivider(),
+                                ),
                               ),
+                            if (regularNotes.isNotEmpty)
+                              ..._buildNoteSectionSlivers(
+                                context: context,
+                                screenPadding: screenPadding,
+                                allNotes: notes,
+                                sectionNotes: regularNotes,
+                                labelColorDefaults: labelColorDefaults,
+                                noteBackendLabel: noteBackendLabel,
+                                renderMode: renderMode,
+                              ),
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 110),
                             ),
-                          if (regularNotes.isNotEmpty)
-                            ..._buildNoteSectionSlivers(
-                              context: context,
-                              screenPadding: screenPadding,
-                              allNotes: notes,
-                              sectionNotes: regularNotes,
-                              labelColorDefaults: labelColorDefaults,
-                              noteBackendLabel: noteBackendLabel,
-                              renderMode: renderMode,
-                            ),
-                          const SliverToBoxAdapter(
-                            child: SizedBox(height: 110),
-                          ),
-                        ],
+                          ],
+                        ),
                       );
                     },
                     loading: () => const Center(
@@ -866,11 +1030,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             : NoteCardViewMode.list,
         colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
         noteBackendLabel: noteBackendLabel,
-        performanceMode: switch (renderMode) {
-          _NotesRenderMode.normal => NoteCardPerformanceMode.normal,
-          _NotesRenderMode.queueActive => NoteCardPerformanceMode.queueActive,
-          _NotesRenderMode.queueHot => NoteCardPerformanceMode.queueHot,
-        },
+        renderMode: renderMode,
         dragging: dragging,
         onBuildReported: () => _recordNoteCardBuild(note.id),
         onTap: (attachments) => _showEditNoteDialog(
@@ -1635,7 +1795,7 @@ class _ScopedNoteCard extends ConsumerWidget {
     required this.viewMode,
     required this.colorIndex,
     required this.noteBackendLabel,
-    required this.performanceMode,
+    required this.renderMode,
     required this.dragging,
     required this.onBuildReported,
     required this.onTap,
@@ -1655,7 +1815,7 @@ class _ScopedNoteCard extends ConsumerWidget {
   final NoteCardViewMode viewMode;
   final int? colorIndex;
   final String? noteBackendLabel;
-  final NoteCardPerformanceMode performanceMode;
+  final _NotesRenderMode renderMode;
   final bool dragging;
   final VoidCallback onBuildReported;
   final _NoteCardOpenCallback onTap;
@@ -1694,6 +1854,15 @@ class _ScopedNoteCard extends ConsumerWidget {
         ),
       ),
     );
+    final performanceMode = ref.watch(
+      noteCardPerformanceModeProvider(
+        (
+          noteId: note.id,
+          aiStatus: note.aiStatus,
+          renderMode: renderMode,
+        ),
+      ),
+    );
 
     return NoteCard(
       title: note.title,
@@ -1729,6 +1898,65 @@ class _ScopedNoteCard extends ConsumerWidget {
       onAiStatusTap: onAiStatusTap,
       dragHandle: dragHandle,
     );
+  }
+}
+
+class _NotesFrameStats {
+  int frameCount = 0;
+  int framesOver16ms = 0;
+  int framesOver33ms = 0;
+  int _buildMsTotal = 0;
+  int _rasterMsTotal = 0;
+  int _frameMsTotal = 0;
+  int maxBuildMs = 0;
+  int maxRasterMs = 0;
+  int maxFrameMs = 0;
+
+  void addAll(List<NotesFrameSample> samples) {
+    for (final sample in samples) {
+      final buildMs = sample.buildDuration.inMicroseconds / 1000;
+      final rasterMs = sample.rasterDuration.inMicroseconds / 1000;
+      final frameMs = sample.totalSpan.inMicroseconds / 1000;
+      frameCount += 1;
+      if (frameMs > 16) {
+        framesOver16ms += 1;
+      }
+      if (frameMs > 33) {
+        framesOver33ms += 1;
+      }
+      _buildMsTotal += buildMs.round();
+      _rasterMsTotal += rasterMs.round();
+      _frameMsTotal += frameMs.round();
+      if (buildMs > maxBuildMs) {
+        maxBuildMs = buildMs.round();
+      }
+      if (rasterMs > maxRasterMs) {
+        maxRasterMs = rasterMs.round();
+      }
+      if (frameMs > maxFrameMs) {
+        maxFrameMs = frameMs.round();
+      }
+    }
+  }
+
+  int get averageBuildMs => frameCount == 0 ? 0 : (_buildMsTotal / frameCount).round();
+
+  int get averageRasterMs =>
+      frameCount == 0 ? 0 : (_rasterMsTotal / frameCount).round();
+
+  int get averageFrameMs =>
+      frameCount == 0 ? 0 : (_frameMsTotal / frameCount).round();
+
+  void reset() {
+    frameCount = 0;
+    framesOver16ms = 0;
+    framesOver33ms = 0;
+    _buildMsTotal = 0;
+    _rasterMsTotal = 0;
+    _frameMsTotal = 0;
+    maxBuildMs = 0;
+    maxRasterMs = 0;
+    maxFrameMs = 0;
   }
 }
 
