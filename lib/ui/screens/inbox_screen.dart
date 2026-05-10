@@ -26,6 +26,8 @@ import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
 import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
+import 'package:mind_flow/ui/screens/inbox_screen_performance_probe.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
@@ -63,7 +65,32 @@ class InboxScreen extends ConsumerStatefulWidget {
 }
 
 class _InboxScreenState extends ConsumerState<InboxScreen> {
+  static const Duration _scrollDiagnosticsWindow = Duration(seconds: 3);
+
   bool _handledInitialReview = false;
+  DateTime? _scrollDiagnosticsStartedAt;
+  int _screenBuildCount = 0;
+  int _activityCardBuildCount = 0;
+  int _suggestionRowBuildCount = 0;
+  int _scrollUpdateCount = 0;
+  double _scrollDistancePx = 0;
+  double _maxScrollDeltaPx = 0;
+  String _lastScrollDirection = 'idle';
+  final InboxFrameStats _scrollFrameStats = InboxFrameStats();
+  late final NotesFrameSampler _frameSampler;
+
+  @override
+  void initState() {
+    super.initState();
+    _frameSampler = ref.read(inboxFrameSamplerProvider);
+    _frameSampler.addListener(_handleFrameSamples);
+  }
+
+  @override
+  void dispose() {
+    _frameSampler.removeListener(_handleFrameSamples);
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant InboxScreen oldWidget) {
@@ -76,6 +103,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _recordScreenBuild();
     final ref = this.ref;
     final l10n = appL10n(context);
     final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
@@ -224,7 +252,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     );
     _maybeOpenInitialReview(context, notesById);
 
-    return CustomScrollView(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) => _handleScrollNotification(
+        notification,
+        suggestions: suggestions,
+        activeAiNotes: activeAiNotes,
+        pendingSuggestionGroups: grouped.length,
+      ),
+      child: CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -376,6 +411,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                       coolingStatus: coolingStatus,
                       runtimeControlStatus: runtimeControlStatus,
                       onOpenStatus: () => _openReviewSheet(context, ref, note),
+                      onBuildReported: _recordActivityCardBuild,
                       onRetry: note.aiStatus == AiNoteStatus.failed
                           ? () => _retryNoteAi(context, ref, note)
                           : null,
@@ -473,6 +509,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                                   _confirmSuggestion(context, ref, suggestion),
                               onReject: () =>
                                   _rejectSuggestion(ref, suggestion),
+                              onBuildReported: _recordSuggestionRowBuild,
                             ),
                             if (suggestion != noteSuggestions.last)
                               Divider(
@@ -492,7 +529,167 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         ],
         const SliverToBoxAdapter(child: SizedBox(height: 100)),
       ],
+    ));
+  }
+
+  void _recordScreenBuild() {
+    if (_scrollDiagnosticsStartedAt == null) {
+      return;
+    }
+    _screenBuildCount += 1;
+  }
+
+  void _recordActivityCardBuild() {
+    if (_scrollDiagnosticsStartedAt == null) {
+      return;
+    }
+    _activityCardBuildCount += 1;
+  }
+
+  void _recordSuggestionRowBuild() {
+    if (_scrollDiagnosticsStartedAt == null) {
+      return;
+    }
+    _suggestionRowBuildCount += 1;
+  }
+
+  bool _handleScrollNotification(
+    ScrollNotification notification, {
+    required List<AiSuggestionEntry> suggestions,
+    required List<Note> activeAiNotes,
+    required int pendingSuggestionGroups,
+  }) {
+    if (notification.depth != 0) {
+      return false;
+    }
+
+    if (notification is ScrollStartNotification) {
+      _scrollDiagnosticsStartedAt ??= DateTime.now();
+      _lastScrollDirection = 'start';
+      return false;
+    }
+
+    if (notification is UserScrollNotification) {
+      _lastScrollDirection = notification.direction.name;
+      return false;
+    }
+
+    if (notification is ScrollUpdateNotification) {
+      _scrollDiagnosticsStartedAt ??= DateTime.now();
+      _scrollUpdateCount += 1;
+      final delta = (notification.scrollDelta ?? 0).abs();
+      _scrollDistancePx += delta;
+      if (delta > _maxScrollDeltaPx) {
+        _maxScrollDeltaPx = delta;
+      }
+      _flushScrollDiagnostics(
+        reason: 'scroll_window_rollover',
+        suggestions: suggestions,
+        activeAiNotes: activeAiNotes,
+        pendingSuggestionGroups: pendingSuggestionGroups,
+      );
+      return false;
+    }
+
+    if (notification is ScrollEndNotification) {
+      _flushScrollDiagnostics(
+        reason: 'scroll_end',
+        force: true,
+        suggestions: suggestions,
+        activeAiNotes: activeAiNotes,
+        pendingSuggestionGroups: pendingSuggestionGroups,
+      );
+      return false;
+    }
+
+    return false;
+  }
+
+  void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (_scrollDiagnosticsStartedAt == null || samples.isEmpty) {
+      return;
+    }
+    _scrollFrameStats.addAll(samples);
+  }
+
+  void _flushScrollDiagnostics({
+    required String reason,
+    required List<AiSuggestionEntry> suggestions,
+    required List<Note> activeAiNotes,
+    required int pendingSuggestionGroups,
+    bool force = false,
+  }) {
+    final startedAt = _scrollDiagnosticsStartedAt;
+    if (startedAt == null) {
+      return;
+    }
+    final now = DateTime.now();
+    final elapsed = now.difference(startedAt);
+    if (!force && elapsed < _scrollDiagnosticsWindow) {
+      return;
+    }
+
+    final queueStatus = ref.read(aiNoteQueueStatusProvider).valueOrNull;
+    final coolingStatus = ref.read(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.read(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
+    final mediaQuery = MediaQuery.maybeOf(context);
+
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'ui.inbox',
+        event: 'scroll_performance_window',
+        data: <String, Object?>{
+          'reason': reason,
+          'windowMs': elapsed.inMilliseconds,
+          'scrollUpdateCount': _scrollUpdateCount,
+          'scrollDistancePx': _scrollDistancePx.round(),
+          'maxScrollDeltaPx': _maxScrollDeltaPx.round(),
+          'scrollDirection': _lastScrollDirection,
+          'screenBuilds': _screenBuildCount,
+          'activityCardBuilds': _activityCardBuildCount,
+          'suggestionRowBuilds': _suggestionRowBuildCount,
+          'visibleActivityNotes': activeAiNotes.length,
+          'pendingSuggestionGroups': pendingSuggestionGroups,
+          'pendingSuggestions': suggestions.length,
+          'queueDepth': (queueStatus?.queuedCount ?? 0) +
+              (queueStatus?.activeCount ?? 0),
+          'activeStage': queueStatus?.activeStage,
+          'activeElapsedMs': queueStatus?.activeElapsedMs,
+          'runtimeResidency': runtimeControlStatus.residency.name,
+          'runtimeQueuePaused': runtimeControlStatus.backgroundQueuePaused,
+          'coolingKind': coolingStatus.kind.name,
+          'frameSampleCount': _scrollFrameStats.frameCount,
+          'framesOver16ms': _scrollFrameStats.framesOver16ms,
+          'framesOver33ms': _scrollFrameStats.framesOver33ms,
+          'avgBuildMs': _scrollFrameStats.averageBuildMs,
+          'maxBuildMs': _scrollFrameStats.maxBuildMs,
+          'avgRasterMs': _scrollFrameStats.averageRasterMs,
+          'maxRasterMs': _scrollFrameStats.maxRasterMs,
+          'avgFrameMs': _scrollFrameStats.averageFrameMs,
+          'maxFrameMs': _scrollFrameStats.maxFrameMs,
+          if (mediaQuery != null) 'viewportWidth': mediaQuery.size.width.round(),
+          if (mediaQuery != null)
+            'viewportHeight': mediaQuery.size.height.round(),
+          if (mediaQuery != null)
+            'widthClass': appLayoutSizeForWidth(mediaQuery.size.width).name,
+        },
+      ),
     );
+
+    _scrollDiagnosticsStartedAt = null;
+    _screenBuildCount = 0;
+    _activityCardBuildCount = 0;
+    _suggestionRowBuildCount = 0;
+    _scrollUpdateCount = 0;
+    _scrollDistancePx = 0;
+    _maxScrollDeltaPx = 0;
+    _lastScrollDirection = 'idle';
+    _scrollFrameStats.reset();
   }
 
   Future<void> _confirmSuggestion(
@@ -981,6 +1178,7 @@ class _AiActivityCard extends StatelessWidget {
     required this.coolingStatus,
     required this.runtimeControlStatus,
     required this.onOpenStatus,
+    this.onBuildReported,
     this.onRetry,
     this.onDismiss,
   });
@@ -989,11 +1187,13 @@ class _AiActivityCard extends StatelessWidget {
   final AiCoolingStatus coolingStatus;
   final AiRuntimeControlStatus runtimeControlStatus;
   final VoidCallback onOpenStatus;
+  final VoidCallback? onBuildReported;
   final VoidCallback? onRetry;
   final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
+    onBuildReported?.call();
     final theme = Theme.of(context);
     final presentation = deriveAiNoteActivityPresentation(
       context,
@@ -1097,15 +1297,18 @@ class _SuggestionRow extends StatelessWidget {
   final AiSuggestionEntry suggestion;
   final VoidCallback onConfirm;
   final VoidCallback onReject;
+  final VoidCallback? onBuildReported;
 
   const _SuggestionRow({
     required this.suggestion,
     required this.onConfirm,
     required this.onReject,
+    this.onBuildReported,
   });
 
   @override
   Widget build(BuildContext context) {
+    onBuildReported?.call();
     final theme = Theme.of(context);
     final isEvent = suggestion.kind == 'event';
     final accent = isEvent ? Colors.blueAccent : AppTheme.primary;

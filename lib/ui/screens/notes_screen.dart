@@ -40,6 +40,9 @@ import 'package:path_provider/path_provider.dart';
 
 const _notesHeaderLogoAsset = 'assets/logo/qto_logo_icon_square.png';
 const _notesGridCardExtent = 250.0;
+const _notesListCardHeight = 208.0;
+const _notesListGap = 12.0;
+const _notesListItemExtent = _notesListCardHeight + _notesListGap;
 
 final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   final selectedLabel = ref.watch(selectedLabelProvider);
@@ -580,6 +583,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   double _cacheExtentForRenderMode() {
+    if (_viewMode == _NotesViewMode.list) {
+      return switch (_renderMode) {
+        _NotesRenderMode.normal => _notesListItemExtent * 6,
+        _NotesRenderMode.queueActive => _notesListItemExtent * 5,
+        _NotesRenderMode.queueHot => _notesListItemExtent * 4,
+      };
+    }
     return switch (_renderMode) {
       _NotesRenderMode.normal => 960,
       _NotesRenderMode.queueActive => 640,
@@ -895,7 +905,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     if (_viewMode == _NotesViewMode.list) {
-      final listItemWidth = MediaQuery.sizeOf(context).width - screenPadding.horizontal;
+      final listItemWidth =
+          MediaQuery.sizeOf(context).width - screenPadding.horizontal;
       return <Widget>[
         SliverPadding(
           padding: EdgeInsets.fromLTRB(
@@ -904,24 +915,29 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             screenPadding.right,
             0,
           ),
-          sliver: SliverList(
+          sliver: SliverFixedExtentList(
+            itemExtent: _notesListItemExtent,
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final note = sectionNotes[index];
-                return Padding(
-                  padding: EdgeInsets.only(
-                    bottom: index == sectionNotes.length - 1 ? 0 : 12,
-                  ),
-                  child: _buildReorderableCard(
-                    context: context,
-                    note: note,
-                    sectionNotes: sectionNotes,
-                    allNotes: allNotes,
-                    labelColorDefaults: labelColorDefaults,
-                    noteBackendLabel: noteBackendLabel,
-                    renderMode: renderMode,
-                    pendingSuggestionCounts: pendingSuggestionCounts,
-                    width: listItemWidth,
+                return Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: _notesListGap),
+                    child: SizedBox(
+                      height: _notesListCardHeight,
+                      child: _buildReorderableCard(
+                        context: context,
+                        note: note,
+                        sectionNotes: sectionNotes,
+                        allNotes: allNotes,
+                        labelColorDefaults: labelColorDefaults,
+                        noteBackendLabel: noteBackendLabel,
+                        renderMode: renderMode,
+                        pendingSuggestionCounts: pendingSuggestionCounts,
+                        width: listItemWidth,
+                      ),
+                    ),
                   ),
                 );
               },

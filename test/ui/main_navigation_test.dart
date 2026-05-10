@@ -6,10 +6,13 @@ import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
+import 'package:mind_flow/ui/main_navigation_performance_probe.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 
 import '../helpers/widget_test_harness.dart';
@@ -96,6 +99,115 @@ class _RetainedNotesBranchScreenState extends State<_RetainedNotesBranchScreen> 
   }
 }
 
+class _RecordingDiagnosticsService implements AppDiagnosticsService {
+  final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
+
+  @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<String> getCurrentLogPath() async => 'memory://main-nav-diagnostics.md';
+
+  @override
+  Future<void> logEvent({
+    required String scope,
+    required String event,
+    String? message,
+    Map<String, Object?>? data,
+  }) async {
+    events.add(
+      AppDiagnosticEventRecord(
+        timestamp: DateTime(2026, 5, 10, 23),
+        scope: scope,
+        event: event,
+        data: data ?? const <String, Object?>{},
+      ),
+    );
+  }
+
+  @override
+  Future<void> logError({
+    required String scope,
+    required String event,
+    required Object error,
+    StackTrace? stackTrace,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<String> exportCombinedLog() async => 'memory://main-nav-export.md';
+
+  @override
+  Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async =>
+      null;
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async =>
+      null;
+
+  @override
+  List<AppDiagnosticEventRecord> recentEvents({
+    String? scope,
+    String? event,
+  }) {
+    return events.where((record) {
+      if (scope != null && record.scope != scope) {
+        return false;
+      }
+      if (event != null && record.event != event) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
+  }
+}
+
+class _FakeShellNavFrameSampler implements NotesFrameSampler {
+  final List<NotesFrameSamplesListener> _listeners =
+      <NotesFrameSamplesListener>[];
+
+  @override
+  void addListener(NotesFrameSamplesListener listener) {
+    _listeners.add(listener);
+  }
+
+  @override
+  void removeListener(NotesFrameSamplesListener listener) {
+    _listeners.remove(listener);
+  }
+
+  void emit(List<NotesFrameSample> samples) {
+    for (final listener in List<NotesFrameSamplesListener>.from(_listeners)) {
+      listener(samples);
+    }
+  }
+}
+
 void main() {
   Future<void> pumpNavigationShell(
     WidgetTester tester, {
@@ -104,6 +216,7 @@ void main() {
     double textScale = 1,
     List<AiSuggestionEntry> suggestions = const <AiSuggestionEntry>[],
     Widget notesBody = const _PlaceholderBranchScreen('Notes branch'),
+    Stream<List<AiSuggestionEntry>>? suggestionsStream,
     List<Override> overrides = const <Override>[],
   }) async {
     tester.view.physicalSize = size;
@@ -184,9 +297,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[
-          pendingSuggestionsProvider.overrideWith(
-            (ref) => Stream.value(suggestions),
-          ),
+          pendingSuggestionsProvider.overrideWith((ref) {
+            return suggestionsStream ?? Stream.value(suggestions);
+          }),
           currentAiModelLabelProvider.overrideWithValue('Gemma 4 E2B'),
           ...overrides,
         ],
@@ -341,4 +454,52 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'bottom bar logs performance diagnostics for tab switches',
+    (tester) async {
+      final diagnostics = _RecordingDiagnosticsService();
+      final frameSampler = _FakeShellNavFrameSampler();
+
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        overrides: <Override>[
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          shellNavFrameSamplerProvider.overrideWithValue(frameSampler),
+        ],
+      );
+
+      await tester.tap(find.text('TASKS').last);
+      await tester.pump();
+      frameSampler.emit(const <NotesFrameSample>[
+        NotesFrameSample(
+          buildDuration: Duration(milliseconds: 6),
+          rasterDuration: Duration(milliseconds: 5),
+          totalSpan: Duration(milliseconds: 14),
+        ),
+        NotesFrameSample(
+          buildDuration: Duration(milliseconds: 13),
+          rasterDuration: Duration(milliseconds: 12),
+          totalSpan: Duration(milliseconds: 28),
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      final events = diagnostics.recentEvents(
+        scope: 'ui.shell_nav',
+        event: 'bottom_bar_performance_window',
+      );
+      expect(events, isNotEmpty);
+
+      final data = events.last.data;
+      expect(data['interaction'], 'tab_switch_2_to_1');
+      expect(data['frameSampleCount'], 2);
+      expect(data['framesOver16ms'], 1);
+      expect(data['maxFrameMs'], 28);
+    },
+  );
+
 }

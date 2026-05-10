@@ -303,6 +303,208 @@ class _NoteCardState extends State<NoteCard> {
     );
   }
 
+  Widget _buildListHeader(
+    BuildContext context, {
+    required Color iconColor,
+    required Color onSurface,
+  }) {
+    final statusBadge = _buildStatusBadge(compact: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (statusBadge != null) ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: statusBadge,
+          ),
+          const SizedBox(height: 4),
+        ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ActionIcon(
+              icon: widget.isPinned
+                  ? Icons.push_pin
+                  : Icons.push_pin_outlined,
+              color: iconColor,
+              onPressed: widget.onPin,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  widget.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: 1.14,
+                    fontWeight: FontWeight.w700,
+                    color: onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGridHeader({
+    required Color iconColor,
+    required Color onSurface,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactHeader = constraints.maxWidth < 170;
+        final statusBadge = _buildStatusBadge(
+          compact: true,
+        );
+
+        final titleRow = Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ActionIcon(
+              icon: widget.isPinned
+                  ? Icons.push_pin
+                  : Icons.push_pin_outlined,
+              color: iconColor,
+              onPressed: widget.onPin,
+              compact: compactHeader,
+            ),
+            SizedBox(width: compactHeader ? 4 : 6),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  widget.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 1.14,
+                    fontWeight: FontWeight.w700,
+                    color: onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+
+        if (statusBadge == null) {
+          return titleRow;
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: statusBadge,
+            ),
+            const SizedBox(height: 4),
+            titleRow,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildListActions(BuildContext context, {required Color onSurface}) {
+    return Row(
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ActionIcon(
+              icon: Icons.content_copy_outlined,
+              onPressed: widget.onCopy,
+              color: onSurface.withValues(alpha: 0.62),
+            ),
+            const SizedBox(width: 2),
+            _ActionIcon(
+              icon: Icons.send_outlined,
+              onPressed: widget.onSend,
+              color: onSurface.withValues(alpha: 0.62),
+            ),
+            const SizedBox(width: 2),
+            _ActionIcon(
+              icon: Icons.delete_outline_rounded,
+              onPressed: widget.onDelete,
+              color: onSurface.withValues(alpha: 0.62),
+            ),
+          ],
+        ),
+        const Spacer(),
+        _buildAiStateControl(
+          context: context,
+          defaultColor: onSurface.withValues(alpha: 0.52),
+          compact: false,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGridActions(BuildContext context, {required Color onSurface}) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactActions = constraints.maxWidth < 210;
+        return Row(
+          children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ActionIcon(
+                      icon: Icons.content_copy_outlined,
+                      onPressed: widget.onCopy,
+                      color: onSurface.withValues(
+                        alpha: 0.62,
+                      ),
+                      compact: compactActions,
+                    ),
+                    const SizedBox(width: 2),
+                    _ActionIcon(
+                      icon: Icons.send_outlined,
+                      onPressed: widget.onSend,
+                      color: onSurface.withValues(
+                        alpha: 0.62,
+                      ),
+                      compact: compactActions,
+                    ),
+                    const SizedBox(width: 2),
+                    _ActionIcon(
+                      icon: Icons.delete_outline_rounded,
+                      onPressed: widget.onDelete,
+                      color: onSurface.withValues(
+                        alpha: 0.62,
+                      ),
+                      compact: compactActions,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _buildAiStateControl(
+              context: context,
+              defaultColor: onSurface.withValues(
+                alpha: 0.52,
+              ),
+              compact: compactActions,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -348,66 +550,16 @@ class _NoteCardState extends State<NoteCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                          LayoutBuilder(
-                            builder: (context, constraints) {
-                              final compactHeader = constraints.maxWidth < 170;
-                              final statusBadge = _buildStatusBadge(
-                                compact: widget.viewMode == NoteCardViewMode.grid
-                                    ? true
-                                    : compactHeader,
-                              );
-
-                              final titleRow = Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _ActionIcon(
-                                    icon: widget.isPinned
-                                        ? Icons.push_pin
-                                        : Icons.push_pin_outlined,
-                                    color: iconColor,
-                                    onPressed: widget.onPin,
-                                    compact: compactHeader,
-                                  ),
-                                  SizedBox(width: compactHeader ? 4 : 6),
-                                  Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Text(
-                                        widget.title,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: widget.viewMode ==
-                                                  NoteCardViewMode.grid
-                                              ? 15
-                                              : 16,
-                                          height: 1.14,
-                                          fontWeight: FontWeight.w700,
-                                          color: onSurface,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              );
-
-                              if (statusBadge == null) {
-                                return titleRow;
-                              }
-
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: statusBadge,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  titleRow,
-                                ],
-                              );
-                            },
-                          ),
+                          widget.viewMode == NoteCardViewMode.list
+                              ? _buildListHeader(
+                                  context,
+                                  iconColor: iconColor,
+                                  onSurface: onSurface,
+                                )
+                              : _buildGridHeader(
+                                  iconColor: iconColor,
+                                  onSurface: onSurface,
+                                ),
                           const SizedBox(height: 8),
                           Expanded(
                             child: Column(
@@ -459,59 +611,15 @@ class _NoteCardState extends State<NoteCard> {
                             color: borderColor.withValues(alpha: 0.7),
                           ),
                           const SizedBox(height: 4),
-                          LayoutBuilder(
-                            builder: (context, constraints) {
-                              final compactActions = constraints.maxWidth < 210;
-                              return Row(
-                                children: [
-                                  Expanded(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      alignment: Alignment.centerLeft,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          _ActionIcon(
-                                            icon: Icons.content_copy_outlined,
-                                            onPressed: widget.onCopy,
-                                            color: onSurface.withValues(
-                                              alpha: 0.62,
-                                            ),
-                                            compact: compactActions,
-                                          ),
-                                          const SizedBox(width: 2),
-                                          _ActionIcon(
-                                            icon: Icons.send_outlined,
-                                            onPressed: widget.onSend,
-                                            color: onSurface.withValues(
-                                              alpha: 0.62,
-                                            ),
-                                            compact: compactActions,
-                                          ),
-                                          const SizedBox(width: 2),
-                                          _ActionIcon(
-                                            icon: Icons.delete_outline_rounded,
-                                            onPressed: widget.onDelete,
-                                            color: onSurface.withValues(
-                                              alpha: 0.62,
-                                            ),
-                                            compact: compactActions,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  _buildAiStateControl(
-                                    context: context,
-                                    defaultColor: onSurface.withValues(
-                                      alpha: 0.52,
-                                    ),
-                                    compact: compactActions,
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
+                          widget.viewMode == NoteCardViewMode.list
+                              ? _buildListActions(
+                                  context,
+                                  onSurface: onSurface,
+                                )
+                              : _buildGridActions(
+                                  context,
+                                  onSurface: onSurface,
+                                ),
                     ],
                   ),
                 ),

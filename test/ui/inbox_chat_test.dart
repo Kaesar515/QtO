@@ -29,6 +29,8 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/inbox_screen_performance_probe.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 
 import '../helpers/widget_test_harness.dart';
@@ -171,6 +173,116 @@ class _NoopDiagnosticsService implements AppDiagnosticsService {
     String? event,
   }) {
     return const <AppDiagnosticEventRecord>[];
+  }
+}
+
+class _RecordingDiagnosticsService implements AppDiagnosticsService {
+  final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
+
+  @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<String> getCurrentLogPath() async => 'memory://test-diagnostics.md';
+
+  @override
+  Future<void> logEvent({
+    required String scope,
+    required String event,
+    String? message,
+    Map<String, Object?>? data,
+  }) async {
+    events.add(
+      AppDiagnosticEventRecord(
+        timestamp: DateTime(2026, 5, 10, 22),
+        scope: scope,
+        event: event,
+        data: data ?? const <String, Object?>{},
+      ),
+    );
+  }
+
+  @override
+  Future<void> logError({
+    required String scope,
+    required String event,
+    required Object error,
+    StackTrace? stackTrace,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<String> exportCombinedLog() async =>
+      'memory://test-diagnostics-export.md';
+
+  @override
+  Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async =>
+      null;
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async =>
+      null;
+
+  @override
+  List<AppDiagnosticEventRecord> recentEvents({
+    String? scope,
+    String? event,
+  }) {
+    return events.where((record) {
+      if (scope != null && record.scope != scope) {
+        return false;
+      }
+      if (event != null && record.event != event) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
+  }
+}
+
+class _FakeInboxFrameSampler implements NotesFrameSampler {
+  final List<NotesFrameSamplesListener> _listeners =
+      <NotesFrameSamplesListener>[];
+
+  @override
+  void addListener(NotesFrameSamplesListener listener) {
+    _listeners.add(listener);
+  }
+
+  @override
+  void removeListener(NotesFrameSamplesListener listener) {
+    _listeners.remove(listener);
+  }
+
+  void emit(List<NotesFrameSample> samples) {
+    for (final listener in List<NotesFrameSamplesListener>.from(_listeners)) {
+      listener(samples);
+    }
   }
 }
 
@@ -959,6 +1071,152 @@ void main() {
     expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
     expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
     expect(find.byIcon(Icons.photo_camera_outlined), findsOneWidget);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox captures scroll performance diagnostics during scroll',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final diagnostics = _RecordingDiagnosticsService();
+    final frameSampler = _FakeInboxFrameSampler();
+
+    final activeNotes = List<Note>.generate(
+      4,
+      (index) => _testNote(
+        id: index + 1,
+        title: 'Active note ${index + 1}',
+        originalText: 'Body ${index + 1}',
+        aiStatus: AiNoteStatus.processing,
+      ),
+    );
+    final suggestionNotes = List<Note>.generate(
+      4,
+      (index) => _testNote(
+        id: index + 101,
+        title: 'Suggestion note ${index + 1}',
+        originalText: 'Suggestion body ${index + 1}',
+        aiStatus: AiNoteStatus.succeeded,
+      ),
+    );
+    final suggestions = <AiSuggestionEntry>[
+      for (var index = 0; index < suggestionNotes.length; index++)
+        _testSuggestion(
+          id: 500 + index,
+          sourceNoteId: suggestionNotes[index].id,
+          title: 'Task ${index + 1}',
+        ),
+      for (var index = 0; index < suggestionNotes.length; index++)
+        _testSuggestion(
+          id: 600 + index,
+          sourceNoteId: suggestionNotes[index].id,
+          title: 'Follow-up ${index + 1}',
+        ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        inboxFrameSamplerProvider.overrideWithValue(frameSampler),
+        ..._inboxContentOverrides(
+          notes: [...activeNotes, ...suggestionNotes],
+          suggestions: suggestions,
+        ),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(
+            const AiNoteQueueStatus(
+              queuedCount: 3,
+              activeCount: 1,
+              maxQueuedCount: 32,
+              activeNoteId: 1,
+              activeStage: 'refine_only',
+              activeElapsedMs: 4200,
+              queuedNoteIds: <int>[2, 3, 4],
+            ),
+          ),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(
+            const AiWorkSchedulerStatus(
+              parallelSupported: false,
+              activeWorkTypes: <AiWorkType>[AiWorkType.noteRefine],
+              pendingInteractive: 0,
+              pendingBackground: 0,
+              pendingMaintenance: 0,
+              backgroundPausedForInteractive: false,
+              backgroundManuallyPaused: false,
+            ),
+          ),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_loadedRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final scrollable = find.byType(CustomScrollView);
+    expect(scrollable, findsOneWidget);
+
+    final gesture = await tester.startGesture(tester.getCenter(scrollable));
+    await gesture.moveBy(const Offset(0, -260));
+    frameSampler.emit(const <NotesFrameSample>[
+      NotesFrameSample(
+        buildDuration: Duration(milliseconds: 7),
+        rasterDuration: Duration(milliseconds: 5),
+        totalSpan: Duration(milliseconds: 14),
+      ),
+      NotesFrameSample(
+        buildDuration: Duration(milliseconds: 11),
+        rasterDuration: Duration(milliseconds: 9),
+        totalSpan: Duration(milliseconds: 24),
+      ),
+      NotesFrameSample(
+        buildDuration: Duration(milliseconds: 19),
+        rasterDuration: Duration(milliseconds: 18),
+        totalSpan: Duration(milliseconds: 41),
+      ),
+    ]);
+    await tester.pump();
+    await gesture.up();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+
+    final events = diagnostics.recentEvents(
+      scope: 'ui.inbox',
+      event: 'scroll_performance_window',
+    );
+    expect(events, isNotEmpty);
+
+    final data = events.last.data;
+    expect(data['pendingSuggestions'], suggestions.length);
+    expect(data['pendingSuggestionGroups'], suggestionNotes.length);
+    expect(data['visibleActivityNotes'], activeNotes.length);
+    expect(data['queueDepth'], 4);
+    expect(data['frameSampleCount'], 3);
+    expect(data['framesOver16ms'], 2);
+    expect(data['framesOver33ms'], 1);
+    expect(data['maxFrameMs'], 41);
+    expect(data['screenBuilds'], greaterThanOrEqualTo(0));
+    expect(data['suggestionRowBuilds'], greaterThanOrEqualTo(0));
+    expect(data['activityCardBuilds'], greaterThanOrEqualTo(0));
 
     await cleanup();
   });

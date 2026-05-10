@@ -282,4 +282,44 @@ void main() {
     expect(find.text('Photo unavailable'), findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsOneWidget);
   });
+
+  testWidgets('NoteCard list mode uses a simpler static header and action row',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 320,
+              child: NoteCard(
+                title: 'List note',
+                content: 'Refined summary for list mode',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.list,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                aiFlowLabel: 'Running model | CPU',
+                pendingSuggestionCount: 2,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+                onAiStatusTap: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.text('Running model | CPU'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.byType(FittedBox), findsNothing);
+    expect(find.byType(LayoutBuilder), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

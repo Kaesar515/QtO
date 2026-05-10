@@ -8,6 +8,7 @@ import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
@@ -15,7 +16,9 @@ import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/quick_theme_toggle.dart';
 import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/main_navigation_performance_probe.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
@@ -37,7 +40,18 @@ class MainNavigation extends ConsumerStatefulWidget {
 }
 
 class _MainNavigationState extends ConsumerState<MainNavigation> {
+  static const Duration _bottomBarDiagnosticsWindow = Duration(seconds: 2);
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  DateTime? _bottomBarDiagnosticsStartedAt;
+  String? _bottomBarInteraction;
+  int _shellBuildCount = 0;
+  int _inboxNavBuildCount = 0;
+  int _inboxBadgeVisibleBuildCount = 0;
+  int _currentPendingCount = 0;
+  int? _lastPendingCount;
+  final ShellNavFrameStats _bottomBarFrameStats = ShellNavFrameStats();
+  late final NotesFrameSampler _frameSampler;
+  Timer? _bottomBarDiagnosticsTimer;
 
   void _openDrawer() {
     final state = _scaffoldKey.currentState;
@@ -56,6 +70,8 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   @override
   void initState() {
     super.initState();
+    _frameSampler = ref.read(shellNavFrameSamplerProvider);
+    _frameSampler.addListener(_handleFrameSamples);
     registerAppShellCallbacks(
       open: _openDrawer,
       close: _closeDrawer,
@@ -64,6 +80,8 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
 
   @override
   void dispose() {
+    _bottomBarDiagnosticsTimer?.cancel();
+    _frameSampler.removeListener(_handleFrameSamples);
     unregisterAppShellCallbacks(
       open: _openDrawer,
       close: _closeDrawer,
@@ -72,6 +90,9 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 
   Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
+    _startBottomBarDiagnosticsWindow(
+      'tab_switch_${widget.navigationShell.currentIndex}_to_$index',
+    );
     if (index != widget.navigationShell.currentIndex &&
         ref.read(aiChatSheetOpenProvider)) {
       await Navigator.of(context, rootNavigator: true).maybePop();
@@ -85,6 +106,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
 
   @override
   Widget build(BuildContext context) {
+    _recordShellBuild();
     final theme = Theme.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final l10n = appL10n(context);
@@ -118,8 +140,14 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
               onTap: (index) => _onTap(context, ref, index),
               items: [
                 BottomNavigationBarItem(
-                  icon: const _InboxBottomNavItem(active: false),
-                  activeIcon: const _InboxBottomNavItem(active: true),
+                  icon: _InboxBottomNavItem(
+                    active: false,
+                    onBuildReported: _recordInboxNavBuild,
+                  ),
+                  activeIcon: _InboxBottomNavItem(
+                    active: true,
+                    onBuildReported: _recordInboxNavBuild,
+                  ),
                   label: l10n.navInbox,
                 ),
                 BottomNavigationBarItem(
@@ -159,12 +187,111 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
       ),
     );
   }
+
+  void _recordShellBuild() {
+    if (_bottomBarDiagnosticsStartedAt == null) {
+      return;
+    }
+    _shellBuildCount += 1;
+  }
+
+  void _recordInboxNavBuild({
+    required bool badgeVisible,
+    required int pendingCount,
+  }) {
+    _currentPendingCount = pendingCount;
+    if (_lastPendingCount == null && pendingCount > 0) {
+      _startBottomBarDiagnosticsWindow('pending_badge_bootstrap_to_$pendingCount');
+    } else if (_lastPendingCount != null && _lastPendingCount != pendingCount) {
+      _startBottomBarDiagnosticsWindow(
+        'pending_badge_${_lastPendingCount}_to_$pendingCount',
+      );
+    }
+    _lastPendingCount = pendingCount;
+    if (_bottomBarDiagnosticsStartedAt == null) {
+      return;
+    }
+    _inboxNavBuildCount += 1;
+    if (badgeVisible) {
+      _inboxBadgeVisibleBuildCount += 1;
+    }
+  }
+
+  void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (_bottomBarDiagnosticsStartedAt == null || samples.isEmpty) {
+      return;
+    }
+    _bottomBarFrameStats.addAll(samples);
+  }
+
+  void _startBottomBarDiagnosticsWindow(String interaction) {
+    _bottomBarDiagnosticsStartedAt = DateTime.now();
+    _bottomBarInteraction = interaction;
+    _shellBuildCount = 0;
+    _inboxNavBuildCount = 0;
+    _inboxBadgeVisibleBuildCount = 0;
+    _bottomBarFrameStats.reset();
+    _bottomBarDiagnosticsTimer?.cancel();
+    _bottomBarDiagnosticsTimer = Timer(
+      _bottomBarDiagnosticsWindow,
+      () => _flushBottomBarDiagnostics('window_complete'),
+    );
+  }
+
+  void _flushBottomBarDiagnostics(String reason) {
+    final startedAt = _bottomBarDiagnosticsStartedAt;
+    if (startedAt == null) {
+      return;
+    }
+    final width = MediaQuery.sizeOf(context).width;
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'ui.shell_nav',
+        event: 'bottom_bar_performance_window',
+        data: <String, Object?>{
+          'reason': reason,
+          'interaction': _bottomBarInteraction,
+          'windowMs': DateTime.now().difference(startedAt).inMilliseconds,
+          'currentIndex': widget.navigationShell.currentIndex,
+          'pendingCount': _currentPendingCount,
+          'shellBuilds': _shellBuildCount,
+          'inboxNavBuilds': _inboxNavBuildCount,
+          'inboxBadgeVisibleBuilds': _inboxBadgeVisibleBuildCount,
+          'frameSampleCount': _bottomBarFrameStats.frameCount,
+          'framesOver16ms': _bottomBarFrameStats.framesOver16ms,
+          'framesOver33ms': _bottomBarFrameStats.framesOver33ms,
+          'avgBuildMs': _bottomBarFrameStats.averageBuildMs,
+          'maxBuildMs': _bottomBarFrameStats.maxBuildMs,
+          'avgRasterMs': _bottomBarFrameStats.averageRasterMs,
+          'maxRasterMs': _bottomBarFrameStats.maxRasterMs,
+          'avgFrameMs': _bottomBarFrameStats.averageFrameMs,
+          'maxFrameMs': _bottomBarFrameStats.maxFrameMs,
+          'viewportWidth': width.round(),
+          'widthClass': appLayoutSizeForWidth(width).name,
+        },
+      ),
+    );
+    _bottomBarDiagnosticsTimer?.cancel();
+    _bottomBarDiagnosticsStartedAt = null;
+    _bottomBarInteraction = null;
+    _shellBuildCount = 0;
+    _inboxNavBuildCount = 0;
+    _inboxBadgeVisibleBuildCount = 0;
+    _bottomBarFrameStats.reset();
+  }
 }
 
 class _InboxBottomNavItem extends ConsumerWidget {
-  const _InboxBottomNavItem({required this.active});
+  const _InboxBottomNavItem({
+    required this.active,
+    this.onBuildReported,
+  });
 
   final bool active;
+  final void Function({
+    required bool badgeVisible,
+    required int pendingCount,
+  })? onBuildReported;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -175,6 +302,10 @@ class _InboxBottomNavItem extends ConsumerWidget {
           orElse: () => 0,
         ),
       ),
+    );
+    onBuildReported?.call(
+      badgeVisible: pendingCount > 0,
+      pendingCount: pendingCount,
     );
 
     return _InboxNavIcon(

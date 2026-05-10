@@ -567,6 +567,65 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('list mode uses fixed-extent sliver geometry', (tester) async {
+      await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
+      await pumpTestFrames(tester);
+
+      final fixedExtentList = find.byType(SliverFixedExtentList);
+      expect(fixedExtentList, findsOneWidget);
+
+      final widget =
+          tester.widget<SliverFixedExtentList>(fixedExtentList);
+      expect(widget.itemExtent, 220);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('list mode increases cache extent under hot queue pressure',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Hot list note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      await pumpNotesScreen(
+        tester,
+        overrides: [
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 3,
+                activeCount: 1,
+                maxQueuedCount: 6,
+                activeNoteId: 1,
+                activeStage: 'extract_actions',
+                activeElapsedMs: 18000,
+                queuedNoteIds: <int>[2, 3, 4],
+              ),
+            ),
+          ),
+        ],
+      );
+
+      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
+      await pumpTestFrames(tester);
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      expect(scrollView.cacheExtent, 880);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('label default color applies when note has no manual color',
         (tester) async {
       final noteId = await repository.addNote('Work note', 'Alpha');
