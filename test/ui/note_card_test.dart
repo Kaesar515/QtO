@@ -108,6 +108,45 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
+  testWidgets('NoteCard keeps refining state visible while in scrolling mode',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Photo note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                aiFlowLabel: 'Running model | CPU',
+                pendingSuggestionCount: 2,
+                performanceMode: NoteCardPerformanceMode.scrolling,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+                onAiStatusTap: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.text('Running model | CPU'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('Refined summary'), findsOneWidget);
+  });
+
   testWidgets('NoteCard shows the live AI flow label when provided',
       (tester) async {
     await tester.pumpWidget(

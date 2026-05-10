@@ -125,7 +125,7 @@ final noteCardAiIndicatorModeProvider = Provider.autoDispose
 final noteCardPerformanceModeProvider = Provider.autoDispose
     .family<NoteCardPerformanceMode, ({int noteId, String aiStatus, _NotesRenderMode renderMode, bool isScrolling})>(
   (ref, args) {
-    if (args.isScrolling) {
+    if (args.isScrolling && args.renderMode != _NotesRenderMode.normal) {
       return args.renderMode == _NotesRenderMode.queueHot
           ? NoteCardPerformanceMode.queueHot
           : NoteCardPerformanceMode.scrolling;
@@ -209,7 +209,6 @@ class NotesScreen extends ConsumerStatefulWidget {
 class _NotesScreenState extends ConsumerState<NotesScreen> {
   static const Duration _rebuildDiagnosticsWindow = Duration(seconds: 3);
   static const int _hotQueueDepthThreshold = 3;
-  static const int _hotActiveElapsedThresholdMs = 12000;
   static const Duration _noteDragHandleDelay = Duration(milliseconds: 220);
 
   final TextEditingController _searchController = TextEditingController();
@@ -515,6 +514,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (_isActivelyScrolling == value || !mounted) {
       return;
     }
+    if (_renderMode == _NotesRenderMode.normal) {
+      return;
+    }
     setState(() {
       _isActivelyScrolling = value;
     });
@@ -582,9 +584,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (queueDepth == 0) {
       return _NotesRenderMode.normal;
     }
+    final runtimePressureLevel = status?.runtimePressureLevel ?? 0;
     if (queueDepth >= _hotQueueDepthThreshold ||
-        (status?.activeElapsedMs ?? 0) >= _hotActiveElapsedThresholdMs ||
-        (status?.isPaused ?? false)) {
+        (status?.isPaused ?? false) ||
+        (runtimePressureLevel > 1) ||
+        (runtimePressureLevel > 0 && queueDepth > 1)) {
       return _NotesRenderMode.queueHot;
     }
     return _NotesRenderMode.queueActive;
@@ -1001,6 +1005,21 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required bool isScrolling,
     required double width,
   }) {
+    if (_draggingNoteId == null) {
+      return _buildNoteCard(
+        context: context,
+        note: note,
+        sectionNotes: sectionNotes,
+        allNotes: allNotes,
+        labelColorDefaults: labelColorDefaults,
+        noteBackendLabel: noteBackendLabel,
+        renderMode: renderMode,
+        isScrolling: isScrolling,
+        width: width,
+        dragging: false,
+      );
+    }
+
     return DragTarget<int>(
       onWillAcceptWithDetails: (details) => details.data != note.id,
       onAcceptWithDetails: (details) {

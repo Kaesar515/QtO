@@ -495,6 +495,21 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('notes do not build drag targets until a drag starts',
+        (tester) async {
+      await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(tester);
+
+      expect(
+        find.byWidgetPredicate((widget) => widget is DragTarget<int>),
+        findsNothing,
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('quick touch on drag handle does not reorder notes',
         (tester) async {
       final firstId = await repository.addNote('First note', 'Alpha');
@@ -941,6 +956,91 @@ void main() {
     });
 
     testWidgets(
+        'single long-running active note stays in queueActive mode instead of queueHot',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Active note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      await pumpNotesScreen(
+        tester,
+        overrides: [
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 0,
+                activeCount: 1,
+                maxQueuedCount: 6,
+                activeNoteId: 1,
+                activeStage: 'refine_only_note',
+                activeElapsedMs: 18000,
+              ),
+            ),
+          ),
+        ],
+      );
+
+      final cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
+      expect(cards, isNotEmpty);
+      expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(
+        cards.skip(1).every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+        ),
+        isTrue,
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'single active note with light runtime pressure stays in queueActive mode',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Pressure note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.succeeded,
+        );
+      }
+
+      await pumpNotesScreen(
+        tester,
+        overrides: [
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 0,
+                activeCount: 1,
+                maxQueuedCount: 6,
+                activeNoteId: 1,
+                activeStage: 'refine_only',
+                activeElapsedMs: 400,
+                runtimePressureLevel: 1,
+              ),
+            ),
+          ),
+        ],
+      );
+
+      final cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
+      expect(cards, isNotEmpty);
+      expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(
+        cards.skip(1).every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+        ),
+        isTrue,
+      );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
         'scroll diagnostics capture frame timing and queue state during a scroll window',
         (tester) async {
       for (var index = 0; index < 24; index++) {
@@ -1020,7 +1120,8 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
-    testWidgets('scrolling temporarily switches visible cards into reduced paint mode',
+    testWidgets(
+        'ordinary idle scrolling keeps visible cards in normal mode',
         (tester) async {
       for (var index = 0; index < 4; index++) {
         await repository.addNote('Scroll mode $index', 'Body $index');
@@ -1051,7 +1152,7 @@ void main() {
       expect(duringScrollCards, isNotEmpty);
       expect(
         duringScrollCards.every(
-          (card) => card.performanceMode == NoteCardPerformanceMode.scrolling,
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
         ),
         isTrue,
       );
