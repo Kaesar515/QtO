@@ -299,8 +299,8 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
-            pendingSuggestionCountProvider.overrideWith(
-              (ref, noteId) => Stream.value(0),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
             ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
@@ -682,8 +682,8 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
-            pendingSuggestionCountProvider.overrideWith(
-              (ref, noteId) => Stream.value(0),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
             ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
@@ -766,8 +766,8 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
-            pendingSuggestionCountProvider.overrideWith(
-              (ref, noteId) => Stream.value(0),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
             ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
@@ -833,8 +833,8 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
-            pendingSuggestionCountProvider.overrideWith(
-              (ref, noteId) => Stream.value(0),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
             ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
@@ -881,6 +881,65 @@ void main() {
     });
 
     testWidgets(
+        'active queue scrolling keeps involved cards in queueActive instead of scrolling mode',
+        (tester) async {
+      for (var index = 0; index < 8; index++) {
+        await repository.addNote(
+          'Queued note $index',
+          'Body $index',
+          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.queued,
+        );
+      }
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(360, 640),
+        overrides: [
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 1,
+                activeCount: 1,
+                maxQueuedCount: 6,
+                activeNoteId: 1,
+                activeStage: 'refine_only_note',
+                activeElapsedMs: 4800,
+                queuedNoteIds: <int>[2],
+              ),
+            ),
+          ),
+        ],
+      );
+
+      final scrollable = find.byType(CustomScrollView);
+      expect(scrollable, findsOneWidget);
+
+      var cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
+      expect(cards, isNotEmpty);
+      expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
+
+      final gesture = await tester.startGesture(tester.getCenter(scrollable));
+      await gesture.moveBy(const Offset(0, -160));
+      await tester.pump();
+
+      cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
+      expect(cards, isNotEmpty);
+      expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(
+        cards.skip(2).every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+        ),
+        isTrue,
+      );
+
+      await gesture.up();
+      await pumpTestFrames(tester);
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
         'hot queue pressure switches visible cards into reduced paint mode',
         (tester) async {
       for (var index = 0; index < 4; index++) {
@@ -906,8 +965,8 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
-            pendingSuggestionCountProvider.overrideWith(
-              (ref, noteId) => Stream.value(0),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
             ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),

@@ -25,8 +25,8 @@ void main() {
           noteAttachmentsProvider.overrideWith(
             (ref, noteId) => Stream.value(const <NoteAttachment>[]),
           ),
-          pendingSuggestionCountProvider.overrideWith(
-            (ref, noteId) => Stream.value(0),
+          pendingSuggestionCountsByNoteProvider.overrideWith(
+            (ref) => Stream.value(const <int, int>{}),
           ),
           labelColorDefaultsProvider.overrideWith(
             (ref) => Stream.value(const <String, int>{}),

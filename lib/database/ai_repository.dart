@@ -140,10 +140,8 @@ class AiRepository {
           .getSingleOrNull();
       if (note == null) return null;
 
-      final now = DateTime.now();
       final nextRevision = note.aiRevision + 1;
       final queuedNote = note.copyWith(
-        refinedText: const Value(null),
         aiStatus: AiNoteStatus.queued,
         aiError: const Value(null),
         aiRevision: nextRevision,
@@ -153,7 +151,6 @@ class AiRepository {
         aiIntentClass: const Value(null),
         aiDecisionReason: const Value(null),
         lastAiProcessedAt: const Value(null),
-        updatedAt: now,
       );
       await db.update(db.notes).replace(queuedNote);
 
@@ -166,7 +163,7 @@ class AiRepository {
           .write(
         AiSuggestionsCompanion(
           status: Value(AiSuggestionStatus.superseded.value),
-          updatedAt: Value(now),
+          updatedAt: Value(DateTime.now()),
         ),
       );
 
@@ -210,7 +207,6 @@ class AiRepository {
         NotesCompanion(
           aiStatus: const Value(AiNoteStatus.processing),
           aiError: const Value(null),
-          updatedAt: Value(now),
         ),
       );
     });
@@ -229,7 +225,6 @@ class AiRepository {
       NotesCompanion(
         aiStatus: const Value(AiNoteStatus.retrying),
         aiError: Value(message),
-        updatedAt: Value(DateTime.now()),
       ),
     );
   }
@@ -240,8 +235,6 @@ class AiRepository {
     required int expectedRevision,
     required String message,
   }) async {
-    final now = DateTime.now();
-
     return db.transaction(() async {
       final note = await (db.select(db.notes)
             ..where((t) => t.id.equals(noteId)))
@@ -264,7 +257,6 @@ class AiRepository {
         NotesCompanion(
           aiStatus: const Value(AiNoteStatus.queued),
           aiError: Value(message),
-          updatedAt: Value(now),
         ),
       );
 
@@ -556,7 +548,6 @@ class AiRepository {
               aiStatus: AiNoteStatus.failed,
               aiError: Value(error),
               lastAiProcessedAt: Value(now),
-              updatedAt: now,
             ),
           );
       await (db.update(db.aiJobs)..where((t) => t.id.equals(jobId))).write(
@@ -684,7 +675,6 @@ class AiRepository {
         NotesCompanion(
           aiStatus: const Value(AiNoteStatus.retrying),
           aiError: const Value('AI was interrupted and will retry.'),
-          updatedAt: Value(now),
         ),
       );
 
@@ -759,7 +749,6 @@ class AiRepository {
       NotesCompanion(
         aiStatus: const Value(AiNoteStatus.dismissed),
         aiError: const Value(null),
-        updatedAt: Value(DateTime.now()),
       ),
     );
     return updated > 0;

@@ -147,18 +147,59 @@ class _NoActionHybridSafePolicy extends HybridSafePolicy {
   }
 }
 
+class _TrackingAiRepository extends AiRepository {
+  _TrackingAiRepository(super.db);
+
+  int intermediateRefinementPersistCount = 0;
+  int successPersistCount = 0;
+
+  @override
+  Future<bool> persistIntermediateRefinement({
+    required int noteId,
+    required int expectedRevision,
+    required String resolvedTitle,
+    required AiProcessResult result,
+  }) {
+    intermediateRefinementPersistCount++;
+    return super.persistIntermediateRefinement(
+      noteId: noteId,
+      expectedRevision: expectedRevision,
+      resolvedTitle: resolvedTitle,
+      result: result,
+    );
+  }
+
+  @override
+  Future<bool> persistSuccess({
+    required int jobId,
+    required int noteId,
+    required int expectedRevision,
+    required String resolvedTitle,
+    required AiProcessResult result,
+  }) {
+    successPersistCount++;
+    return super.persistSuccess(
+      jobId: jobId,
+      noteId: noteId,
+      expectedRevision: expectedRevision,
+      resolvedTitle: resolvedTitle,
+      result: result,
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AiNoteProcessor', () {
     late AppDatabase db;
-    late AiRepository aiRepository;
+    late _TrackingAiRepository aiRepository;
     late NotesRepository notesRepository;
     late Directory attachmentsRoot;
 
     setUp(() async {
       db = AppDatabase.forTesting(NativeDatabase.memory());
-      aiRepository = AiRepository(db);
+      aiRepository = _TrackingAiRepository(db);
       attachmentsRoot = await Directory.systemTemp.createTemp(
         'mindflow_ai_note_attachments',
       );
@@ -365,6 +406,8 @@ void main() {
       expect(payload['input_text'], 'life is hard lol');
       expect(payload.containsKey('text'), isFalse);
       expect(payload.containsKey('source_text'), isFalse);
+      expect(aiRepository.intermediateRefinementPersistCount, 0);
+      expect(aiRepository.successPersistCount, 1);
     });
 
     test(
@@ -407,6 +450,8 @@ void main() {
             .map((item) => item.title),
         contains('Buy milk tomorrow'),
       );
+      expect(aiRepository.intermediateRefinementPersistCount, 0);
+      expect(aiRepository.successPersistCount, 1);
     });
 
     test('uses staged refine then action extraction for actionable notes',
@@ -499,6 +544,8 @@ void main() {
             .whereType<String>(),
         contains('meeting tomorrow at 10 about the visa documents'),
       );
+      expect(aiRepository.intermediateRefinementPersistCount, 1);
+      expect(aiRepository.successPersistCount, 1);
     });
 
     test(

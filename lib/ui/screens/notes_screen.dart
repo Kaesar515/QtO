@@ -50,11 +50,9 @@ final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   return repo.watchActiveNotes();
 });
 
-final pendingSuggestionCountProvider =
-    StreamProvider.autoDispose.family<int, int>((ref, noteId) {
-  return ref.watch(aiRepositoryProvider).watchPendingSuggestionCountForNote(
-        noteId,
-      );
+final pendingSuggestionCountsByNoteProvider =
+    StreamProvider.autoDispose<Map<int, int>>((ref) {
+  return ref.watch(aiRepositoryProvider).watchPendingSuggestionCountsByNote();
 });
 
 final noteBackendLabelProvider = Provider.autoDispose<String?>((ref) {
@@ -123,13 +121,8 @@ final noteCardAiIndicatorModeProvider = Provider.autoDispose
 );
 
 final noteCardPerformanceModeProvider = Provider.autoDispose
-    .family<NoteCardPerformanceMode, ({int noteId, String aiStatus, _NotesRenderMode renderMode, bool isScrolling})>(
+    .family<NoteCardPerformanceMode, ({int noteId, String aiStatus, _NotesRenderMode renderMode})>(
   (ref, args) {
-    if (args.isScrolling && args.renderMode != _NotesRenderMode.normal) {
-      return args.renderMode == _NotesRenderMode.queueHot
-          ? NoteCardPerformanceMode.queueHot
-          : NoteCardPerformanceMode.scrolling;
-    }
     if (args.renderMode == _NotesRenderMode.normal) {
       return NoteCardPerformanceMode.normal;
     }
@@ -511,15 +504,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _setScrollingState(bool value) {
-    if (_isActivelyScrolling == value || !mounted) {
-      return;
-    }
-    if (_renderMode == _NotesRenderMode.normal) {
-      return;
-    }
-    setState(() {
-      _isActivelyScrolling = value;
-    });
+    _isActivelyScrolling = value;
   }
 
   void _flushRebuildDiagnostics({
@@ -595,13 +580,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   double _cacheExtentForRenderMode() {
-    if (_isActivelyScrolling) {
-      return switch (_renderMode) {
-        _NotesRenderMode.normal => 480,
-        _NotesRenderMode.queueActive => 320,
-        _NotesRenderMode.queueHot => 240,
-      };
-    }
     return switch (_renderMode) {
       _NotesRenderMode.normal => 960,
       _NotesRenderMode.queueActive => 640,
@@ -668,6 +646,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       final regularNotes = orderedNotes
                           .where((note) => !note.isPinned)
                           .toList(growable: false);
+                      final pendingSuggestionCounts = ref
+                              .watch(pendingSuggestionCountsByNoteProvider)
+                              .asData
+                              ?.value ??
+                          const <int, int>{};
 
                       if (visibleNotes.isEmpty) {
                         return _EmptyNotesState(
@@ -691,7 +674,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 labelColorDefaults: labelColorDefaults,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
-                                isScrolling: _isActivelyScrolling,
+                                pendingSuggestionCounts:
+                                    pendingSuggestionCounts,
                               ),
                             if (pinnedNotes.isNotEmpty &&
                                 regularNotes.isNotEmpty)
@@ -715,7 +699,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 labelColorDefaults: labelColorDefaults,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
-                                isScrolling: _isActivelyScrolling,
+                                pendingSuggestionCounts:
+                                    pendingSuggestionCounts,
                               ),
                             const SliverToBoxAdapter(
                               child: SizedBox(height: 110),
@@ -903,7 +888,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required bool isScrolling,
+    required Map<int, int> pendingSuggestionCounts,
   }) {
     if (sectionNotes.isEmpty) {
       return const <Widget>[];
@@ -935,7 +920,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                     labelColorDefaults: labelColorDefaults,
                     noteBackendLabel: noteBackendLabel,
                     renderMode: renderMode,
-                    isScrolling: isScrolling,
+                    pendingSuggestionCounts: pendingSuggestionCounts,
                     width: listItemWidth,
                   ),
                 );
@@ -977,7 +962,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 labelColorDefaults: labelColorDefaults,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
-                isScrolling: isScrolling,
+                pendingSuggestionCounts: pendingSuggestionCounts,
                 width: itemWidth,
               );
             },
@@ -1002,7 +987,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required bool isScrolling,
+    required Map<int, int> pendingSuggestionCounts,
     required double width,
   }) {
     if (_draggingNoteId == null) {
@@ -1014,7 +999,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         labelColorDefaults: labelColorDefaults,
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
-        isScrolling: isScrolling,
+        pendingSuggestionCounts: pendingSuggestionCounts,
         width: width,
         dragging: false,
       );
@@ -1049,7 +1034,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               labelColorDefaults: labelColorDefaults,
               noteBackendLabel: noteBackendLabel,
               renderMode: renderMode,
-              isScrolling: isScrolling,
+              pendingSuggestionCounts: pendingSuggestionCounts,
               width: width,
               dragging: _draggingNoteId == note.id,
             ),
@@ -1067,7 +1052,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required bool isScrolling,
+    required Map<int, int> pendingSuggestionCounts,
     required double width,
     bool dragging = false,
     bool includeDragHandle = true,
@@ -1084,7 +1069,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
-        isScrolling: isScrolling,
+        pendingSuggestionCount: pendingSuggestionCounts[note.id] ?? 0,
         dragging: dragging,
         onBuildReported: () => _recordNoteCardBuild(note.id),
         onTap: (attachments) => _showEditNoteDialog(
@@ -1116,7 +1101,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 labelColorDefaults: labelColorDefaults,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
-                isScrolling: isScrolling,
+                pendingSuggestionCounts: pendingSuggestionCounts,
                 width: width,
               )
             : null,
@@ -1132,7 +1117,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required bool isScrolling,
+    required Map<int, int> pendingSuggestionCounts,
     required double width,
   }) {
     return LongPressDraggable<int>(
@@ -1153,13 +1138,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             note: note,
             sectionNotes: sectionNotes,
             allNotes: allNotes,
-            labelColorDefaults: labelColorDefaults,
-            noteBackendLabel: noteBackendLabel,
-            renderMode: renderMode,
-            isScrolling: isScrolling,
-            width: width,
-            dragging: true,
-            includeDragHandle: false,
+          labelColorDefaults: labelColorDefaults,
+          noteBackendLabel: noteBackendLabel,
+          renderMode: renderMode,
+          pendingSuggestionCounts: pendingSuggestionCounts,
+          width: width,
+          dragging: true,
+          includeDragHandle: false,
           ),
         ),
       ),
@@ -1853,7 +1838,7 @@ class _ScopedNoteCard extends ConsumerWidget {
     required this.colorIndex,
     required this.noteBackendLabel,
     required this.renderMode,
-    required this.isScrolling,
+    required this.pendingSuggestionCount,
     required this.dragging,
     required this.onBuildReported,
     required this.onTap,
@@ -1874,7 +1859,7 @@ class _ScopedNoteCard extends ConsumerWidget {
   final int? colorIndex;
   final String? noteBackendLabel;
   final _NotesRenderMode renderMode;
-  final bool isScrolling;
+  final int pendingSuggestionCount;
   final bool dragging;
   final VoidCallback onBuildReported;
   final _NoteCardOpenCallback onTap;
@@ -1894,8 +1879,6 @@ class _ScopedNoteCard extends ConsumerWidget {
     final attachments =
         ref.watch(noteAttachmentsProvider(note.id)).valueOrNull ??
             const <NoteAttachment>[];
-    final pendingSuggestionCount =
-        ref.watch(pendingSuggestionCountProvider(note.id)).valueOrNull ?? 0;
     final aiFlowLabel = ref.watch(
       noteAiFlowLabelProvider(
         (
@@ -1919,7 +1902,6 @@ class _ScopedNoteCard extends ConsumerWidget {
           noteId: note.id,
           aiStatus: note.aiStatus,
           renderMode: renderMode,
-          isScrolling: isScrolling,
         ),
       ),
     );

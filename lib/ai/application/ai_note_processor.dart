@@ -1492,19 +1492,11 @@ class AiNoteProcessor {
       return;
     }
 
-    work.markStage('persisting_partial', attempt: attempt);
-    _emitQueueStatus();
     final resolvedRefinedTitle = _resolveRefinedTitle(
       aiRefinedTitle: normalizedRefineResult.refinedTitle,
       refinedText: normalizedRefineResult.refinedText!,
       currentTitle: queued.note.title,
       originalContent: primaryContent,
-    );
-    await aiRepository.persistIntermediateRefinement(
-      noteId: queued.note.id,
-      expectedRevision: queued.note.aiRevision,
-      resolvedTitle: resolvedRefinedTitle,
-      result: normalizedRefineResult,
     );
     final postRefineAnalysis = _analysisForNote(
       primaryContent: normalizedRefineResult.refinedText!,
@@ -1557,10 +1549,12 @@ class AiNoteProcessor {
       return;
     }
 
-    if (!_shouldRunActionExtraction(
+    final shouldRunActionExtraction = _shouldRunActionExtraction(
       analysis: routingAnalysis,
       refineResult: normalizedRefineResult,
-    )) {
+    );
+
+    if (!shouldRunActionExtraction) {
       final completedRefineResult =
           _restoreCategoryLabelSuggestion(normalizedRefineResult);
       _applyRuntimePressureFromOutcome(
@@ -1595,6 +1589,15 @@ class AiNoteProcessor {
       );
       return;
     }
+
+    work.markStage('persisting_partial', attempt: attempt);
+    _emitQueueStatus();
+    await aiRepository.persistIntermediateRefinement(
+      noteId: queued.note.id,
+      expectedRevision: queued.note.aiRevision,
+      resolvedTitle: resolvedRefinedTitle,
+      result: normalizedRefineResult,
+    );
 
     final extractionSourceText = normalizedRefineResult.refinedText!;
     var preparedExtractPayload = _prepareActionExtractPayload(

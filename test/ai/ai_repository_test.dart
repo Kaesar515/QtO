@@ -1,7 +1,9 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/domain/entities/ai_job_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -137,6 +139,165 @@ void main() {
 
       expect(applied, isTrue);
       expect(note.colorIndex, 2);
+    });
+
+    test('queueExistingNote preserves existing refined text and updatedAt',
+        () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 10, 18, 0);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'original text',
+              refinedText: const Value('Existing refined text'),
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+
+      expect(queued, isNotNull);
+      expect(note.refinedText, 'Existing refined text');
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.queued);
+    });
+
+    test('status-only AI note transitions keep updatedAt stable', () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 10, 18, 10);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'original text',
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+      expect(queued, isNotNull);
+
+      await repository.markJobProcessing(
+        jobId: queued!.jobId,
+        noteId: noteId,
+        noteRevision: queued.note.aiRevision,
+      );
+      var note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.processing);
+
+      await repository.markNoteRetrying(
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+        message: 'Retrying now',
+      );
+      note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.retrying);
+
+      final queuedForThermalPause = await repository.markJobQueuedForThermalPause(
+        jobId: queued.jobId,
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+        message: 'Cooling down',
+      );
+      expect(queuedForThermalPause, isTrue);
+      note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.queued);
+
+      final dismissed = await repository.dismissNoteActivity(
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+      );
+      expect(dismissed, isTrue);
+      note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.dismissed);
+    });
+
+    test('persistFailure keeps updatedAt stable while recording failure state',
+        () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 10, 18, 20);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'original text',
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+
+      final persisted = await repository.persistFailure(
+        jobId: queued!.jobId,
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+        stage: 'scheduler_exception',
+        error: 'Something failed',
+      );
+
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      final job = await repository.getJobForNoteRevision(
+        noteId: noteId,
+        noteRevision: queued.note.aiRevision,
+      );
+
+      expect(persisted, isTrue);
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.failed);
+      expect(note.lastAiProcessedAt, isNotNull);
+      expect(job, isNotNull);
+      expect(job!.status, AiJobStatus.failed.value);
+    });
+
+    test('recoverInterruptedNoteJobs keeps updatedAt stable', () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 10, 18, 30);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'original text',
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+      await repository.markJobProcessing(
+        jobId: queued!.jobId,
+        noteId: noteId,
+        noteRevision: queued.note.aiRevision,
+      );
+
+      final recoveredIds =
+          await repository.recoverInterruptedNoteJobs(reason: 'test_recovery');
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+
+      expect(recoveredIds, contains(noteId));
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.retrying);
+      expect(note.aiError, 'AI was interrupted and will retry.');
     });
   });
 }
