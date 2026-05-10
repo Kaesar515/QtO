@@ -230,7 +230,14 @@ class AppLocalizationsAr extends AppLocalizations {
   String get aiInboxActiveLabel => 'الذكاء نشط';
 
   @override
+  String get aiInboxInactiveLabel => 'الذكاء غير نشط';
+
+  @override
   String get aiInboxRetryableLabel => 'قابل للإعادة';
+
+  @override
+  String get aiInboxLoadToContinuePendingWork =>
+      'حمّل الذكاء لمتابعة العمل المعلّق.';
 
   @override
   String get aiInboxSectionActivityTitle => 'نشاط الذكاء';
@@ -400,6 +407,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get panelArchiveSubtitle => 'الملاحظات المؤرشفة';
+
+  @override
+  String get panelThermalTitle => 'الحرارة والأداء';
 
   @override
   String get panelSecurityTitle => 'الأمان والخصوصية';
@@ -773,6 +783,9 @@ class AppLocalizationsAr extends AppLocalizations {
       'اكتب أو تحدث أولًا، ثم أرسل عندما تكون جاهزًا.';
 
   @override
+  String get aiChatBusyMessage => 'لا يزال الذكاء يرد. انتظر حتى ينتهي أولاً.';
+
+  @override
   String get aiChatReplyFailed => 'فشل الرد';
 
   @override
@@ -872,4 +885,80 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get aiChatStartNewChatAction => 'ابدأ دردشة جديدة';
+
+  @override
+  String aiInboxActiveWithStatus(Object status) {
+    return 'الذكاء نشط، $status';
+  }
+
+  @override
+  String get aiRuntimeLoadAction => 'تحميل الذكاء';
+
+  @override
+  String get aiRuntimeUnloadAction => 'إخراج الذكاء';
+
+  @override
+  String get aiRuntimePauseQueueAction => 'إيقاف القائمة مؤقتًا';
+
+  @override
+  String get aiRuntimeResumeQueueAction => 'استئناف القائمة';
+
+  @override
+  String get aiRuntimeLoadDialogTitle => 'تحميل الذكاء؟';
+
+  @override
+  String get aiRuntimeLoadDialogMessage =>
+      'سيقوم QtO بتحميل نموذج الذكاء المحلي الآن. قد يستغرق ذلك بضع ثوانٍ ويستخدم الذاكرة.';
+
+  @override
+  String get aiRuntimeUnloadDialogTitle => 'إخراج الذكاء؟';
+
+  @override
+  String get aiRuntimeUnloadDialogMessage =>
+      'سيتوقف عمل الذكاء الحالي وستنتظر الملاحظات المعلقة حتى تعيد تحميل الذكاء.';
+
+  @override
+  String get aiRuntimeStatusResting => 'الذكاء في راحة';
+
+  @override
+  String get aiRuntimeStatusLoading => 'جارٍ تحميل الذكاء';
+
+  @override
+  String get aiRuntimeStatusUnloading => 'جارٍ إخراج الذكاء';
+
+  @override
+  String get aiRuntimeStatusLoaded => 'تم تحميل الذكاء';
+
+  @override
+  String get aiRuntimeStatusUnloaded => 'تم إخراج الذكاء';
+
+  @override
+  String get aiCoolingQuickBreakLabel => 'استراحة تبريد سريعة';
+
+  @override
+  String get aiCoolingWarmLabel => 'الجهاز دافئ قليلًا. وضع الذكاء الآمن نشط.';
+
+  @override
+  String get aiCoolingDownLabel => 'جارٍ التبريد';
+
+  @override
+  String get aiCoolingQuickBreakMessage =>
+      'يأخذ QtO استراحة تبريد سريعة بين مهام الملاحظات.';
+
+  @override
+  String get aiCoolingWarmMessage =>
+      'جهازك دافئ قليلًا، وهذا طبيعي أثناء عمل الذكاء المحلي. سيأخذ QtO استراحة تبريد إذا لزم الأمر. الاستراحة القصيرة اختيارية.';
+
+  @override
+  String get aiCoolingHotMessage =>
+      'جهازك أكثر سخونة من المعتاد. يأخذ QtO استراحة تبريد قصيرة لحماية الأداء وصحة البطارية.';
+
+  @override
+  String get aiCoolingCriticalMessage =>
+      'الجهاز ساخن جدًا. يبقى الذكاء متوقفًا حتى يبرد.';
+
+  @override
+  String aiCoolingTimerRemaining(Object time) {
+    return 'جارٍ التبريد: متبقٍ $time';
+  }
 }

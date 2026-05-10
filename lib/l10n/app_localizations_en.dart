@@ -228,7 +228,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aiInboxActiveLabel => 'AI Active';
 
   @override
+  String get aiInboxInactiveLabel => 'AI Inactive';
+
+  @override
   String get aiInboxRetryableLabel => 'retryable';
+
+  @override
+  String get aiInboxLoadToContinuePendingWork =>
+      'Load AI to continue pending work.';
 
   @override
   String get aiInboxSectionActivityTitle => 'AI Activity';
@@ -400,6 +407,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get panelArchiveSubtitle => 'Archived notes';
+
+  @override
+  String get panelThermalTitle => 'Thermal & Performance';
 
   @override
   String get panelSecurityTitle => 'Security & Privacy';
@@ -771,6 +781,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Type or speak first, then send when you are ready.';
 
   @override
+  String get aiChatBusyMessage =>
+      'AI is still replying. Wait for it to finish first.';
+
+  @override
   String get aiChatReplyFailed => 'Reply failed';
 
   @override
@@ -870,4 +884,80 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aiChatStartNewChatAction => 'Start new chat';
+
+  @override
+  String aiInboxActiveWithStatus(Object status) {
+    return 'AI Active, $status';
+  }
+
+  @override
+  String get aiRuntimeLoadAction => 'Load AI';
+
+  @override
+  String get aiRuntimeUnloadAction => 'Unload AI';
+
+  @override
+  String get aiRuntimePauseQueueAction => 'Pause queue';
+
+  @override
+  String get aiRuntimeResumeQueueAction => 'Resume queue';
+
+  @override
+  String get aiRuntimeLoadDialogTitle => 'Load AI?';
+
+  @override
+  String get aiRuntimeLoadDialogMessage =>
+      'QtO will load the local AI model now. This may take a few seconds and use memory.';
+
+  @override
+  String get aiRuntimeUnloadDialogTitle => 'Unload AI?';
+
+  @override
+  String get aiRuntimeUnloadDialogMessage =>
+      'Current AI work will stop and queued notes will wait until you load AI again.';
+
+  @override
+  String get aiRuntimeStatusResting => 'AI resting';
+
+  @override
+  String get aiRuntimeStatusLoading => 'Loading AI';
+
+  @override
+  String get aiRuntimeStatusUnloading => 'Unloading AI';
+
+  @override
+  String get aiRuntimeStatusLoaded => 'AI loaded';
+
+  @override
+  String get aiRuntimeStatusUnloaded => 'AI unloaded';
+
+  @override
+  String get aiCoolingQuickBreakLabel => 'Quick cool-down break';
+
+  @override
+  String get aiCoolingWarmLabel => 'Device a bit warm. Safer AI mode is on.';
+
+  @override
+  String get aiCoolingDownLabel => 'Cooling down';
+
+  @override
+  String get aiCoolingQuickBreakMessage =>
+      'QtO is taking a quick cool-down break between note jobs.';
+
+  @override
+  String get aiCoolingWarmMessage =>
+      'Your device is a bit warm, which is normal during local AI work. QtO will take a cooling break if needed. A short break is optional.';
+
+  @override
+  String get aiCoolingHotMessage =>
+      'Your device is hotter than usual. QtO is taking a short cooling break to protect performance and battery health.';
+
+  @override
+  String get aiCoolingCriticalMessage =>
+      'Device too hot. AI is paused until it cools down.';
+
+  @override
+  String aiCoolingTimerRemaining(Object time) {
+    return 'Cooling down: $time remaining';
+  }
 }

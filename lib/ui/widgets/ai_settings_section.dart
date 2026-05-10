@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_contract.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
-import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
@@ -27,8 +27,11 @@ import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
+import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
+import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 
 class AiSettingsSection extends ConsumerWidget {
@@ -183,7 +186,13 @@ class AiSettingsSection extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             _SectionCard(
-              title: 'Thermal Safety',
+              title: localizedText(
+                context,
+                en: 'Thermal Safety',
+                ar: 'الأمان الحراري',
+                de: 'Thermalschutz',
+                ru: 'Термозащита',
+              ),
               child: thermalStateAsync.when(
                 data: (thermalState) {
                   final snapshot = thermalState.snapshot;
@@ -195,6 +204,7 @@ class AiSettingsSection extends ConsumerWidget {
                     children: [
                       Text(
                         _thermalSummaryLine(
+                          context,
                           thermalState,
                           coolingStatus: coolingStatus,
                         ),
@@ -203,14 +213,17 @@ class AiSettingsSection extends ConsumerWidget {
                       if (coolingStatus.message != null) ...[
                         const SizedBox(height: 8),
                         Text(
-                          coolingStatus.message!,
+                          localizedAiCoolingMessage(context, coolingStatus)!,
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
                       if (coolingStatus.timerLabel != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          coolingStatus.timerLabel!,
+                          localizedAiCoolingTimerLabel(
+                            context,
+                            coolingStatus,
+                          )!,
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
@@ -218,28 +231,72 @@ class AiSettingsSection extends ConsumerWidget {
                       ],
                       const SizedBox(height: 8),
                       Text(
-                        'Battery temp: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Unavailable'} C',
+                        localizedText(
+                          context,
+                          en:
+                              'Battery temp: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Unavailable'} C',
+                          ar:
+                              'حرارة البطارية: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'غير متاح'} C',
+                          de:
+                              'Akkutemperatur: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Nicht verfügbar'} C',
+                          ru:
+                              'Температура батареи: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Недоступно'} C',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Battery level: ${snapshot.batteryLevel?.toString() ?? 'Unavailable'}%',
+                        localizedText(
+                          context,
+                          en:
+                              'Battery level: ${snapshot.batteryLevel?.toString() ?? 'Unavailable'}%',
+                          ar:
+                              'مستوى البطارية: ${snapshot.batteryLevel?.toString() ?? 'غير متاح'}%',
+                          de:
+                              'Akkustand: ${snapshot.batteryLevel?.toString() ?? 'Nicht verfügbar'}%',
+                          ru:
+                              'Заряд батареи: ${snapshot.batteryLevel?.toString() ?? 'Недоступно'}%',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Charging: ${snapshot.charging ? 'Yes' : 'No'}',
+                        localizedText(
+                          context,
+                          en: 'Charging: ${snapshot.charging ? 'Yes' : 'No'}',
+                          ar: 'الشحن: ${snapshot.charging ? 'نعم' : 'لا'}',
+                          de:
+                              'Lädt: ${snapshot.charging ? 'Ja' : 'Nein'}',
+                          ru:
+                              'Зарядка: ${snapshot.charging ? 'Да' : 'Нет'}',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Thermal source: ${snapshot.source}',
+                        localizedText(
+                          context,
+                          en: 'Thermal source: ${snapshot.source}',
+                          ar: 'مصدر الحرارة: ${snapshot.source}',
+                          de: 'Wärmequelle: ${snapshot.source}',
+                          ru: 'Источник тепла: ${snapshot.source}',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                       if (thermalState.blockedUntil != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          'Cooldown active until ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                          localizedText(
+                            context,
+                            en:
+                                'Cooldown active until ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                            ar:
+                                'فترة التبريد مستمرة حتى ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                            de:
+                                'Abkühlpause aktiv bis ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                            ru:
+                                'Охлаждение активно до ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
+                          ),
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -270,12 +327,31 @@ class AiSettingsSection extends ConsumerWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'Allow risky thermal override',
+                                      localizedText(
+                                        context,
+                                        en: 'Allow risky thermal override',
+                                        ar:
+                                            'السماح بتجاوز الحرارة المحفوف بالمخاطر',
+                                        de:
+                                            'Riskante Wärme-Übersteuerung erlauben',
+                                        ru:
+                                            'Разрешить рискованный обход термозащиты',
+                                      ),
                                       style: theme.textTheme.titleSmall,
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Lets manual AI work ignore warm/hot throttling. Critical heat protection still stays on.',
+                                      localizedText(
+                                        context,
+                                        en:
+                                            'Lets manual AI work ignore warm/hot throttling. Critical heat protection still stays on.',
+                                        ar:
+                                            'يسمح لعمل الذكاء اليدوي بتجاهل خفض الأداء عند الدفء أو السخونة. تبقى الحماية الحرارية الحرجة مفعلة.',
+                                        de:
+                                            'Lässt manuelle KI-Arbeit die Drosselung bei warmem oder heißem Gerät ignorieren. Der kritische Hitzeschutz bleibt aktiv.',
+                                        ru:
+                                            'Позволяет ручной работе ИИ игнорировать ограничения при тёплом или горячем устройстве. Критическая защита от перегрева остаётся включённой.',
+                                      ),
                                       style: theme.textTheme.bodySmall,
                                     ),
                                   ],
@@ -315,12 +391,28 @@ class AiSettingsSection extends ConsumerWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Show thermal messages',
+                                    localizedText(
+                                      context,
+                                      en: 'Show thermal messages',
+                                      ar: 'إظهار الرسائل الحرارية',
+                                      de: 'Thermomeldungen anzeigen',
+                                      ru: 'Показывать термосообщения',
+                                    ),
                                     style: theme.textTheme.titleSmall,
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Shows a short top message when local AI makes the device warm or pauses for cooling.',
+                                    localizedText(
+                                      context,
+                                      en:
+                                          'Shows a short top message when local AI makes the device warm or pauses for cooling.',
+                                      ar:
+                                          'يعرض رسالة قصيرة أعلى الشاشة عندما يجعل الذكاء المحلي الجهاز دافئًا أو يتوقف للتبريد.',
+                                      de:
+                                          'Zeigt eine kurze Meldung oben an, wenn lokale KI das Gerät erwärmt oder wegen Abkühlung pausiert.',
+                                      ru:
+                                          'Показывает короткое верхнее сообщение, когда локальный ИИ нагревает устройство или ставит работу на охлаждение.',
+                                    ),
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ],
@@ -352,7 +444,13 @@ class AiSettingsSection extends ConsumerWidget {
                   child: Center(child: CircularProgressIndicator()),
                 ),
                 error: (_, __) => Text(
-                  'Thermal state is unavailable on this platform right now.',
+                  localizedText(
+                    context,
+                    en: 'Thermal state is unavailable on this platform right now.',
+                    ar: 'حالة الحرارة غير متاحة على هذه المنصة حاليًا.',
+                    de: 'Der Wärmestatus ist auf dieser Plattform derzeit nicht verfügbar.',
+                    ru: 'Термосостояние сейчас недоступно на этой платформе.',
+                  ),
                   style: theme.textTheme.bodySmall,
                 ),
               ),
@@ -751,25 +849,38 @@ class AiSettingsSection extends ConsumerWidget {
                     children: [
                       if (runtimeControlPresentation.hasAction)
                         OutlinedButton.icon(
-                          onPressed: () => _runAction(
-                            context,
-                            () => _runRuntimeControlAction(
-                              ref,
+                          onPressed: () async {
+                            final confirmed =
+                                await showAiRuntimeControlConfirmationDialog(
+                              context,
                               runtimeControlPresentation.action,
-                            ),
-                            pendingMessage: _runtimeActionPendingMessage(
-                              runtimeControlPresentation.action,
-                            ),
-                            successMessage: _runtimeActionSuccessMessage(
-                              runtimeControlPresentation.action,
-                            ),
-                            allowDismissWhileRunning: true,
-                          ),
+                            );
+                            if (!confirmed || !context.mounted) {
+                              return;
+                            }
+                            await _runAction(
+                              context,
+                              () => runAiRuntimeControlAction(
+                                ref,
+                                runtimeControlPresentation.action,
+                              ),
+                              pendingMessage: _runtimeActionPendingMessage(
+                                context,
+                                runtimeControlPresentation.action,
+                              ),
+                              successMessage: _runtimeActionSuccessMessage(
+                                context,
+                                runtimeControlPresentation.action,
+                              ),
+                              allowDismissWhileRunning: true,
+                            );
+                          },
                           icon: Icon(
                             _runtimeActionIcon(runtimeControlPresentation.action),
                           ),
                           label: Text(
                             _runtimeActionLabelForSettings(
+                              context,
                               runtimeControlPresentation,
                             ),
                           ),
@@ -1304,7 +1415,13 @@ class AiSettingsSection extends ConsumerWidget {
       if (context.mounted) {
         AppTopNotification.show(
           context,
-          message: 'Risky thermal override disabled.',
+          message: localizedText(
+            context,
+            en: 'Risky thermal override disabled.',
+            ar: 'تم إيقاف تجاوز الحرارة المحفوف بالمخاطر.',
+            de: 'Riskante Wärme-Übersteuerung deaktiviert.',
+            ru: 'Рискованный обход термозащиты отключён.',
+          ),
         );
       }
       return;
@@ -1312,7 +1429,13 @@ class AiSettingsSection extends ConsumerWidget {
     final firstConfirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AppDialogShell(
-            title: 'Allow risky thermal override?',
+            title: localizedText(
+              dialogContext,
+              en: 'Allow risky thermal override?',
+              ar: 'السماح بتجاوز الحرارة المحفوف بالمخاطر؟',
+              de: 'Riskante Wärme-Übersteuerung erlauben?',
+              ru: 'Разрешить рискованный обход термозащиты?',
+            ),
             icon: Icons.warning_amber_rounded,
             maxWidth: 420,
             maxHeight: 320,
@@ -1321,8 +1444,18 @@ class AiSettingsSection extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'This lets manual AI work ignore warm and hot thermal throttling. Critical heat protection still stays on.',
+                  Text(
+                    localizedText(
+                      dialogContext,
+                      en:
+                          'This lets manual AI work ignore warm and hot thermal throttling. Critical heat protection still stays on.',
+                      ar:
+                          'يسمح هذا للعمل اليدوي للذكاء بتجاهل خفض الأداء عند الدفء أو السخونة. تبقى الحماية الحرارية الحرجة مفعلة.',
+                      de:
+                          'Damit kann manuelle KI-Arbeit die Drosselung bei warmem oder heißem Gerät ignorieren. Der kritische Hitzeschutz bleibt aktiv.',
+                      ru:
+                          'Это позволяет ручной работе ИИ игнорировать ограничения при тёплом или горячем устройстве. Критическая защита от перегрева остаётся включённой.',
+                    ),
                   ),
                   const SizedBox(height: 18),
                   OverflowBar(
@@ -1331,11 +1464,11 @@ class AiSettingsSection extends ConsumerWidget {
                     children: [
                       TextButton(
                         onPressed: () => Navigator.of(dialogContext).pop(false),
-                        child: const Text('Cancel'),
+                        child: Text(appL10n(dialogContext).commonCancel),
                       ),
                       FilledButton(
                         onPressed: () => Navigator.of(dialogContext).pop(true),
-                        child: const Text('Continue'),
+                        child: Text(appL10n(dialogContext).commonContinue),
                       ),
                     ],
                   ),
@@ -1350,9 +1483,24 @@ class AiSettingsSection extends ConsumerWidget {
     }
     final finalConfirmed = await showGuardedMathConfirmationDialog(
       context,
-      message:
-          'Thermal override is for deliberate manual testing only. Critical heat protection still stays active.',
-      confirmLabel: 'Allow risky override',
+      message: localizedText(
+        context,
+        en:
+            'Thermal override is for deliberate manual testing only. Critical heat protection still stays active.',
+        ar:
+            'تجاوز الحرارة مخصص للاختبار اليدوي المتعمد فقط. تبقى الحماية الحرارية الحرجة مفعلة.',
+        de:
+            'Die Wärme-Übersteuerung ist nur für gezielte manuelle Tests gedacht. Der kritische Hitzeschutz bleibt aktiv.',
+        ru:
+            'Обход термозащиты предназначен только для осознанного ручного тестирования. Критическая защита от перегрева остаётся включённой.',
+      ),
+      confirmLabel: localizedText(
+        context,
+        en: 'Allow risky override',
+        ar: 'السماح بالتجاوز المحفوف بالمخاطر',
+        de: 'Riskante Übersteuerung erlauben',
+        ru: 'Разрешить рискованный обход',
+      ),
       confirmBackgroundColor: Colors.orange.shade700,
     );
     if (!finalConfirmed || !context.mounted) {
@@ -1362,63 +1510,128 @@ class AiSettingsSection extends ConsumerWidget {
     if (context.mounted) {
       AppTopNotification.show(
         context,
-        message: 'Risky thermal override enabled for manual AI work.',
+        message: localizedText(
+          context,
+          en: 'Risky thermal override enabled for manual AI work.',
+          ar: 'تم تفعيل تجاوز الحرارة المحفوف بالمخاطر للعمل اليدوي للذكاء.',
+          de: 'Riskante Wärme-Übersteuerung für manuelle KI-Arbeit aktiviert.',
+          ru: 'Рискованный обход термозащиты включён для ручной работы ИИ.',
+        ),
       );
     }
   }
 
-  Future<void> _runRuntimeControlAction(
-    WidgetRef ref,
-    AiRuntimeControlAction action,
-  ) {
-    switch (action) {
-      case AiRuntimeControlAction.load:
-        return ref.read(loadAiRuntimeControlProvider)();
-      case AiRuntimeControlAction.unload:
-        return ref.read(unloadAiRuntimeControlProvider)();
-      case AiRuntimeControlAction.pauseQueue:
-        return ref.read(setAiRuntimeQueuePausedControlProvider)(true);
-      case AiRuntimeControlAction.resumeQueue:
-        return ref.read(setAiRuntimeQueuePausedControlProvider)(false);
-      case AiRuntimeControlAction.none:
-        return Future<void>.value();
-    }
-  }
 }
 
 String _runtimeActionLabelForSettings(
+  BuildContext context,
   AiRuntimeControlPresentation presentation,
 ) {
-  final actionLabel = presentation.actionLabel;
-  if (actionLabel == null) {
-    return presentation.statusLabel;
+  if (!presentation.hasAction) {
+    return localizedAiRuntimeStatusLabel(context, presentation);
   }
   return switch (presentation.action) {
-    AiRuntimeControlAction.load => 'Load AI runtime',
-    AiRuntimeControlAction.unload => 'Unload AI runtime',
-    _ => actionLabel,
+    AiRuntimeControlAction.load => localizedText(
+        context,
+        en: 'Load AI runtime',
+        ar: 'تحميل محرك الذكاء',
+        de: 'KI-Laufzeit laden',
+        ru: 'Загрузить среду ИИ',
+      ),
+    AiRuntimeControlAction.unload => localizedText(
+        context,
+        en: 'Unload AI runtime',
+        ar: 'إخراج محرك الذكاء',
+        de: 'KI-Laufzeit entladen',
+        ru: 'Выгрузить среду ИИ',
+      ),
+    _ => localizedAiRuntimeActionLabel(context, presentation.action),
   };
 }
 
-String _runtimeActionPendingMessage(AiRuntimeControlAction action) {
+String _runtimeActionPendingMessage(
+  BuildContext context,
+  AiRuntimeControlAction action,
+) {
   return switch (action) {
-    AiRuntimeControlAction.load => 'Loading the current AI runtime...',
-    AiRuntimeControlAction.unload => 'Unloading the current AI runtime...',
-    AiRuntimeControlAction.pauseQueue =>
-      'Pausing background AI after the current note finishes...',
-    AiRuntimeControlAction.resumeQueue => 'Resuming the background AI queue...',
-    AiRuntimeControlAction.none => 'Updating AI runtime control...',
+    AiRuntimeControlAction.load => localizedText(
+        context,
+        en: 'Loading the current AI runtime...',
+        ar: 'جارٍ تحميل محرك الذكاء الحالي...',
+        de: 'Aktuelle KI-Laufzeit wird geladen...',
+        ru: 'Загрузка текущей среды ИИ...',
+      ),
+    AiRuntimeControlAction.unload => localizedText(
+        context,
+        en: 'Unloading the current AI runtime...',
+        ar: 'جارٍ إخراج محرك الذكاء الحالي...',
+        de: 'Aktuelle KI-Laufzeit wird entladen...',
+        ru: 'Выгрузка текущей среды ИИ...',
+      ),
+    AiRuntimeControlAction.pauseQueue => localizedText(
+        context,
+        en: 'Pausing background AI after the current note finishes...',
+        ar: 'سيتم إيقاف الذكاء الخلفي بعد انتهاء الملاحظة الحالية...',
+        de: 'Hintergrund-KI wird nach der aktuellen Notiz pausiert...',
+        ru: 'Фоновый ИИ будет приостановлен после текущей заметки...',
+      ),
+    AiRuntimeControlAction.resumeQueue => localizedText(
+        context,
+        en: 'Resuming the background AI queue...',
+        ar: 'جارٍ استئناف قائمة الذكاء الخلفية...',
+        de: 'Hintergrund-KI-Warteschlange wird fortgesetzt...',
+        ru: 'Возобновление фоновой очереди ИИ...',
+      ),
+    AiRuntimeControlAction.none => localizedText(
+        context,
+        en: 'Updating AI runtime control...',
+        ar: 'جارٍ تحديث التحكم في محرك الذكاء...',
+        de: 'KI-Laufzeitsteuerung wird aktualisiert...',
+        ru: 'Обновление управления средой ИИ...',
+      ),
   };
 }
 
-String _runtimeActionSuccessMessage(AiRuntimeControlAction action) {
+String _runtimeActionSuccessMessage(
+  BuildContext context,
+  AiRuntimeControlAction action,
+) {
   return switch (action) {
-    AiRuntimeControlAction.load => 'AI runtime loaded.',
-    AiRuntimeControlAction.unload => 'AI runtime unloaded.',
-    AiRuntimeControlAction.pauseQueue =>
-      'Background AI will pause after the current note.',
-    AiRuntimeControlAction.resumeQueue => 'Background AI queue resumed.',
-    AiRuntimeControlAction.none => 'AI runtime control updated.',
+    AiRuntimeControlAction.load => localizedText(
+        context,
+        en: 'AI runtime loaded.',
+        ar: 'تم تحميل محرك الذكاء.',
+        de: 'KI-Laufzeit geladen.',
+        ru: 'Среда ИИ загружена.',
+      ),
+    AiRuntimeControlAction.unload => localizedText(
+        context,
+        en: 'AI runtime unloaded.',
+        ar: 'تم إخراج محرك الذكاء.',
+        de: 'KI-Laufzeit entladen.',
+        ru: 'Среда ИИ выгружена.',
+      ),
+    AiRuntimeControlAction.pauseQueue => localizedText(
+        context,
+        en: 'Background AI will pause after the current note.',
+        ar: 'سيتوقف الذكاء الخلفي بعد الملاحظة الحالية.',
+        de: 'Hintergrund-KI pausiert nach der aktuellen Notiz.',
+        ru: 'Фоновый ИИ будет остановлен после текущей заметки.',
+      ),
+    AiRuntimeControlAction.resumeQueue => localizedText(
+        context,
+        en: 'Background AI queue resumed.',
+        ar: 'تم استئناف قائمة الذكاء الخلفية.',
+        de: 'Hintergrund-KI-Warteschlange fortgesetzt.',
+        ru: 'Фоновая очередь ИИ возобновлена.',
+      ),
+    AiRuntimeControlAction.none => localizedText(
+        context,
+        en: 'AI runtime control updated.',
+        ar: 'تم تحديث التحكم في محرك الذكاء.',
+        de: 'KI-Laufzeitsteuerung aktualisiert.',
+        ru: 'Управление средой ИИ обновлено.',
+      ),
   };
 }
 
@@ -2096,9 +2309,10 @@ class _StatusCard extends StatelessWidget {
           ar: 'تهيئة',
           de: 'Aufwärmen',
           ru: 'Прогрев',
-        );
+      );
     }
   }
+
 }
 
 class _ModelTile extends StatelessWidget {
@@ -2853,31 +3067,92 @@ String _liteRtExecutorActualSuffix(AiRuntimeProfileRecord record) {
 }
 
 String _thermalSummaryLine(
+  BuildContext context,
   AiThermalGuardState state, {
   AiCoolingStatus? coolingStatus,
 }) {
   final snapshot = state.snapshot;
   final level = switch (snapshot.level) {
-    DeviceThermalLevel.normal => 'Normal',
-    DeviceThermalLevel.warm => 'Warm',
-    DeviceThermalLevel.hot => 'Hot',
-    DeviceThermalLevel.critical => 'Critical',
-    DeviceThermalLevel.shutdown => 'Shutdown',
-    DeviceThermalLevel.unknown => 'Unknown',
+    DeviceThermalLevel.normal => localizedText(
+        context,
+        en: 'Normal',
+        ar: 'طبيعي',
+        de: 'Normal',
+        ru: 'Нормально',
+      ),
+    DeviceThermalLevel.warm => localizedText(
+        context,
+        en: 'Warm',
+        ar: 'دافئ',
+        de: 'Warm',
+        ru: 'Тёплый',
+      ),
+    DeviceThermalLevel.hot => localizedText(
+        context,
+        en: 'Hot',
+        ar: 'حار',
+        de: 'Heiß',
+        ru: 'Горячий',
+      ),
+    DeviceThermalLevel.critical => localizedText(
+        context,
+        en: 'Critical',
+        ar: 'حرج',
+        de: 'Kritisch',
+        ru: 'Критично',
+      ),
+    DeviceThermalLevel.shutdown => localizedText(
+        context,
+        en: 'Shutdown',
+        ar: 'إيقاف',
+        de: 'Abschaltung',
+        ru: 'Отключение',
+      ),
+    DeviceThermalLevel.unknown => localizedText(
+        context,
+        en: 'Unknown',
+        ar: 'غير معروف',
+        de: 'Unbekannt',
+        ru: 'Неизвестно',
+      ),
   };
   final statusName = snapshot.thermalStatusName == 'unknown'
       ? ''
       : ' (${snapshot.thermalStatusName})';
   if (coolingStatus?.kind == AiCoolingStatusKind.warm) {
-    return 'Current guard level: $level$statusName. QtO is in safer AI mode.';
+    return localizedText(
+      context,
+      en: 'Current guard level: $level$statusName. QtO is in safer AI mode.',
+      ar: 'مستوى الحماية الحالي: $level$statusName. QtO في وضع ذكاء أكثر أمانًا.',
+      de: 'Aktuelle Schutzstufe: $level$statusName. QtO ist im sichereren KI-Modus.',
+      ru: 'Текущий уровень защиты: $level$statusName. QtO работает в более безопасном режиме ИИ.',
+    );
   }
   if (coolingStatus?.kind == AiCoolingStatusKind.hot) {
-    return 'Current guard level: $level$statusName. QtO is cooling down.';
+    return localizedText(
+      context,
+      en: 'Current guard level: $level$statusName. QtO is cooling down.',
+      ar: 'مستوى الحماية الحالي: $level$statusName. QtO يدخل في فترة تبريد.',
+      de: 'Aktuelle Schutzstufe: $level$statusName. QtO kühlt ab.',
+      ru: 'Текущий уровень защиты: $level$statusName. QtO охлаждается.',
+    );
   }
   if (coolingStatus?.kind == AiCoolingStatusKind.critical) {
-    return 'Current guard level: $level$statusName. AI is paused for safety.';
+    return localizedText(
+      context,
+      en: 'Current guard level: $level$statusName. AI is paused for safety.',
+      ar: 'مستوى الحماية الحالي: $level$statusName. تم إيقاف الذكاء مؤقتًا للسلامة.',
+      de: 'Aktuelle Schutzstufe: $level$statusName. Die KI ist aus Sicherheitsgründen pausiert.',
+      ru: 'Текущий уровень защиты: $level$statusName. ИИ приостановлен для безопасности.',
+    );
   }
-  return 'Current guard level: $level$statusName';
+  return localizedText(
+    context,
+    en: 'Current guard level: $level$statusName',
+    ar: 'مستوى الحماية الحالي: $level$statusName',
+    de: 'Aktuelle Schutzstufe: $level$statusName',
+    ru: 'Текущий уровень защиты: $level$statusName',
+  );
 }
 
 List<AiBackendType> _visibleBackendsForCurrentPlatform() {

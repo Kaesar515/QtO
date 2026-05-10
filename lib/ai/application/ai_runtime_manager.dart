@@ -58,6 +58,14 @@ const _experimentalGemmaVulkanAutoDisabledReason =
 const _cpuFallbackNoAcceleratorReason =
     'CPU fallback stays active because no accelerator is ready yet.';
 const _proxyTimingFailurePrefix = '[proxy-timing]';
+const _runtimeQuickBenchmarkOperation = 'runtime.quick_benchmark';
+const _runtimeDeepBenchmarkOperation = 'runtime.deep_benchmark';
+const _runtimeCompatibilityCheckOperation = 'runtime.compatibility_recheck';
+const _runtimeLoadOperation = 'runtime.load_ai';
+const _runtimeUnloadOperation = 'runtime.unload_ai';
+const _runtimeNoteOperation = 'runtime.process_note';
+const _runtimeChatOperation = 'runtime.process_chat';
+const _runtimeChatStreamOperation = 'runtime.process_chat_stream';
 
 class AiThermalBlockedException implements Exception {
   const AiThermalBlockedException({
@@ -1471,6 +1479,41 @@ bool aiNoteRuntimeFailureCountIsDegraded(int count) {
   return count >= _noteRuntimeDegradedThreshold;
 }
 
+enum _AiRuntimeInstabilityKind {
+  nativeSessionFailure,
+  watchdogTimeout,
+  hardCancel,
+}
+
+bool _looksLikeNativeSessionFailure(String lowerError) {
+  return lowerError.contains('failed to create litert-lm session') ||
+      lowerError.contains('failed to create session') ||
+      lowerError.contains('session creation failed') ||
+      lowerError.contains('failed to open session');
+}
+
+_AiRuntimeInstabilityKind? _runtimeInstabilityKindForFailure({
+  String? stage,
+  String? error,
+}) {
+  final lowerStage = (stage ?? '').trim().toLowerCase();
+  final lowerError = (error ?? '').trim().toLowerCase();
+
+  if (lowerStage == 'timeout' || lowerError.contains('watchdog timeout')) {
+    return _AiRuntimeInstabilityKind.watchdogTimeout;
+  }
+  if (lowerStage == 'cancelled' ||
+      lowerError.contains('cancelled') ||
+      lowerError.contains('canceled') ||
+      lowerError.contains('abort')) {
+    return _AiRuntimeInstabilityKind.hardCancel;
+  }
+  if (_looksLikeNativeSessionFailure(lowerError)) {
+    return _AiRuntimeInstabilityKind.nativeSessionFailure;
+  }
+  return null;
+}
+
 final aiRuntimeManagerProvider = Provider<AiRuntimeManager>((ref) {
   return AiRuntimeManager(
     repository: ref.watch(aiRuntimeRepositoryProvider),
@@ -1748,6 +1791,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   AiRuntimeResidency _runtimeResidency = AiRuntimeResidency.unloaded;
   AiBackgroundPauseHandle? _manualBackgroundPauseHandle;
   String? _manualBackgroundPauseReason;
+  int _consecutiveNativeSessionFailures = 0;
+  int _consecutiveWatchdogTimeouts = 0;
+  int _consecutiveHardCancels = 0;
+  DateTime? _runtimeRestUntil;
+  String? _runtimeRestReason;
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
@@ -1755,6 +1803,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   static const String _standardRuntimeProfile = 'standard';
   static const String _backgroundLowImpactRuntimeProfile =
       'background_low_impact';
+  static const int _runtimeNativeFailureRestThreshold = 2;
+  static const int _runtimeTimeoutRestThreshold = 2;
+  static const int _runtimeHardCancelRestThreshold = 2;
+  static const Duration _runtimeRestDuration = Duration(seconds: 10);
+
+  AppDiagnosticsService get _diagnostics => AppDiagnosticsService.instance;
 
   Stream<AiWorkSchedulerStatus> watchWorkStatus() {
     return _workScheduler.watchStatus();
@@ -1766,11 +1820,17 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   AiRuntimeControlStatus get currentRuntimeControlStatus =>
-      AiRuntimeControlStatus(
-        residency: _runtimeResidency,
-        backgroundQueuePaused: _manualBackgroundPauseHandle != null,
-        backgroundPauseReason: _manualBackgroundPauseReason,
-      );
+      (() {
+        _clearExpiredRuntimeRestIfNeeded();
+        return AiRuntimeControlStatus(
+          residency: _runtimeResidency,
+          backgroundQueuePaused: _manualBackgroundPauseHandle != null,
+          backgroundPauseReason: _manualBackgroundPauseReason,
+          runtimeResting: _runtimeRestUntil != null,
+          runtimeRestReason: _runtimeRestReason,
+          runtimeRestUntil: _runtimeRestUntil,
+        );
+      })();
 
   Map<String, Object?> nativeRuntimeInfo() {
     return _nativeRuntimeInfo;
@@ -1824,8 +1884,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Future<void> loadRuntimeNow() {
     return _runManualRuntimeOperation(
+      actionLabel: 'load AI',
       reason:
           'AI runtime load is running. Background note refinement is paused temporarily.',
+      dangerousOperation: _runtimeLoadOperation,
       operation: (_) async {
         _setRuntimeResidency(AiRuntimeResidency.loading);
         final activeModel = await _ensureActiveModelInstalled();
@@ -1856,8 +1918,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Future<void> unloadRuntimeNow() {
     return _runManualRuntimeOperation(
+      actionLabel: 'unload AI',
+      allowWhileRuntimeResting: true,
       reason:
           'AI runtime unload is running. Background note refinement is paused temporarily.',
+      dangerousOperation: _runtimeUnloadOperation,
       operation: (_) async {
         _setRuntimeResidency(AiRuntimeResidency.unloading);
         await _unloadAllRuntimeModels();
@@ -2003,6 +2068,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     required Future<T> Function(int generation) operation,
     AiThermalWorkKind? thermalWorkKind,
     bool wantsGpu = false,
+    String? dangerousOperation,
+    String? actionLabel,
+    bool allowWhileRuntimeResting = false,
   }) async {
     final previousOperation = _manualRuntimeOperationTail;
     final tailCompleter = Completer<void>();
@@ -2012,7 +2080,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       // A previous manual runtime operation already reported its own failure.
     });
 
+    if (dangerousOperation != null) {
+      _throwIfDangerousOperationBlockedForSession(dangerousOperation);
+    }
     await initialize();
+    if (!allowWhileRuntimeResting) {
+      _throwIfRuntimeResting(actionLabel ?? 'this AI action');
+    }
     if (thermalWorkKind != null) {
       await _ensureThermalAllowed(
         workKind: thermalWorkKind,
@@ -2025,15 +2099,25 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     FfiBridge.requestActiveInferenceCancel();
     final inFlightCalibration = _calibrationFuture;
     try {
-      await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
-      if (inFlightCalibration != null) {
-        try {
-          await inFlightCalibration;
-        } catch (_) {
-          // The new manual operation is authoritative. Ignore the stale run.
-        }
-      }
-      return await operation(generation);
+      return await _withDangerousOperationMarker(
+        operation: dangerousOperation,
+        data: <String, Object?>{
+          'reason': reason,
+          if (thermalWorkKind != null) 'thermalWorkKind': thermalWorkKind.name,
+          'wantsGpu': wantsGpu,
+        },
+        run: () async {
+          await _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels);
+          if (inFlightCalibration != null) {
+            try {
+              await inFlightCalibration;
+            } catch (_) {
+              // The new manual operation is authoritative. Ignore the stale run.
+            }
+          }
+          return await operation(generation);
+        },
+      );
     } finally {
       pauseHandle.release();
       if (!tailCompleter.isCompleted) {
@@ -2744,9 +2828,11 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Future<void> clearAcceleratorLock() {
     return _runManualRuntimeOperation(
+      actionLabel: 'backend check',
       reason:
           'Accelerator lock reset is running. Background note refinement is paused temporarily.',
       thermalWorkKind: AiThermalWorkKind.compatibilityCheck,
+      dangerousOperation: _runtimeCompatibilityCheckOperation,
       operation: (generation) async {
         final activeModelRecord = await repository.getActiveModel();
         if (activeModelRecord == null) {
@@ -2830,11 +2916,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> runBenchmarkNow() {
+    _throwIfManualCalibrationUnsafe('benchmark');
     return _runManualRuntimeOperation(
+      actionLabel: 'benchmark',
       reason:
           'Manual benchmark is running. Background note refinement is paused temporarily.',
       thermalWorkKind: AiThermalWorkKind.quickBenchmark,
       wantsGpu: true,
+      dangerousOperation: _runtimeQuickBenchmarkOperation,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         jobGeneration: generation,
@@ -2853,6 +2942,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   Future<void> _runLiteRtAwareManualBenchmark({
     required bool deep,
   }) async {
+    _throwIfManualCalibrationUnsafe(deep ? 'deep benchmark' : 'benchmark');
     final activeModel = await _ensureActiveModelInstalled();
     if (_isLiteRtModelId(activeModel.modelId)) {
       if (deep) {
@@ -2862,6 +2952,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
     }
     return _runManualRuntimeOperation(
+      actionLabel: deep ? 'deep benchmark' : 'benchmark',
       reason:
           deep
               ? 'Manual deep benchmark is running. Background note refinement is paused temporarily.'
@@ -2869,6 +2960,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       thermalWorkKind:
           deep ? AiThermalWorkKind.deepBenchmark : AiThermalWorkKind.quickBenchmark,
       wantsGpu: true,
+      dangerousOperation:
+          deep ? _runtimeDeepBenchmarkOperation : _runtimeQuickBenchmarkOperation,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         allowFullBenchmark: true,
@@ -2880,10 +2973,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> recheckCompatibility() async {
+    _throwIfManualCalibrationUnsafe('backend check');
     await _runManualRuntimeOperation(
+      actionLabel: 'backend check',
       reason:
           'Manual LiteRT compatibility recheck is running. Background note refinement is paused temporarily.',
       thermalWorkKind: AiThermalWorkKind.compatibilityCheck,
+      dangerousOperation: _runtimeCompatibilityCheckOperation,
       operation: (generation) => runCalibration(
         trigger: AiCalibrationTrigger.manualRerun,
         probeOnly: true,
@@ -2927,6 +3023,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
+      final runtimeRestingFailure = _runtimeRestingNoteFailure();
+      if (runtimeRestingFailure != null) {
+        return runtimeRestingFailure;
+      }
       final selectedRoute = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
@@ -2994,25 +3094,35 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       _activeInferenceCount++;
       _activeBackgroundInferenceCount++;
       try {
-        final result = await _runWithExperimentalGpuGuard(
-          modelId: route.modelId,
-          backendType: route.backendType,
-          operation: () => engine.processNote(
-            text,
-            fallbackCommandIntent: fallbackCommandIntent,
-            modelFileName: route.modelFileName,
+        final result = await _withDangerousOperationMarker(
+          operation: _runtimeNoteOperation,
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'backend': route.backendType.value,
+            'inputChars': text.length,
+            'requestTimeoutMs': requestTimeout?.inMilliseconds,
+          },
+          run: () => _runWithExperimentalGpuGuard(
+            modelId: route.modelId,
             backendType: route.backendType,
-            runtimeProfileOverride: usingBackgroundEngine
-                ? backgroundRuntimeProfile
-                : standardRuntimeProfile,
-            requestTimeout: requestTimeout,
-            cancelDrainTimeout: cancelDrainTimeout,
+            operation: () => engine.processNote(
+              text,
+              fallbackCommandIntent: fallbackCommandIntent,
+              modelFileName: route.modelFileName,
+              backendType: route.backendType,
+              runtimeProfileOverride: usingBackgroundEngine
+                  ? backgroundRuntimeProfile
+                  : standardRuntimeProfile,
+              requestTimeout: requestTimeout,
+              cancelDrainTimeout: cancelDrainTimeout,
+            ),
           ),
         );
         final routedResult = _annotateRoutedNoteFailure(route, result);
         if (routedResult.isSuccess) {
           _setRuntimeResidency(AiRuntimeResidency.loaded);
           _clearNoteFailureCounts(route.sessionKey);
+          _clearRuntimeInstabilityCounts();
           unawaited(
             AppDiagnosticsService.instance.logEvent(
               scope: 'ai.runtime',
@@ -3048,6 +3158,19 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           ),
         );
         await _handleNoteFailure(route: route, result: routedResult);
+        final instabilityKind = _runtimeInstabilityKindForFailure(
+          stage: routedResult.stage,
+          error: routedResult.error,
+        );
+        if (instabilityKind != null) {
+          await _recordRuntimeInstability(
+            kind: instabilityKind,
+            reason: routedResult.error ?? 'AI note processing failed.',
+            source: 'process_note',
+            modelId: route.modelId,
+            backendType: route.backendType,
+          );
+        }
         return routedResult;
       } catch (error) {
         final failure = AiProcessResult.failure(
@@ -3073,6 +3196,19 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           reason: '$error',
           stage: failure.stage,
         );
+        final instabilityKind = _runtimeInstabilityKindForFailure(
+          stage: failure.stage,
+          error: '$error',
+        );
+        if (instabilityKind != null) {
+          await _recordRuntimeInstability(
+            kind: instabilityKind,
+            reason: '$error',
+            source: 'process_note_exception',
+            modelId: route.modelId,
+            backendType: route.backendType,
+          );
+        }
         return failure;
       } finally {
         _activeInferenceCount--;
@@ -3101,6 +3237,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
+      _throwIfRuntimeResting('chat');
       var route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
@@ -3160,14 +3297,22 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       _activeInferenceCount++;
       _activeInteractiveInferenceCount++;
       try {
-        final response = await _runWithExperimentalGpuGuard(
-          modelId: route.modelId,
-          backendType: route.backendType,
-          operation: () => engine.processChat(
-            prompt,
-            modelFileName: route.modelFileName,
+        final response = await _withDangerousOperationMarker(
+          operation: _runtimeChatOperation,
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'backend': route.backendType.value,
+            'promptChars': prompt.length,
+          },
+          run: () => _runWithExperimentalGpuGuard(
+            modelId: route.modelId,
             backendType: route.backendType,
-            runtimeProfileOverride: standardRuntimeProfile,
+            operation: () => engine.processChat(
+              prompt,
+              modelFileName: route.modelFileName,
+              backendType: route.backendType,
+              runtimeProfileOverride: standardRuntimeProfile,
+            ),
           ),
         );
         final failurePayload = _decodeFailurePayload(response);
@@ -3191,6 +3336,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           throw StateError('AI returned an empty reply.');
         }
         _clearFailureCounts(route.sessionKey);
+        _clearRuntimeInstabilityCounts();
         _setRuntimeResidency(AiRuntimeResidency.loaded);
         unawaited(
           AppDiagnosticsService.instance.logEvent(
@@ -3229,6 +3375,18 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             invalidOutput: false,
           );
         }
+        final instabilityKind = _runtimeInstabilityKindForFailure(
+          error: '$error',
+        );
+        if (instabilityKind != null) {
+          await _recordRuntimeInstability(
+            kind: instabilityKind,
+            reason: '$error',
+            source: 'process_chat',
+            modelId: route.modelId,
+            backendType: route.backendType,
+          );
+        }
         rethrow;
       } finally {
         _activeInferenceCount--;
@@ -3258,6 +3416,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
       await initialize();
+      _throwIfRuntimeResting('chat');
       var route = await _resolveRoute(
         requestedModelFileName: modelFileName,
         requestedBackendType: backendType,
@@ -3327,15 +3486,28 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         if (shouldGuardExperimentalGpu) {
           await _armExperimentalGpuRiskMarker(route.modelId, route.backendType);
         }
-        await for (final chunk in engine.processChatStream(
-          prompt,
-          modelFileName: route.modelFileName,
-          backendType: route.backendType,
-          runtimeProfileOverride: standardRuntimeProfile,
-        )) {
-          firstChunkMs ??= watch.elapsedMilliseconds;
-          rawBuffer.write(chunk);
-          yield chunk;
+        await _diagnostics.beginDangerousOperation(
+          operation: _runtimeChatStreamOperation,
+          scope: 'ai.runtime',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'backend': route.backendType.value,
+            'promptChars': prompt.length,
+          },
+        );
+        try {
+          await for (final chunk in engine.processChatStream(
+            prompt,
+            modelFileName: route.modelFileName,
+            backendType: route.backendType,
+            runtimeProfileOverride: standardRuntimeProfile,
+          )) {
+            firstChunkMs ??= watch.elapsedMilliseconds;
+            rawBuffer.write(chunk);
+            yield chunk;
+          }
+        } finally {
+          await _diagnostics.endDangerousOperation();
         }
         if (rawBuffer.toString().trim().isEmpty) {
           await _recordBackendFailure(
@@ -3346,6 +3518,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           throw StateError('AI returned an empty reply.');
         }
         _clearFailureCounts(route.sessionKey);
+        _clearRuntimeInstabilityCounts();
         unawaited(
           AppDiagnosticsService.instance.logEvent(
             scope: 'ai.runtime',
@@ -3381,6 +3554,18 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             invalidOutput: false,
           );
         }
+        final instabilityKind = _runtimeInstabilityKindForFailure(
+          error: '$error',
+        );
+        if (instabilityKind != null) {
+          await _recordRuntimeInstability(
+            kind: instabilityKind,
+            reason: '$error',
+            source: 'process_chat_stream',
+            modelId: route.modelId,
+            backendType: route.backendType,
+          );
+        }
         rethrow;
       } finally {
         _activeInferenceCount--;
@@ -3395,6 +3580,245 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       thermalPauseHandle?.release();
       permit.release();
     }
+  }
+
+  Future<T> _withDangerousOperationMarker<T>({
+    required String? operation,
+    Map<String, Object?>? data,
+    required Future<T> Function() run,
+  }) async {
+    if (operation == null) {
+      return run();
+    }
+    await _diagnostics.beginDangerousOperation(
+      operation: operation,
+      scope: 'ai.runtime',
+      data: data,
+    );
+    try {
+      return await run();
+    } finally {
+      await _diagnostics.endDangerousOperation();
+    }
+  }
+
+  void _throwIfDangerousOperationBlockedForSession(String operation) {
+    final operationGroup = _crashBlockedManualOperationGroup(operation);
+    if (operationGroup == null) {
+      return;
+    }
+    final recovered = _diagnostics.lastRecoveredDangerousOperation;
+    final recoveredOperation = recovered?['operation']?.toString();
+    final recoveredGroup = recoveredOperation == null
+        ? null
+        : _crashBlockedManualOperationGroup(recoveredOperation);
+    if (recoveredGroup == null || recoveredGroup != operationGroup) {
+      return;
+    }
+    throw StateError(
+      'A previous session did not finish cleanly during ${_dangerousOperationLabel(recoveredOperation!)}. Restart QtO before running ${_dangerousOperationLabel(operation).toLowerCase()} again.',
+    );
+  }
+
+  String? _crashBlockedManualOperationGroup(String operation) {
+    if (operation == _runtimeQuickBenchmarkOperation ||
+        operation == _runtimeDeepBenchmarkOperation) {
+      return 'benchmark';
+    }
+    if (operation == _runtimeCompatibilityCheckOperation) {
+      return 'compatibility_check';
+    }
+    return null;
+  }
+
+  String _dangerousOperationLabel(String operation) {
+    switch (operation) {
+      case _runtimeQuickBenchmarkOperation:
+        return 'Quick benchmark';
+      case _runtimeDeepBenchmarkOperation:
+        return 'Deep benchmark';
+      case _runtimeCompatibilityCheckOperation:
+        return 'Backend check';
+      case _runtimeLoadOperation:
+        return 'Load AI';
+      case _runtimeUnloadOperation:
+        return 'Unload AI';
+      case _runtimeNoteOperation:
+        return 'AI note processing';
+      case _runtimeChatOperation:
+        return 'AI chat';
+      case _runtimeChatStreamOperation:
+        return 'AI chat stream';
+      default:
+        return operation;
+    }
+  }
+
+  void _throwIfManualCalibrationUnsafe(String actionLabel) {
+    if (_activeInferenceCount > 0) {
+      throw StateError(
+        'The AI runtime is busy right now. Wait for the current AI work to finish before running $actionLabel.',
+      );
+    }
+    if (_calibrationFuture != null) {
+      throw StateError(
+        'Another runtime check is already running. Wait for it to finish before running $actionLabel.',
+      );
+    }
+    if (_runtimeResidency == AiRuntimeResidency.loading ||
+        _runtimeResidency == AiRuntimeResidency.unloading) {
+      throw StateError(
+        'The AI runtime is changing state right now. Wait for it to finish before running $actionLabel.',
+      );
+    }
+  }
+
+  void _clearExpiredRuntimeRestIfNeeded() {
+    final runtimeRestUntil = _runtimeRestUntil;
+    if (runtimeRestUntil == null || DateTime.now().isBefore(runtimeRestUntil)) {
+      return;
+    }
+    _runtimeRestUntil = null;
+    _runtimeRestReason = null;
+    _clearRuntimeInstabilityCounts();
+    _emitRuntimeControlStatus();
+  }
+
+  void _clearRuntimeInstabilityCounts() {
+    _consecutiveNativeSessionFailures = 0;
+    _consecutiveWatchdogTimeouts = 0;
+    _consecutiveHardCancels = 0;
+  }
+
+  String _runtimeRestMessage(String detail) {
+    return 'AI runtime needs a short reset. $detail';
+  }
+
+  void _throwIfRuntimeResting(String actionLabel) {
+    _clearExpiredRuntimeRestIfNeeded();
+    if (_runtimeRestUntil == null) {
+      return;
+    }
+    throw StateError(
+      _runtimeRestReason ??
+          _runtimeRestMessage(
+            'Please wait a moment before running $actionLabel again.',
+          ),
+    );
+  }
+
+  AiProcessResult? _runtimeRestingNoteFailure() {
+    _clearExpiredRuntimeRestIfNeeded();
+    if (_runtimeRestUntil == null) {
+      return null;
+    }
+    return AiProcessResult.failure(
+      stage: 'runtime_resting',
+      error: _runtimeRestReason ??
+          _runtimeRestMessage(
+            'QtO will need a short reset before it can continue this note.',
+          ),
+    );
+  }
+
+  Future<void> _recordRuntimeInstability({
+    required _AiRuntimeInstabilityKind kind,
+    required String reason,
+    required String source,
+    required String modelId,
+    required AiBackendType backendType,
+  }) async {
+    int nextCount;
+    int threshold;
+    String trigger;
+    String detail;
+    switch (kind) {
+      case _AiRuntimeInstabilityKind.nativeSessionFailure:
+        _consecutiveNativeSessionFailures++;
+        _consecutiveWatchdogTimeouts = 0;
+        _consecutiveHardCancels = 0;
+        nextCount = _consecutiveNativeSessionFailures;
+        threshold = _runtimeNativeFailureRestThreshold;
+        trigger = 'native_session_failure';
+        detail =
+            'QtO is resting the AI runtime after repeated native session failures.';
+      case _AiRuntimeInstabilityKind.watchdogTimeout:
+        _consecutiveWatchdogTimeouts++;
+        _consecutiveNativeSessionFailures = 0;
+        _consecutiveHardCancels = 0;
+        nextCount = _consecutiveWatchdogTimeouts;
+        threshold = _runtimeTimeoutRestThreshold;
+        trigger = 'watchdog_timeout';
+        detail = 'QtO is resting the AI runtime after repeated timeouts.';
+      case _AiRuntimeInstabilityKind.hardCancel:
+        _consecutiveHardCancels++;
+        _consecutiveNativeSessionFailures = 0;
+        _consecutiveWatchdogTimeouts = 0;
+        nextCount = _consecutiveHardCancels;
+        threshold = _runtimeHardCancelRestThreshold;
+        trigger = 'hard_cancel';
+        detail = 'QtO is resting the AI runtime after repeated cancels.';
+    }
+
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'runtime_instability_recorded',
+        data: <String, Object?>{
+          'source': source,
+          'modelId': modelId,
+          'backend': backendType.value,
+          'kind': kind.name,
+          'count': nextCount,
+          'threshold': threshold,
+          'reason': reason,
+        },
+      ),
+    );
+
+    if (nextCount < threshold) {
+      return;
+    }
+
+    final blockedUntil = DateTime.now().add(_runtimeRestDuration);
+    _runtimeRestUntil = blockedUntil;
+    _runtimeRestReason = _runtimeRestMessage(detail);
+    _emitRuntimeControlStatus();
+
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'runtime_rest_entered',
+        data: <String, Object?>{
+          'source': source,
+          'modelId': modelId,
+          'backend': backendType.value,
+          'trigger': trigger,
+          'reason': reason,
+          'blockedUntil': blockedUntil.toIso8601String(),
+        },
+      ),
+    );
+
+    unawaited(
+      _runMaintenance(AiWorkType.warmup, _unloadAllRuntimeModels).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) async {
+        await _diagnostics.logError(
+          scope: 'ai.runtime',
+          event: 'runtime_rest_unload_failed',
+          error: error,
+          stackTrace: stackTrace,
+          data: <String, Object?>{
+            'source': source,
+            'modelId': modelId,
+            'backend': backendType.value,
+            'trigger': trigger,
+          },
+        );
+      }),
+    );
   }
 
   Future<T> _runMaintenance<T>(

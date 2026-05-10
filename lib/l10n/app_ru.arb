@@ -36,7 +36,9 @@
   "aiInboxTitle": "Входящие ИИ",
   "aiInboxPendingLabel": "В ожидании",
   "aiInboxActiveLabel": "ИИ активен",
+  "aiInboxInactiveLabel": "ИИ неактивен",
   "aiInboxRetryableLabel": "можно повторить",
+  "aiInboxLoadToContinuePendingWork": "Загрузите ИИ, чтобы продолжить ожидающую работу.",
   "aiInboxSectionActivityTitle": "Активность ИИ",
   "aiInboxSectionActivitySubtitle": "Очередь, повторы и ошибки.",
   "aiInboxSectionPendingTitle": "Ожидающие предложения",
@@ -81,6 +83,7 @@
   "panelTrashSubtitle": "Удалённые заметки",
   "panelArchiveTitle": "Архив",
   "panelArchiveSubtitle": "Архивные заметки",
+  "panelThermalTitle": "Термозащита и производительность",
   "panelSecurityTitle": "Безопасность и приватность",
   "panelSecuritySubtitle": "Локальная защита и запланированные опции",
   "panelDataTitle": "Данные и экспорт",
@@ -268,6 +271,7 @@
   "aiChatPromptRewrite": "Перепиши это сообщение понятнее.",
   "aiChatEmptyTitle": "Начать новый ИИ-чат",
   "aiChatEmptySubtitle": "Сначала напишите или скажите текст, затем отправьте его.",
+  "aiChatBusyMessage": "ИИ всё ещё отвечает. Подождите, пока он закончит.",
   "aiChatReplyFailed": "Ответ не получен",
   "aiChatReplyFailedMessage": "Не удалось создать ответ ИИ.",
   "aiChatPhotoAttached": "Фото прикреплено",
@@ -297,5 +301,37 @@
   "aiChatStatusPaused": "Заметки ИИ приостановлены, пока вы в чате. Активно {active}, в очереди {queued}.",
   "aiChatStatusActive": "Заметки ИИ: активно {active}, в очереди {queued}.",
   "aiChatNoSavedChats": "Сохраненных чатов пока нет.",
-  "aiChatStartNewChatAction": "Начать новый чат"
+  "aiChatStartNewChatAction": "Начать новый чат",
+  "aiInboxActiveWithStatus": "ИИ активен, {status}",
+  "@aiInboxActiveWithStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "aiRuntimeLoadAction": "Загрузить ИИ",
+  "aiRuntimeUnloadAction": "Выгрузить ИИ",
+  "aiRuntimePauseQueueAction": "Пауза очереди",
+  "aiRuntimeResumeQueueAction": "Продолжить очередь",
+  "aiRuntimeLoadDialogTitle": "Загрузить ИИ?",
+  "aiRuntimeLoadDialogMessage": "QtO сейчас загрузит локальную модель ИИ. Это может занять несколько секунд и использовать память.",
+  "aiRuntimeUnloadDialogTitle": "Выгрузить ИИ?",
+  "aiRuntimeUnloadDialogMessage": "Текущая работа ИИ остановится, а ожидающие заметки будут ждать, пока вы снова не загрузите ИИ.",
+  "aiRuntimeStatusResting": "ИИ отдыхает",
+  "aiRuntimeStatusLoading": "Загрузка ИИ",
+  "aiRuntimeStatusUnloading": "Выгрузка ИИ",
+  "aiRuntimeStatusLoaded": "ИИ загружен",
+  "aiRuntimeStatusUnloaded": "ИИ выгружен",
+  "aiCoolingQuickBreakLabel": "Короткая пауза на охлаждение",
+  "aiCoolingWarmLabel": "Устройство немного тёплое. Безопасный режим ИИ активен.",
+  "aiCoolingDownLabel": "Охлаждение",
+  "aiCoolingQuickBreakMessage": "QtO делает короткую паузу на охлаждение между задачами заметок.",
+  "aiCoolingWarmMessage": "Устройство немного тёплое, что нормально при локальной работе ИИ. При необходимости QtO сделает паузу на охлаждение. Короткий перерыв необязателен.",
+  "aiCoolingHotMessage": "Устройство горячее обычного. QtO делает короткую паузу на охлаждение, чтобы защитить производительность и батарею.",
+  "aiCoolingCriticalMessage": "Устройство слишком горячее. ИИ остаётся на паузе, пока не остынет.",
+  "aiCoolingTimerRemaining": "Охлаждение: осталось {time}",
+  "@aiCoolingTimerRemaining": {
+    "placeholders": {
+      "time": {}
+    }
+  }
 }

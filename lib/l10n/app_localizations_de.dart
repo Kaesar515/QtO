@@ -231,7 +231,14 @@ class AppLocalizationsDe extends AppLocalizations {
   String get aiInboxActiveLabel => 'KI aktiv';
 
   @override
+  String get aiInboxInactiveLabel => 'KI inaktiv';
+
+  @override
   String get aiInboxRetryableLabel => 'erneut möglich';
+
+  @override
+  String get aiInboxLoadToContinuePendingWork =>
+      'KI laden, um ausstehende Arbeit fortzusetzen.';
 
   @override
   String get aiInboxSectionActivityTitle => 'KI-Aktivität';
@@ -407,6 +414,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get panelArchiveSubtitle => 'Archivierte Notizen';
+
+  @override
+  String get panelThermalTitle => 'Thermik & Leistung';
 
   @override
   String get panelSecurityTitle => 'Sicherheit & Datenschutz';
@@ -781,6 +791,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Tippe oder sprich zuerst und sende, wenn du bereit bist.';
 
   @override
+  String get aiChatBusyMessage =>
+      'Die KI antwortet noch. Warte, bis sie fertig ist.';
+
+  @override
   String get aiChatReplyFailed => 'Antwort fehlgeschlagen';
 
   @override
@@ -882,4 +896,81 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get aiChatStartNewChatAction => 'Neuen Chat starten';
+
+  @override
+  String aiInboxActiveWithStatus(Object status) {
+    return 'KI aktiv, $status';
+  }
+
+  @override
+  String get aiRuntimeLoadAction => 'KI laden';
+
+  @override
+  String get aiRuntimeUnloadAction => 'KI entladen';
+
+  @override
+  String get aiRuntimePauseQueueAction => 'Warteschlange pausieren';
+
+  @override
+  String get aiRuntimeResumeQueueAction => 'Warteschlange fortsetzen';
+
+  @override
+  String get aiRuntimeLoadDialogTitle => 'KI laden?';
+
+  @override
+  String get aiRuntimeLoadDialogMessage =>
+      'QtO lädt jetzt das lokale KI-Modell. Das kann ein paar Sekunden dauern und Arbeitsspeicher belegen.';
+
+  @override
+  String get aiRuntimeUnloadDialogTitle => 'KI entladen?';
+
+  @override
+  String get aiRuntimeUnloadDialogMessage =>
+      'Aktuelle KI-Arbeit stoppt und wartende Notizen warten, bis du die KI wieder lädst.';
+
+  @override
+  String get aiRuntimeStatusResting => 'KI ruht';
+
+  @override
+  String get aiRuntimeStatusLoading => 'KI wird geladen';
+
+  @override
+  String get aiRuntimeStatusUnloading => 'KI wird entladen';
+
+  @override
+  String get aiRuntimeStatusLoaded => 'KI geladen';
+
+  @override
+  String get aiRuntimeStatusUnloaded => 'KI entladen';
+
+  @override
+  String get aiCoolingQuickBreakLabel => 'Kurze Abkühlpause';
+
+  @override
+  String get aiCoolingWarmLabel =>
+      'Gerät leicht warm. Sicherer KI-Modus ist aktiv.';
+
+  @override
+  String get aiCoolingDownLabel => 'Kühlt ab';
+
+  @override
+  String get aiCoolingQuickBreakMessage =>
+      'QtO legt zwischen Notizjobs eine kurze Abkühlpause ein.';
+
+  @override
+  String get aiCoolingWarmMessage =>
+      'Dein Gerät ist leicht warm, was bei lokaler KI normal ist. QtO legt bei Bedarf eine Abkühlpause ein. Eine kurze Pause ist optional.';
+
+  @override
+  String get aiCoolingHotMessage =>
+      'Dein Gerät ist wärmer als üblich. QtO macht eine kurze Abkühlpause, um Leistung und Akkugesundheit zu schützen.';
+
+  @override
+  String get aiCoolingCriticalMessage =>
+      'Gerät zu heiß. Die KI bleibt pausiert, bis es abgekühlt ist.';
+
+  @override
+  String aiCoolingTimerRemaining(Object time) {
+    return 'Kühlt ab: noch $time';
+  }
 }

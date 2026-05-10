@@ -8,7 +8,7 @@ import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
 enum NoteCardViewMode { grid, list }
 
-enum NoteCardPerformanceMode { normal, queueActive, queueHot }
+enum NoteCardPerformanceMode { normal, scrolling, queueActive, queueHot }
 
 enum NoteCardAiIndicatorMode { idle, queued, active }
 
@@ -220,6 +220,8 @@ class _NoteCardState extends State<NoteCard> {
             offset: Offset(0, 5),
           ),
         ];
+      case NoteCardPerformanceMode.scrolling:
+        return const <BoxShadow>[];
       case NoteCardPerformanceMode.queueActive:
         if (AppTheme.isDark(context)) {
           return const <BoxShadow>[
@@ -245,6 +247,7 @@ class _NoteCardState extends State<NoteCard> {
   int _attachmentPreviewLimit() {
     return switch (widget.performanceMode) {
       NoteCardPerformanceMode.normal => 3,
+      NoteCardPerformanceMode.scrolling => 1,
       NoteCardPerformanceMode.queueActive => 2,
       NoteCardPerformanceMode.queueHot => 1,
     };

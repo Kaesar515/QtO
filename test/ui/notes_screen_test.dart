@@ -139,9 +139,29 @@ class _InMemoryNotesRepository extends NotesRepository {
 
 class _RecordingDiagnosticsService implements AppDiagnosticsService {
   final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
+  Map<String, Object?>? _lastRecoveredDangerousOperation;
+  Map<String, Object?>? _lastRecoveredAppSessionSnapshot;
+
+  @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation =>
+      _lastRecoveredDangerousOperation;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot =>
+      _lastRecoveredAppSessionSnapshot;
 
   @override
   Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
 
   @override
   Future<String> exportCombinedLog() async => 'memory://export.md';
@@ -189,6 +209,27 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
       }
       return true;
     }).toList(growable: false);
+  }
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {
+    _lastRecoveredAppSessionSnapshot = <String, Object?>{
+      'phase': phase,
+      ...?data,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
+    return _lastRecoveredAppSessionSnapshot;
+  }
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return _lastRecoveredDangerousOperation;
   }
 }
 
@@ -975,6 +1016,57 @@ void main() {
       expect(data['scrollUpdateCount'], greaterThan(0));
       expect(data['noteCardBuilds'], greaterThan(0));
       expect(data['uniqueVisibleNotes'], greaterThan(0));
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('scrolling temporarily switches visible cards into reduced paint mode',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote('Scroll mode $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(360, 640),
+      );
+
+      final scrollable = find.byType(CustomScrollView);
+      expect(scrollable, findsOneWidget);
+
+      final beforeScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(beforeScrollCards, isNotEmpty);
+      expect(
+        beforeScrollCards.every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+        ),
+        isTrue,
+      );
+
+      final gesture = await tester.startGesture(tester.getCenter(scrollable));
+      await gesture.moveBy(const Offset(0, -180));
+      await tester.pump();
+
+      final duringScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(duringScrollCards, isNotEmpty);
+      expect(
+        duringScrollCards.every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.scrolling,
+        ),
+        isTrue,
+      );
+
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      final afterScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      expect(afterScrollCards, isNotEmpty);
+      expect(
+        afterScrollCards.every(
+          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+        ),
+        isTrue,
+      );
 
       await cleanupNotesScreen(tester);
     });

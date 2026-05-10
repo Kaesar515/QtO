@@ -8,6 +8,7 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
@@ -20,6 +21,7 @@ import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -94,6 +96,12 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
     final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.loaded,
+              backgroundQueuePaused: false,
+            );
     final activeConversation = conversationsAsync.asData?.value
         .where((item) => item.id == _conversationId)
         .fold<AiChatConversation?>(null, (previous, item) => previous ?? item);
@@ -119,6 +127,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
               queueStatus: queueStatus,
               workStatus: workStatus,
               coolingStatus: coolingStatus,
+              runtimeControlStatus: runtimeControlStatus,
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -199,22 +208,39 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _sendCurrentText() async {
-    final text = _composerController.text.trim();
+    final draftText = _composerController.text;
+    final text = draftText.trim();
     final attachmentPath = _selectedAttachmentPath?.trim();
     if (text.isEmpty && (attachmentPath == null || attachmentPath.isEmpty)) {
       return;
     }
 
-    _composerController.clear();
-    _clearAttachment();
-    await ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
-          reason: 'chat_send',
-        );
-    await ref.read(aiChatServiceProvider).sendMessage(
-          conversationId: _conversationId,
-          text: text,
-          attachmentPath: attachmentPath,
-        );
+    try {
+      await ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
+            reason: 'chat_send',
+          );
+      await ref.read(aiChatServiceProvider).sendMessage(
+            conversationId: _conversationId,
+            text: text,
+            attachmentPath: attachmentPath,
+          );
+      _composerController.clear();
+      _clearAttachment();
+    } on AiChatBusyException {
+      if (!mounted) {
+        return;
+      }
+      _composerController.value = TextEditingValue(
+        text: draftText,
+        selection: TextSelection.collapsed(offset: draftText.length),
+      );
+      AppTopNotification.show(
+        context,
+        message: appL10n(context).aiChatBusyMessage,
+        tone: AppTopNotificationTone.warning,
+      );
+      _focusNode.requestFocus();
+    }
   }
 
   Future<void> _pickPhotoFromGallery() {
@@ -1371,27 +1397,37 @@ class _ChatAiWorkStatus extends StatelessWidget {
     required this.queueStatus,
     required this.workStatus,
     required this.coolingStatus,
+    required this.runtimeControlStatus,
   });
 
   final AiNoteQueueStatus? queueStatus;
   final AiWorkSchedulerStatus? workStatus;
   final AiCoolingStatus coolingStatus;
+  final AiRuntimeControlStatus runtimeControlStatus;
 
   @override
   Widget build(BuildContext context) {
     final queued = queueStatus?.queuedCount ?? 0;
     final active = queueStatus?.activeCount ?? 0;
     final paused = workStatus?.backgroundManuallyPaused == true;
-    if (!coolingStatus.isVisible && !paused && queued == 0 && active == 0) {
+    final runtimeUnloaded =
+        runtimeControlStatus.residency == AiRuntimeResidency.unloaded;
+    if (!coolingStatus.isVisible &&
+        !paused &&
+        !runtimeUnloaded &&
+        queued == 0 &&
+        active == 0) {
       return const SizedBox.shrink();
     }
 
     final theme = Theme.of(context);
     final l10n = appL10n(context);
-    final statusText = coolingStatus.message ??
-        (paused
-            ? l10n.aiChatStatusPaused(active, queued)
-            : l10n.aiChatStatusActive(active, queued));
+    final statusText = runtimeUnloaded && (queued > 0 || active > 0)
+        ? l10n.aiInboxLoadToContinuePendingWork
+        : localizedAiCoolingMessage(context, coolingStatus) ??
+            (paused
+                ? l10n.aiChatStatusPaused(active, queued)
+                : l10n.aiChatStatusActive(active, queued));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -1407,11 +1443,13 @@ class _ChatAiWorkStatus extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              coolingStatus.isVisible
-                  ? Icons.device_thermostat_rounded
-                  : paused
-                      ? Icons.pause_circle_outline
-                      : Icons.auto_awesome,
+              runtimeUnloaded && (queued > 0 || active > 0)
+                  ? Icons.eject_rounded
+                  : coolingStatus.isVisible
+                      ? Icons.device_thermostat_rounded
+                      : paused
+                          ? Icons.pause_circle_outline
+                          : Icons.auto_awesome,
               size: 18,
               color: AppTheme.primary,
             ),
@@ -1427,10 +1465,11 @@ class _ChatAiWorkStatus extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (coolingStatus.timerLabel != null) ...[
+                  if (localizedAiCoolingTimerLabel(context, coolingStatus) !=
+                      null) ...[
                     const SizedBox(height: 2),
                     Text(
-                      coolingStatus.timerLabel!,
+                      localizedAiCoolingTimerLabel(context, coolingStatus)!,
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),

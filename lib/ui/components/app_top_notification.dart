@@ -13,6 +13,7 @@ class AppTopNotification {
     required String message,
     AppTopNotificationTone tone = AppTopNotificationTone.info,
     Duration duration = const Duration(milliseconds: 2600),
+    IconData? icon,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) {
@@ -23,6 +24,7 @@ class AppTopNotification {
       message: message,
       tone: tone,
       duration: duration,
+      icon: icon,
     );
   }
 
@@ -31,6 +33,7 @@ class AppTopNotification {
     required String message,
     AppTopNotificationTone tone = AppTopNotificationTone.info,
     Duration duration = const Duration(milliseconds: 2600),
+    IconData? icon,
   }) {
     _dismissTimer?.cancel();
     _entry?.remove();
@@ -39,6 +42,7 @@ class AppTopNotification {
       builder: (context) => _TopNotificationBanner(
         message: message,
         tone: tone,
+        iconOverride: icon,
       ),
     );
     _entry = entry;
@@ -65,10 +69,12 @@ class _TopNotificationBanner extends StatelessWidget {
   const _TopNotificationBanner({
     required this.message,
     required this.tone,
+    this.iconOverride,
   });
 
   final String message;
   final AppTopNotificationTone tone;
+  final IconData? iconOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +112,11 @@ class _TopNotificationBanner extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(colors.icon, color: colors.foreground, size: 18),
+                        Icon(
+                          iconOverride ?? colors.icon,
+                          color: colors.foreground,
+                          size: 18,
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(

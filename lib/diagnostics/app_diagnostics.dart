@@ -33,6 +33,9 @@ class AppDiagnosticsService {
   static const String _diagnosticsDirectoryName = 'diagnostics';
   static const String _appLogFileName = 'mindflow_diagnostics.md';
   static const String _nativeAiLogFileName = 'ai_diagnostics.log';
+  static const String _dangerousOperationMarkerFileName =
+      'runtime_operation_marker.json';
+  static const String _appSessionSnapshotFileName = 'app_session_snapshot.json';
   static const int _maxStringLength = 24000;
   static const int _forceFlushEveryEntries = 20;
   static const int _maxRecentEvents = 400;
@@ -43,6 +46,18 @@ class AppDiagnosticsService {
   int _pendingUnflushedWrites = 0;
   final List<AppDiagnosticEventRecord> _recentEvents =
       <AppDiagnosticEventRecord>[];
+  Map<String, Object?>? _lastRecoveredDangerousOperation;
+  Map<String, Object?>? _lastRecoveredAppSessionSnapshot;
+
+  Map<String, Object?>? get lastRecoveredDangerousOperation =>
+      _lastRecoveredDangerousOperation == null
+          ? null
+          : Map<String, Object?>.unmodifiable(_lastRecoveredDangerousOperation!);
+
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot =>
+      _lastRecoveredAppSessionSnapshot == null
+          ? null
+          : Map<String, Object?>.unmodifiable(_lastRecoveredAppSessionSnapshot!);
 
   Future<void> initialize() async {
     await _ensureLogFile();
@@ -268,6 +283,163 @@ class AppDiagnosticsService {
     );
   }
 
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {
+    setAppSessionContext(<String, Object?>{
+      'activeDangerousOperation': operation,
+      'activeDangerousOperationScope': scope,
+      if (data != null && data.isNotEmpty)
+        'activeDangerousOperationData': _sanitizeMap(data),
+    });
+    final marker = <String, Object?>{
+      'operation': operation,
+      'scope': scope,
+      'startedAt': DateTime.now().toIso8601String(),
+      'processContext': deviceContextSnapshot(
+        fallbackData: <String, Object?>{
+          'processId': pid,
+        },
+      ),
+      if (data != null && data.isNotEmpty) 'data': _sanitizeMap(data),
+    };
+    final file = await _dangerousOperationMarkerFile();
+    await file.writeAsString(jsonEncode(marker), flush: true);
+  }
+
+  Future<void> endDangerousOperation() async {
+    clearAppSessionContextKeys(const <String>[
+      'activeDangerousOperation',
+      'activeDangerousOperationScope',
+      'activeDangerousOperationData',
+    ]);
+    final file = await _dangerousOperationMarkerFile();
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    final file = await _dangerousOperationMarkerFile();
+    if (!await file.exists()) {
+      _lastRecoveredDangerousOperation = null;
+      return null;
+    }
+    try {
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) {
+        await file.delete();
+        _lastRecoveredDangerousOperation = null;
+        return null;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        await file.delete();
+        _lastRecoveredDangerousOperation = null;
+        return null;
+      }
+      final marker = <String, Object?>{
+        for (final entry in decoded.entries)
+          '${entry.key}': _sanitizeValue(entry.value),
+      };
+      _lastRecoveredDangerousOperation = marker;
+      await file.delete();
+      await logEvent(
+        scope: 'diagnostics',
+        event: 'recovered_unfinished_runtime_operation',
+        data: marker,
+      );
+      return Map<String, Object?>.unmodifiable(marker);
+    } catch (error, stackTrace) {
+      await logError(
+        scope: 'diagnostics',
+        event: 'recover_unfinished_runtime_operation_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      try {
+        await file.delete();
+      } catch (_) {}
+      _lastRecoveredDangerousOperation = null;
+      return null;
+    }
+  }
+
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {
+    final marker = <String, Object?>{
+      ...deviceContextSnapshot(fallbackData: <String, Object?>{'processId': pid}),
+      ...appSessionContextSnapshot(),
+      'phase': phase,
+      'capturedAt': DateTime.now().toIso8601String(),
+      ..._sanitizeMap(data),
+    };
+    final file = await _appSessionSnapshotFile();
+    await file.writeAsString(jsonEncode(marker), flush: true);
+  }
+
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
+    final file = await _appSessionSnapshotFile();
+    if (!await file.exists()) {
+      _lastRecoveredAppSessionSnapshot = null;
+      return null;
+    }
+    try {
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) {
+        await file.delete();
+        _lastRecoveredAppSessionSnapshot = null;
+        return null;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        await file.delete();
+        _lastRecoveredAppSessionSnapshot = null;
+        return null;
+      }
+      final previousSnapshot = <String, Object?>{
+        for (final entry in decoded.entries)
+          '${entry.key}': _sanitizeValue(entry.value),
+      };
+      final currentContext = deviceContextSnapshot(
+        fallbackData: <String, Object?>{'processId': pid},
+      );
+      final recovered = <String, Object?>{
+        'recoveryKind': _classifyAppSessionRecovery(
+          previousSnapshot: previousSnapshot,
+          currentContext: currentContext,
+        ),
+        'currentProcessId': currentContext['processId'],
+        'currentProcessSessionId': currentContext['processSessionId'],
+        'previousSnapshot': previousSnapshot,
+      };
+      _lastRecoveredAppSessionSnapshot = recovered;
+      await file.delete();
+      await logEvent(
+        scope: 'diagnostics',
+        event: 'recovered_previous_app_session',
+        data: recovered,
+      );
+      return Map<String, Object?>.unmodifiable(recovered);
+    } catch (error, stackTrace) {
+      await logError(
+        scope: 'diagnostics',
+        event: 'recover_previous_app_session_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      try {
+        await file.delete();
+      } catch (_) {}
+      _lastRecoveredAppSessionSnapshot = null;
+      return null;
+    }
+  }
+
   Future<File> _ensureLogFile() {
     return _logFileFuture ??= _createLogFile();
   }
@@ -310,6 +482,28 @@ class AppDiagnosticsService {
       await fallback.create(recursive: true);
       return fallback;
     }
+  }
+
+  Future<File> _dangerousOperationMarkerFile() async {
+    final supportDir = await _resolveSupportDirectory();
+    final diagnosticsDir = Directory(
+      p.join(supportDir.path, _diagnosticsDirectoryName),
+    );
+    await diagnosticsDir.create(recursive: true);
+    return File(
+      p.join(diagnosticsDir.path, _dangerousOperationMarkerFileName),
+    );
+  }
+
+  Future<File> _appSessionSnapshotFile() async {
+    final supportDir = await _resolveSupportDirectory();
+    final diagnosticsDir = Directory(
+      p.join(supportDir.path, _diagnosticsDirectoryName),
+    );
+    await diagnosticsDir.create(recursive: true);
+    return File(
+      p.join(diagnosticsDir.path, _appSessionSnapshotFileName),
+    );
   }
 
   Future<void> _append(String content) async {
@@ -379,12 +573,52 @@ class AppDiagnosticsService {
     }
     return '${value.substring(0, _maxStringLength)}\n...[truncated ${value.length - _maxStringLength} chars]';
   }
+
+  String _classifyAppSessionRecovery({
+    required Map<String, Object?> previousSnapshot,
+    required Map<String, Object?> currentContext,
+  }) {
+    final previousProcessId = _intValue(previousSnapshot['processId']);
+    final currentProcessId = _intValue(currentContext['processId']);
+    final previousProcessSessionId =
+        previousSnapshot['processSessionId']?.toString();
+    final currentProcessSessionId =
+        currentContext['processSessionId']?.toString();
+    if (previousProcessId == null ||
+        currentProcessId == null ||
+        previousProcessId != currentProcessId) {
+      return 'process_restart';
+    }
+    if (previousProcessSessionId == currentProcessSessionId) {
+      return 'same_session_reentry';
+    }
+    final previousLifecycleState =
+        previousSnapshot['lastLifecycleState']?.toString();
+    if (previousLifecycleState == 'inactive' ||
+        previousLifecycleState == 'hidden' ||
+        previousLifecycleState == 'paused') {
+      return 'activity_recreation_same_process';
+    }
+    return 'flutter_rebootstrap_same_process';
+  }
+
+  int? _intValue(Object? value) {
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.toInt();
+    }
+    return int.tryParse('$value');
+  }
 }
 
 final Expando<Map<String, Object?>> _uiContextExpando =
     Expando<Map<String, Object?>>('app_diagnostics_ui_context');
 final Expando<Map<String, Object?>> _deviceContextExpando =
     Expando<Map<String, Object?>>('app_diagnostics_device_context');
+final Expando<Map<String, Object?>> _appSessionContextExpando =
+    Expando<Map<String, Object?>>('app_diagnostics_app_session_context');
 
 extension AppDiagnosticsUiContextSnapshot on AppDiagnosticsService {
   void setUiContext(Map<String, Object?> data) {
@@ -416,6 +650,41 @@ extension AppDiagnosticsUiContextSnapshot on AppDiagnosticsService {
     Map<String, Object?>? fallbackData,
   }) {
     final stored = _deviceContextExpando[this] ?? const <String, Object?>{};
+    final fallback = fallbackData == null
+        ? const <String, Object?>{}
+        : _sanitizeMap(fallbackData);
+    return Map<String, Object?>.unmodifiable(<String, Object?>{
+      ...fallback,
+      ...stored,
+    });
+  }
+
+  void setAppSessionContext(Map<String, Object?> data) {
+    final previous = _appSessionContextExpando[this] ?? const <String, Object?>{};
+    _appSessionContextExpando[this] = Map<String, Object?>.unmodifiable(
+      <String, Object?>{
+        ...previous,
+        ..._sanitizeMap(data),
+      },
+    );
+  }
+
+  void clearAppSessionContextKeys(Iterable<String> keys) {
+    final previous = _appSessionContextExpando[this];
+    if (previous == null || previous.isEmpty) {
+      return;
+    }
+    final next = Map<String, Object?>.from(previous);
+    for (final key in keys) {
+      next.remove(key);
+    }
+    _appSessionContextExpando[this] = Map<String, Object?>.unmodifiable(next);
+  }
+
+  Map<String, Object?> appSessionContextSnapshot({
+    Map<String, Object?>? fallbackData,
+  }) {
+    final stored = _appSessionContextExpando[this] ?? const <String, Object?>{};
     final fallback = fallbackData == null
         ? const <String, Object?>{}
         : _sanitizeMap(fallbackData);

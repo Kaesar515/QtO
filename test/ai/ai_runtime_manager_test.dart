@@ -19,9 +19,53 @@ import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('AiOrchestrator runtime timeout profile encoding', () {
+    test('keeps request and runtime profile timeout aligned for large budgets',
+        () {
+      final runtimeProfile = buildAiRuntimeProfileWithTimeout(
+        baseRuntimeProfile: 'standard;litert_executor=cpu',
+        requestTimeout: const Duration(minutes: 5),
+      );
+
+      expect(runtimeProfile, contains('litert_timeout_ms=300000'));
+      expect(
+        encodedAiRuntimeProfileTimeoutMs(const Duration(minutes: 5)),
+        300000,
+      );
+    });
+
+    test('allows the largest modeled note budget in the runtime profile', () {
+      final runtimeProfile = buildAiRuntimeProfileWithTimeout(
+        baseRuntimeProfile: 'standard;litert_executor=cpu',
+        requestTimeout: const Duration(minutes: 8),
+      );
+
+      expect(runtimeProfile, contains('litert_timeout_ms=480000'));
+      expect(
+        encodedAiRuntimeProfileTimeoutMs(const Duration(minutes: 8)),
+        480000,
+      );
+    });
+
+    test('replaces stale timeout segments instead of duplicating them', () {
+      final runtimeProfile = buildAiRuntimeProfileWithTimeout(
+        baseRuntimeProfile:
+            'standard;litert_executor=gpu;litert_timeout_ms=45000',
+        requestTimeout: const Duration(minutes: 3),
+      );
+
+      expect(
+        RegExp('litert_timeout_ms=').allMatches(runtimeProfile),
+        hasLength(1),
+      );
+      expect(runtimeProfile, contains('litert_timeout_ms=180000'));
+    });
+  });
 
   group('shouldEnableParallelAiLanes', () {
     test('allows small CPU models without benchmark gating', () {
@@ -1836,6 +1880,141 @@ void main() {
       expect(engine.benchmarkRuntimeProfiles.length, greaterThanOrEqualTo(4));
     });
 
+    test(
+        'quick benchmark is blocked for the session after an unfinished previous benchmark marker is recovered',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_quick_benchmark_recovered_crash_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final diagnostics = AppDiagnosticsService.instance;
+      diagnostics.setDeviceContext(const <String, Object?>{
+        'processSessionId': 'previous-session',
+        'processId': 444,
+      });
+      await diagnostics.beginDangerousOperation(
+        operation: 'runtime.quick_benchmark',
+        scope: 'ai.runtime',
+        data: const <String, Object?>{
+          'kind': 'quick_benchmark',
+        },
+      );
+      diagnostics.setDeviceContext(const <String, Object?>{
+        'processSessionId': 'current-session',
+        'processId': 555,
+      });
+      await diagnostics.recoverUnfinishedDangerousOperation();
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(2583085056),
+          installState: Value(AiModelInstallState.ready),
+          installedPath: Value('/tmp/gemma-4-E2B-it.litertlm'),
+        ),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        manualLocalModelDetector: (model) async {
+          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
+            return '/tmp/gemma3-1b-it-int4.litertlm';
+          }
+          return null;
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await expectLater(
+        manager.runSpeedBenchmarkNow(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('previous session did not finish cleanly'),
+          ),
+        ),
+      );
+      expect(engine.benchmarkRuntimeProfiles, isEmpty);
+    });
+
+    test(
+        'backend check still runs after recovering an unfinished previous benchmark marker',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_backend_check_after_recovered_benchmark_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final diagnostics = AppDiagnosticsService.instance;
+      diagnostics.setDeviceContext(const <String, Object?>{
+        'processSessionId': 'previous-session',
+        'processId': 444,
+      });
+      await diagnostics.beginDangerousOperation(
+        operation: 'runtime.quick_benchmark',
+        scope: 'ai.runtime',
+        data: const <String, Object?>{
+          'kind': 'quick_benchmark',
+        },
+      );
+      diagnostics.setDeviceContext(const <String, Object?>{
+        'processSessionId': 'current-session',
+        'processId': 555,
+      });
+      await diagnostics.recoverUnfinishedDangerousOperation();
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+      await manager.clearAcceleratorLock();
+
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(engine.lastProbeBackendType, AiBackendType.androidLiteRtLm);
+    });
+
     test('LiteRT deep benchmark is disabled while mixed-device safety is hardened',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
@@ -2214,6 +2393,118 @@ void main() {
       );
       expect(engine.lastProcessChatModelFileName, 'gemma-4-E2B-it.litertlm');
     });
+
+    test('processChat enters a short runtime rest after repeated native session failures',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_chat_rest_after_native_failures_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processChatError = StateError('Failed to create LiteRT-LM session.');
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      await expectLater(manager.processChat('hello'), throwsA(isA<StateError>()));
+      await expectLater(manager.processChat('hello again'), throwsA(isA<StateError>()));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isTrue);
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      await expectLater(
+        manager.processChat('third'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('short reset'),
+          ),
+        ),
+      );
+      expect(engine.processChatCalls, 2);
+    });
+
+    test('processNote returns runtime resting after repeated timeout failures',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_rest_after_timeouts_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.failure(
+          stage: 'timeout',
+          error: 'Watchdog timeout forced failure.',
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      final first = await manager.processNote('one');
+      final second = await manager.processNote('two');
+      await Future<void>.delayed(Duration.zero);
+      final third = await manager.processNote('three');
+
+      expect(first.stage, 'timeout');
+      expect(second.stage, 'timeout');
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isTrue);
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(third.stage, 'runtime_resting');
+      expect(third.error, contains('short reset'));
+      expect(engine.processNoteCalls, 2);
+    });
   });
 
   group('AiRuntimeRepository note route policy', () {
@@ -2500,6 +2791,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   int ensureModelIsLocalCalls = 0;
   int warmModelCalls = 0;
   int unloadCurrentModelCalls = 0;
+  int processChatCalls = 0;
+  int processNoteCalls = 0;
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
   AiBackendType? lastProcessChatStreamBackendType;
@@ -2512,6 +2805,9 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   String? lastBenchmarkModelFileName;
   final List<String?> warmRuntimeProfiles = <String?>[];
   final List<String?> benchmarkRuntimeProfiles = <String?>[];
+  Object? processChatError;
+  Object? processNoteError;
+  AiProcessResult? processNoteResult;
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -2542,8 +2838,13 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     AiBackendType? backendType,
     String? runtimeProfileOverride,
   }) async {
+    processChatCalls++;
     lastProcessChatModelFileName = modelFileName;
     lastProcessChatBackendType = backendType;
+    final error = processChatError;
+    if (error != null) {
+      throw error;
+    }
     return 'chat-ok';
   }
 
@@ -2569,7 +2870,13 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
-    return AiProcessResult.failure(stage: 'test', error: 'not used');
+    processNoteCalls++;
+    final error = processNoteError;
+    if (error != null) {
+      throw error;
+    }
+    return processNoteResult ??
+        AiProcessResult.failure(stage: 'test', error: 'not used');
   }
 
   @override

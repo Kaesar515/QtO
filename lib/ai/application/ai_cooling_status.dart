@@ -27,12 +27,14 @@ class AiCoolingStatus {
     this.label,
     this.message,
     this.timerLabel,
+    this.blockedUntil,
   });
 
   final AiCoolingStatusKind kind;
   final String? label;
   final String? message;
   final String? timerLabel;
+  final DateTime? blockedUntil;
 
   bool get isVisible => kind != AiCoolingStatusKind.none;
   bool get isThermal =>
@@ -61,6 +63,7 @@ AiCoolingStatus buildAiCoolingStatus({
         label: 'Cooling down',
         message: 'Device too hot. AI is paused until it cools down.',
         timerLabel: _timerLabel(blockedUntil, referenceNow),
+        blockedUntil: blockedUntil,
       );
     }
     if (level == DeviceThermalLevel.hot ||
@@ -73,6 +76,7 @@ AiCoolingStatus buildAiCoolingStatus({
         message:
             'Your device is hotter than usual. QtO is taking a short cooling break to protect performance and battery health.',
         timerLabel: _timerLabel(blockedUntil, referenceNow),
+        blockedUntil: blockedUntil,
       );
     }
     if (level == DeviceThermalLevel.warm) {

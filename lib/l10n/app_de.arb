@@ -79,7 +79,9 @@
   "aiInboxTitle": "KI-Posteingang",
   "aiInboxPendingLabel": "Ausstehend",
   "aiInboxActiveLabel": "KI aktiv",
+  "aiInboxInactiveLabel": "KI inaktiv",
   "aiInboxRetryableLabel": "erneut möglich",
+  "aiInboxLoadToContinuePendingWork": "KI laden, um ausstehende Arbeit fortzusetzen.",
   "aiInboxSectionActivityTitle": "KI-Aktivität",
   "aiInboxSectionActivitySubtitle": "Warteschlange, Wiederholungen und Fehler.",
   "aiInboxSectionPendingTitle": "Ausstehende Vorschläge",
@@ -165,6 +167,7 @@
   "panelTrashSubtitle": "Gelöschte Notizen",
   "panelArchiveTitle": "Archiv",
   "panelArchiveSubtitle": "Archivierte Notizen",
+  "panelThermalTitle": "Thermik & Leistung",
   "panelSecurityTitle": "Sicherheit & Datenschutz",
   "panelSecuritySubtitle": "Offline-Schutz und geplante Optionen",
   "panelDataTitle": "Daten & Export",
@@ -308,6 +311,7 @@
   "aiChatPromptRewrite": "Formuliere diese Nachricht klarer um.",
   "aiChatEmptyTitle": "Neue KI-Unterhaltung starten",
   "aiChatEmptySubtitle": "Tippe oder sprich zuerst und sende, wenn du bereit bist.",
+  "aiChatBusyMessage": "Die KI antwortet noch. Warte, bis sie fertig ist.",
   "aiChatReplyFailed": "Antwort fehlgeschlagen",
   "aiChatReplyFailedMessage": "Die KI-Antwort konnte nicht erzeugt werden.",
   "aiChatPhotoAttached": "Foto angehängt",
@@ -337,5 +341,37 @@
   "aiChatStatusPaused": "KI-Notizen pausiert, während du chattest. Aktiv {active}, in Warteschlange {queued}.",
   "aiChatStatusActive": "KI-Notizen: aktiv {active}, in Warteschlange {queued}.",
   "aiChatNoSavedChats": "Noch keine gespeicherten Chats.",
-  "aiChatStartNewChatAction": "Neuen Chat starten"
+  "aiChatStartNewChatAction": "Neuen Chat starten",
+  "aiInboxActiveWithStatus": "KI aktiv, {status}",
+  "@aiInboxActiveWithStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "aiRuntimeLoadAction": "KI laden",
+  "aiRuntimeUnloadAction": "KI entladen",
+  "aiRuntimePauseQueueAction": "Warteschlange pausieren",
+  "aiRuntimeResumeQueueAction": "Warteschlange fortsetzen",
+  "aiRuntimeLoadDialogTitle": "KI laden?",
+  "aiRuntimeLoadDialogMessage": "QtO lädt jetzt das lokale KI-Modell. Das kann ein paar Sekunden dauern und Arbeitsspeicher belegen.",
+  "aiRuntimeUnloadDialogTitle": "KI entladen?",
+  "aiRuntimeUnloadDialogMessage": "Aktuelle KI-Arbeit stoppt und wartende Notizen warten, bis du die KI wieder lädst.",
+  "aiRuntimeStatusResting": "KI ruht",
+  "aiRuntimeStatusLoading": "KI wird geladen",
+  "aiRuntimeStatusUnloading": "KI wird entladen",
+  "aiRuntimeStatusLoaded": "KI geladen",
+  "aiRuntimeStatusUnloaded": "KI entladen",
+  "aiCoolingQuickBreakLabel": "Kurze Abkühlpause",
+  "aiCoolingWarmLabel": "Gerät leicht warm. Sicherer KI-Modus ist aktiv.",
+  "aiCoolingDownLabel": "Kühlt ab",
+  "aiCoolingQuickBreakMessage": "QtO legt zwischen Notizjobs eine kurze Abkühlpause ein.",
+  "aiCoolingWarmMessage": "Dein Gerät ist leicht warm, was bei lokaler KI normal ist. QtO legt bei Bedarf eine Abkühlpause ein. Eine kurze Pause ist optional.",
+  "aiCoolingHotMessage": "Dein Gerät ist wärmer als üblich. QtO macht eine kurze Abkühlpause, um Leistung und Akkugesundheit zu schützen.",
+  "aiCoolingCriticalMessage": "Gerät zu heiß. Die KI bleibt pausiert, bis es abgekühlt ist.",
+  "aiCoolingTimerRemaining": "Kühlt ab: noch {time}",
+  "@aiCoolingTimerRemaining": {
+    "placeholders": {
+      "time": {}
+    }
+  }
 }

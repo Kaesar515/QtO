@@ -5,15 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/application/command_detector.dart';
+import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
@@ -328,6 +332,131 @@ void main() {
     expect(persistedValue, isFalse);
   });
 
+  testWidgets('AI settings localizes thermal safety copy in German',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(db),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+    );
+    final now = DateTime(2026, 5, 6, 12, 0);
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B LiteRT-LM',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'int4',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'bundled_asset',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 100,
+      installState: 'ready',
+      isActive: true,
+      isPreinstalled: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final selection = AiRuntimeSelectionRecord(
+      id: 1,
+      deviceKey: runtimeManager.deviceKey,
+      modelId: activeModel.modelId,
+      selectedBackend: AiBackendType.androidLiteRtLm.value,
+      selectedRuntimeExecutor: AiLiteRtExecutorPreference.cpu.value,
+      rankedBackendsJson: '["android_litert_lm"]',
+      selectionReason: 'test',
+      calibrationState: AiCalibrationState.ready.value,
+      calibrationVersion: aiRuntimeCalibrationVersion,
+      performanceMode: AiPerformanceMode.balanced.value,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialAiThermalOverrideEnabledProvider.overrideWithValue(false),
+          persistAiThermalOverrideEnabledProvider.overrideWithValue((_) async {}),
+          initialAiThermalMessagesEnabledProvider.overrideWithValue(true),
+          persistAiThermalMessagesEnabledProvider.overrideWithValue((_) async {}),
+          aiThermalGuardStateProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiThermalGuardState(
+                snapshot: DeviceThermalSnapshot(
+                  level: DeviceThermalLevel.warm,
+                  batteryTempC: 39.6,
+                  batteryLevel: 63,
+                  charging: false,
+                  source: 'android',
+                  supportsNativeThermal: true,
+                  thermalStatusName: 'moderate',
+                ),
+              ),
+            ),
+          ),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith(
+            (ref) => Stream.value(selection),
+          ),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: selection,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          locale: const Locale('de'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: AiSettingsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Thermalschutz'), findsOneWidget);
+    expect(find.text('Riskante Wärme-Übersteuerung erlauben'), findsOneWidget);
+    expect(find.text('Thermomeldungen anzeigen'), findsOneWidget);
+    expect(find.text('Thermal Safety'), findsNothing);
+    expect(find.text('Show thermal messages'), findsNothing);
+  });
+
   testWidgets('AI settings can load the AI runtime from the Actions section',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -439,6 +568,15 @@ void main() {
               ),
             ),
           ),
+          aiNoteProcessorProvider.overrideWithValue(
+            AiNoteProcessor(
+              aiRepository: AiRepository(db),
+              orchestrator: _FakeRuntimeEngine(),
+              commandDetector: CommandDetector(),
+              hybridSafePolicy: const HybridSafePolicy(),
+              activeModelFileNameResolver: () async => 'test-model.gguf',
+            ),
+          ),
           loadAiRuntimeControlProvider.overrideWithValue(() async {
             loadRequested = true;
           }),
@@ -457,21 +595,28 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final loadButton = find.widgetWithText(OutlinedButton, 'Load AI runtime');
     await tester.scrollUntilVisible(
-      find.text('Load AI runtime'),
+      loadButton,
       180,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
 
-    final loadButton = find.widgetWithText(
-      OutlinedButton,
-      'Load AI runtime',
-    );
     expect(loadButton, findsOneWidget);
 
     await tester.tap(loadButton);
     await tester.pumpAndSettle();
+
+    expect(find.text('Load AI?'), findsOneWidget);
+    expect(
+      find.textContaining('This may take a few seconds and use memory.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Load AI'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(loadRequested, isTrue);
   });

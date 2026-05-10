@@ -117,5 +117,39 @@ void main() {
       expect(messages.single.attachmentPath, 'C:/temp/sample.png');
       expect(messages.single.content, isEmpty);
     });
+
+    test('detects pending assistant messages for a conversation', () async {
+      final conversationId = await repository.createConversation();
+
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'hello',
+      );
+      expect(
+        await repository.hasPendingAssistantMessage(conversationId),
+        isFalse,
+      );
+
+      final assistantMessageId = await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      );
+      expect(
+        await repository.hasPendingAssistantMessage(conversationId),
+        isTrue,
+      );
+
+      await repository.updateAssistantMessage(
+        messageId: assistantMessageId,
+        text: 'done',
+      );
+      expect(
+        await repository.hasPendingAssistantMessage(conversationId),
+        isFalse,
+      );
+    });
   });
 }

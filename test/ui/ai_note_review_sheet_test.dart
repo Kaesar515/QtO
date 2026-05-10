@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -10,6 +13,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
+import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:drift/native.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
@@ -139,6 +143,63 @@ void main() {
     await cleanupWidgetTest(tester);
   });
 
+  testWidgets(
+      'AiNoteReviewSheet shows cooling status instead of working while blocked',
+      (tester) async {
+    final note = _testNote(
+      id: 91,
+      title: 'Cooling review note',
+      originalText: 'messy note text',
+      refinedText: 'Clean note text.',
+      aiStatus: AiNoteStatus.processing,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(const <AiSuggestionEntry>[])),
+          aiThermalGuardStateProvider.overrideWith(
+            (ref) => Stream.value(
+              AiThermalGuardState(
+                snapshot: const DeviceThermalSnapshot(
+                  level: DeviceThermalLevel.hot,
+                  batteryTempC: 43.0,
+                  source: 'android',
+                  supportsNativeThermal: true,
+                  thermalStatus: 3,
+                  thermalStatusName: 'severe',
+                ),
+                cooldownLevel: DeviceThermalLevel.hot,
+                blockedUntil: DateTime(2026, 5, 9, 12, 2),
+              ),
+            ),
+          ),
+          aiRuntimeControlStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiRuntimeControlStatus(
+                residency: AiRuntimeResidency.loaded,
+                backgroundQueuePaused: false,
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    expect(find.text('Cooling down'), findsWidgets);
+    expect(find.text('AI is working on this note'), findsNothing);
+
+    await cleanupWidgetTest(tester);
+  });
+
   testWidgets('AiNoteReviewSheet shows all suggestions in a scrollable list',
       (tester) async {
     final note = _testNote(
@@ -248,6 +309,73 @@ void main() {
     );
     expect(find.byKey(const ValueKey('review-clear-selection-button')),
         findsOneWidget);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets(
+      'AiNoteReviewSheet keeps long content scrollable and uses symmetric bulk actions',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final longParagraph = List<String>.generate(
+      24,
+      (index) =>
+          '${index + 1}. Journal pattern: when the app feels slow I need clear timing, not guessing.',
+    ).join('\n\n');
+    final note = _testNote(
+      id: 23,
+      title: 'Large review note',
+      originalText: longParagraph,
+      refinedText: longParagraph,
+    );
+    final suggestions = <AiSuggestionEntry>[
+      _testSuggestion(id: 1, sourceNoteId: note.id, title: 'Buy milk'),
+      _testSuggestion(id: 2, sourceNoteId: note.id, title: 'Buy bread'),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(suggestions)),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('review-select-all-checkbox')),
+    );
+    await pumpTestFrames(tester);
+
+    final deleteRect =
+        tester.getRect(find.widgetWithText(OutlinedButton, 'Delete').first);
+    final addSelectedRect =
+        tester.getRect(find.widgetWithText(FilledButton, 'Add selected'));
+    final addClearRect =
+        tester.getRect(find.widgetWithText(OutlinedButton, 'Add and clear rest').last);
+
+    expect((deleteRect.center.dy - addSelectedRect.center.dy).abs(), lessThan(12));
+    expect(deleteRect.left, lessThan(addSelectedRect.left));
+    expect(addClearRect.top, greaterThan(deleteRect.bottom));
+    expect(
+      (addClearRect.center.dx - (tester.view.physicalSize.width / 2)).abs(),
+      lessThan(24),
+    );
+    expect(tester.takeException(), isNull);
 
     await cleanupWidgetTest(tester);
   });
@@ -419,6 +547,7 @@ Note _testNote({
   required String title,
   required String originalText,
   required String refinedText,
+  String aiStatus = AiNoteStatus.succeeded,
 }) {
   final now = DateTime(2026, 4, 15, 12);
   return Note(
@@ -426,7 +555,7 @@ Note _testNote({
     title: title,
     originalText: originalText,
     refinedText: refinedText,
-    aiStatus: AiNoteStatus.succeeded,
+    aiStatus: aiStatus,
     aiRevision: 1,
     createdAt: now,
     updatedAt: now,

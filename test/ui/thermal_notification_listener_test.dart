@@ -39,6 +39,9 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
   final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
 
   @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
   Future<void> clearTemporaryDiagnostics() async {}
 
   @override
@@ -49,6 +52,16 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
 
   @override
   Future<void> initialize() async {}
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
 
   @override
   Future<void> logError({
@@ -87,6 +100,11 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
       }
       return true;
     }).toList(growable: false);
+  }
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return null;
   }
 }
 
@@ -136,16 +154,80 @@ void main() {
 
     container.read(_testCoolingStatusProvider.notifier).state = const AiCoolingStatus(
       kind: AiCoolingStatusKind.warm,
-      message: 'Warm device message',
     );
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Warm device message'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Your device is a bit warm, which is normal during local AI work.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.device_thermostat_rounded), findsOneWidget);
     expect(
       diagnostics.recentEvents(scope: 'ui', event: 'thermal_top_message'),
       isNotEmpty,
     );
+  });
+
+  testWidgets(
+      'thermal listener localizes warm popup text in German and uses the thermometer icon',
+      (tester) async {
+    final diagnostics = _RecordingDiagnosticsService();
+    final container = ProviderContainer(
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        initialAiThermalMessagesEnabledProvider.overrideWithValue(true),
+        persistAiThermalMessagesEnabledProvider.overrideWithValue((_) async {}),
+        aiCoolingStatusProvider.overrideWith(
+          (ref) => ref.watch(_testCoolingStatusProvider),
+        ),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(ref.watch(_testQueueStatusProvider)),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(ref.watch(_testWorkStatusProvider)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(_testQueueStatusProvider.notifier).state = const AiNoteQueueStatus(
+      queuedCount: 1,
+      activeCount: 0,
+      maxQueuedCount: 0,
+      queuedNoteIds: <int>[1],
+    );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('de'),
+          navigatorKey: rootNavigatorKey,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          builder: buildFixedAppShellDirection,
+          home: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    container.read(_testCoolingStatusProvider.notifier).state = const AiCoolingStatus(
+      kind: AiCoolingStatusKind.warm,
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.textContaining(
+        'Dein Gerät ist leicht warm, was bei lokaler KI normal ist.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.device_thermostat_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
   });
 
   testWidgets(

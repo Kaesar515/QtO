@@ -79,7 +79,9 @@
   "aiInboxTitle": "AI Inbox",
   "aiInboxPendingLabel": "Pending",
   "aiInboxActiveLabel": "AI Active",
+  "aiInboxInactiveLabel": "AI Inactive",
   "aiInboxRetryableLabel": "retryable",
+  "aiInboxLoadToContinuePendingWork": "Load AI to continue pending work.",
   "aiInboxSectionActivityTitle": "AI Activity",
   "aiInboxSectionActivitySubtitle": "Queued work, retries, and failures.",
   "aiInboxSectionPendingTitle": "Pending Suggestions",
@@ -165,6 +167,7 @@
   "panelTrashSubtitle": "Deleted notes",
   "panelArchiveTitle": "Archive",
   "panelArchiveSubtitle": "Archived notes",
+  "panelThermalTitle": "Thermal & Performance",
   "panelSecurityTitle": "Security & Privacy",
   "panelSecuritySubtitle": "Offline protection and planned controls",
   "panelDataTitle": "Data & Export",
@@ -350,6 +353,7 @@
   "aiChatPromptRewrite": "Rewrite this message more clearly.",
   "aiChatEmptyTitle": "Start a new AI chat",
   "aiChatEmptySubtitle": "Type or speak first, then send when you are ready.",
+  "aiChatBusyMessage": "AI is still replying. Wait for it to finish first.",
   "aiChatReplyFailed": "Reply failed",
   "aiChatReplyFailedMessage": "The AI reply could not be generated.",
   "aiChatPhotoAttached": "Photo attached",
@@ -401,5 +405,37 @@
     }
   },
   "aiChatNoSavedChats": "No saved chats yet.",
-  "aiChatStartNewChatAction": "Start new chat"
+  "aiChatStartNewChatAction": "Start new chat",
+  "aiInboxActiveWithStatus": "AI Active, {status}",
+  "@aiInboxActiveWithStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "aiRuntimeLoadAction": "Load AI",
+  "aiRuntimeUnloadAction": "Unload AI",
+  "aiRuntimePauseQueueAction": "Pause queue",
+  "aiRuntimeResumeQueueAction": "Resume queue",
+  "aiRuntimeLoadDialogTitle": "Load AI?",
+  "aiRuntimeLoadDialogMessage": "QtO will load the local AI model now. This may take a few seconds and use memory.",
+  "aiRuntimeUnloadDialogTitle": "Unload AI?",
+  "aiRuntimeUnloadDialogMessage": "Current AI work will stop and queued notes will wait until you load AI again.",
+  "aiRuntimeStatusResting": "AI resting",
+  "aiRuntimeStatusLoading": "Loading AI",
+  "aiRuntimeStatusUnloading": "Unloading AI",
+  "aiRuntimeStatusLoaded": "AI loaded",
+  "aiRuntimeStatusUnloaded": "AI unloaded",
+  "aiCoolingQuickBreakLabel": "Quick cool-down break",
+  "aiCoolingWarmLabel": "Device a bit warm. Safer AI mode is on.",
+  "aiCoolingDownLabel": "Cooling down",
+  "aiCoolingQuickBreakMessage": "QtO is taking a quick cool-down break between note jobs.",
+  "aiCoolingWarmMessage": "Your device is a bit warm, which is normal during local AI work. QtO will take a cooling break if needed. A short break is optional.",
+  "aiCoolingHotMessage": "Your device is hotter than usual. QtO is taking a short cooling break to protect performance and battery health.",
+  "aiCoolingCriticalMessage": "Device too hot. AI is paused until it cools down.",
+  "aiCoolingTimerRemaining": "Cooling down: {time} remaining",
+  "@aiCoolingTimerRemaining": {
+    "placeholders": {
+      "time": {}
+    }
+  }
 }

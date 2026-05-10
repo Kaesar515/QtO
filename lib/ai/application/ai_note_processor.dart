@@ -281,12 +281,17 @@ class AiNoteProcessor {
   int _backgroundDrainRemainingQueuedNotes = 0;
   String? _backgroundDrainReason;
   bool _backgroundRuntimeReleased = false;
+  bool _manualRuntimeProcessingBlocked = false;
+  String? _manualRuntimeProcessingBlockReason;
 
   bool get _isBackgroundDrainPaused =>
       _backgroundDrainMode &&
       _backgroundDrainRemainingQueuedNotes <= 0 &&
       _activeNoteId == null &&
       _queuedNoteOrder.isNotEmpty;
+
+  bool get _isQueueDrainBlocked =>
+      _isBackgroundDrainPaused || _manualRuntimeProcessingBlocked;
 
   AiNoteProcessor({
     required this.aiRepository,
@@ -316,11 +321,14 @@ class AiNoteProcessor {
     final cooldownPauseActive =
         cooldownRemainingMs != null && cooldownRemainingMs > 0;
     final backgroundPauseActive = _isBackgroundDrainPaused;
+    final manualRuntimePauseActive = _manualRuntimeProcessingBlocked;
     final pauseReason = requeuePauseActive
         ? activeWork?.requeueReason
         : cooldownPauseActive
             ? _runtimePressureReason
-            : backgroundPauseActive
+            : manualRuntimePauseActive
+                ? _manualRuntimeProcessingBlockReason
+                : backgroundPauseActive
                 ? _backgroundDrainReason
                 : null;
     return AiNoteQueueStatus(
@@ -340,7 +348,10 @@ class AiNoteProcessor {
       lastTransitionAt: activeWork?.updatedAt,
       maxQueuedCount: 0,
       isPaused:
-          requeuePauseActive || cooldownPauseActive || backgroundPauseActive,
+          requeuePauseActive ||
+          cooldownPauseActive ||
+          backgroundPauseActive ||
+          manualRuntimePauseActive,
       pauseReason: pauseReason,
       runtimePressureLevel: _runtimePressureLevel,
       runtimeCooldownRemainingMs: cooldownRemainingMs,
@@ -395,6 +406,12 @@ class AiNoteProcessor {
   Future<bool> yieldActiveBackgroundWorkForChat({
     String reason = 'chat_priority',
   }) async {
+    return yieldActiveBackgroundWork(reason: reason);
+  }
+
+  Future<bool> yieldActiveBackgroundWork({
+    String reason = 'manual_runtime_unload',
+  }) async {
     final work = _activeWork;
     final noteId = _activeNoteId;
     if (work == null || noteId == null) {
@@ -418,6 +435,42 @@ class AiNoteProcessor {
       ),
     );
     return cancelRequested;
+  }
+
+  Future<void> setManualRuntimeProcessingBlocked(
+    bool blocked, {
+    String? reason,
+  }) async {
+    final normalizedReason = reason?.trim();
+    final nextReason = blocked
+        ? (normalizedReason == null || normalizedReason.isEmpty
+            ? 'AI is unloaded until you load it again.'
+            : normalizedReason)
+        : null;
+    final changed = _manualRuntimeProcessingBlocked != blocked ||
+        _manualRuntimeProcessingBlockReason != nextReason;
+    _manualRuntimeProcessingBlocked = blocked;
+    _manualRuntimeProcessingBlockReason = nextReason;
+    if (!changed) {
+      return;
+    }
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: blocked
+            ? 'manual_runtime_block_enabled'
+            : 'manual_runtime_block_disabled',
+        data: <String, Object?>{
+          if (nextReason != null) 'reason': nextReason,
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+        },
+      ),
+    );
+    if (!blocked && _queuedNoteOrder.isNotEmpty) {
+      _scheduleQueueDrain();
+    }
   }
 
   Future<void> enterBackgroundDrainMode({
@@ -774,7 +827,7 @@ class AiNoteProcessor {
     try {
       while (_queuedNoteOrder.isNotEmpty) {
         await _waitForRuntimeCooldownIfNeeded();
-        if (_isBackgroundDrainPaused) {
+        if (_isQueueDrainBlocked) {
           _emitQueueStatus();
           break;
         }
@@ -782,6 +835,12 @@ class AiNoteProcessor {
         final work = _queuedWorkByNoteId.remove(noteId);
         if (work == null) {
           continue;
+        }
+        if (_isQueueDrainBlocked) {
+          _queuedWorkByNoteId[noteId] = work;
+          _queuedNoteOrder.addFirst(noteId);
+          _emitQueueStatus();
+          break;
         }
         var requeueExistingWork = false;
         var requeueNewJob = false;
@@ -875,7 +934,7 @@ class AiNoteProcessor {
       _isDrainingQueue = false;
       _releaseRuntimeCooldownPauseHandleIfIdle();
       await _maybeReleaseBackgroundRuntimeIfIdle();
-      if (_queuedNoteOrder.isNotEmpty && !_isBackgroundDrainPaused) {
+      if (_queuedNoteOrder.isNotEmpty && !_isQueueDrainBlocked) {
         _scheduleQueueDrain();
       }
     }

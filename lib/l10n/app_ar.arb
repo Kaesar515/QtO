@@ -36,7 +36,9 @@
   "aiInboxTitle": "وارد الذكاء",
   "aiInboxPendingLabel": "قيد الانتظار",
   "aiInboxActiveLabel": "الذكاء نشط",
+  "aiInboxInactiveLabel": "الذكاء غير نشط",
   "aiInboxRetryableLabel": "قابل للإعادة",
+  "aiInboxLoadToContinuePendingWork": "حمّل الذكاء لمتابعة العمل المعلّق.",
   "aiInboxSectionActivityTitle": "نشاط الذكاء",
   "aiInboxSectionActivitySubtitle": "الانتظار وإعادة المحاولة والأخطاء.",
   "aiInboxSectionPendingTitle": "اقتراحات معلقة",
@@ -81,6 +83,7 @@
   "panelTrashSubtitle": "الملاحظات المحذوفة",
   "panelArchiveTitle": "الأرشيف",
   "panelArchiveSubtitle": "الملاحظات المؤرشفة",
+  "panelThermalTitle": "الحرارة والأداء",
   "panelSecurityTitle": "الأمان والخصوصية",
   "panelSecuritySubtitle": "حماية محلية وخيارات مخططة",
   "panelDataTitle": "البيانات والتصدير",
@@ -268,6 +271,7 @@
   "aiChatPromptRewrite": "أعد صياغة هذه الرسالة بشكل أوضح.",
   "aiChatEmptyTitle": "ابدأ دردشة ذكاء جديدة",
   "aiChatEmptySubtitle": "اكتب أو تحدث أولًا، ثم أرسل عندما تكون جاهزًا.",
+  "aiChatBusyMessage": "لا يزال الذكاء يرد. انتظر حتى ينتهي أولاً.",
   "aiChatReplyFailed": "فشل الرد",
   "aiChatReplyFailedMessage": "تعذر إنشاء رد الذكاء.",
   "aiChatPhotoAttached": "تم إرفاق صورة",
@@ -297,5 +301,37 @@
   "aiChatStatusPaused": "تم إيقاف ملاحظات الذكاء مؤقتًا أثناء الدردشة. النشط {active}، والمنتظر {queued}.",
   "aiChatStatusActive": "ملاحظات الذكاء: النشط {active}، والمنتظر {queued}.",
   "aiChatNoSavedChats": "لا توجد دردشات محفوظة بعد.",
-  "aiChatStartNewChatAction": "ابدأ دردشة جديدة"
+  "aiChatStartNewChatAction": "ابدأ دردشة جديدة",
+  "aiInboxActiveWithStatus": "الذكاء نشط، {status}",
+  "@aiInboxActiveWithStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "aiRuntimeLoadAction": "تحميل الذكاء",
+  "aiRuntimeUnloadAction": "إخراج الذكاء",
+  "aiRuntimePauseQueueAction": "إيقاف القائمة مؤقتًا",
+  "aiRuntimeResumeQueueAction": "استئناف القائمة",
+  "aiRuntimeLoadDialogTitle": "تحميل الذكاء؟",
+  "aiRuntimeLoadDialogMessage": "سيقوم QtO بتحميل نموذج الذكاء المحلي الآن. قد يستغرق ذلك بضع ثوانٍ ويستخدم الذاكرة.",
+  "aiRuntimeUnloadDialogTitle": "إخراج الذكاء؟",
+  "aiRuntimeUnloadDialogMessage": "سيتوقف عمل الذكاء الحالي وستنتظر الملاحظات المعلقة حتى تعيد تحميل الذكاء.",
+  "aiRuntimeStatusResting": "الذكاء في راحة",
+  "aiRuntimeStatusLoading": "جارٍ تحميل الذكاء",
+  "aiRuntimeStatusUnloading": "جارٍ إخراج الذكاء",
+  "aiRuntimeStatusLoaded": "تم تحميل الذكاء",
+  "aiRuntimeStatusUnloaded": "تم إخراج الذكاء",
+  "aiCoolingQuickBreakLabel": "استراحة تبريد سريعة",
+  "aiCoolingWarmLabel": "الجهاز دافئ قليلًا. وضع الذكاء الآمن نشط.",
+  "aiCoolingDownLabel": "جارٍ التبريد",
+  "aiCoolingQuickBreakMessage": "يأخذ QtO استراحة تبريد سريعة بين مهام الملاحظات.",
+  "aiCoolingWarmMessage": "جهازك دافئ قليلًا، وهذا طبيعي أثناء عمل الذكاء المحلي. سيأخذ QtO استراحة تبريد إذا لزم الأمر. الاستراحة القصيرة اختيارية.",
+  "aiCoolingHotMessage": "جهازك أكثر سخونة من المعتاد. يأخذ QtO استراحة تبريد قصيرة لحماية الأداء وصحة البطارية.",
+  "aiCoolingCriticalMessage": "الجهاز ساخن جدًا. يبقى الذكاء متوقفًا حتى يبرد.",
+  "aiCoolingTimerRemaining": "جارٍ التبريد: متبقٍ {time}",
+  "@aiCoolingTimerRemaining": {
+    "placeholders": {
+      "time": {}
+    }
+  }
 }

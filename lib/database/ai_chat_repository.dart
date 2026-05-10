@@ -142,23 +142,19 @@ class AiChatRepository {
     }
   }
 
-  Future<void> markPendingAssistantMessagesFailed({
-    required int conversationId,
-    required String error,
-  }) async {
-    await (db.update(db.aiChatMessages)
+  Future<bool> hasPendingAssistantMessage(int conversationId) async {
+    final row = await (db.selectOnly(db.aiChatMessages)
+          ..addColumns([db.aiChatMessages.id])
           ..where(
-            (t) => t.conversationId.equals(conversationId) &
-                t.role.equals(AiChatMessageRole.assistant.value) &
-                t.status.equals(AiChatMessageStatus.pending.value),
-          ))
-        .write(
-      AiChatMessagesCompanion(
-        status: Value(AiChatMessageStatus.failed.value),
-        error: Value(error),
-      ),
-    );
-    await _touchConversation(conversationId);
+            db.aiChatMessages.conversationId.equals(conversationId) &
+                db.aiChatMessages.role
+                    .equals(AiChatMessageRole.assistant.value) &
+                db.aiChatMessages.status
+                    .equals(AiChatMessageStatus.pending.value),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    return row != null;
   }
 
   Future<void> _ensureDerivedTitle(

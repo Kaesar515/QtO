@@ -13,7 +13,6 @@ import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
-import 'package:mind_flow/ai/ffi_bridge.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 
 typedef ChatPromptLoader = Future<String> Function();
@@ -103,7 +102,6 @@ class AiChatService {
   final AppDiagnosticsService diagnostics;
   final ChatAttachmentTextLoader? attachmentTextLoader;
   final Map<String, Future<String?>> _attachmentTextCache;
-  final Map<int, int> _conversationRequestGenerations = <int, int>{};
 
   Future<int> createConversation() {
     return repository.createConversation();
@@ -123,14 +121,20 @@ class AiChatService {
       return;
     }
 
-    final requestGeneration =
-        (_conversationRequestGenerations[conversationId] ?? 0) + 1;
-    _conversationRequestGenerations[conversationId] = requestGeneration;
-    await repository.markPendingAssistantMessagesFailed(
-      conversationId: conversationId,
-      error: 'Interrupted by a newer message.',
-    );
-    FfiBridge.requestActiveInferenceCancel();
+    if (await repository.hasPendingAssistantMessage(conversationId)) {
+      unawaited(
+        diagnostics.logEvent(
+          scope: 'ai.chat',
+          event: 'message_blocked_busy',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'userTextChars': trimmedText.length,
+            'hasAttachment': normalizedAttachmentPath?.isNotEmpty == true,
+          },
+        ),
+      );
+      throw const AiChatBusyException();
+    }
 
     await repository.addMessage(
       conversationId: conversationId,
@@ -214,13 +218,8 @@ class AiChatService {
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
         responseStream: orchestrator.processChatStream(prompt),
-        shouldAbort: () => _conversationRequestGenerations[conversationId] !=
-            requestGeneration,
       );
       var response = streamResult.rawText;
-      if (_conversationRequestGenerations[conversationId] != requestGeneration) {
-        throw const _SupersededChatReply();
-      }
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
         final attachmentText =
@@ -238,14 +237,8 @@ class AiChatService {
               attachmentText: attachmentText,
             ),
           ),
-          shouldAbort: () => _conversationRequestGenerations[conversationId] !=
-              requestGeneration,
         );
         response = retryStreamResult.rawText;
-        if (_conversationRequestGenerations[conversationId] !=
-            requestGeneration) {
-          throw const _SupersededChatReply();
-        }
         normalized = _normalizeAssistantReply(response);
       }
       if (normalized.text.isEmpty) {
@@ -268,23 +261,6 @@ class AiChatService {
             'rawResponseChars': response.length,
             'visibleResponseChars': normalized.text.length,
             'firstChunkMs': streamResult.firstChunkMs,
-          },
-        ),
-      );
-    } on _SupersededChatReply {
-      await repository.markAssistantMessageFailed(
-        messageId: assistantMessageId,
-        error: 'Interrupted by a newer message.',
-      );
-      unawaited(
-        diagnostics.logEvent(
-          scope: 'ai.chat',
-          event: 'message_failed',
-          data: <String, Object?>{
-            'conversationId': conversationId,
-            'assistantMessageId': assistantMessageId,
-            'elapsedMs': totalWatch.elapsedMilliseconds,
-            'error': 'Interrupted by a newer message.',
           },
         ),
       );
@@ -351,7 +327,6 @@ class AiChatService {
   Future<_ChatStreamResult> _streamAssistantReply({
     required int assistantMessageId,
     required Stream<String> responseStream,
-    required bool Function() shouldAbort,
   }) async {
     final watch = Stopwatch()..start();
     final rawBuffer = StringBuffer();
@@ -359,9 +334,6 @@ class AiChatService {
     int? firstChunkMs;
 
     await for (final chunk in responseStream) {
-      if (shouldAbort()) {
-        throw const _SupersededChatReply();
-      }
       if (chunk.isEmpty) {
         continue;
       }
@@ -378,9 +350,6 @@ class AiChatService {
       );
     }
 
-    if (shouldAbort()) {
-      throw const _SupersededChatReply();
-    }
     final finalVisibleReply = _normalizeStreamingReply(rawBuffer.toString());
     if (finalVisibleReply != lastVisibleReply) {
       await repository.updateAssistantMessageProgress(
@@ -665,6 +634,6 @@ class _ChatStreamResult {
   final int? firstChunkMs;
 }
 
-class _SupersededChatReply implements Exception {
-  const _SupersededChatReply();
+class AiChatBusyException implements Exception {
+  const AiChatBusyException();
 }

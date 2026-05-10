@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
@@ -14,6 +16,7 @@ import 'package:mind_flow/ui/components/quick_theme_toggle.dart';
 import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -120,23 +123,23 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
                   label: l10n.navInbox,
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.check_circle_outline),
-                  activeIcon: Icon(Icons.check_circle),
+                  icon: const Icon(Icons.check_circle_outline),
+                  activeIcon: const Icon(Icons.check_circle),
                   label: l10n.navTasks,
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.note_alt_outlined),
-                  activeIcon: Icon(Icons.note_alt),
+                  icon: const Icon(Icons.note_alt_outlined),
+                  activeIcon: const Icon(Icons.note_alt),
                   label: l10n.navNotes,
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.schedule_outlined),
-                  activeIcon: Icon(Icons.schedule),
+                  icon: const Icon(Icons.schedule_outlined),
+                  activeIcon: const Icon(Icons.schedule),
                   label: l10n.navRoutine,
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.insights_outlined),
-                  activeIcon: Icon(Icons.insights),
+                  icon: const Icon(Icons.insights_outlined),
+                  activeIcon: const Icon(Icons.insights),
                   label: l10n.navStats,
                 ),
               ],
@@ -231,7 +234,25 @@ class _SettingsPanel extends ConsumerWidget {
     final theme = Theme.of(context);
     final themeMode = ref.watch(themeModeProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
+    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
+      controlStatus: runtimeControlStatus,
+      coolingStatus: coolingStatus,
+    );
     final l10n = appL10n(context);
+    final thermalPanelSubtitle = coolingStatus.isVisible
+        ? localizedAiCoolingLabel(context, coolingStatus)
+        : localizedAiRuntimeStatusLabel(
+            context,
+            runtimeControlPresentation,
+            coolingStatus: coolingStatus,
+          );
 
     return Drawer(
       width: drawerWidth,
@@ -329,6 +350,15 @@ class _SettingsPanel extends ConsumerWidget {
                       context,
                       const ArchiveNotesDialog(),
                     ),
+                  ),
+                  _PanelTile(
+                    icon: Icons.device_thermostat_rounded,
+                    title: l10n.panelThermalTitle,
+                    subtitle: thermalPanelSubtitle,
+                    onTap: () {
+                      Navigator.pop(context);
+                      context.push('/settings/ai');
+                    },
                   ),
                   _PanelTile(
                     icon: Icons.security_outlined,

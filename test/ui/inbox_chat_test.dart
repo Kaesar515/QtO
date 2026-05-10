@@ -1,22 +1,33 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
+import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/application/command_detector.dart';
+import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/database/ai_repository.dart';
+import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
+import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 
@@ -44,7 +55,57 @@ class _NoopChatInference implements ChatInference {
   }
 }
 
+class _BusyChatService extends AiChatService {
+  _BusyChatService({
+    required AiChatRepository repository,
+  })
+      : super(
+          repository: repository,
+          orchestrator: _NoopChatInference(),
+          actionHandler: _NoopChatActionHandlerForInboxTest(),
+          promptLoader: () async => 'You are a chat assistant.',
+          diagnostics: _NoopDiagnosticsService(),
+        );
+
+  @override
+  Future<void> sendMessage({
+    required int conversationId,
+    required String text,
+    String? attachmentPath,
+  }) async {
+    throw const AiChatBusyException();
+  }
+}
+
+class _NoopChatActionHandlerForInboxTest implements ChatActionHandler {
+  @override
+  Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
+    return null;
+  }
+}
+
+class _NoopNoteInference implements NoteInference {
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    return AiProcessResult.success(refinedText: text);
+  }
+}
+
 class _NoopDiagnosticsService implements AppDiagnosticsService {
+  @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
   @override
   Future<void> initialize() async {}
 
@@ -79,6 +140,32 @@ class _NoopDiagnosticsService implements AppDiagnosticsService {
   Future<void> clearTemporaryDiagnostics() async {}
 
   @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return null;
+  }
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
+    return null;
+  }
+
+  @override
   List<AppDiagnosticEventRecord> recentEvents({
     String? scope,
     String? event,
@@ -105,6 +192,11 @@ const _idleWorkStatus = AiWorkSchedulerStatus(
 
 const _loadedRuntimeControlStatus = AiRuntimeControlStatus(
   residency: AiRuntimeResidency.loaded,
+  backgroundQueuePaused: false,
+);
+
+const _unloadedRuntimeControlStatus = AiRuntimeControlStatus(
+  residency: AiRuntimeResidency.unloaded,
   backgroundQueuePaused: false,
 );
 
@@ -343,6 +435,107 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('inbox shows cooling status instead of working on the note',
+      (tester) async {
+    final note = _testNote(
+      id: 41,
+      title: 'Cooling note',
+      originalText: 'Draft note body for AI processing.',
+      aiStatus: AiNoteStatus.processing,
+      aiRevision: 1,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiThermalGuardStateProvider.overrideWith(
+          (ref) => Stream.value(
+            AiThermalGuardState(
+              snapshot: const DeviceThermalSnapshot(
+                level: DeviceThermalLevel.hot,
+                batteryTempC: 43.0,
+                source: 'android',
+                supportsNativeThermal: true,
+                thermalStatus: 3,
+                thermalStatusName: 'severe',
+              ),
+              cooldownLevel: DeviceThermalLevel.hot,
+              blockedUntil: DateTime(2026, 5, 9, 12, 2),
+            ),
+          ),
+        ),
+        ..._inboxContentOverrides(notes: [note]),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Cooling down'), findsWidgets);
+    expect(find.text('AI is working on this note'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox shows unloaded status instead of queued note wording',
+      (tester) async {
+    final note = _testNote(
+      id: 42,
+      title: 'Waiting note',
+      originalText: 'Draft note body for AI processing.',
+      aiStatus: AiNoteStatus.queued,
+      aiRevision: 1,
+    );
+
+    final queueStatus = AiNoteQueueStatus(
+      queuedCount: 1,
+      activeCount: 0,
+      maxQueuedCount: 32,
+      queuedNoteIds: const [42],
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(queueStatus),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(_idleWorkStatus),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+        ..._inboxContentOverrides(notes: [note]),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('AI unloaded'), findsOneWidget);
+    expect(find.text('AI is queued'), findsNothing);
+
+    await cleanup();
+  });
+
   testWidgets('inbox can retry failed AI notes directly', (tester) async {
     final queuedNoteIds = <int>[];
     final note = _testNote(
@@ -455,10 +648,11 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('inbox header can pause the queue after the current note', (
+  testWidgets('inbox header confirms before unloading AI runtime', (
     tester,
   ) async {
-    var pauseRequested = false;
+    var unloadRequested = false;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
     final activeNote = _testNote(
       id: 30,
       title: 'Queue is active',
@@ -477,13 +671,18 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         chatInferenceProvider.overrideWithValue(_NoopChatInference()),
-        setAiRuntimeQueuePausedControlProvider.overrideWithValue((
-          paused,
-        ) async {
-          if (paused) {
-            pauseRequested = true;
-          }
+        unloadAiRuntimeControlProvider.overrideWithValue(() async {
+          unloadRequested = true;
         }),
+        aiNoteProcessorProvider.overrideWithValue(
+          AiNoteProcessor(
+            aiRepository: AiRepository(db),
+            orchestrator: _NoopNoteInference(),
+            commandDetector: CommandDetector(),
+            hybridSafePolicy: const HybridSafePolicy(),
+            activeModelFileNameResolver: () async => 'test-model.gguf',
+          ),
+        ),
         aiNoteQueueStatusProvider.overrideWith(
           (ref) => Stream.value(queueStatus),
         ),
@@ -506,7 +705,7 @@ void main() {
         ..._inboxContentOverrides(notes: [activeNote]),
       ],
     );
-    final cleanup = _registerWidgetCleanup(tester, container);
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -518,12 +717,23 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Pause after current'), findsOneWidget);
+    expect(find.byTooltip('Unload AI'), findsOneWidget);
 
-    await tester.tap(find.text('Pause after current'));
+    await tester.tap(find.byTooltip('Unload AI'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
-    expect(pauseRequested, isTrue);
+    expect(find.text('Unload AI?'), findsOneWidget);
+    expect(
+      find.textContaining('Current AI work will stop'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Unload AI'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(unloadRequested, isTrue);
 
     await cleanup();
   });
@@ -753,6 +963,244 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('inbox localizes the unload and load runtime controls in German',
+      (tester) async {
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          locale: Locale('de'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byTooltip('KI laden'), findsOneWidget);
+    expect(find.text('Load AI'), findsNothing);
+
+    await tester.tap(find.byTooltip('KI laden'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('KI laden?'), findsOneWidget);
+    expect(
+      find.textContaining('QtO lädt jetzt das lokale KI-Modell'),
+      findsOneWidget,
+    );
+    expect(find.text('Load AI?'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox runtime control shows working feedback and success banner',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final loadCompleter = Completer<void>();
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+        aiNoteProcessorProvider.overrideWithValue(
+          AiNoteProcessor(
+            aiRepository: AiRepository(db),
+            orchestrator: _NoopNoteInference(),
+            commandDetector: CommandDetector(),
+            hybridSafePolicy: const HybridSafePolicy(),
+            activeModelFileNameResolver: () async => 'test-model.gguf',
+          ),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+        loadAiRuntimeControlProvider.overrideWithValue(() async {
+          await loadCompleter.future;
+        }),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.byTooltip('Load AI'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Load AI?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Load AI').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Working'), findsOneWidget);
+    expect(find.text('Loading the current AI runtime...'), findsOneWidget);
+
+    loadCompleter.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('AI runtime loaded.'), findsOneWidget);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox shows AI inactive and a load reminder when runtime is unloaded with queued work',
+      (tester) async {
+    const queuedStatus = AiNoteQueueStatus(
+      queuedCount: 2,
+      activeCount: 0,
+      maxQueuedCount: 32,
+      queuedNoteIds: <int>[41, 42],
+    );
+
+    final notes = [
+      _testNote(
+        id: 41,
+        title: 'Queued note one',
+        originalText: 'Body one',
+        aiStatus: AiNoteStatus.queued,
+      ),
+      _testNote(
+        id: 42,
+        title: 'Queued note two',
+        originalText: 'Body two',
+        aiStatus: AiNoteStatus.queued,
+      ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(notes: notes),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(queuedStatus),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(_idleWorkStatus),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('AI Inactive'), findsOneWidget);
+    expect(find.text('AI Active'), findsNothing);
+    expect(find.text('Load AI to continue pending work.'), findsWidgets);
+    expect(find.text('AI unloaded'), findsWidgets);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox keeps unload action visible during hot cooling when AI is loaded',
+      (tester) async {
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+        aiCoolingStatusProvider.overrideWith(
+          (ref) => const AiCoolingStatus(
+            kind: AiCoolingStatusKind.hot,
+            label: 'Cooling down',
+            message: 'Device is hot.',
+          ),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byTooltip('Unload AI'), findsOneWidget);
+    expect(find.byTooltip('Load AI'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox menu stays above the runtime control on compact widths',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final menuRect = tester.getRect(
+      find.byKey(const ValueKey('inbox-settings-menu')),
+    );
+    final runtimeButtonRect = tester.getRect(find.byTooltip('Load AI'));
+
+    expect(menuRect.top, lessThan(runtimeButtonRect.top));
+    expect(menuRect.right, greaterThanOrEqualTo(runtimeButtonRect.right));
+
+    await cleanup();
+  });
+
   testWidgets('chat reply can save as a new note without showing thinking',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -794,7 +1242,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
+        child: MaterialApp(
           home: Scaffold(
             body: AiChatSheet(initialConversationId: conversationId),
           ),
@@ -867,7 +1315,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
+        child: MaterialApp(
           home: Scaffold(
             body: AiChatSheet(initialConversationId: conversationId),
           ),
@@ -937,7 +1385,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
+        child: MaterialApp(
           home: Scaffold(
             body: AiChatSheet(initialConversationId: conversationId),
           ),
@@ -948,6 +1396,76 @@ void main() {
 
     expect(find.textContaining('Hello there'), findsOneWidget);
     expect(find.text('AI is replying...'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('chat keeps typed text when send is blocked by a pending reply',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 81;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Busy chat',
+    );
+    final messages = <AiChatMessage>[
+      _testChatMessage(
+        id: 1,
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'first',
+      ),
+      _testChatMessage(
+        id: 2,
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: 'Old reply',
+        status: AiChatMessageStatus.pending,
+      ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiChatServiceProvider.overrideWithValue(
+          _BusyChatService(
+            repository: AiChatRepository(db),
+          ),
+        ),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(messages),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.enterText(find.byType(TextField).last, 'second');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('second'), findsOneWidget);
+    expect(
+      find.text('AI is still replying. Wait for it to finish first.'),
+      findsOneWidget,
+    );
 
     await cleanup();
   });
@@ -982,6 +1500,9 @@ void main() {
         aiRuntimeWorkStatusProvider.overrideWith(
           (ref) => Stream.value(_idleWorkStatus),
         ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_loadedRuntimeControlStatus),
+        ),
       ],
     );
     final cleanup = _registerWidgetCleanup(tester, container, db: db);
@@ -998,7 +1519,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.textContaining('AI notes'), findsOneWidget);
+    expect(find.textContaining('queued 2'), findsOneWidget);
     expect(find.text('View flow'), findsNothing);
 
     await cleanup();

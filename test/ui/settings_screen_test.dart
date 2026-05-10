@@ -31,6 +31,12 @@ class _FakeDiagnosticsService implements AppDiagnosticsService {
   var clearCalls = 0;
 
   @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
+  @override
   Future<void> initialize() async {}
 
   @override
@@ -59,6 +65,32 @@ class _FakeDiagnosticsService implements AppDiagnosticsService {
   @override
   Future<void> clearTemporaryDiagnostics() async {
     clearCalls += 1;
+  }
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return null;
+  }
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
+    return null;
   }
 
   @override

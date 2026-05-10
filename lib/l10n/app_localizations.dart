@@ -516,11 +516,23 @@ abstract class AppLocalizations {
   /// **'AI Active'**
   String get aiInboxActiveLabel;
 
+  /// No description provided for @aiInboxInactiveLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Inactive'**
+  String get aiInboxInactiveLabel;
+
   /// No description provided for @aiInboxRetryableLabel.
   ///
   /// In en, this message translates to:
   /// **'retryable'**
   String get aiInboxRetryableLabel;
+
+  /// No description provided for @aiInboxLoadToContinuePendingWork.
+  ///
+  /// In en, this message translates to:
+  /// **'Load AI to continue pending work.'**
+  String get aiInboxLoadToContinuePendingWork;
 
   /// No description provided for @aiInboxSectionActivityTitle.
   ///
@@ -822,6 +834,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Archived notes'**
   String get panelArchiveSubtitle;
+
+  /// No description provided for @panelThermalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Thermal & Performance'**
+  String get panelThermalTitle;
 
   /// No description provided for @panelSecurityTitle.
   ///
@@ -1460,6 +1478,12 @@ abstract class AppLocalizations {
   /// **'Type or speak first, then send when you are ready.'**
   String get aiChatEmptySubtitle;
 
+  /// No description provided for @aiChatBusyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'AI is still replying. Wait for it to finish first.'**
+  String get aiChatBusyMessage;
+
   /// No description provided for @aiChatReplyFailed.
   ///
   /// In en, this message translates to:
@@ -1639,6 +1663,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start new chat'**
   String get aiChatStartNewChatAction;
+
+  /// No description provided for @aiInboxActiveWithStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Active, {status}'**
+  String aiInboxActiveWithStatus(Object status);
+
+  /// No description provided for @aiRuntimeLoadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Load AI'**
+  String get aiRuntimeLoadAction;
+
+  /// No description provided for @aiRuntimeUnloadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Unload AI'**
+  String get aiRuntimeUnloadAction;
+
+  /// No description provided for @aiRuntimePauseQueueAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause queue'**
+  String get aiRuntimePauseQueueAction;
+
+  /// No description provided for @aiRuntimeResumeQueueAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume queue'**
+  String get aiRuntimeResumeQueueAction;
+
+  /// No description provided for @aiRuntimeLoadDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Load AI?'**
+  String get aiRuntimeLoadDialogTitle;
+
+  /// No description provided for @aiRuntimeLoadDialogMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'QtO will load the local AI model now. This may take a few seconds and use memory.'**
+  String get aiRuntimeLoadDialogMessage;
+
+  /// No description provided for @aiRuntimeUnloadDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unload AI?'**
+  String get aiRuntimeUnloadDialogTitle;
+
+  /// No description provided for @aiRuntimeUnloadDialogMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Current AI work will stop and queued notes will wait until you load AI again.'**
+  String get aiRuntimeUnloadDialogMessage;
+
+  /// No description provided for @aiRuntimeStatusResting.
+  ///
+  /// In en, this message translates to:
+  /// **'AI resting'**
+  String get aiRuntimeStatusResting;
+
+  /// No description provided for @aiRuntimeStatusLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading AI'**
+  String get aiRuntimeStatusLoading;
+
+  /// No description provided for @aiRuntimeStatusUnloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Unloading AI'**
+  String get aiRuntimeStatusUnloading;
+
+  /// No description provided for @aiRuntimeStatusLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'AI loaded'**
+  String get aiRuntimeStatusLoaded;
+
+  /// No description provided for @aiRuntimeStatusUnloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'AI unloaded'**
+  String get aiRuntimeStatusUnloaded;
+
+  /// No description provided for @aiCoolingQuickBreakLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick cool-down break'**
+  String get aiCoolingQuickBreakLabel;
+
+  /// No description provided for @aiCoolingWarmLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Device a bit warm. Safer AI mode is on.'**
+  String get aiCoolingWarmLabel;
+
+  /// No description provided for @aiCoolingDownLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cooling down'**
+  String get aiCoolingDownLabel;
+
+  /// No description provided for @aiCoolingQuickBreakMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'QtO is taking a quick cool-down break between note jobs.'**
+  String get aiCoolingQuickBreakMessage;
+
+  /// No description provided for @aiCoolingWarmMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Your device is a bit warm, which is normal during local AI work. QtO will take a cooling break if needed. A short break is optional.'**
+  String get aiCoolingWarmMessage;
+
+  /// No description provided for @aiCoolingHotMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Your device is hotter than usual. QtO is taking a short cooling break to protect performance and battery health.'**
+  String get aiCoolingHotMessage;
+
+  /// No description provided for @aiCoolingCriticalMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Device too hot. AI is paused until it cools down.'**
+  String get aiCoolingCriticalMessage;
+
+  /// No description provided for @aiCoolingTimerRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'Cooling down: {time} remaining'**
+  String aiCoolingTimerRemaining(Object time);
 }
 
 class _AppLocalizationsDelegate

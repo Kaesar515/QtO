@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
@@ -15,6 +17,8 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
+import 'package:mind_flow/ui/widgets/ai_review_bulk_actions.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
 final noteSuggestionsProvider = StreamProvider.autoDispose
@@ -57,10 +61,16 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.loaded,
+              backgroundQueuePaused: false,
+            );
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         child: suggestionsAsync.when(
           data: (suggestions) {
             final shouldShowStatusBanner =
@@ -74,164 +84,222 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             final hasSuggestions = suggestions.isNotEmpty;
             final allSelected =
                 hasSuggestions && _selectedIds.length == suggestions.length;
+            final canSubmit = _selectedIds.isNotEmpty && !_isSubmitting;
             return Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color:
-                          theme.colorScheme.onSurface.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  widget.note.title,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (shouldShowStatusBanner) ...[
-                  _buildAiStatusBanner(context, coolingStatus: coolingStatus),
-                  const SizedBox(height: 12),
-                ],
-                _buildNoteBlock(
-                  context,
-                  label: _showOriginal
-                      ? l10n.aiReviewOriginalNote
-                      : l10n.aiReviewRefinedNote,
-                  content: _showOriginal || widget.note.refinedText == null
-                      ? widget.note.originalText
-                      : widget.note.refinedText!,
-                  trailing: IconButton(
-                    onPressed: widget.note.refinedText == null
-                        ? null
-                        : () => setState(() => _showOriginal = !_showOriginal),
-                    tooltip: _showOriginal
-                        ? l10n.aiReviewShowRefinedNote
-                        : l10n.aiReviewShowOriginalNote,
-                    icon: Icon(
-                      _showOriginal
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    if (widget.note.aiPrimaryCategory != null)
-                      _TagPill(text: widget.note.aiPrimaryCategory!),
-                    const Spacer(),
-                    Text(
-                      suggestions.isEmpty
-                          ? l10n.aiReviewNoSuggestions
-                          : l10n.aiReviewSuggestionCount(suggestions.length),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-                if (hasSuggestions) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      InkWell(
-                        key: const ValueKey('review-select-all-checkbox'),
-                        onTap: _isSubmitting
-                            ? null
-                            : () => _toggleAllSuggestions(suggestions),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Checkbox(
-                              value: allSelected,
-                              onChanged: _isSubmitting
-                                  ? null
-                                  : (_) => _toggleAllSuggestions(suggestions),
-                              activeColor: AppTheme.primary,
-                            ),
-                            Text(
-                              l10n.aiReviewReviewAll,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 44,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.12,
                               ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          widget.note.title,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (shouldShowStatusBanner) ...[
+                          _buildAiStatusBanner(
+                            context,
+                            coolingStatus: coolingStatus,
+                            runtimeControlStatus: runtimeControlStatus,
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        _buildNoteBlock(
+                          context,
+                          label: _showOriginal
+                              ? l10n.aiReviewOriginalNote
+                              : l10n.aiReviewRefinedNote,
+                          content:
+                              _showOriginal || widget.note.refinedText == null
+                                  ? widget.note.originalText
+                                  : widget.note.refinedText!,
+                          trailing: IconButton(
+                            onPressed: widget.note.refinedText == null
+                                ? null
+                                : () =>
+                                    setState(() => _showOriginal = !_showOriginal),
+                            tooltip: _showOriginal
+                                ? l10n.aiReviewShowRefinedNote
+                                : l10n.aiReviewShowOriginalNote,
+                            icon: Icon(
+                              _showOriginal
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            if (widget.note.aiPrimaryCategory != null)
+                              _TagPill(text: widget.note.aiPrimaryCategory!),
+                            const Spacer(),
+                            Text(
+                              suggestions.isEmpty
+                                  ? l10n.aiReviewNoSuggestions
+                                  : l10n.aiReviewSuggestionCount(
+                                      suggestions.length,
+                                    ),
+                              style: theme.textTheme.bodySmall,
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        key: const ValueKey('review-clear-selection-button'),
-                        tooltip: l10n.aiReviewClearSelection,
-                        onPressed: _selectedIds.isEmpty || _isSubmitting
-                            ? null
-                            : _clearSelection,
-                        icon: const Icon(Icons.deselect_rounded),
-                      ),
-                      const Spacer(),
-                      if (_selectedIds.isNotEmpty || allSelected)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: AppTheme.primary.withValues(alpha: 0.18),
-                            ),
-                          ),
-                          child: Text(
-                            allSelected
-                                ? l10n.aiReviewAllSelected
-                                : l10n.aiReviewSelectedCount(
-                                    _selectedIds.length,
+                        if (hasSuggestions) ...[
+                          const SizedBox(height: 10),
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final selectionPill =
+                                  _selectedIds.isNotEmpty || allSelected
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primary.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            border: Border.all(
+                                              color: AppTheme.primary
+                                                  .withValues(alpha: 0.18),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            allSelected
+                                                ? l10n.aiReviewAllSelected
+                                                : l10n.aiReviewSelectedCount(
+                                                    _selectedIds.length,
+                                                  ),
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: theme.colorScheme.onSurface
+                                                  .withValues(alpha: 0.72),
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        )
+                                      : null;
+                              final controlRow = Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
+                                    key: const ValueKey(
+                                      'review-select-all-checkbox',
+                                    ),
+                                    onTap: _isSubmitting
+                                        ? null
+                                        : () =>
+                                            _toggleAllSuggestions(suggestions),
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Checkbox(
+                                          value: allSelected,
+                                          onChanged: _isSubmitting
+                                              ? null
+                                              : (_) => _toggleAllSuggestions(
+                                                    suggestions,
+                                                  ),
+                                          activeColor: AppTheme.primary,
+                                        ),
+                                        Text(
+                                          l10n.aiReviewReviewAll,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface
-                                  .withValues(alpha: 0.72),
-                              fontWeight: FontWeight.w600,
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    key: const ValueKey(
+                                      'review-clear-selection-button',
+                                    ),
+                                    tooltip: l10n.aiReviewClearSelection,
+                                    onPressed:
+                                        _selectedIds.isEmpty || _isSubmitting
+                                            ? null
+                                            : _clearSelection,
+                                    icon: const Icon(Icons.deselect_rounded),
+                                  ),
+                                ],
+                              );
+                              final useStackedLayout =
+                                  constraints.maxWidth < 380 &&
+                                  selectionPill != null;
+                              if (useStackedLayout) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    controlRow,
+                                    const SizedBox(height: 8),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: selectionPill,
+                                    ),
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: controlRow),
+                                  if (selectionPill != null) ...[
+                                    const SizedBox(width: 8),
+                                    selectionPill,
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                        if (widget.note.aiDecisionReason?.trim().isNotEmpty ==
+                            true) ...[
+                          const SizedBox(height: 10),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: AppTheme.primary.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(
+                                widget.note.aiDecisionReason!.trim(),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  height: 1.45,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                ],
-                if (widget.note.aiDecisionReason?.trim().isNotEmpty ==
-                    true) ...[
-                  const SizedBox(height: 10),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: AppTheme.primary.withValues(alpha: 0.18),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        widget.note.aiDecisionReason!.trim(),
-                        style:
-                            theme.textTheme.bodySmall?.copyWith(height: 1.45),
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Flexible(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 360),
-                    child: suggestions.isEmpty
-                        ? Center(
+                        ],
+                        const SizedBox(height: 14),
+                        if (suggestions.isEmpty)
+                          Center(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 24),
                               child: Text(
@@ -247,8 +315,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                               ),
                             ),
                           )
-                        : ListView.separated(
+                        else
+                          ListView.separated(
                             shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
                             itemCount: suggestions.length,
                             separatorBuilder: (_, __) =>
                                 const SizedBox(height: 10),
@@ -395,79 +465,18 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                               );
                             },
                           ),
+                        const SizedBox(height: 16),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    OutlinedButton(
-                      onPressed: _selectedIds.isEmpty || _isSubmitting
-                          ? null
-                          : () => _rejectSuggestions(_selectedIds.toList()),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(Icons.delete_outline_rounded, size: 18),
-                          SizedBox(width: 8),
-                          Text(l10n.commonDelete),
-                        ],
-                      ),
-                    ),
-                    FilledButton(
-                      onPressed: _selectedIds.isEmpty || _isSubmitting
-                          ? null
-                          : () => _confirmSelected(suggestions),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.primary,
-                        foregroundColor: Colors.black,
-                      ),
-                      child: _isSubmitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(Icons.playlist_add_rounded, size: 18),
-                                SizedBox(width: 8),
-                                Text(l10n.aiReviewAddSelected),
-                              ],
-                            ),
-                    ),
-                    OutlinedButton(
-                      onPressed: _selectedIds.isEmpty || _isSubmitting
-                          ? null
-                          : () => _confirmSelectedAndDismissRest(suggestions),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.primary,
-                        side: BorderSide(
-                          color: AppTheme.primary.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: _isSubmitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  Icons.playlist_add_check_circle_outlined,
-                                  size: 18,
-                                ),
-                                SizedBox(width: 8),
-                                Text(l10n.aiReviewAddAndClearRest),
-                              ],
-                            ),
-                    ),
-                  ],
+                AiReviewBulkActions(
+                  isSubmitting: _isSubmitting,
+                  canSubmit: canSubmit,
+                  onDelete: () => _rejectSuggestions(_selectedIds.toList()),
+                  onAddSelected: () => _confirmSelected(suggestions),
+                  onAddAndClearRest: () =>
+                      _confirmSelectedAndDismissRest(suggestions),
                 ),
               ],
             );
@@ -495,37 +504,23 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
   Widget _buildAiStatusBanner(
     BuildContext context, {
     required AiCoolingStatus coolingStatus,
+    required AiRuntimeControlStatus runtimeControlStatus,
   }) {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
-    final status = widget.note.aiStatus;
-    final isFailure = status == AiNoteStatus.failed;
-    final isWorking = status == AiNoteStatus.processing ||
-        status == AiNoteStatus.queued ||
-        status == AiNoteStatus.retrying;
-    final accent = isFailure
-        ? Colors.redAccent
-        : isWorking
-            ? AppTheme.primary
-            : theme.colorScheme.onSurface;
-    final title = switch (status) {
-      AiNoteStatus.failed => l10n.aiReviewStatusNeedsAnotherTry,
-      AiNoteStatus.retrying => l10n.aiReviewStatusRetryingOnce,
-      AiNoteStatus.processing => l10n.aiReviewStatusWorking,
-      AiNoteStatus.queued => l10n.aiReviewStatusQueued,
-      _ => l10n.aiReviewStatusLabel,
-    };
-    final message = widget.note.aiError?.trim().isNotEmpty == true
-        ? widget.note.aiError!.trim()
-        : isFailure
-            ? l10n.aiReviewStatusFailedMessage
-            : coolingStatus.message ?? l10n.aiReviewStatusProcessingMessage;
+    final presentation = deriveAiNoteActivityPresentation(
+      context,
+      note: widget.note,
+      coolingStatus: coolingStatus,
+      runtimeControlStatus: runtimeControlStatus,
+    );
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.08),
+        color: presentation.accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: accent.withValues(alpha: 0.24)),
+        border:
+            Border.all(color: presentation.accent.withValues(alpha: 0.24)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -534,21 +529,25 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
           children: [
             Row(
               children: [
-                if (isWorking)
+                if (presentation.showPulse)
                   SlowPulseIndicator(
-                    color: accent,
+                    color: presentation.accent,
                     size: 8,
                     haloSize: 18,
                   )
                 else
-                  Icon(Icons.error_outline_rounded, color: accent, size: 18),
+                  Icon(
+                    presentation.icon,
+                    color: presentation.accent,
+                    size: 18,
+                  ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    title,
+                    presentation.title,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: accent,
+                      color: presentation.accent,
                     ),
                   ),
                 ),
@@ -556,10 +555,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
             ),
             const SizedBox(height: 10),
             Text(
-              message,
+              presentation.message,
               style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
             ),
-            if (isFailure) ...[
+            if (presentation.showsFailureActions) ...[
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

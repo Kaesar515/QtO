@@ -21,6 +21,7 @@ import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
 import 'package:mind_flow/services/task_day_rollover_service.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
@@ -32,6 +33,24 @@ const _seedMockDataInDebug = bool.fromEnvironment(
 );
 final String _appProcessSessionId =
     '${DateTime.now().microsecondsSinceEpoch}-$pid';
+
+Map<String, Object?> _buildRuntimeSnapshot(ProviderContainer container) {
+  final queueStatus = container.read(aiNoteProcessorProvider).currentQueueStatus;
+  final runtimeControl =
+      container.read(aiRuntimeManagerProvider).currentRuntimeControlStatus;
+  return <String, Object?>{
+    'queueDepth': queueStatus.queuedCount,
+    'activeCount': queueStatus.activeCount,
+    'activeNoteId': queueStatus.activeNoteId,
+    'queuePaused': queueStatus.isPaused,
+    'runtimeCooldownRemainingMs': queueStatus.runtimeCooldownRemainingMs,
+    'runtimeResidency': runtimeControl.residency.name,
+    'backgroundQueuePaused': runtimeControl.backgroundQueuePaused,
+    'runtimeResting': runtimeControl.runtimeResting,
+    'runtimeRestReason': runtimeControl.runtimeRestReason,
+    'runtimeRestUntil': runtimeControl.runtimeRestUntil?.toIso8601String(),
+  };
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -104,6 +123,8 @@ void main() async {
     'processSessionId': _appProcessSessionId,
   };
   diagnostics.setDeviceContext(deviceContext);
+  await diagnostics.recoverUnfinishedDangerousOperation();
+  await diagnostics.recoverPreviousAppSessionSnapshot();
   await diagnostics.logEvent(
     scope: 'app',
     event: 'device_identity',
@@ -118,6 +139,20 @@ void main() async {
       'processors': Platform.numberOfProcessors,
       'processId': pid,
       'processSessionId': _appProcessSessionId,
+      'runtimeSnapshot': _buildRuntimeSnapshot(container),
+      if (diagnostics.lastRecoveredDangerousOperation != null)
+        'recoveredDangerousOperation':
+            diagnostics.lastRecoveredDangerousOperation!,
+      if (diagnostics.lastRecoveredAppSessionSnapshot != null)
+        'recoveredPreviousAppSession':
+            diagnostics.lastRecoveredAppSessionSnapshot!,
+    },
+  );
+  await diagnostics.recordAppSessionSnapshot(
+    phase: 'startup',
+    data: <String, Object?>{
+      'startupAt': DateTime.now().toIso8601String(),
+      ..._buildRuntimeSnapshot(container),
     },
   );
 
@@ -186,6 +221,24 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   bool _uiContextCaptureScheduled = false;
   bool _backgroundDrainEntered = false;
 
+  Map<String, Object?> _runtimeSnapshot() {
+    final queueStatus = ref.read(aiNoteProcessorProvider).currentQueueStatus;
+    final runtimeControl =
+        ref.read(aiRuntimeManagerProvider).currentRuntimeControlStatus;
+    return <String, Object?>{
+      'queueDepth': queueStatus.queuedCount,
+      'activeCount': queueStatus.activeCount,
+      'activeNoteId': queueStatus.activeNoteId,
+      'queuePaused': queueStatus.isPaused,
+      'runtimeCooldownRemainingMs': queueStatus.runtimeCooldownRemainingMs,
+      'runtimeResidency': runtimeControl.residency.name,
+      'backgroundQueuePaused': runtimeControl.backgroundQueuePaused,
+      'runtimeResting': runtimeControl.runtimeResting,
+      'runtimeRestReason': runtimeControl.runtimeRestReason,
+      'runtimeRestUntil': runtimeControl.runtimeRestUntil?.toIso8601String(),
+    };
+  }
+
   @override
   void initState() {
     super.initState();
@@ -220,14 +273,27 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final diagnostics = ref.read(appDiagnosticsServiceProvider);
+    final snapshot = <String, Object?>{
+      'state': state.name,
+      'processId': pid,
+      'processSessionId': _appProcessSessionId,
+      'lifecycleAt': DateTime.now().toIso8601String(),
+      ..._runtimeSnapshot(),
+    };
     unawaited(
-      ref.read(appDiagnosticsServiceProvider).logEvent(
+      diagnostics.logEvent(
         scope: 'app',
         event: 'lifecycle',
+        data: snapshot,
+      ),
+    );
+    unawaited(
+      diagnostics.recordAppSessionSnapshot(
+        phase: 'lifecycle',
         data: <String, Object?>{
-          'state': state.name,
-          'processId': pid,
-          'processSessionId': _appProcessSessionId,
+          'lastLifecycleState': state.name,
+          ...snapshot,
         },
       ),
     );
@@ -242,6 +308,17 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     )) {
       _backgroundDrainEntered = true;
       unawaited(
+        diagnostics.logEvent(
+          scope: 'app',
+          event: 'background_drain_requested',
+          data: <String, Object?>{
+            'state': state.name,
+            'reason': 'app_${state.name}',
+            ..._runtimeSnapshot(),
+          },
+        ),
+      );
+      unawaited(
         ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
               reason: 'app_${state.name}',
             ),
@@ -251,13 +328,26 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
 
   @override
   void didHaveMemoryPressure() {
+    final diagnostics = ref.read(appDiagnosticsServiceProvider);
+    final snapshot = <String, Object?>{
+      'processId': pid,
+      'processSessionId': _appProcessSessionId,
+      'memoryPressureAt': DateTime.now().toIso8601String(),
+      ..._runtimeSnapshot(),
+    };
     unawaited(
-      ref.read(appDiagnosticsServiceProvider).logEvent(
+      diagnostics.logEvent(
         scope: 'app',
         event: 'memory_pressure',
+        data: snapshot,
+      ),
+    );
+    unawaited(
+      diagnostics.recordAppSessionSnapshot(
+        phase: 'memory_pressure',
         data: <String, Object?>{
-          'processId': pid,
-          'processSessionId': _appProcessSessionId,
+          'lastLifecycleState': 'memory_pressure',
+          ...snapshot,
         },
       ),
     );
@@ -414,6 +504,7 @@ class _ThermalNotificationListenerState
     ref.listen(aiCoolingStatusProvider, (previous, next) {
       final messagesEnabled = ref.read(aiThermalMessagesEnabledProvider);
       final overlay = rootNavigatorKey.currentState?.overlay;
+      final localizedMessage = localizedAiCoolingMessage(context, next);
       final attempt = evaluateThermalTopMessageAttempt(
         previous,
         next,
@@ -435,13 +526,13 @@ class _ThermalNotificationListenerState
               'kind': next.kind.name,
               'messagesEnabled': messagesEnabled,
               'hasOverlay': overlay != null,
-              'message': next.message,
+              'message': localizedMessage,
             },
           ),
         );
       }
       if (attempt != ThermalTopMessageAttemptResult.shown ||
-          next.message == null ||
+          localizedMessage == null ||
           overlay == null) {
         return;
       }
@@ -451,11 +542,12 @@ class _ThermalNotificationListenerState
         }
         AppTopNotification.showOnOverlay(
           overlay,
-          message: next.message!,
+          message: localizedMessage,
           tone: next.kind == AiCoolingStatusKind.critical
               ? AppTopNotificationTone.error
               : AppTopNotificationTone.warning,
           duration: thermalTopMessageDuration(next.kind),
+          icon: localizedAiCoolingIcon(next),
         );
       });
     });

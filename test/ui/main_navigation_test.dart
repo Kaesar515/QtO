@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/state/app_shell_controller.dart';
 
 import '../helpers/widget_test_harness.dart';
 
@@ -101,6 +104,7 @@ void main() {
     double textScale = 1,
     List<AiSuggestionEntry> suggestions = const <AiSuggestionEntry>[],
     Widget notesBody = const _PlaceholderBranchScreen('Notes branch'),
+    List<Override> overrides = const <Override>[],
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -112,6 +116,16 @@ void main() {
     final router = GoRouter(
       initialLocation: '/notes',
       routes: <RouteBase>[
+        GoRoute(
+          path: '/settings',
+          builder: (context, state) =>
+              const _PlaceholderBranchScreen('Settings route'),
+        ),
+        GoRoute(
+          path: '/settings/ai',
+          builder: (context, state) =>
+              const _PlaceholderBranchScreen('AI settings route'),
+        ),
         StatefulShellRoute.indexedStack(
           builder: (context, state, navigationShell) => MainNavigation(
             navigationShell: navigationShell,
@@ -174,6 +188,7 @@ void main() {
             (ref) => Stream.value(suggestions),
           ),
           currentAiModelLabelProvider.overrideWithValue('Gemma 4 E2B'),
+          ...overrides,
         ],
         child: MaterialApp.router(
           locale: locale,
@@ -282,6 +297,47 @@ void main() {
       await pumpTestFrames(tester);
 
       expect(find.text('kept alive'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'settings drawer keeps Security and adds Thermal & Performance shortcut',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        overrides: <Override>[
+          aiCoolingStatusProvider.overrideWith(
+            (ref) => const AiCoolingStatus(
+              kind: AiCoolingStatusKind.hot,
+              label: 'Cooling down',
+              message: 'Device hot.',
+            ),
+          ),
+          aiRuntimeControlStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiRuntimeControlStatus(
+                residency: AiRuntimeResidency.loaded,
+                backgroundQueuePaused: false,
+              ),
+            ),
+          ),
+        ],
+      );
+
+      openAppShellSettingsPanel();
+      await pumpTestFrames(tester);
+
+      expect(find.text('Thermal & Performance'), findsOneWidget);
+      expect(find.text('Security & Privacy'), findsOneWidget);
+      expect(find.text('Cooling down'), findsOneWidget);
+
+      await tapVisible(tester, find.text('Thermal & Performance'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('AI settings route'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

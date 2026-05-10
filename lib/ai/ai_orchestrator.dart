@@ -102,6 +102,36 @@ String _encodeFailurePayload({
   });
 }
 
+const int aiRuntimeProfileTimeoutMinMs = 30000;
+const int aiRuntimeProfileTimeoutMaxMs = 480000;
+
+int? encodedAiRuntimeProfileTimeoutMs(Duration? requestTimeout) {
+  if (requestTimeout == null) {
+    return null;
+  }
+  return requestTimeout.inMilliseconds.clamp(
+    aiRuntimeProfileTimeoutMinMs,
+    aiRuntimeProfileTimeoutMaxMs,
+  );
+}
+
+String buildAiRuntimeProfileWithTimeout({
+  required String baseRuntimeProfile,
+  Duration? requestTimeout,
+}) {
+  final segments = baseRuntimeProfile
+      .split(';')
+      .map((segment) => segment.trim())
+      .where((segment) => segment.isNotEmpty)
+      .where((segment) => !segment.startsWith('litert_timeout_ms='))
+      .toList(growable: true);
+  final encodedTimeoutMs = encodedAiRuntimeProfileTimeoutMs(requestTimeout);
+  if (encodedTimeoutMs != null) {
+    segments.add('litert_timeout_ms=$encodedTimeoutMs');
+  }
+  return segments.join(';');
+}
+
 class AiOrchestrator implements AiRuntimeEngine {
   static final AiOrchestrator _instance = AiOrchestrator._internal();
   static const MethodChannel _bundledModelAssetChannel =
@@ -273,17 +303,10 @@ class AiOrchestrator implements AiRuntimeEngine {
     required String baseRuntimeProfile,
     Duration? requestTimeout,
   }) {
-    final segments = baseRuntimeProfile
-        .split(';')
-        .map((segment) => segment.trim())
-        .where((segment) => segment.isNotEmpty)
-        .where((segment) => !segment.startsWith('litert_timeout_ms='))
-        .toList(growable: true);
-    if (requestTimeout != null) {
-      final boundedMs = requestTimeout.inMilliseconds.clamp(30000, 240000);
-      segments.add('litert_timeout_ms=$boundedMs');
-    }
-    return segments.join(';');
+    return buildAiRuntimeProfileWithTimeout(
+      baseRuntimeProfile: baseRuntimeProfile,
+      requestTimeout: requestTimeout,
+    );
   }
 
   Future<void> _cancelActiveWorkAndKillIsolateIfNeeded({
@@ -489,11 +512,14 @@ class AiOrchestrator implements AiRuntimeEngine {
       if (modelSizeBytes != null) 'modelSizeBytes': modelSizeBytes,
       'nativeLogPath': nativeLogPath,
       'nativeLogExists': nativeLogExists,
-      if (nativeLogBytes != null) 'nativeLogBytes': nativeLogBytes,
-      if (requestTimeout != null)
-        'requestTimeoutMs': requestTimeout.inMilliseconds,
-    };
-  }
+        if (nativeLogBytes != null) 'nativeLogBytes': nativeLogBytes,
+        if (requestTimeout != null)
+          'requestTimeoutMs': requestTimeout.inMilliseconds,
+        if (requestTimeout != null)
+          'runtimeProfileTimeoutMs':
+              encodedAiRuntimeProfileTimeoutMs(requestTimeout),
+      };
+    }
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {

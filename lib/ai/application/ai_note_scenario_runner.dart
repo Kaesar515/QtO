@@ -197,8 +197,20 @@ class AiNoteScenarioRunner {
     var heatGuardCount = 0;
     var gpuRuntimeTroubleCount = 0;
     var gpuDemotedForRun = false;
+    diagnostics.setAppSessionContext(<String, Object?>{
+      'activeScenarioRunId': runId,
+      'activeScenarioMode': mode.analyticsValue,
+    });
+    await diagnostics.recordAppSessionSnapshot(
+      phase: 'scenario_run_started',
+      data: <String, Object?>{
+        'activeScenarioRunId': runId,
+        'activeScenarioMode': mode.analyticsValue,
+      },
+    );
+    try {
 
-    await diagnostics.logEvent(
+      await diagnostics.logEvent(
       scope: 'ai.scenario',
       event: 'run_started',
       data: <String, Object?>{
@@ -505,8 +517,20 @@ class AiNoteScenarioRunner {
         'jsonPath': export.jsonPath,
       },
     );
-
-    return export;
+      return export;
+    } finally {
+      diagnostics.clearAppSessionContextKeys(const <String>[
+        'activeScenarioRunId',
+        'activeScenarioMode',
+      ]);
+      await diagnostics.recordAppSessionSnapshot(
+        phase: 'scenario_run_context_cleared',
+        data: <String, Object?>{
+          'lastScenarioRunId': runId,
+          'lastScenarioMode': mode.analyticsValue,
+        },
+      );
+    }
   }
 
   Future<int> cleanupScenarioNotes() async {

@@ -17,11 +17,15 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
+import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
+import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
@@ -161,6 +165,18 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       queueStatus: queueStatus,
       workStatus: workStatus,
     );
+    final runtimeActive =
+        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
+    final runtimeBadgeLabel = runtimeActive
+        ? coolingStatus.isVisible &&
+                coolingStatus.kind != AiCoolingStatusKind.quickBreak
+            ? l10n.aiInboxActiveWithStatus(
+                localizedAiCoolingLabel(context, coolingStatus),
+              )
+            : l10n.aiInboxActiveLabel
+        : l10n.aiInboxInactiveLabel;
+    final hasPendingRuntimeWork =
+        (queueStatus?.activeCount ?? 0) > 0 || (queueStatus?.queuedCount ?? 0) > 0;
     final heroSummary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -182,15 +198,13 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               label: '${suggestions.length} ${l10n.aiInboxPendingLabel}',
               color: AppTheme.primary,
             ),
-            if (activeAiNotes.isNotEmpty)
-              _HeaderBadge(
-                icon: Icons.hourglass_top_rounded,
-                label: coolingStatus.isVisible &&
-                        coolingStatus.kind != AiCoolingStatusKind.quickBreak
-                    ? 'AI Active, ${coolingStatus.label}'
-                    : l10n.aiInboxActiveLabel,
-                color: activeBadgeColor,
-              ),
+            _HeaderBadge(
+              icon: runtimeActive
+                  ? Icons.hourglass_top_rounded
+                  : Icons.pause_circle_outline_rounded,
+              label: runtimeBadgeLabel,
+              color: activeBadgeColor,
+            ),
             if ((queueStatus?.queuedCount ?? 0) > 0 ||
                 (queueStatus?.activeCount ?? 0) > 0)
               _HeaderBadge(
@@ -231,6 +245,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                         : null,
                   );
                   const menuButton = AppIconActionButton(
+                    key: ValueKey('inbox-settings-menu'),
                     icon: Icons.menu_rounded,
                     onTap: openAppShellSettingsPanel,
                     surface: false,
@@ -242,16 +257,21 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        heroSummary,
-                        const SizedBox(height: 12),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: runtimeControl),
+                            Expanded(child: heroSummary),
                             const SizedBox(width: 12),
                             menuButton,
                           ],
                         ),
+                        if (runtimeControlPresentation.hasAction) ...[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: runtimeControl,
+                          ),
+                        ],
                       ],
                     );
                   }
@@ -260,9 +280,16 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     children: [
                       Expanded(child: heroSummary),
                       const SizedBox(width: 12),
-                      runtimeControl,
-                      const SizedBox(width: 12),
-                      menuButton,
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          menuButton,
+                          if (runtimeControlPresentation.hasAction) ...[
+                            const SizedBox(height: 12),
+                            runtimeControl,
+                          ],
+                        ],
+                      ),
                     ],
                   );
                 },
@@ -280,6 +307,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                 queueStatus: queueStatus,
                 failedCount: retryableAiNotes,
                 coolingStatus: coolingStatus,
+                showLoadReminder:
+                    !runtimeActive && hasPendingRuntimeWork,
               ),
             ),
           ),
@@ -344,13 +373,13 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     padding: const EdgeInsets.only(bottom: 16),
                     child: _AiActivityCard(
                       note: note,
+                      coolingStatus: coolingStatus,
+                      runtimeControlStatus: runtimeControlStatus,
                       onOpenStatus: () => _openReviewSheet(context, ref, note),
-                      onRetry: note.aiStatus == AiNoteStatus.failed ||
-                              note.aiStatus == AiNoteStatus.retrying
+                      onRetry: note.aiStatus == AiNoteStatus.failed
                           ? () => _retryNoteAi(context, ref, note)
                           : null,
-                      onDismiss: note.aiStatus == AiNoteStatus.failed ||
-                              note.aiStatus == AiNoteStatus.retrying
+                      onDismiss: note.aiStatus == AiNoteStatus.failed
                           ? () => _dismissNoteAiFailure(context, ref, note)
                           : null,
                     ),
@@ -628,29 +657,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     WidgetRef ref,
     AiRuntimeControlAction action,
   ) async {
-    try {
-      switch (action) {
-        case AiRuntimeControlAction.load:
-          return await ref.read(loadAiRuntimeControlProvider)();
-        case AiRuntimeControlAction.unload:
-          return await ref.read(unloadAiRuntimeControlProvider)();
-        case AiRuntimeControlAction.pauseQueue:
-          return await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
-        case AiRuntimeControlAction.resumeQueue:
-          return await ref.read(setAiRuntimeQueuePausedControlProvider)(false);
-        case AiRuntimeControlAction.none:
-          return;
-      }
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      AppTopNotification.show(
-        context,
-        message: '$error',
-        tone: AppTopNotificationTone.warning,
-      );
+    final confirmed = await showAiRuntimeControlConfirmationDialog(
+      context,
+      action,
+    );
+    if (!confirmed || !context.mounted) {
+      return;
     }
+    await runAiRuntimeControlActionWithFeedback(context, ref, action);
   }
 }
 
@@ -697,11 +711,13 @@ class _AiQueueStatusPanel extends StatelessWidget {
     required this.queueStatus,
     required this.failedCount,
     required this.coolingStatus,
+    required this.showLoadReminder,
   });
 
   final AiNoteQueueStatus? queueStatus;
   final int failedCount;
   final AiCoolingStatus coolingStatus;
+  final bool showLoadReminder;
 
   @override
   Widget build(BuildContext context) {
@@ -716,6 +732,19 @@ class _AiQueueStatusPanel extends StatelessWidget {
       '$queued queued${maxQueued > 0 ? '/$maxQueued' : ''}',
       if (failedCount > 0) '$failedCount retryable',
     ].join(' • ');
+
+    final suppressActiveCount = showLoadReminder ||
+        coolingStatus.kind == AiCoolingStatusKind.hot ||
+        coolingStatus.kind == AiCoolingStatusKind.critical ||
+        coolingStatus.kind == AiCoolingStatusKind.quickBreak;
+    final effectiveStatusText = <String>[
+      if (!suppressActiveCount && processing > 0) '$processing active',
+      if (queued > 0 || processing == 0)
+        '$queued queued${maxQueued > 0 ? '/$maxQueued' : ''}',
+      if (failedCount > 0) '$failedCount retryable',
+    ].join(' • ');
+    final queueStatusText =
+        effectiveStatusText.isNotEmpty ? effectiveStatusText : statusText;
 
     return GlassCard(
       padding: const EdgeInsets.all(12),
@@ -733,36 +762,57 @@ class _AiQueueStatusPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'AI notes',
+                  localizedText(
+                    context,
+                    en: 'AI notes',
+                    ar: 'ملاحظات الذكاء',
+                    de: 'KI-Notizen',
+                    ru: 'Заметки ИИ',
+                  ),
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  statusText,
+                  queueStatusText,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.74),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (showLoadReminder) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    appL10n(context).aiInboxLoadToContinuePendingWork,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color:
+                          theme.colorScheme.onSurface.withValues(alpha: 0.82),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 if (coolingStatus.isVisible) ...[
                   const SizedBox(height: 8),
-                  _QueueDetailChip(label: coolingStatus.label ?? 'Cooling down'),
-                  if (coolingStatus.message != null) ...[
+                  _QueueDetailChip(
+                    label: localizedAiCoolingLabel(context, coolingStatus),
+                  ),
+                  if (localizedAiCoolingMessage(context, coolingStatus) !=
+                      null) ...[
                     const SizedBox(height: 6),
                     Text(
-                      coolingStatus.message!,
+                      localizedAiCoolingMessage(context, coolingStatus)!,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color:
                             theme.colorScheme.onSurface.withValues(alpha: 0.76),
                       ),
                     ),
                   ],
-                  if (coolingStatus.timerLabel != null) ...[
+                  if (localizedAiCoolingTimerLabel(context, coolingStatus) !=
+                      null) ...[
                     const SizedBox(height: 6),
                     Text(
-                      coolingStatus.timerLabel!,
+                      localizedAiCoolingTimerLabel(context, coolingStatus)!,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -871,42 +921,28 @@ class _InboxRuntimeControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppTheme.softSurfaceColor(context),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: AppTheme.borderColorFor(context, opacity: 0.86),
-            ),
-          ),
-          child: Text(
-            presentation.statusLabel,
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        if (presentation.hasAction) ...[
-          const SizedBox(height: 8),
-          FilledButton.tonal(
-            onPressed: onPressed,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-            ),
-            child: Text(
-              presentation.actionLabel!,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      ],
+    final actionLabel = presentation.hasAction
+        ? localizedAiRuntimeActionLabel(context, presentation.action)
+        : null;
+    final actionIcon = switch (presentation.action) {
+      AiRuntimeControlAction.load => Icons.play_arrow_rounded,
+      AiRuntimeControlAction.unload => Icons.eject_rounded,
+      AiRuntimeControlAction.pauseQueue => Icons.pause_rounded,
+      AiRuntimeControlAction.resumeQueue => Icons.play_arrow_rounded,
+      AiRuntimeControlAction.none => Icons.hourglass_disabled_rounded,
+    };
+    if (!presentation.hasAction) {
+      return const SizedBox.shrink();
+    }
+    return Tooltip(
+      message: actionLabel!,
+      child: AppIconActionButton(
+        icon: actionIcon,
+        onTap: onPressed,
+        active: presentation.action == AiRuntimeControlAction.load,
+        size: 42,
+        iconSize: 24,
+      ),
     );
   }
 }
@@ -942,12 +978,16 @@ class _InboxSectionHeader extends StatelessWidget {
 class _AiActivityCard extends StatelessWidget {
   const _AiActivityCard({
     required this.note,
+    required this.coolingStatus,
+    required this.runtimeControlStatus,
     required this.onOpenStatus,
     this.onRetry,
     this.onDismiss,
   });
 
   final Note note;
+  final AiCoolingStatus coolingStatus;
+  final AiRuntimeControlStatus runtimeControlStatus;
   final VoidCallback onOpenStatus;
   final VoidCallback? onRetry;
   final VoidCallback? onDismiss;
@@ -955,27 +995,12 @@ class _AiActivityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isFailure = note.aiStatus == AiNoteStatus.failed;
-    final isRetryable = isFailure || note.aiStatus == AiNoteStatus.retrying;
-    final isWorking = note.aiStatus == AiNoteStatus.processing ||
-        note.aiStatus == AiNoteStatus.queued;
-    final accent = isRetryable
-        ? Colors.redAccent
-        : isWorking
-            ? AppTheme.primary
-            : theme.colorScheme.onSurface;
-    final statusTitle = switch (note.aiStatus) {
-      AiNoteStatus.failed => 'AI needs another try',
-      AiNoteStatus.retrying => 'AI is waiting for retry',
-      AiNoteStatus.processing => 'AI is working on this note',
-      AiNoteStatus.queued => 'AI is queued',
-      _ => 'AI status',
-    };
-    final message = note.aiError?.trim().isNotEmpty == true
-        ? note.aiError!.trim()
-        : isFailure
-            ? 'AI could not finish this note.'
-            : 'This note is still being processed in the background.';
+    final presentation = deriveAiNoteActivityPresentation(
+      context,
+      note: note,
+      coolingStatus: coolingStatus,
+      runtimeControlStatus: runtimeControlStatus,
+    );
     return GlassCard(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -988,15 +1013,19 @@ class _AiActivityCard extends StatelessWidget {
                 width: 28,
                 height: 28,
                 decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
+                  color: presentation.accent.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
-                child: isWorking
-                    ? SlowPulseIndicator(color: accent, size: 6, haloSize: 14)
+                child: presentation.showPulse
+                    ? SlowPulseIndicator(
+                        color: presentation.accent,
+                        size: 6,
+                        haloSize: 14,
+                      )
                     : Icon(
-                        Icons.error_outline_rounded,
-                        color: accent,
+                        presentation.icon,
+                        color: presentation.accent,
                         size: 15,
                       ),
               ),
@@ -1016,9 +1045,9 @@ class _AiActivityCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      statusTitle,
+                      presentation.title,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: accent,
+                        color: presentation.accent,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1053,7 +1082,7 @@ class _AiActivityCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            message,
+            presentation.message,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(height: 1.35),

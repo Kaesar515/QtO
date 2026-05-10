@@ -36,6 +36,7 @@ class _FakeChatInference implements ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async {
     callCount++;
     lastPrompt = prompt;
@@ -53,6 +54,7 @@ class _FakeChatInference implements ChatInference {
     String prompt, {
     String? modelFileName,
     AiBackendType? backendType,
+    String? runtimeProfileOverride,
   }) async* {
     callCount++;
     lastPrompt = prompt;
@@ -116,6 +118,12 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
   final List<_DiagnosticsEntry> entries = <_DiagnosticsEntry>[];
 
   @override
+  Map<String, Object?>? get lastRecoveredDangerousOperation => null;
+
+  @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
+  @override
   Future<void> initialize() async {}
 
   @override
@@ -148,6 +156,32 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
 
   @override
   Future<void> clearTemporaryDiagnostics() async {}
+
+  @override
+  Future<void> beginDangerousOperation({
+    required String operation,
+    required String scope,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<void> endDangerousOperation() async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return null;
+  }
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
+    return null;
+  }
 
   @override
   List<AppDiagnosticEventRecord> recentEvents({
@@ -622,15 +656,14 @@ void main() {
       expect(inference.lastPrompt, isNull);
     });
 
-    test('newer chat message supersedes the older pending reply', () async {
+    test('blocks a newer chat message while an older reply is still pending',
+        () async {
       final inference = _FakeChatInference(
         streamResponses: const <List<String>>[
           <String>['Old reply'],
-          <String>['New reply'],
         ],
         streamDelays: const <Duration>[
           Duration(milliseconds: 40),
-          Duration.zero,
         ],
       );
       final service = AiChatService(
@@ -647,19 +680,22 @@ void main() {
         text: 'first',
       );
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      final secondSend = service.sendMessage(
-        conversationId: conversationId,
-        text: 'second',
+      await expectLater(
+        service.sendMessage(
+          conversationId: conversationId,
+          text: 'second',
+        ),
+        throwsA(isA<AiChatBusyException>()),
       );
-      await Future.wait([firstSend, secondSend]);
+      await firstSend;
 
       final messages = await repository.getMessages(conversationId);
 
-      expect(messages, hasLength(4));
-      expect(messages[1].status, AiChatMessageStatus.failed.value);
-      expect(messages[1].error, contains('newer message'));
-      expect(messages.last.content, 'New reply');
-      expect(messages.last.status, AiChatMessageStatus.sent.value);
+      expect(messages, hasLength(2));
+      expect(messages[1].content, 'Old reply');
+      expect(messages[1].status, AiChatMessageStatus.sent.value);
+      expect(messages[1].error, isNull);
+      expect(inference.callCount, 1);
     });
   });
 }

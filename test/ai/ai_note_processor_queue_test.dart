@@ -600,6 +600,93 @@ void main() {
       expect(note.refinedText, 'Call Sara tomorrow and prepare the report');
     });
 
+    test('holds queued note work while AI is manually unloaded', () async {
+      final noteId = await notesRepository.addNote(
+        'Blocked while unloaded',
+        'call Sara tomorrow and prepare the report',
+      );
+
+      await processor.setManualRuntimeProcessingBlocked(
+        true,
+        reason: 'AI is unloaded until you load it again.',
+      );
+      await processor.queueAndProcess(noteId);
+      await allowQueueToAdvance();
+
+      expect(inference.requestPayloads, isEmpty);
+      expect(processor.currentQueueStatus.queuedCount, 1);
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+      expect(
+        processor.currentQueueStatus.pauseReason,
+        contains('AI is unloaded'),
+      );
+
+      await processor.setManualRuntimeProcessingBlocked(false);
+      await allowQueueToAdvance();
+
+      expect(inference.requestPayloads, hasLength(1));
+      inference.releaseNext();
+      await allowQueueToAdvance();
+
+      final note = await notesRepository.getNoteById(noteId);
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+    });
+
+    test('yields an active note for runtime unload and keeps it queued', () async {
+      final yieldingInference = _YieldingNoteInference();
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: yieldingInference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        requestActiveInferenceCancel: (_) async {
+          yieldingInference.cancel();
+          return true;
+        },
+      );
+      final firstNoteId = await notesRepository.addNote(
+        'Unload me',
+        'call Sara tomorrow and prepare the report',
+      );
+      final secondNoteId = await notesRepository.addNote(
+        'Stay queued',
+        'prepare the report after the call',
+      );
+
+      final firstRun =
+          processor.queueAndProcess(firstNoteId, waitForCompletion: true);
+      await allowQueueToAdvance();
+      await processor.queueAndProcess(secondNoteId);
+      await allowQueueToAdvance();
+
+      await processor.setManualRuntimeProcessingBlocked(
+        true,
+        reason: 'AI is unloaded until you load it again.',
+      );
+
+      expect(
+        await processor.yieldActiveBackgroundWork(
+          reason: 'manual_runtime_unload',
+        ),
+        isTrue,
+      );
+      await allowQueueToAdvance();
+
+      expect(yieldingInference.callCount, 1);
+      expect(processor.currentQueueStatus.queuedCount, 2);
+      expect(processor.currentQueueStatus.activeCount, 0);
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+
+      await processor.setManualRuntimeProcessingBlocked(false);
+      await allowQueueToAdvance();
+
+      expect(yieldingInference.callCount, greaterThanOrEqualTo(2));
+      yieldingInference.cancel();
+      await firstRun;
+    });
+
     test('does not retry a known-route timeout blindly', () async {
       final timeoutInference = _RouteTimeoutNoteInference();
       processor = AiNoteProcessor(

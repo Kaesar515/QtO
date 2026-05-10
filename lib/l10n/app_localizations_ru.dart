@@ -232,7 +232,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get aiInboxActiveLabel => 'ИИ активен';
 
   @override
+  String get aiInboxInactiveLabel => 'ИИ неактивен';
+
+  @override
   String get aiInboxRetryableLabel => 'можно повторить';
+
+  @override
+  String get aiInboxLoadToContinuePendingWork =>
+      'Загрузите ИИ, чтобы продолжить ожидающую работу.';
 
   @override
   String get aiInboxSectionActivityTitle => 'Активность ИИ';
@@ -405,6 +412,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get panelArchiveSubtitle => 'Архивные заметки';
+
+  @override
+  String get panelThermalTitle => 'Термозащита и производительность';
 
   @override
   String get panelSecurityTitle => 'Безопасность и приватность';
@@ -782,6 +792,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Сначала напишите или скажите текст, затем отправьте его.';
 
   @override
+  String get aiChatBusyMessage =>
+      'ИИ всё ещё отвечает. Подождите, пока он закончит.';
+
+  @override
   String get aiChatReplyFailed => 'Ответ не получен';
 
   @override
@@ -881,4 +895,81 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get aiChatStartNewChatAction => 'Начать новый чат';
+
+  @override
+  String aiInboxActiveWithStatus(Object status) {
+    return 'ИИ активен, $status';
+  }
+
+  @override
+  String get aiRuntimeLoadAction => 'Загрузить ИИ';
+
+  @override
+  String get aiRuntimeUnloadAction => 'Выгрузить ИИ';
+
+  @override
+  String get aiRuntimePauseQueueAction => 'Пауза очереди';
+
+  @override
+  String get aiRuntimeResumeQueueAction => 'Продолжить очередь';
+
+  @override
+  String get aiRuntimeLoadDialogTitle => 'Загрузить ИИ?';
+
+  @override
+  String get aiRuntimeLoadDialogMessage =>
+      'QtO сейчас загрузит локальную модель ИИ. Это может занять несколько секунд и использовать память.';
+
+  @override
+  String get aiRuntimeUnloadDialogTitle => 'Выгрузить ИИ?';
+
+  @override
+  String get aiRuntimeUnloadDialogMessage =>
+      'Текущая работа ИИ остановится, а ожидающие заметки будут ждать, пока вы снова не загрузите ИИ.';
+
+  @override
+  String get aiRuntimeStatusResting => 'ИИ отдыхает';
+
+  @override
+  String get aiRuntimeStatusLoading => 'Загрузка ИИ';
+
+  @override
+  String get aiRuntimeStatusUnloading => 'Выгрузка ИИ';
+
+  @override
+  String get aiRuntimeStatusLoaded => 'ИИ загружен';
+
+  @override
+  String get aiRuntimeStatusUnloaded => 'ИИ выгружен';
+
+  @override
+  String get aiCoolingQuickBreakLabel => 'Короткая пауза на охлаждение';
+
+  @override
+  String get aiCoolingWarmLabel =>
+      'Устройство немного тёплое. Безопасный режим ИИ активен.';
+
+  @override
+  String get aiCoolingDownLabel => 'Охлаждение';
+
+  @override
+  String get aiCoolingQuickBreakMessage =>
+      'QtO делает короткую паузу на охлаждение между задачами заметок.';
+
+  @override
+  String get aiCoolingWarmMessage =>
+      'Устройство немного тёплое, что нормально при локальной работе ИИ. При необходимости QtO сделает паузу на охлаждение. Короткий перерыв необязателен.';
+
+  @override
+  String get aiCoolingHotMessage =>
+      'Устройство горячее обычного. QtO делает короткую паузу на охлаждение, чтобы защитить производительность и батарею.';
+
+  @override
+  String get aiCoolingCriticalMessage =>
+      'Устройство слишком горячее. ИИ остаётся на паузе, пока не остынет.';
+
+  @override
+  String aiCoolingTimerRemaining(Object time) {
+    return 'Охлаждение: осталось $time';
+  }
 }
