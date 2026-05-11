@@ -350,6 +350,7 @@ void main() {
 
     expect(find.text('AI Settings'), findsOneWidget);
     expect(find.textContaining('Gemma 4 E2B'), findsOneWidget);
+    expect(find.text('Thermal & Safety'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Maintenance Tools'),
       300,
@@ -1114,7 +1115,7 @@ void main() {
 
     expect(
       find.textContaining(
-        'Run speed benchmark when you want practical LiteRT CPU-vs-GPU timing numbers on this device.',
+        'Run speed benchmark when you want practical LiteRT timing.',
       ),
       findsOneWidget,
     );

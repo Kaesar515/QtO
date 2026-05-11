@@ -246,6 +246,45 @@ void main() {
     await cleanupWidgetTest(tester);
   });
 
+  testWidgets('AiNoteReviewSheet attaches provided scroll controller', (
+    tester,
+  ) async {
+    final note = _testNote(
+      id: 204,
+      title: 'Controller note',
+      originalText: 'messy',
+      refinedText: 'clean',
+    );
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(const <AiSuggestionEntry>[])),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(
+              note: note,
+              scrollController: controller,
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    final scrollView = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView).first,
+    );
+    expect(scrollView.controller, same(controller));
+
+    await cleanupWidgetTest(tester);
+  });
+
   testWidgets('AiNoteReviewSheet select all enables bulk action buttons',
       (tester) async {
     final note = _testNote(

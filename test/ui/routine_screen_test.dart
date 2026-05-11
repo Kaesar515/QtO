@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/routine_screen.dart';
 
@@ -157,6 +158,42 @@ void main() {
 
       expect(menuButton.size, 44);
       expect(menuButton.iconSize, 24);
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('routine header uses inline count text instead of the pill badge',
+        (tester) async {
+      await pumpRoutineScreen(tester);
+
+      expect(find.text('0/0'), findsOneWidget);
+      expect(find.byType(AppHeaderMetricBadge), findsNothing);
+
+      final titleRect = tester.getRect(find.text('Routine'));
+      final countRect = tester.getRect(find.text('0/0'));
+      final countText = tester.widget<Text>(find.text('0/0'));
+      final countContext = tester.element(find.text('0/0'));
+
+      expect((countRect.center.dy - titleRect.center.dy).abs(), lessThan(18));
+      expect(countRect.left, greaterThan(titleRect.right - 8));
+      expect(
+        countText.style?.color,
+        Theme.of(countContext).colorScheme.onSurface,
+      );
+      expect(countText.style?.fontSize, 16);
+      expect(countText.style?.fontWeight, FontWeight.w700);
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('switching routine days does not flash a central loading spinner',
+        (tester) async {
+      await pumpRoutineScreen(tester);
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
 
       await cleanupRoutineScreen(tester);
     });

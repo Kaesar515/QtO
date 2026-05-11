@@ -6,16 +6,15 @@ import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
-import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/ai_repository.dart';
-import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
@@ -44,6 +43,84 @@ final pendingSuggestionCountProvider =
 
 final inboxNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   return ref.watch(notesRepositoryProvider).watchActiveNotes();
+});
+
+final inboxNotesByIdProvider = Provider.autoDispose<AsyncValue<Map<int, Note>>>((
+  ref,
+) {
+  final notesAsync = ref.watch(inboxNotesProvider);
+  return notesAsync.whenData(
+    (notes) => {for (final note in notes) note.id: note},
+  );
+});
+
+final inboxPendingSuggestionSectionsProvider =
+    Provider.autoDispose<AsyncValue<List<_PendingSuggestionSection>>>((ref) {
+  final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
+  final notesAsync = ref.watch(inboxNotesProvider);
+  return suggestionsAsync.when(
+    data: (suggestions) => notesAsync.when(
+      data: (notes) => AsyncValue.data(
+        _buildPendingSuggestionSections(
+          suggestions,
+          {for (final note in notes) note.id: note},
+        ),
+      ),
+      loading: () => const AsyncValue.loading(),
+      error: AsyncValue.error,
+    ),
+    loading: () => const AsyncValue.loading(),
+    error: AsyncValue.error,
+  );
+});
+
+final inboxPendingSuggestionItemsProvider =
+    Provider.autoDispose<AsyncValue<List<_PendingSuggestionListItem>>>((ref) {
+  final sectionsAsync = ref.watch(inboxPendingSuggestionSectionsProvider);
+  return sectionsAsync.whenData(_flattenPendingSuggestionSections);
+});
+
+final inboxActivityNotesProvider = Provider.autoDispose<AsyncValue<List<Note>>>((
+  ref,
+) {
+  final notesAsync = ref.watch(inboxNotesProvider);
+  final pendingSectionsAsync = ref.watch(inboxPendingSuggestionSectionsProvider);
+  return notesAsync.when(
+    data: (notes) => pendingSectionsAsync.when(
+      data: (pendingSections) {
+        final pendingSuggestionNoteIds = {
+          for (final section in pendingSections) section.noteId,
+        };
+        final activity = notes
+            .where(
+              (note) =>
+                  _isInboxActivityStatus(note.aiStatus) &&
+                  !pendingSuggestionNoteIds.contains(note.id),
+            )
+            .toList(growable: false)
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        return AsyncValue.data(activity);
+      },
+      loading: () => const AsyncValue.loading(),
+      error: AsyncValue.error,
+    ),
+    loading: () => const AsyncValue.loading(),
+    error: AsyncValue.error,
+  );
+});
+
+final inboxRetryableActivityCountProvider =
+    Provider.autoDispose<AsyncValue<int>>((ref) {
+  final activityAsync = ref.watch(inboxActivityNotesProvider);
+  return activityAsync.whenData(
+    (notes) => notes
+        .where(
+          (note) =>
+              note.aiStatus == AiNoteStatus.failed ||
+              note.aiStatus == AiNoteStatus.retrying,
+        )
+        .length,
+  );
 });
 
 typedef CreateAiChatConversation = Future<int> Function();
@@ -83,17 +160,23 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   String _lastScrollDirection = 'idle';
   final InboxFrameStats _scrollFrameStats = InboxFrameStats();
   late final NotesFrameSampler _frameSampler;
+  late final bool _diagnosticsEnabled;
 
   @override
   void initState() {
     super.initState();
+    _diagnosticsEnabled = ref.read(uiPerformanceDiagnosticsEnabledProvider);
     _frameSampler = ref.read(inboxFrameSamplerProvider);
-    _frameSampler.addListener(_handleFrameSamples);
+    if (_diagnosticsEnabled) {
+      _frameSampler.addListener(_handleFrameSamples);
+    }
   }
 
   @override
   void dispose() {
-    _frameSampler.removeListener(_handleFrameSamples);
+    if (_diagnosticsEnabled) {
+      _frameSampler.removeListener(_handleFrameSamples);
+    }
     super.dispose();
   }
 
@@ -109,44 +192,47 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   @override
   Widget build(BuildContext context) {
     _recordScreenBuild();
-    final ref = this.ref;
-    final l10n = appL10n(context);
-    final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
-    final notesAsync = ref.watch(inboxNotesProvider);
-    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
-    final coolingStatus = ref.watch(aiCoolingStatusProvider);
-    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
-    final runtimeControlStatus =
-        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
-            const AiRuntimeControlStatus(
-              residency: AiRuntimeResidency.unloaded,
-              backgroundQueuePaused: false,
-            );
+    ref.listen<AsyncValue<Map<int, Note>>>(inboxNotesByIdProvider, (
+      previous,
+      next,
+    ) {
+      final notesById = next.valueOrNull;
+      if (notesById != null && mounted) {
+        _maybeOpenInitialReview(context, notesById);
+      }
+    });
 
     return Scaffold(
       body: SafeArea(
-        child: suggestionsAsync.when(
-          data: (suggestions) => notesAsync.when(
-            data: (notes) => _buildContent(
-              context,
-              ref,
-              suggestions,
-              notes,
-              queueStatus,
-              coolingStatus,
-              workStatus,
-              runtimeControlStatus,
-              l10n,
-            ),
-            loading: () => const Center(
-              child: CircularProgressIndicator(color: AppTheme.primary),
-            ),
-            error: (error, _) => Center(child: Text('Error: $error')),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: CustomScrollView(
+            slivers: [
+              _InboxHeroSliver(
+                onRuntimeAction: (action) =>
+                    _handleRuntimeControlAction(context, ref, action),
+              ),
+              const _InboxQueuePanelSliver(),
+              _InboxContentSlivers(
+                onOpenReview: (note, {noteRevisionOverride}) =>
+                    _openReviewSheet(
+                  context,
+                  ref,
+                  note,
+                  noteRevisionOverride: noteRevisionOverride,
+                ),
+                onRetry: (note) => _retryNoteAi(context, ref, note),
+                onDismiss: (note) => _dismissNoteAiFailure(context, ref, note),
+                onConfirmSuggestion: (suggestion) =>
+                    _confirmSuggestion(context, ref, suggestion),
+                onRejectSuggestion: (suggestion) =>
+                    _rejectSuggestion(ref, suggestion),
+                onActivityBuildReported: _recordActivityCardBuild,
+                onSuggestionBuildReported: _recordSuggestionRowBuild,
+              ),
+              SliverToBoxAdapter(child: SizedBox(height: 100)),
+            ],
           ),
-          loading: () => const Center(
-            child: CircularProgressIndicator(color: AppTheme.primary),
-          ),
-          error: (error, _) => Center(child: Text('Error: $error')),
         ),
       ),
       floatingActionButton: FloatingActionButton(
@@ -156,343 +242,6 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         child: const Icon(Icons.chat_bubble_rounded, size: 28),
       ),
     );
-  }
-
-  Widget _buildContent(
-    BuildContext context,
-    WidgetRef ref,
-    List<AiSuggestionEntry> suggestions,
-    List<Note> notes,
-    AiNoteQueueStatus? queueStatus,
-    AiCoolingStatus coolingStatus,
-    AiWorkSchedulerStatus? workStatus,
-    AiRuntimeControlStatus runtimeControlStatus,
-    AppLocalizations l10n,
-  ) {
-    final width = MediaQuery.sizeOf(context).width;
-    final horizontalInset = responsiveHorizontalInset(width);
-    final activeBadgeColor = _aiActiveBadgeColor(context);
-    final notesById = {for (final note in notes) note.id: note};
-    final pendingSections = _buildPendingSuggestionSections(
-      suggestions,
-      notesById,
-    );
-    final pendingSuggestionItems = _flattenPendingSuggestionSections(
-      pendingSections,
-    );
-    final pendingSuggestionNoteIds = {
-      for (final section in pendingSections) section.noteId,
-    };
-    final activeAiNotes = notes
-        .where(
-          (note) =>
-              _isInboxActivityStatus(note.aiStatus) &&
-              !pendingSuggestionNoteIds.contains(note.id),
-        )
-        .toList(growable: false)
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final retryableAiNotes = activeAiNotes
-        .where(
-          (note) =>
-              note.aiStatus == AiNoteStatus.failed ||
-              note.aiStatus == AiNoteStatus.retrying,
-        )
-        .length;
-    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
-      controlStatus: runtimeControlStatus,
-      coolingStatus: coolingStatus,
-      queueStatus: queueStatus,
-      workStatus: workStatus,
-    );
-    final runtimeActive =
-        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
-    final runtimeBadgeLabel = runtimeActive
-        ? coolingStatus.isVisible &&
-                coolingStatus.kind != AiCoolingStatusKind.quickBreak
-            ? l10n.aiInboxActiveWithStatus(
-                localizedAiCoolingLabel(context, coolingStatus),
-              )
-            : l10n.aiInboxActiveLabel
-        : l10n.aiInboxInactiveLabel;
-    final hasPendingRuntimeWork =
-        (queueStatus?.activeCount ?? 0) > 0 || (queueStatus?.queuedCount ?? 0) > 0;
-    final heroSummary = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          l10n.aiInboxTitle,
-          style: const TextStyle(
-            fontSize: 30,
-            fontWeight: FontWeight.bold,
-            letterSpacing: -0.5,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            _HeaderBadge(
-              icon: Icons.auto_awesome,
-              label: '${suggestions.length} ${l10n.aiInboxPendingLabel}',
-              color: AppTheme.primary,
-            ),
-            _HeaderBadge(
-              icon: runtimeActive
-                  ? Icons.hourglass_top_rounded
-                  : Icons.pause_circle_outline_rounded,
-              label: runtimeBadgeLabel,
-              color: activeBadgeColor,
-            ),
-            if ((queueStatus?.queuedCount ?? 0) > 0 ||
-                (queueStatus?.activeCount ?? 0) > 0)
-              _HeaderBadge(
-                icon: Icons.queue_rounded,
-                label: _queueHeaderLabel(queueStatus),
-                color: activeBadgeColor,
-              ),
-            if (retryableAiNotes > 0)
-              _HeaderBadge(
-                icon: Icons.error_outline_rounded,
-                label: '$retryableAiNotes ${l10n.aiInboxRetryableLabel}',
-                color: Colors.redAccent,
-              ),
-          ],
-        ),
-      ],
-    );
-    _maybeOpenInitialReview(context, notesById);
-
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) => _handleScrollNotification(
-        notification,
-        suggestions: suggestions,
-        activeAiNotes: activeAiNotes,
-        pendingSuggestionGroups: pendingSections.length,
-      ),
-      child: CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.all(horizontalInset),
-            child: GlassCard(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final compactHeader = constraints.maxWidth < 360;
-                  final runtimeControl = _InboxRuntimeControl(
-                    presentation: runtimeControlPresentation,
-                    onPressed: runtimeControlPresentation.hasAction
-                        ? () => _handleRuntimeControlAction(
-                              context,
-                              ref,
-                              runtimeControlPresentation.action,
-                            )
-                        : null,
-                  );
-                  const menuButton = AppIconActionButton(
-                    key: ValueKey('inbox-settings-menu'),
-                    icon: Icons.menu_rounded,
-                    onTap: openAppShellSettingsPanel,
-                    surface: false,
-                    size: 36,
-                    iconSize: 30,
-                    borderRadius: 14,
-                  );
-                  if (compactHeader) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: heroSummary),
-                            const SizedBox(width: 12),
-                            menuButton,
-                          ],
-                        ),
-                        if (runtimeControlPresentation.hasAction) ...[
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: runtimeControl,
-                          ),
-                        ],
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: heroSummary),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          menuButton,
-                          if (runtimeControlPresentation.hasAction) ...[
-                            const SizedBox(height: 12),
-                            runtimeControl,
-                          ],
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-        if ((queueStatus?.queuedCount ?? 0) > 0 ||
-            (queueStatus?.activeCount ?? 0) > 0 ||
-            retryableAiNotes > 0)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 0),
-              child: _AiQueueStatusPanel(
-                queueStatus: queueStatus,
-                failedCount: retryableAiNotes,
-                coolingStatus: coolingStatus,
-                showLoadReminder:
-                    !runtimeActive && hasPendingRuntimeWork,
-              ),
-            ),
-          ),
-        if (activeAiNotes.isEmpty && pendingSections.isEmpty)
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(48),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.inbox_outlined,
-                      size: 64,
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.24),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      l10n.aiInboxAllClearTitle,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurface.withValues(alpha: 0.4),
-                          ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      l10n.aiInboxAllClearSubtitle,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.36),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          )
-        else ...[
-          if (activeAiNotes.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(horizontalInset, 22, horizontalInset, 0),
-                child: _InboxSectionHeader(
-                  icon: Icons.hourglass_top_rounded,
-                  title: l10n.aiInboxSectionActivityTitle,
-                ),
-              ),
-            ),
-          if (activeAiNotes.isNotEmpty)
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 8),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate((context, index) {
-                  final note = activeAiNotes[index];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _AiActivityCard(
-                      note: note,
-                      coolingStatus: coolingStatus,
-                      runtimeControlStatus: runtimeControlStatus,
-                      onOpenStatus: () => _openReviewSheet(context, ref, note),
-                      onBuildReported: _recordActivityCardBuild,
-                      onRetry: note.aiStatus == AiNoteStatus.failed
-                          ? () => _retryNoteAi(context, ref, note)
-                          : null,
-                      onDismiss: note.aiStatus == AiNoteStatus.failed
-                          ? () => _dismissNoteAiFailure(context, ref, note)
-                          : null,
-                    ),
-                  );
-                }, childCount: activeAiNotes.length),
-              ),
-            ),
-          if (pendingSections.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
-                child: _InboxSectionHeader(
-                  icon: Icons.pending_actions_rounded,
-                  title: l10n.aiInboxSectionPendingTitle,
-                ),
-              ),
-            ),
-          if (pendingSuggestionItems.isNotEmpty)
-            SliverPadding(
-              padding: EdgeInsets.all(horizontalInset),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate((context, index) {
-                  final item = pendingSuggestionItems[index];
-                  if (item is _PendingSuggestionHeaderItem) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _PendingSuggestionHeaderCard(
-                        key: ValueKey('inbox-pending-header-${item.noteId}'),
-                        noteId: item.noteId,
-                        note: item.note,
-                        suggestionCount: item.suggestionCount,
-                        onOpenReview: item.note == null
-                            ? null
-                            : () => _openReviewSheet(context, ref, item.note!),
-                      ),
-                    );
-                  }
-
-                  final entryItem = item as _PendingSuggestionEntryItem;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: GlassCard(
-                      key: ValueKey(
-                        'inbox-pending-card-${entryItem.suggestion.id}',
-                      ),
-                      padding: const EdgeInsets.all(14),
-                      child: _SuggestionRow(
-                        suggestion: entryItem.suggestion,
-                        onConfirm: () => _confirmSuggestion(
-                          context,
-                          ref,
-                          entryItem.suggestion,
-                        ),
-                        onReject: () =>
-                            _rejectSuggestion(ref, entryItem.suggestion),
-                        onBuildReported: _recordSuggestionRowBuild,
-                      ),
-                    ),
-                  );
-                }, childCount: pendingSuggestionItems.length),
-              ),
-            ),
-        ],
-        const SliverToBoxAdapter(child: SizedBox(height: 100)),
-      ],
-    ));
   }
 
   void _recordScreenBuild() {
@@ -516,12 +265,10 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     _suggestionRowBuildCount += 1;
   }
 
-  bool _handleScrollNotification(
-    ScrollNotification notification, {
-    required List<AiSuggestionEntry> suggestions,
-    required List<Note> activeAiNotes,
-    required int pendingSuggestionGroups,
-  }) {
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (!_diagnosticsEnabled) {
+      return false;
+    }
     if (notification.depth != 0) {
       return false;
     }
@@ -545,12 +292,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       if (delta > _maxScrollDeltaPx) {
         _maxScrollDeltaPx = delta;
       }
-      _flushScrollDiagnostics(
-        reason: 'scroll_window_rollover',
-        suggestions: suggestions,
-        activeAiNotes: activeAiNotes,
-        pendingSuggestionGroups: pendingSuggestionGroups,
-      );
+      _flushScrollDiagnostics(reason: 'scroll_window_rollover');
       return false;
     }
 
@@ -558,9 +300,6 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       _flushScrollDiagnostics(
         reason: 'scroll_end',
         force: true,
-        suggestions: suggestions,
-        activeAiNotes: activeAiNotes,
-        pendingSuggestionGroups: pendingSuggestionGroups,
       );
       return false;
     }
@@ -569,6 +308,9 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   }
 
   void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (!_diagnosticsEnabled) {
+      return;
+    }
     if (_scrollDiagnosticsStartedAt == null || samples.isEmpty) {
       return;
     }
@@ -577,11 +319,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
 
   void _flushScrollDiagnostics({
     required String reason,
-    required List<AiSuggestionEntry> suggestions,
-    required List<Note> activeAiNotes,
-    required int pendingSuggestionGroups,
     bool force = false,
   }) {
+    if (!_diagnosticsEnabled) {
+      return;
+    }
     final startedAt = _scrollDiagnosticsStartedAt;
     if (startedAt == null) {
       return;
@@ -600,6 +342,13 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               residency: AiRuntimeResidency.unloaded,
               backgroundQueuePaused: false,
             );
+    final activeAiNotes =
+        ref.read(inboxActivityNotesProvider).valueOrNull ?? const <Note>[];
+    final pendingSections =
+        ref.read(inboxPendingSuggestionSectionsProvider).valueOrNull ??
+            const <_PendingSuggestionSection>[];
+    final pendingSuggestionCount =
+        ref.read(pendingSuggestionCountProvider).valueOrNull ?? 0;
     final mediaQuery = MediaQuery.maybeOf(context);
 
     unawaited(
@@ -617,8 +366,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
           'activityCardBuilds': _activityCardBuildCount,
           'suggestionRowBuilds': _suggestionRowBuildCount,
           'visibleActivityNotes': activeAiNotes.length,
-          'pendingSuggestionGroups': pendingSuggestionGroups,
-          'pendingSuggestions': suggestions.length,
+          'pendingSuggestionGroups': pendingSections.length,
+          'pendingSuggestions': pendingSuggestionCount,
           'queueDepth': (queueStatus?.queuedCount ?? 0) +
               (queueStatus?.activeCount ?? 0),
           'activeStage': queueStatus?.activeStage,
@@ -751,13 +500,20 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      enableDrag: true,
+      showDragHandle: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.sheetSurfaceColor(context),
       shape: AppTheme.bottomSheetShape(),
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.92,
-        child: AiNoteReviewSheet(
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.92,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        builder: (context, scrollController) => AiNoteReviewSheet(
           note: note,
           noteRevisionOverride: noteRevisionOverride,
+          scrollController: scrollController,
         ),
       ),
     );
@@ -825,6 +581,445 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
       return;
     }
     await runAiRuntimeControlActionWithFeedback(context, ref, action);
+  }
+}
+
+class _InboxHeroSliver extends ConsumerWidget {
+  const _InboxHeroSliver({required this.onRuntimeAction});
+
+  final Future<void> Function(AiRuntimeControlAction action) onRuntimeAction;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = appL10n(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalInset = responsiveHorizontalInset(width);
+    final pendingSuggestionCount =
+        ref.watch(pendingSuggestionCountProvider).valueOrNull ?? 0;
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
+    final retryableAiNotes =
+        ref.watch(inboxRetryableActivityCountProvider).valueOrNull ?? 0;
+    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
+      controlStatus: runtimeControlStatus,
+      coolingStatus: coolingStatus,
+      queueStatus: queueStatus,
+      workStatus: workStatus,
+    );
+    final runtimeActive =
+        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
+    final runtimeBadgeLabel = runtimeActive
+        ? coolingStatus.isVisible &&
+                coolingStatus.kind != AiCoolingStatusKind.quickBreak
+            ? l10n.aiInboxActiveWithStatus(
+                localizedAiCoolingLabel(context, coolingStatus),
+              )
+            : l10n.aiInboxActiveLabel
+        : l10n.aiInboxInactiveLabel;
+
+    final heroBadges = Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        _HeaderBadge(
+          icon: Icons.auto_awesome,
+          label: '$pendingSuggestionCount ${l10n.aiInboxPendingLabel}',
+          color: AppTheme.primary,
+        ),
+        _HeaderBadge(
+          icon: runtimeActive
+              ? Icons.hourglass_top_rounded
+              : Icons.pause_circle_outline_rounded,
+          label: runtimeBadgeLabel,
+          color: _aiActiveBadgeColor(context),
+        ),
+        if ((queueStatus?.queuedCount ?? 0) > 0 ||
+            (queueStatus?.activeCount ?? 0) > 0)
+          _HeaderBadge(
+            icon: Icons.queue_rounded,
+            label: _queueHeaderLabel(queueStatus),
+            color: _aiActiveBadgeColor(context),
+          ),
+        if (retryableAiNotes > 0)
+          _HeaderBadge(
+            icon: Icons.error_outline_rounded,
+            label: '$retryableAiNotes ${l10n.aiInboxRetryableLabel}',
+            color: Colors.redAccent,
+          ),
+      ],
+    );
+
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.all(horizontalInset),
+        child: GlassCard(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compactHeader = constraints.maxWidth < 360;
+              final availableTitleWidth =
+                  constraints.maxWidth - 36 - 10 - (runtimeControlPresentation.hasAction ? 50 : 0);
+              final runtimeControl = _InboxRuntimeControl(
+                presentation: runtimeControlPresentation,
+                onPressed: runtimeControlPresentation.hasAction
+                    ? () => onRuntimeAction(runtimeControlPresentation.action)
+                    : null,
+              );
+              const menuButton = AppIconActionButton(
+                key: ValueKey('inbox-settings-menu'),
+                icon: Icons.menu_rounded,
+                onTap: openAppShellSettingsPanel,
+                surface: false,
+                size: 36,
+                iconSize: 30,
+                borderRadius: 14,
+              );
+              if (compactHeader) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _InboxHeroSummary(
+                            maxTitleWidth: availableTitleWidth
+                                .clamp(120.0, constraints.maxWidth)
+                                .toDouble(),
+                            titleTrailing: runtimeControlPresentation.hasAction
+                                ? runtimeControl
+                                : null,
+                            badges: heroBadges,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        menuButton,
+                      ],
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _InboxHeroSummary(
+                      maxTitleWidth: availableTitleWidth
+                          .clamp(120.0, constraints.maxWidth)
+                          .toDouble(),
+                      titleTrailing: runtimeControlPresentation.hasAction
+                          ? runtimeControl
+                          : null,
+                      badges: heroBadges,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  menuButton,
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InboxHeroSummary extends StatelessWidget {
+  const _InboxHeroSummary({
+    required this.badges,
+    required this.maxTitleWidth,
+    this.titleTrailing,
+  });
+
+  final Widget badges;
+  final double maxTitleWidth;
+  final Widget? titleTrailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = appL10n(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxTitleWidth),
+              child: Text(
+                l10n.aiInboxTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.5,
+                ),
+              ),
+            ),
+            if (titleTrailing != null) ...[
+              const SizedBox(width: 8),
+              titleTrailing!,
+            ],
+          ],
+        ),
+        const SizedBox(height: 14),
+        badges,
+      ],
+    );
+  }
+}
+
+class _InboxQueuePanelSliver extends ConsumerWidget {
+  const _InboxQueuePanelSliver();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
+    final retryableAiNotes =
+        ref.watch(inboxRetryableActivityCountProvider).valueOrNull ?? 0;
+    final runtimeActive =
+        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
+    final hasPendingRuntimeWork =
+        (queueStatus?.activeCount ?? 0) > 0 || (queueStatus?.queuedCount ?? 0) > 0;
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalInset = responsiveHorizontalInset(width);
+
+    if ((queueStatus?.queuedCount ?? 0) <= 0 &&
+        (queueStatus?.activeCount ?? 0) <= 0 &&
+        retryableAiNotes <= 0) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 0),
+        child: _AiQueueStatusPanel(
+          queueStatus: queueStatus,
+          failedCount: retryableAiNotes,
+          coolingStatus: coolingStatus,
+          showLoadReminder: !runtimeActive && hasPendingRuntimeWork,
+        ),
+      ),
+    );
+  }
+}
+
+class _InboxContentSlivers extends ConsumerWidget {
+  const _InboxContentSlivers({
+    required this.onOpenReview,
+    required this.onRetry,
+    required this.onDismiss,
+    required this.onConfirmSuggestion,
+    required this.onRejectSuggestion,
+    this.onActivityBuildReported,
+    this.onSuggestionBuildReported,
+  });
+
+  final Future<void> Function(Note note, {int? noteRevisionOverride})
+      onOpenReview;
+  final Future<void> Function(Note note) onRetry;
+  final Future<void> Function(Note note) onDismiss;
+  final Future<void> Function(AiSuggestionEntry suggestion)
+      onConfirmSuggestion;
+  final Future<void> Function(AiSuggestionEntry suggestion)
+      onRejectSuggestion;
+  final VoidCallback? onActivityBuildReported;
+  final VoidCallback? onSuggestionBuildReported;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activityAsync = ref.watch(inboxActivityNotesProvider);
+    final pendingSectionsAsync = ref.watch(inboxPendingSuggestionSectionsProvider);
+    final pendingItemsAsync = ref.watch(inboxPendingSuggestionItemsProvider);
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalInset = responsiveHorizontalInset(width);
+    final l10n = appL10n(context);
+
+    final activeAiNotes = activityAsync.valueOrNull;
+    final pendingSections = pendingSectionsAsync.valueOrNull;
+    final pendingSuggestionItems = pendingItemsAsync.valueOrNull;
+
+    if ((activeAiNotes == null || pendingSections == null || pendingSuggestionItems == null) &&
+        (activityAsync.isLoading ||
+            pendingSectionsAsync.isLoading ||
+            pendingItemsAsync.isLoading)) {
+      return const SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: CircularProgressIndicator(color: AppTheme.primary),
+        ),
+      );
+    }
+
+    if (activityAsync.hasError) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: Text('Error: ${activityAsync.error}')),
+      );
+    }
+    if (pendingSectionsAsync.hasError) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: Text('Error: ${pendingSectionsAsync.error}')),
+      );
+    }
+    if (pendingItemsAsync.hasError) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(child: Text('Error: ${pendingItemsAsync.error}')),
+      );
+    }
+
+    final activityNotes = activeAiNotes ?? const <Note>[];
+    final pendingSectionsValue =
+        pendingSections ?? const <_PendingSuggestionSection>[];
+    final pendingItemsValue =
+        pendingSuggestionItems ?? const <_PendingSuggestionListItem>[];
+
+    if (activityNotes.isEmpty && pendingSectionsValue.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(48),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.inbox_outlined,
+                  size: 64,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.24),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  l10n.aiInboxAllClearTitle,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.4),
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.aiInboxAllClearSubtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.36),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SliverMainAxisGroup(
+      slivers: [
+        if (activityNotes.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(horizontalInset, 22, horizontalInset, 0),
+              child: _InboxSectionHeader(
+                icon: Icons.hourglass_top_rounded,
+                title: l10n.aiInboxSectionActivityTitle,
+              ),
+            ),
+          ),
+        if (activityNotes.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 8),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final note = activityNotes[index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: _AiActivityCard(
+                    note: note,
+                    onOpenStatus: () => onOpenReview(note),
+                    onBuildReported: onActivityBuildReported,
+                    onRetry: note.aiStatus == AiNoteStatus.failed
+                        ? () => onRetry(note)
+                        : null,
+                    onDismiss: note.aiStatus == AiNoteStatus.failed
+                        ? () => onDismiss(note)
+                        : null,
+                  ),
+                );
+              }, childCount: activityNotes.length),
+            ),
+          ),
+        if (pendingSectionsValue.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
+              child: _InboxSectionHeader(
+                icon: Icons.pending_actions_rounded,
+                title: l10n.aiInboxSectionPendingTitle,
+              ),
+            ),
+          ),
+        if (pendingItemsValue.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.all(horizontalInset),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final item = pendingItemsValue[index];
+                if (item is _PendingSuggestionHeaderItem) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _PendingSuggestionHeaderCard(
+                      key: ValueKey('inbox-pending-header-${item.noteId}'),
+                      noteId: item.noteId,
+                      note: item.note,
+                      suggestionCount: item.suggestionCount,
+                      onOpenReview: item.note == null
+                          ? null
+                          : () => onOpenReview(item.note!),
+                    ),
+                  );
+                }
+
+                final entryItem = item as _PendingSuggestionEntryItem;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: GlassCard(
+                    key: ValueKey('inbox-pending-card-${entryItem.suggestion.id}'),
+                    padding: const EdgeInsets.all(14),
+                    child: _SuggestionRow(
+                      suggestion: entryItem.suggestion,
+                      onConfirm: () => onConfirmSuggestion(entryItem.suggestion),
+                      onReject: () => onRejectSuggestion(entryItem.suggestion),
+                      onBuildReported: onSuggestionBuildReported,
+                    ),
+                  ),
+                );
+              }, childCount: pendingItemsValue.length),
+            ),
+          ),
+      ],
+    );
   }
 }
 
@@ -1160,17 +1355,44 @@ class _InboxRuntimeControl extends StatelessWidget {
       AiRuntimeControlAction.resumeQueue => Icons.play_arrow_rounded,
       AiRuntimeControlAction.none => Icons.hourglass_disabled_rounded,
     };
+    final iconColor = switch (presentation.action) {
+      AiRuntimeControlAction.load => AppTheme.primary,
+      AiRuntimeControlAction.resumeQueue => AppTheme.primary,
+      AiRuntimeControlAction.pauseQueue => Colors.orangeAccent,
+      AiRuntimeControlAction.unload =>
+        AppTheme.mutedTextColor(context, opacity: 0.92),
+      AiRuntimeControlAction.none =>
+        AppTheme.mutedTextColor(context, opacity: 0.58),
+    };
     if (!presentation.hasAction) {
       return const SizedBox.shrink();
     }
     return Tooltip(
       message: actionLabel!,
-      child: AppIconActionButton(
-        icon: actionIcon,
-        onTap: onPressed,
-        active: presentation.action == AiRuntimeControlAction.load,
-        size: 42,
-        iconSize: 24,
+      child: Semantics(
+        button: true,
+        label: actionLabel,
+        child: Material(
+          key: const ValueKey('inbox-runtime-control'),
+          color: Colors.transparent,
+          child: InkResponse(
+            onTap: onPressed,
+            containedInkWell: true,
+            radius: 24,
+            highlightShape: BoxShape.circle,
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: Center(
+                child: Icon(
+                  actionIcon,
+                  size: 24,
+                  color: iconColor,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1204,11 +1426,9 @@ class _InboxSectionHeader extends StatelessWidget {
   }
 }
 
-class _AiActivityCard extends StatelessWidget {
+class _AiActivityCard extends ConsumerWidget {
   const _AiActivityCard({
     required this.note,
-    required this.coolingStatus,
-    required this.runtimeControlStatus,
     required this.onOpenStatus,
     this.onBuildReported,
     this.onRetry,
@@ -1216,17 +1436,22 @@ class _AiActivityCard extends StatelessWidget {
   });
 
   final Note note;
-  final AiCoolingStatus coolingStatus;
-  final AiRuntimeControlStatus runtimeControlStatus;
   final VoidCallback onOpenStatus;
   final VoidCallback? onBuildReported;
   final VoidCallback? onRetry;
   final VoidCallback? onDismiss;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     onBuildReported?.call();
     final theme = Theme.of(context);
+    final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final runtimeControlStatus =
+        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
     final presentation = deriveAiNoteActivityPresentation(
       context,
       note: note,

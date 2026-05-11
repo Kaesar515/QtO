@@ -8,6 +8,7 @@ import 'package:mind_flow/ui/screens/routine_screen.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
 import 'package:mind_flow/ui/screens/stats_screen.dart';
 import 'package:mind_flow/ui/screens/tasks_screen.dart';
+import 'package:mind_flow/ui/screens/thermal_safety_settings_screen.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 
 // Placeholder screens for routes not yet implemented
@@ -38,11 +39,16 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const SettingsScreen(),
     ),
-    GoRoute(
-      path: '/settings/ai',
-      parentNavigatorKey: rootNavigatorKey,
-      builder: (context, state) => const AiSettingsScreen(),
-    ),
+      GoRoute(
+        path: '/settings/ai',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const AiSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/settings/thermal',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const ThermalSafetySettingsScreen(),
+      ),
     GoRoute(
       path: '/trash',
       parentNavigatorKey: rootNavigatorKey,

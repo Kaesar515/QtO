@@ -91,4 +91,49 @@ void main() {
       expect(task.reminderAt, isNull);
     });
   });
+
+  group('TasksRepository weekly placement visibility', () {
+    late AppDatabase db;
+    late TasksRepository repository;
+
+    setUp(() {
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      repository = TasksRepository(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('watchTodayTasks includes week-placement tasks for dates in the current week',
+        () async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+
+      await repository.addTask(
+        title: 'Weekly focus',
+        placement: TaskPlacement.week,
+      );
+
+      final tasks = await repository.watchTodayTasks(today).first;
+
+      expect(tasks.map((task) => task.title), contains('Weekly focus'));
+    });
+
+    test('watchTasksByDate excludes week-placement tasks outside the current week',
+        () async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final nextWeek = today.add(const Duration(days: 8));
+
+      await repository.addTask(
+        title: 'Weekly focus',
+        placement: TaskPlacement.week,
+      );
+
+      final tasks = await repository.watchTasksByDate(nextWeek).first;
+
+      expect(tasks.map((task) => task.title), isNot(contains('Weekly focus')));
+    });
+  });
 }

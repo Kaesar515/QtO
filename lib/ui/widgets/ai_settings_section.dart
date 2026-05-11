@@ -29,10 +29,8 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
-import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
 import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
-import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 
 class AiSettingsSection extends ConsumerWidget {
   const AiSettingsSection({super.key});
@@ -53,9 +51,6 @@ class AiSettingsSection extends ConsumerWidget {
     final androidBackendPlanAsync = ref.watch(
       aiRuntimeAndroidBackendPlanProvider,
     );
-    final thermalStateAsync = ref.watch(aiThermalGuardStateProvider);
-    final thermalOverrideEnabled = ref.watch(aiThermalOverrideEnabledProvider);
-    final thermalMessagesEnabled = ref.watch(aiThermalMessagesEnabledProvider);
     final runtimeManager = ref.watch(aiRuntimeManagerProvider);
 
     return modelsAsync.when(
@@ -150,11 +145,7 @@ class AiSettingsSection extends ConsumerWidget {
                     selection?.selectedRuntimeExecutor,
                   )
                 : null;
-        final coolingStatus = thermalStateAsync.valueOrNull == null
-            ? AiCoolingStatus.none
-            : buildAiCoolingStatus(
-                thermalState: thermalStateAsync.valueOrNull,
-              );
+        final coolingStatus = ref.watch(aiCoolingStatusProvider);
         final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
           controlStatus: runtimeControlStatus,
           coolingStatus: coolingStatus,
@@ -185,276 +176,6 @@ class AiSettingsSection extends ConsumerWidget {
                   : _benchmarkLabelForEvent(latestBenchmarkEvent),
             ),
             const SizedBox(height: 12),
-            _SectionCard(
-              title: localizedText(
-                context,
-                en: 'Thermal Safety',
-                ar: 'الأمان الحراري',
-                de: 'Thermalschutz',
-                ru: 'Термозащита',
-              ),
-              child: thermalStateAsync.when(
-                data: (thermalState) {
-                  final snapshot = thermalState.snapshot;
-                  final coolingStatus = buildAiCoolingStatus(
-                    thermalState: thermalState,
-                  );
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _thermalSummaryLine(
-                          context,
-                          thermalState,
-                          coolingStatus: coolingStatus,
-                        ),
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                      if (coolingStatus.message != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          localizedAiCoolingMessage(context, coolingStatus)!,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                      if (coolingStatus.timerLabel != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          localizedAiCoolingTimerLabel(
-                            context,
-                            coolingStatus,
-                          )!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      Text(
-                        localizedText(
-                          context,
-                          en:
-                              'Battery temp: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Unavailable'} C',
-                          ar:
-                              'حرارة البطارية: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'غير متاح'} C',
-                          de:
-                              'Akkutemperatur: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Nicht verfügbar'} C',
-                          ru:
-                              'Температура батареи: ${snapshot.batteryTempC?.toStringAsFixed(1) ?? 'Недоступно'} C',
-                        ),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        localizedText(
-                          context,
-                          en:
-                              'Battery level: ${snapshot.batteryLevel?.toString() ?? 'Unavailable'}%',
-                          ar:
-                              'مستوى البطارية: ${snapshot.batteryLevel?.toString() ?? 'غير متاح'}%',
-                          de:
-                              'Akkustand: ${snapshot.batteryLevel?.toString() ?? 'Nicht verfügbar'}%',
-                          ru:
-                              'Заряд батареи: ${snapshot.batteryLevel?.toString() ?? 'Недоступно'}%',
-                        ),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        localizedText(
-                          context,
-                          en: 'Charging: ${snapshot.charging ? 'Yes' : 'No'}',
-                          ar: 'الشحن: ${snapshot.charging ? 'نعم' : 'لا'}',
-                          de:
-                              'Lädt: ${snapshot.charging ? 'Ja' : 'Nein'}',
-                          ru:
-                              'Зарядка: ${snapshot.charging ? 'Да' : 'Нет'}',
-                        ),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        localizedText(
-                          context,
-                          en: 'Thermal source: ${snapshot.source}',
-                          ar: 'مصدر الحرارة: ${snapshot.source}',
-                          de: 'Wärmequelle: ${snapshot.source}',
-                          ru: 'Источник тепла: ${snapshot.source}',
-                        ),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      if (thermalState.blockedUntil != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          localizedText(
-                            context,
-                            en:
-                                'Cooldown active until ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
-                            ar:
-                                'فترة التبريد مستمرة حتى ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
-                            de:
-                                'Abkühlpause aktiv bis ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
-                            ru:
-                                'Охлаждение активно до ${DateFormat.Hm().format(thermalState.blockedUntil!.toLocal())}.',
-                          ),
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      InkWell(
-                        onTap: () => _toggleThermalOverride(
-                          context,
-                          ref,
-                          enabled: thermalOverrideEnabled,
-                        ),
-                        borderRadius: BorderRadius.circular(18),
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: AppTheme.borderColorFor(
-                                context,
-                                opacity: 0.85,
-                              ),
-                            ),
-                            color: AppTheme.cardSurfaceColor(context),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      localizedText(
-                                        context,
-                                        en: 'Allow risky thermal override',
-                                        ar:
-                                            'السماح بتجاوز الحرارة المحفوف بالمخاطر',
-                                        de:
-                                            'Riskante Wärme-Übersteuerung erlauben',
-                                        ru:
-                                            'Разрешить рискованный обход термозащиты',
-                                      ),
-                                      style: theme.textTheme.titleSmall,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      localizedText(
-                                        context,
-                                        en:
-                                            'Lets manual AI work ignore warm/hot throttling. Critical heat protection still stays on.',
-                                        ar:
-                                            'يسمح لعمل الذكاء اليدوي بتجاهل خفض الأداء عند الدفء أو السخونة. تبقى الحماية الحرارية الحرجة مفعلة.',
-                                        de:
-                                            'Lässt manuelle KI-Arbeit die Drosselung bei warmem oder heißem Gerät ignorieren. Der kritische Hitzeschutz bleibt aktiv.',
-                                        ru:
-                                            'Позволяет ручной работе ИИ игнорировать ограничения при тёплом или горячем устройстве. Критическая защита от перегрева остаётся включённой.',
-                                      ),
-                                      style: theme.textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Switch(
-                                value: thermalOverrideEnabled,
-                                onChanged: (_) => _toggleThermalOverride(
-                                  context,
-                                  ref,
-                                  enabled: thermalOverrideEnabled,
-                                ),
-                                activeThumbColor: AppTheme.primary,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: AppTheme.borderColorFor(
-                              context,
-                              opacity: 0.85,
-                            ),
-                          ),
-                          color: AppTheme.cardSurfaceColor(context),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    localizedText(
-                                      context,
-                                      en: 'Show thermal messages',
-                                      ar: 'إظهار الرسائل الحرارية',
-                                      de: 'Thermomeldungen anzeigen',
-                                      ru: 'Показывать термосообщения',
-                                    ),
-                                    style: theme.textTheme.titleSmall,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    localizedText(
-                                      context,
-                                      en:
-                                          'Shows a short top message when local AI makes the device warm or pauses for cooling.',
-                                      ar:
-                                          'يعرض رسالة قصيرة أعلى الشاشة عندما يجعل الذكاء المحلي الجهاز دافئًا أو يتوقف للتبريد.',
-                                      de:
-                                          'Zeigt eine kurze Meldung oben an, wenn lokale KI das Gerät erwärmt oder wegen Abkühlung pausiert.',
-                                      ru:
-                                          'Показывает короткое верхнее сообщение, когда локальный ИИ нагревает устройство или ставит работу на охлаждение.',
-                                    ),
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Switch(
-                              value: thermalMessagesEnabled,
-                              onChanged: (value) {
-                                unawaited(
-                                  ref
-                                      .read(
-                                        aiThermalMessagesEnabledProvider
-                                            .notifier,
-                                      )
-                                      .setValue(value),
-                                );
-                              },
-                              activeThumbColor: AppTheme.primary,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
-                loading: () => const SizedBox(
-                  height: 48,
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-                error: (_, __) => Text(
-                  localizedText(
-                    context,
-                    en: 'Thermal state is unavailable on this platform right now.',
-                    ar: 'حالة الحرارة غير متاحة على هذه المنصة حاليًا.',
-                    de: 'Der Wärmestatus ist auf dieser Plattform derzeit nicht verfügbar.',
-                    ru: 'Термосостояние сейчас недоступно на этой платформе.',
-                  ),
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ),
             if (androidBackendPlan != null) ...[
               const SizedBox(height: 12),
               _SectionCard(
@@ -572,7 +293,7 @@ class AiSettingsSection extends ConsumerWidget {
                   Text(
                     localizedText(
                       context,
-                      en: 'Gemma 4 E2B is the only active AI core. CPU is a valid baseline, and GPU or Android NPU is used only when this build and this phone verify the backend safely.',
+                      en: 'Gemma 4 E2B is active. CPU is the safe baseline. GPU or Android NPU only stay visible after this phone verifies them.',
                       ar: 'Gemma 4 E2B هو نواة الذكاء النشطة الوحيدة. المعالج المركزي هو الأساس الآمن، ويُستخدم المعالج الرسومي أو Android NPU فقط عندما يتحقق هذا الإصدار وهذا الهاتف من الواجهة بأمان.',
                       de: 'Gemma 4 E2B ist der einzige aktive KI-Kern. Die CPU ist eine gültige Basis, und GPU oder Android NPU werden nur genutzt, wenn dieser Build und dieses Gerät das Backend sicher verifizieren.',
                       ru: 'Gemma 4 E2B — единственное активное ядро ИИ. CPU остаётся надёжной базой, а GPU или Android NPU используются только тогда, когда эта сборка и это устройство безопасно подтверждают бэкенд.',
@@ -724,8 +445,8 @@ class AiSettingsSection extends ConsumerWidget {
                   children: [
                     Text(
                       activeModel?.modelId == 'gemma-3-1b-it-litert-lm'
-                          ? 'Choose how LiteRT-LM should prefer CPU or GPU on this device. Gemma 3 starts safer on CPU by default.'
-                          : 'Choose how LiteRT-LM should prefer CPU or GPU on this device. Auto keeps GPU-first with CPU fallback.',
+                          ? 'Choose whether LiteRT-LM should prefer CPU or GPU here. Gemma 3 starts on CPU by default.'
+                          : 'Choose whether LiteRT-LM should prefer CPU or GPU here. Auto keeps GPU first with CPU fallback.',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),
@@ -824,21 +545,21 @@ class AiSettingsSection extends ConsumerWidget {
                 children: [
                     Text(
                       liteRtDeepBenchmarkDisabled
-                          ? 'Backend check safely verifies CPU and accelerators. Run speed benchmark when you want practical LiteRT CPU-vs-GPU timing numbers on this device.'
-                          : 'Backend check safely verifies CPU and accelerators. Gemma on Android can choose a compatible GPU before CPU-vs-GPU speed numbers exist; run speed benchmark when you want practical timing numbers.',
+                          ? 'Backend check verifies CPU and accelerators safely. Run speed benchmark when you want practical LiteRT timing.'
+                          : 'Backend check verifies CPU and accelerators safely. Run speed benchmark when you want practical timing numbers.',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       liteRtDeepBenchmarkDisabled
-                          ? 'LiteRT quick benchmark stays available, but deep benchmark remains off on current builds to avoid the heavier mixed-device timing loop that can destabilize weaker phones or overheat faster ones.'
-                          : 'Quick benchmark now shortens itself on heavier local models and can stop early when one backend is already losing. Use deep benchmark only for slower investigation work.',
+                          ? 'Quick benchmark stays available. Deep benchmark stays off on current LiteRT builds to avoid heavier timing loops.'
+                          : 'Quick benchmark shortens itself on heavier local models. Use deep benchmark only for slower investigation work.',
                       style: theme.textTheme.bodySmall,
                     ),
                   if (Platform.isAndroid) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'If a previous GPU or NPU run crashed, Clear accelerator lock removes the saved safety block and stale benchmark cache without deleting the local model file.',
+                      'Clear accelerator lock removes saved accelerator safety blocks without deleting the local model file.',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -1402,122 +1123,6 @@ class AiSettingsSection extends ConsumerWidget {
           tone: AppTopNotificationTone.error,
         );
       }
-    }
-  }
-
-  Future<void> _toggleThermalOverride(
-    BuildContext context,
-    WidgetRef ref, {
-    required bool enabled,
-  }) async {
-    if (enabled) {
-      await ref.read(aiThermalOverrideEnabledProvider.notifier).setValue(false);
-      if (context.mounted) {
-        AppTopNotification.show(
-          context,
-          message: localizedText(
-            context,
-            en: 'Risky thermal override disabled.',
-            ar: 'تم إيقاف تجاوز الحرارة المحفوف بالمخاطر.',
-            de: 'Riskante Wärme-Übersteuerung deaktiviert.',
-            ru: 'Рискованный обход термозащиты отключён.',
-          ),
-        );
-      }
-      return;
-    }
-    final firstConfirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AppDialogShell(
-            title: localizedText(
-              dialogContext,
-              en: 'Allow risky thermal override?',
-              ar: 'السماح بتجاوز الحرارة المحفوف بالمخاطر؟',
-              de: 'Riskante Wärme-Übersteuerung erlauben?',
-              ru: 'Разрешить рискованный обход термозащиты?',
-            ),
-            icon: Icons.warning_amber_rounded,
-            maxWidth: 420,
-            maxHeight: 320,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    localizedText(
-                      dialogContext,
-                      en:
-                          'This lets manual AI work ignore warm and hot thermal throttling. Critical heat protection still stays on.',
-                      ar:
-                          'يسمح هذا للعمل اليدوي للذكاء بتجاهل خفض الأداء عند الدفء أو السخونة. تبقى الحماية الحرارية الحرجة مفعلة.',
-                      de:
-                          'Damit kann manuelle KI-Arbeit die Drosselung bei warmem oder heißem Gerät ignorieren. Der kritische Hitzeschutz bleibt aktiv.',
-                      ru:
-                          'Это позволяет ручной работе ИИ игнорировать ограничения при тёплом или горячем устройстве. Критическая защита от перегрева остаётся включённой.',
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  OverflowBar(
-                    alignment: MainAxisAlignment.end,
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(false),
-                        child: Text(appL10n(dialogContext).commonCancel),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(true),
-                        child: Text(appL10n(dialogContext).commonContinue),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ) ??
-        false;
-    if (!firstConfirmed || !context.mounted) {
-      return;
-    }
-    final finalConfirmed = await showGuardedMathConfirmationDialog(
-      context,
-      message: localizedText(
-        context,
-        en:
-            'Thermal override is for deliberate manual testing only. Critical heat protection still stays active.',
-        ar:
-            'تجاوز الحرارة مخصص للاختبار اليدوي المتعمد فقط. تبقى الحماية الحرارية الحرجة مفعلة.',
-        de:
-            'Die Wärme-Übersteuerung ist nur für gezielte manuelle Tests gedacht. Der kritische Hitzeschutz bleibt aktiv.',
-        ru:
-            'Обход термозащиты предназначен только для осознанного ручного тестирования. Критическая защита от перегрева остаётся включённой.',
-      ),
-      confirmLabel: localizedText(
-        context,
-        en: 'Allow risky override',
-        ar: 'السماح بالتجاوز المحفوف بالمخاطر',
-        de: 'Riskante Übersteuerung erlauben',
-        ru: 'Разрешить рискованный обход',
-      ),
-      confirmBackgroundColor: Colors.orange.shade700,
-    );
-    if (!finalConfirmed || !context.mounted) {
-      return;
-    }
-    await ref.read(aiThermalOverrideEnabledProvider.notifier).setValue(true);
-    if (context.mounted) {
-      AppTopNotification.show(
-        context,
-        message: localizedText(
-          context,
-          en: 'Risky thermal override enabled for manual AI work.',
-          ar: 'تم تفعيل تجاوز الحرارة المحفوف بالمخاطر للعمل اليدوي للذكاء.',
-          de: 'Riskante Wärme-Übersteuerung für manuelle KI-Arbeit aktiviert.',
-          ru: 'Рискованный обход термозащиты включён для ручной работы ИИ.',
-        ),
-      );
     }
   }
 
@@ -3066,6 +2671,7 @@ String _liteRtExecutorActualSuffix(AiRuntimeProfileRecord record) {
   return ' | actual ${_liteRtExecutorDisplayLabel(actual)} fallback';
 }
 
+// ignore: unused_element
 String _thermalSummaryLine(
   BuildContext context,
   AiThermalGuardState state, {

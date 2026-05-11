@@ -10,7 +10,6 @@ import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
-import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
@@ -131,33 +130,61 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 builder: (context, constraints) {
                   final padding = responsiveScreenPadding(constraints.maxWidth);
                   final isPhone = isPhoneLayout(constraints.maxWidth);
-                  final actionSpacing = isPhone ? 8.0 : 12.0;
+                  final isCompactPhone = constraints.maxWidth < 340;
+                  final actionSpacing = isCompactPhone
+                      ? 6.0
+                      : isPhone
+                          ? 8.0
+                          : 12.0;
+                  final titleFontSize = isCompactPhone
+                      ? 24.0
+                      : isPhone
+                          ? 28.0
+                          : 32.0;
+                  final headerGap = isCompactPhone ? 6.0 : 10.0;
+                  final actionButtonSize = isCompactPhone
+                      ? 36.0
+                      : isPhone
+                          ? 40.0
+                          : 44.0;
+                  final actionIconSize = isCompactPhone
+                      ? 20.0
+                      : isPhone
+                          ? 22.0
+                          : 24.0;
 
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            l10n.tasksTitle,
-                            style: TextStyle(
-                              fontSize: isPhone ? 30 : 32,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: -0.5,
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              l10n.tasksTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: titleFontSize,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: -0.5,
+                              ),
                             ),
-                          ),
-                          AppHeaderMetricBadge(
-                            current: remainingCount,
-                            total: totalCount,
-                            onTap: () => _showRemainingSummary(
-                              remainingCount,
-                              totalCount,
+                            SizedBox(width: headerGap),
+                            _InlineHeaderCount(
+                              current: remainingCount,
+                              total: totalCount,
+                              fontSize: isCompactPhone ? 15 : 16,
+                              onTap: () => _showRemainingSummary(
+                                remainingCount,
+                                totalCount,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                       Text(
                         scope == _TaskScope.week
@@ -185,8 +212,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         taskDayKeys,
                       ),
                       surface: false,
-                      size: 44,
-                      iconSize: 24,
+                      size: actionButtonSize,
+                      iconSize: actionIconSize,
                       borderRadius: 14,
                     ),
                     PopupMenuButton<_TaskSortMode>(
@@ -214,15 +241,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             ),
                           ),
                       ],
-                      child: const SizedBox(
-                        width: 44,
-                        height: 44,
+                      child: SizedBox(
+                        width: actionButtonSize,
+                        height: actionButtonSize,
                         child: AppIconActionButton(
                           icon: Icons.sort_rounded,
                           onTap: null,
                           surface: false,
-                          size: 44,
-                          iconSize: 24,
+                          size: actionButtonSize,
+                          iconSize: actionIconSize,
                           borderRadius: 14,
                         ),
                       ),
@@ -234,16 +261,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         archivedTasksAsync.asData?.value ?? const <Task>[],
                       ),
                       surface: false,
-                      size: 44,
-                      iconSize: 24,
+                      size: actionButtonSize,
+                      iconSize: actionIconSize,
                       borderRadius: 14,
                     ),
-                    const AppIconActionButton(
+                    AppIconActionButton(
                       icon: Icons.menu_rounded,
                       onTap: openAppShellSettingsPanel,
                       surface: false,
-                      size: 44,
-                      iconSize: 24,
+                      size: actionButtonSize,
+                      iconSize: actionIconSize,
                       borderRadius: 14,
                     ),
                   ];
@@ -271,7 +298,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(child: titleBlock),
-                        const SizedBox(width: 12),
+                        SizedBox(width: isCompactPhone ? 8 : 12),
                         resolvedActionBlock,
                       ],
                     ),
@@ -445,6 +472,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ),
             ),
             tasksAsync.when(
+              skipLoadingOnReload: true,
+              skipLoadingOnRefresh: true,
               data: (tasks) {
                 final baseTasks = allActiveTasks ?? tasks;
                 final visibleTasks = _sortAndFilterTasks(
@@ -2218,10 +2247,52 @@ IconData _sortIcon(_TaskSortMode mode) {
     return '$base ${TimeOfDay.fromDateTime(date).format(context)}';
   }
 
-  String _formatExpandedTaskDueText(BuildContext context, DateTime date) {
+String _formatExpandedTaskDueText(BuildContext context, DateTime date) {
     final compact = _formatTaskDueText(context, date);
     if (compact.isNotEmpty) return compact;
     return _formatChipDate(context, date);
+  }
+}
+
+class _InlineHeaderCount extends StatelessWidget {
+  const _InlineHeaderCount({
+    required this.current,
+    required this.total,
+    this.fontSize = 16,
+    this.onTap,
+  });
+
+  final int current;
+  final int total;
+  final double fontSize;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = '$current/$total';
+    final titleColor = Theme.of(context).colorScheme.onSurface;
+    final countText = Text(
+      text,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w700,
+        color: titleColor,
+        letterSpacing: -0.1,
+      ),
+    );
+
+    if (onTap == null) {
+      return countText;
+    }
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: countText,
+      ),
+    );
   }
 }
 

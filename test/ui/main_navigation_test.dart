@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:mind_flow/ai/application/ai_cooling_status.dart';
-import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
@@ -360,7 +359,8 @@ void main() {
         locale: const Locale('en'),
       );
 
-      final navBarFinder = find.byType(BottomNavigationBar);
+      final navBarFinder =
+          find.byKey(const ValueKey<String>('app-bottom-nav-bar'));
       final navBarSize = tester.getSize(navBarFinder);
       final navBarLeft = tester.getTopLeft(navBarFinder).dx;
       final branchSize = tester.getSize(find.byKey(const ValueKey<String>('branch-Notes branch')));
@@ -421,42 +421,23 @@ void main() {
   );
 
   testWidgets(
-    'settings drawer keeps Security and adds Thermal & Performance shortcut',
+    'settings drawer keeps compact theme row and removes thermal/security shortcuts',
     (tester) async {
       await pumpNavigationShell(
         tester,
         size: const Size(800, 1280),
         locale: const Locale('en'),
-        overrides: <Override>[
-          aiCoolingStatusProvider.overrideWith(
-            (ref) => const AiCoolingStatus(
-              kind: AiCoolingStatusKind.hot,
-              label: 'Cooling down',
-              message: 'Device hot.',
-            ),
-          ),
-          aiRuntimeControlStatusProvider.overrideWith(
-            (ref) => Stream.value(
-              const AiRuntimeControlStatus(
-                residency: AiRuntimeResidency.loaded,
-                backgroundQueuePaused: false,
-              ),
-            ),
-          ),
-        ],
       );
 
       openAppShellSettingsPanel();
       await pumpTestFrames(tester);
 
-      expect(find.text('Thermal & Performance'), findsOneWidget);
-      expect(find.text('Security & Privacy'), findsOneWidget);
-      expect(find.text('Cooling down'), findsOneWidget);
-
-      await tapVisible(tester, find.text('Thermal & Performance'));
-      await pumpTestFrames(tester);
-
-      expect(find.text('AI settings route'), findsOneWidget);
+      expect(find.text('Theme'), findsOneWidget);
+      expect(find.byType(Switch), findsWidgets);
+      expect(find.text('Data & Export'), findsOneWidget);
+      expect(find.text('Settings'), findsWidgets);
+      expect(find.text('Thermal & Performance'), findsNothing);
+      expect(find.text('Security & Privacy'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -474,6 +455,7 @@ void main() {
         overrides: <Override>[
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           shellNavFrameSamplerProvider.overrideWithValue(frameSampler),
+          uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
         ],
       );
 
@@ -520,6 +502,27 @@ void main() {
       );
 
       expect(find.text('7'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'bottom bar press feedback uses a circular highlight',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+      );
+
+      final inkResponse = tester.widget<InkResponse>(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('app-bottom-nav-button-0')),
+          matching: find.byType(InkResponse),
+        ),
+      );
+
+      expect(inkResponse.highlightShape, BoxShape.circle);
+      expect(inkResponse.radius, 26);
     },
   );
 

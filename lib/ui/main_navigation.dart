@@ -3,23 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
-import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
-import 'package:mind_flow/ui/components/app_dialog_shell.dart';
-import 'package:mind_flow/ui/components/quick_theme_toggle.dart';
-import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/main_navigation_performance_probe.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
-import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -51,6 +46,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   int? _lastPendingCount;
   final ShellNavFrameStats _bottomBarFrameStats = ShellNavFrameStats();
   late final NotesFrameSampler _frameSampler;
+  late final bool _diagnosticsEnabled;
   Timer? _bottomBarDiagnosticsTimer;
 
   void _openDrawer() {
@@ -70,8 +66,11 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   @override
   void initState() {
     super.initState();
+    _diagnosticsEnabled = ref.read(uiPerformanceDiagnosticsEnabledProvider);
     _frameSampler = ref.read(shellNavFrameSamplerProvider);
-    _frameSampler.addListener(_handleFrameSamples);
+    if (_diagnosticsEnabled) {
+      _frameSampler.addListener(_handleFrameSamples);
+    }
     registerAppShellCallbacks(
       open: _openDrawer,
       close: _closeDrawer,
@@ -81,7 +80,9 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   @override
   void dispose() {
     _bottomBarDiagnosticsTimer?.cancel();
-    _frameSampler.removeListener(_handleFrameSamples);
+    if (_diagnosticsEnabled) {
+      _frameSampler.removeListener(_handleFrameSamples);
+    }
     unregisterAppShellCallbacks(
       open: _openDrawer,
       close: _closeDrawer,
@@ -90,6 +91,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 
   Future<void> _onTap(BuildContext context, WidgetRef ref, int index) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     _startBottomBarDiagnosticsWindow(
       'tab_switch_${widget.navigationShell.currentIndex}_to_$index',
     );
@@ -120,6 +122,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
         child: widget.navigationShell,
       ),
       bottomNavigationBar: Container(
+        key: const ValueKey<String>('app-bottom-nav-container'),
         decoration: BoxDecoration(
           color: theme.bottomNavigationBarTheme.backgroundColor,
           border: Border(
@@ -135,52 +138,38 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
             constraints: const BoxConstraints(
               maxWidth: largeScreenNavMaxWidth,
             ),
-            child: BottomNavigationBar(
+            child: _StaticBottomNavBar(
+              key: const ValueKey<String>('app-bottom-nav-bar'),
               currentIndex: widget.navigationShell.currentIndex,
               onTap: (index) => _onTap(context, ref, index),
               items: [
-                BottomNavigationBarItem(
-                  icon: _InboxBottomNavItem(
-                    active: false,
-                    onBuildReported: _recordInboxNavBuild,
-                  ),
-                  activeIcon: _InboxBottomNavItem(
-                    active: true,
-                    onBuildReported: _recordInboxNavBuild,
-                  ),
+                _NavItemData(
+                  icon: Icons.auto_awesome_outlined,
+                  selectedIcon: Icons.auto_awesome,
                   label: l10n.navInbox,
                 ),
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.check_circle_outline),
-                  activeIcon: const Icon(Icons.check_circle),
+                _NavItemData(
+                  icon: Icons.check_circle_outline,
+                  selectedIcon: Icons.check_circle,
                   label: l10n.navTasks,
                 ),
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.note_alt_outlined),
-                  activeIcon: const Icon(Icons.note_alt),
+                _NavItemData(
+                  icon: Icons.note_alt_outlined,
+                  selectedIcon: Icons.note_alt,
                   label: l10n.navNotes,
                 ),
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.schedule_outlined),
-                  activeIcon: const Icon(Icons.schedule),
+                _NavItemData(
+                  icon: Icons.schedule_outlined,
+                  selectedIcon: Icons.schedule,
                   label: l10n.navRoutine,
                 ),
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.insights_outlined),
-                  activeIcon: const Icon(Icons.insights),
+                _NavItemData(
+                  icon: Icons.insights_outlined,
+                  selectedIcon: Icons.insights,
                   label: l10n.navStats,
                 ),
               ],
-              selectedLabelStyle: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-              ),
-              unselectedLabelStyle: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-              ),
+              onInboxBuildReported: _recordInboxNavBuild,
             ),
           ),
         ),
@@ -218,6 +207,9 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 
   void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (!_diagnosticsEnabled) {
+      return;
+    }
     if (_bottomBarDiagnosticsStartedAt == null || samples.isEmpty) {
       return;
     }
@@ -225,6 +217,9 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 
   void _startBottomBarDiagnosticsWindow(String interaction) {
+    if (!_diagnosticsEnabled) {
+      return;
+    }
     _bottomBarDiagnosticsStartedAt = DateTime.now();
     _bottomBarInteraction = interaction;
     _shellBuildCount = 0;
@@ -281,17 +276,34 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   }
 }
 
-class _InboxBottomNavItem extends ConsumerWidget {
-  const _InboxBottomNavItem({
-    required this.active,
-    this.onBuildReported,
+class _NavItemData {
+  const _NavItemData({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
   });
 
-  final bool active;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+}
+
+class _StaticBottomNavBar extends ConsumerWidget {
+  const _StaticBottomNavBar({
+    super.key,
+    required this.currentIndex,
+    required this.onTap,
+    required this.items,
+    this.onInboxBuildReported,
+  });
+
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+  final List<_NavItemData> items;
   final void Function({
     required bool badgeVisible,
     required int pendingCount,
-  })? onBuildReported;
+  })? onInboxBuildReported;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -303,54 +315,131 @@ class _InboxBottomNavItem extends ConsumerWidget {
         ),
       ),
     );
-    onBuildReported?.call(
+    onInboxBuildReported?.call(
       badgeVisible: pendingCount > 0,
       pendingCount: pendingCount,
     );
 
-    return _InboxNavIcon(
-      active: active,
-      pendingCount: pendingCount,
+    return SizedBox(
+      height: 74,
+      child: Row(
+        children: [
+          for (var index = 0; index < items.length; index++)
+            Expanded(
+              child: _StaticBottomNavButton(
+                key: ValueKey<String>('app-bottom-nav-button-$index'),
+                selected: index == currentIndex,
+                icon: items[index].icon,
+                selectedIcon: items[index].selectedIcon,
+                label: items[index].label,
+                badgeCount: index == 0 ? pendingCount : 0,
+                onTap: () => onTap(index),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
-class _InboxNavIcon extends StatelessWidget {
-  const _InboxNavIcon({
-    required this.active,
-    required this.pendingCount,
+class _StaticBottomNavButton extends StatelessWidget {
+  const _StaticBottomNavButton({
+    super.key,
+    required this.selected,
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.onTap,
+    this.badgeCount = 0,
   });
 
-  final bool active;
-  final int pendingCount;
+  final bool selected;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final VoidCallback onTap;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Icon(active ? Icons.auto_awesome : Icons.auto_awesome_outlined),
-        if (pendingCount > 0)
-          Positioned(
-            right: -8,
-            top: -4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppTheme.primary,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                pendingCount > 99 ? '99+' : '$pendingCount',
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
+    final theme = Theme.of(context);
+    final color = selected
+        ? AppTheme.primary
+        : theme.colorScheme.onSurface.withValues(alpha: 0.62);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkResponse(
+        onTap: onTap,
+        containedInkWell: true,
+        radius: 26,
+        highlightShape: BoxShape.circle,
+        customBorder: const CircleBorder(),
+        child: Center(
+          child: SizedBox(
+            height: 58,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(selected ? selectedIcon : icon, size: 23, color: color),
+                    if (badgeCount > 0)
+                      Positioned(
+                        right: -10,
+                        top: -7,
+                        child: _BottomNavBadge(count: badgeCount),
+                      ),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: color,
+                  ),
+                ),
+              ],
             ),
           ),
-      ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNavBadge extends StatelessWidget {
+  const _BottomNavBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 17,
+      constraints: const BoxConstraints(minWidth: 17),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppTheme.primary,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          color: Colors.black,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          height: 1,
+        ),
+      ),
     );
   }
 }
@@ -365,25 +454,13 @@ class _SettingsPanel extends ConsumerWidget {
     final theme = Theme.of(context);
     final themeMode = ref.watch(themeModeProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
-    final coolingStatus = ref.watch(aiCoolingStatusProvider);
-    final runtimeControlStatus =
-        ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
-            const AiRuntimeControlStatus(
-              residency: AiRuntimeResidency.unloaded,
-              backgroundQueuePaused: false,
-            );
-    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
-      controlStatus: runtimeControlStatus,
-      coolingStatus: coolingStatus,
-    );
     final l10n = appL10n(context);
-    final thermalPanelSubtitle = coolingStatus.isVisible
-        ? localizedAiCoolingLabel(context, coolingStatus)
-        : localizedAiRuntimeStatusLabel(
-            context,
-            runtimeControlPresentation,
-            coolingStatus: coolingStatus,
-          );
+    final darkSelected = switch (themeMode) {
+      ThemeMode.dark => true,
+      ThemeMode.light => false,
+      ThemeMode.system =>
+        MediaQuery.platformBrightnessOf(context) == Brightness.dark,
+    };
 
     return Drawer(
       width: drawerWidth,
@@ -445,15 +522,14 @@ class _SettingsPanel extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(
                 children: [
-                  _ThemePanelTile(
+                  _CompactThemePanelTile(
                     title: l10n.themeLabel,
-                    subtitle: themeModeLabel(context, themeMode),
-                    selector: QuickThemeToggle(
-                      mode: themeMode,
-                      onChanged: (mode) => ref
-                          .read(themeModeProvider.notifier)
-                          .setThemeMode(mode),
-                    ),
+                    value: darkSelected,
+                    onChanged: (enabled) => ref
+                        .read(themeModeProvider.notifier)
+                        .setThemeMode(
+                          enabled ? ThemeMode.dark : ThemeMode.light,
+                        ),
                   ),
                   _PanelTile(
                     icon: Icons.label_outline_rounded,
@@ -480,25 +556,6 @@ class _SettingsPanel extends ConsumerWidget {
                     onTap: () => _showDialogFromPanel(
                       context,
                       const ArchiveNotesDialog(),
-                    ),
-                  ),
-                  _PanelTile(
-                    icon: Icons.device_thermostat_rounded,
-                    title: l10n.panelThermalTitle,
-                    subtitle: thermalPanelSubtitle,
-                    onTap: () {
-                      Navigator.pop(context);
-                      context.push('/settings/ai');
-                    },
-                  ),
-                  _PanelTile(
-                    icon: Icons.security_outlined,
-                    title: l10n.panelSecurityTitle,
-                    subtitle: l10n.panelSecuritySubtitle,
-                    onTap: () => _showPlannedPanelDialog(
-                      context,
-                      title: l10n.panelSecurityTitle,
-                      message: l10n.settingsPrivacyPlannedMessage,
                     ),
                   ),
                   _PanelTile(
@@ -552,39 +609,18 @@ class _SettingsPanel extends ConsumerWidget {
       ),
     );
   }
-
-  void _showPlannedPanelDialog(
-    BuildContext context, {
-    required String title,
-    required String message,
-  }) {
-    final rootNavigator = Navigator.of(context, rootNavigator: true);
-    Navigator.pop(context);
-    unawaited(
-      showDialog<void>(
-        context: rootNavigator.context,
-        builder: (_) => AppDialogShell(
-          title: title,
-          icon: Icons.info_outline_rounded,
-          maxWidth: 420,
-          bodyPadding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-          child: Text(message),
-        ),
-      ),
-    );
-  }
 }
 
-class _ThemePanelTile extends StatelessWidget {
-  const _ThemePanelTile({
+class _CompactThemePanelTile extends StatelessWidget {
+  const _CompactThemePanelTile({
     required this.title,
-    required this.subtitle,
-    required this.selector,
+    required this.value,
+    required this.onChanged,
   });
 
   final String title;
-  final String subtitle;
-  final Widget selector;
+  final bool value;
+  final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -600,50 +636,37 @@ class _ThemePanelTile extends StatelessWidget {
           color: AppTheme.borderColorFor(context, opacity: 0.9),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: AppTheme.cardSurfaceColor(context),
-                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-                ),
-                child: Icon(
-                  Icons.dark_mode_outlined,
-                  color: AppTheme.mutedTextColor(context, opacity: 0.94),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: theme.colorScheme.onSurface,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppTheme.mutedTextColor(context, opacity: 0.86),
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppTheme.cardSurfaceColor(context),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Icon(
+              Icons.dark_mode_outlined,
+              color: AppTheme.mutedTextColor(context, opacity: 0.94),
+            ),
           ),
-          const SizedBox(height: 12),
-          selector,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Switch.adaptive(
+            key: const ValueKey('drawer-theme-switch'),
+            value: value,
+            activeThumbColor: Colors.black,
+            activeTrackColor: AppTheme.primary,
+            onChanged: onChanged,
+          ),
         ],
       ),
     );

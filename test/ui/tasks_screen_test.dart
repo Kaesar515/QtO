@@ -13,6 +13,7 @@ import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/screens/tasks_screen.dart';
@@ -79,10 +80,13 @@ class _InMemoryTasksRepository extends TasksRepository {
   @override
   Stream<List<Task>> watchTodayTasks(DateTime date) {
     final day = _normalizeDay(date);
+    final includeWeekPlacement = _isInCurrentWeek(day);
     return _watch(
       () => activeTasks.where((task) {
         final dueAt = task.dueAt;
         return task.placement == TaskPlacement.today.value ||
+            (includeWeekPlacement &&
+                task.placement == TaskPlacement.week.value) ||
             (task.sourceNoteId != null &&
                 task.placement == TaskPlacement.backlog.value &&
                 dueAt == null) ||
@@ -111,11 +115,14 @@ class _InMemoryTasksRepository extends TasksRepository {
   @override
   Stream<List<Task>> watchTasksByDate(DateTime date) {
     final day = _normalizeDay(date);
+    final includeWeekPlacement = _isInCurrentWeek(day);
     return _watch(
-      () => activeTasks
-          .where(
-              (task) => task.dueAt != null && _normalizeDay(task.dueAt!) == day)
-          .toList(growable: false),
+      () => activeTasks.where((task) {
+        final dueAt = task.dueAt;
+        return (dueAt != null && _normalizeDay(dueAt) == day) ||
+            (includeWeekPlacement &&
+                task.placement == TaskPlacement.week.value);
+      }).toList(growable: false),
     );
   }
 
@@ -243,6 +250,14 @@ class _InMemoryTasksRepository extends TasksRepository {
 
   DateTime _normalizeDay(DateTime date) {
     return DateTime(date.year, date.month, date.day);
+  }
+
+  bool _isInCurrentWeek(DateTime date) {
+    final today = _normalizeDay(DateTime.now());
+    final startOfCurrentWeek =
+        today.subtract(Duration(days: today.weekday - 1));
+    final endOfCurrentWeek = startOfCurrentWeek.add(const Duration(days: 7));
+    return !date.isBefore(startOfCurrentWeek) && date.isBefore(endOfCurrentWeek);
   }
 
   String _dayKey(DateTime date) {
@@ -888,7 +903,8 @@ void main() {
       await tester.tap(find.text('This week'));
       await pumpTestFrames(tester);
 
-      expect(find.text('Weekly planning'), findsNothing);
+      expect(find.text('Weekly planning'), findsOneWidget);
+      expect(find.text('This week'), findsWidgets);
     });
 
     testWidgets(
@@ -975,6 +991,59 @@ void main() {
 
       expect(menuButton.size, 44);
       expect(menuButton.iconSize, 24);
+    });
+
+    testWidgets('tasks header uses inline count text instead of the pill badge',
+        (tester) async {
+      await pumpTasksScreen(tester);
+
+      expect(find.text('0/0'), findsOneWidget);
+      expect(find.byType(AppHeaderMetricBadge), findsNothing);
+
+      final titleRect = tester.getRect(find.text('Tasks'));
+      final countRect = tester.getRect(find.text('0/0'));
+      final countText = tester.widget<Text>(find.text('0/0'));
+      final countContext = tester.element(find.text('0/0'));
+
+      expect((countRect.center.dy - titleRect.center.dy).abs(), lessThan(18));
+      expect(countRect.left, greaterThan(titleRect.right - 8));
+      expect(
+        countText.style?.color,
+        Theme.of(countContext).colorScheme.onSurface,
+      );
+      expect(countText.style?.fontSize, 16);
+      expect(countText.style?.fontWeight, FontWeight.w700);
+    });
+
+    testWidgets('switching task day chips does not flash a central loading spinner',
+        (tester) async {
+      final now = DateTime.now();
+      final tomorrow = DateTime(now.year, now.month, now.day + 1, 9);
+
+      await tasksRepository.addTask(
+        title: 'Tomorrow item',
+        dueAt: tomorrow,
+        placement: TaskPlacement.scheduled,
+      );
+
+      await pumpTasksScreen(tester);
+
+      await tester.tap(find.text('Tomorrow').first);
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('today scope also shows week-placement tasks', (tester) async {
+      await tasksRepository.addTask(
+        title: 'Weekly focus task',
+        placement: TaskPlacement.week,
+      );
+
+      await pumpTasksScreen(tester);
+
+      expect(find.text('Weekly focus task'), findsOneWidget);
+      expect(find.text('This week'), findsWidgets);
     });
 
     testWidgets('tasks survive compact German width with larger text (overflow gate)',

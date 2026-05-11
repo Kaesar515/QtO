@@ -6,7 +6,6 @@ import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
-import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
@@ -77,19 +76,23 @@ class RoutineScreen extends ConsumerWidget {
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Text(
-                            l10n.routineTitle,
-                            style: TextStyle(
-                              fontSize: isPhone ? 30 : 32,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: -0.5,
+                          Flexible(
+                            child: Text(
+                              l10n.routineTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: isPhone ? 28 : 32,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: -0.5,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 10),
                           _RoutineCompletionBadge(
                             routinesAsync: routinesAsync,
                             logsAsync: logsAsync,
@@ -241,7 +244,11 @@ class RoutineScreen extends ConsumerWidget {
               ),
             ),
             routinesAsync.when(
+              skipLoadingOnReload: true,
+              skipLoadingOnRefresh: true,
               data: (routines) => logsAsync.when(
+                skipLoadingOnReload: true,
+                skipLoadingOnRefresh: true,
                 data: (selectedLogs) {
                   if (routines.isEmpty) {
                     return SliverToBoxAdapter(
@@ -501,10 +508,7 @@ class RoutineScreen extends ConsumerWidget {
         );
         return FadeTransition(
           opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
-            child: child,
-          ),
+          child: child,
         );
       },
     );
@@ -762,9 +766,15 @@ class _RoutineCompletionBadge extends StatelessWidget {
               .toList(growable: false);
           final completedCount = logs.where((log) => log.completed).length;
           final totalCount = dueToday.length;
-          return AppHeaderMetricBadge(
-            current: completedCount,
-            total: totalCount,
+          final titleColor = Theme.of(context).colorScheme.onSurface;
+          return Text(
+            '$completedCount/$totalCount',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: titleColor,
+              letterSpacing: -0.1,
+            ),
           );
         },
         loading: () => const SizedBox.shrink(),

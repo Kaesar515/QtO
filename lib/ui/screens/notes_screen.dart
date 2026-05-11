@@ -19,6 +19,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:mind_flow/platform/platform_file_picker_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
@@ -56,6 +57,15 @@ final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
 final pendingSuggestionCountsByNoteProvider =
     StreamProvider.autoDispose<Map<int, int>>((ref) {
   return ref.watch(aiRepositoryProvider).watchPendingSuggestionCountsByNote();
+});
+
+final pendingSuggestionCountForVisibleNoteProvider =
+    Provider.autoDispose.family<int, int>((ref, noteId) {
+  return ref.watch(
+    pendingSuggestionCountsByNoteProvider.select(
+      (value) => value.asData?.value[noteId] ?? 0,
+    ),
+  );
 });
 
 final noteBackendLabelProvider = Provider.autoDispose<String?>((ref) {
@@ -208,6 +218,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   static const Duration _noteDragHandleDelay = Duration(milliseconds: 220);
 
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   Timer? _searchDebounce;
 
   _NotesViewMode _viewMode = _NotesViewMode.grid;
@@ -243,8 +254,15 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   void dispose() {
     _frameSampler.removeListener(_handleFrameSamples);
     _searchDebounce?.cancel();
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _unfocusSearch() {
+    if (_searchFocusNode.hasFocus) {
+      _searchFocusNode.unfocus();
+    }
   }
 
   void _setSearchQueryDebounced(String value) {
@@ -396,11 +414,19 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
+    if (!ref.read(uiPerformanceDiagnosticsEnabledProvider)) {
+      if (notification is ScrollStartNotification ||
+          notification is ScrollUpdateNotification) {
+        _unfocusSearch();
+      }
+      return false;
+    }
     if (notification.depth != 0) {
       return false;
     }
 
     if (notification is ScrollStartNotification) {
+      _unfocusSearch();
       _setScrollingState(true);
       _scrollDiagnosticsStartedAt ??= DateTime.now();
       _ensureRebuildWindow(_lastQueueStatus);
@@ -414,6 +440,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     if (notification is ScrollUpdateNotification) {
+      _unfocusSearch();
       _setScrollingState(true);
       _scrollDiagnosticsStartedAt ??= DateTime.now();
       _ensureRebuildWindow(_lastQueueStatus);
@@ -437,6 +464,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _handleFrameSamples(List<NotesFrameSample> samples) {
+    if (!ref.read(uiPerformanceDiagnosticsEnabledProvider)) {
+      return;
+    }
     if (_scrollDiagnosticsStartedAt == null || samples.isEmpty) {
       return;
     }
@@ -448,6 +478,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required String reason,
     bool force = false,
   }) {
+    if (!ref.read(uiPerformanceDiagnosticsEnabledProvider)) {
+      return;
+    }
     final startedAt = _scrollDiagnosticsStartedAt;
     if (startedAt == null) {
       return;
@@ -514,6 +547,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required String reason,
     bool force = false,
   }) {
+    if (!ref.read(uiPerformanceDiagnosticsEnabledProvider)) {
+      return;
+    }
     final startedAt = _rebuildWindowStartedAt;
     if (startedAt == null) {
       return;
@@ -561,6 +597,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   bool _queueIsBusy(AiNoteQueueStatus? status) => _queueDepth(status) > 0;
 
   bool _shouldCollectBuildDiagnostics() {
+    if (!ref.read(uiPerformanceDiagnosticsEnabledProvider)) {
+      return false;
+    }
     return _queueIsBusy(_lastQueueStatus) || _scrollDiagnosticsStartedAt != null;
   }
 
@@ -572,11 +611,17 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (queueDepth == 0) {
       return _NotesRenderMode.normal;
     }
+    if (queueDepth <= 1) {
+      return _NotesRenderMode.queueActive;
+    }
     final runtimePressureLevel = status?.runtimePressureLevel ?? 0;
+    final activeElapsedMs = status?.activeElapsedMs ?? 0;
+    if (status?.isPaused ?? false) {
+      return _NotesRenderMode.queueActive;
+    }
     if (queueDepth >= _hotQueueDepthThreshold ||
-        (status?.isPaused ?? false) ||
-        (runtimePressureLevel > 1) ||
-        (runtimePressureLevel > 0 && queueDepth > 1)) {
+        (runtimePressureLevel > 1 && queueDepth > 1) ||
+        (activeElapsedMs > 25000 && queueDepth > 1)) {
       return _NotesRenderMode.queueHot;
     }
     return _NotesRenderMode.queueActive;
@@ -585,15 +630,15 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   double _cacheExtentForRenderMode() {
     if (_viewMode == _NotesViewMode.list) {
       return switch (_renderMode) {
-        _NotesRenderMode.normal => _notesListItemExtent * 6,
-        _NotesRenderMode.queueActive => _notesListItemExtent * 5,
-        _NotesRenderMode.queueHot => _notesListItemExtent * 4,
+        _NotesRenderMode.normal => _notesListItemExtent * 7,
+        _NotesRenderMode.queueActive => _notesListItemExtent * 6,
+        _NotesRenderMode.queueHot => _notesListItemExtent * 6,
       };
     }
     return switch (_renderMode) {
-      _NotesRenderMode.normal => 960,
-      _NotesRenderMode.queueActive => 640,
-      _NotesRenderMode.queueHot => 360,
+      _NotesRenderMode.normal => 1100,
+      _NotesRenderMode.queueActive => 900,
+      _NotesRenderMode.queueHot => 900,
     };
   }
 
@@ -628,10 +673,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final screenPadding = responsiveScreenPadding(width);
 
-    return Material(
-      color: AppTheme.pageBackgroundColor(context),
-      child: SafeArea(
-        child: Stack(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _unfocusSearch,
+      child: Material(
+        color: AppTheme.pageBackgroundColor(context),
+        child: SafeArea(
+          child: Stack(
           children: [
             Column(
               children: [
@@ -656,11 +704,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       final regularNotes = orderedNotes
                           .where((note) => !note.isPinned)
                           .toList(growable: false);
-                      final pendingSuggestionCounts = ref
-                              .watch(pendingSuggestionCountsByNoteProvider)
-                              .asData
-                              ?.value ??
-                          const <int, int>{};
 
                       if (visibleNotes.isEmpty) {
                         return _EmptyNotesState(
@@ -684,8 +727,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 labelColorDefaults: labelColorDefaults,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
-                                pendingSuggestionCounts:
-                                    pendingSuggestionCounts,
                               ),
                             if (pinnedNotes.isNotEmpty &&
                                 regularNotes.isNotEmpty)
@@ -709,8 +750,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 labelColorDefaults: labelColorDefaults,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
-                                pendingSuggestionCounts:
-                                    pendingSuggestionCounts,
                               ),
                             const SliverToBoxAdapter(
                               child: SizedBox(height: 110),
@@ -741,6 +780,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -765,12 +805,15 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           ),
         ),
         const SizedBox(width: 4),
-        Expanded(
-          child: AppSearchBar(
-            controller: _searchController,
-            hintText: l10n.notesSearchHint,
-            onChanged: _setSearchQueryDebounced,
-            trailing: [
+          Expanded(
+            child: AppSearchBar(
+              controller: _searchController,
+              hintText: l10n.notesSearchHint,
+              onChanged: _setSearchQueryDebounced,
+              focusNode: _searchFocusNode,
+              onTapOutside: (_) => _unfocusSearch(),
+              textInputAction: TextInputAction.search,
+              trailing: [
               AppIconActionButton(
                 icon: _viewMode == _NotesViewMode.grid
                     ? Icons.view_agenda_outlined
@@ -898,7 +941,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required Map<int, int> pendingSuggestionCounts,
   }) {
     if (sectionNotes.isEmpty) {
       return const <Widget>[];
@@ -934,7 +976,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         labelColorDefaults: labelColorDefaults,
                         noteBackendLabel: noteBackendLabel,
                         renderMode: renderMode,
-                        pendingSuggestionCounts: pendingSuggestionCounts,
                         width: listItemWidth,
                       ),
                     ),
@@ -978,7 +1019,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 labelColorDefaults: labelColorDefaults,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
-                pendingSuggestionCounts: pendingSuggestionCounts,
                 width: itemWidth,
               );
             },
@@ -1003,7 +1043,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required Map<int, int> pendingSuggestionCounts,
     required double width,
   }) {
     if (_draggingNoteId == null) {
@@ -1015,7 +1054,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         labelColorDefaults: labelColorDefaults,
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
-        pendingSuggestionCounts: pendingSuggestionCounts,
         width: width,
         dragging: false,
       );
@@ -1050,7 +1088,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               labelColorDefaults: labelColorDefaults,
               noteBackendLabel: noteBackendLabel,
               renderMode: renderMode,
-              pendingSuggestionCounts: pendingSuggestionCounts,
               width: width,
               dragging: _draggingNoteId == note.id,
             ),
@@ -1068,7 +1105,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required Map<int, int> pendingSuggestionCounts,
     required double width,
     bool dragging = false,
     bool includeDragHandle = true,
@@ -1085,15 +1121,17 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
-        pendingSuggestionCount: pendingSuggestionCounts[note.id] ?? 0,
         dragging: dragging,
         onBuildReported: () => _recordNoteCardBuild(note.id),
-        onTap: (attachments) => _showEditNoteDialog(
-          context,
-          note,
-          attachments,
-          showOriginal: _isShowingOriginal(note),
-        ),
+        onTap: (attachments) {
+          _unfocusSearch();
+          _showEditNoteDialog(
+            context,
+            note,
+            attachments,
+            showOriginal: _isShowingOriginal(note),
+          );
+        },
         onLongPressStart: (details, attachments, pendingSuggestionCount) =>
             _showNoteActionsSheet(
           context: context,
@@ -1106,8 +1144,14 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         onCopy: () => _copyNote(note),
         onSend: () => _showExportNoteDialog(note),
         onDelete: () => _moveNoteToTrash(note),
-        onReviewAi: () => _showAiReviewSheet(context, note),
-        onAiStatusTap: () => _showAiReviewSheet(context, note),
+        onReviewAi: () {
+          _unfocusSearch();
+          _showAiReviewSheet(context, note);
+        },
+        onAiStatusTap: () {
+          _unfocusSearch();
+          _showAiReviewSheet(context, note);
+        },
         dragHandle: includeDragHandle
             ? _buildDragHandle(
                 context: context,
@@ -1117,7 +1161,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 labelColorDefaults: labelColorDefaults,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
-                pendingSuggestionCounts: pendingSuggestionCounts,
                 width: width,
               )
             : null,
@@ -1133,7 +1176,6 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<String, int> labelColorDefaults,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
-    required Map<int, int> pendingSuggestionCounts,
     required double width,
   }) {
     return LongPressDraggable<int>(
@@ -1154,13 +1196,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             note: note,
             sectionNotes: sectionNotes,
             allNotes: allNotes,
-          labelColorDefaults: labelColorDefaults,
-          noteBackendLabel: noteBackendLabel,
-          renderMode: renderMode,
-          pendingSuggestionCounts: pendingSuggestionCounts,
-          width: width,
-          dragging: true,
-          includeDragHandle: false,
+            labelColorDefaults: labelColorDefaults,
+            noteBackendLabel: noteBackendLabel,
+            renderMode: renderMode,
+            width: width,
+            dragging: true,
+            includeDragHandle: false,
           ),
         ),
       ),
@@ -1783,6 +1824,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _showAiReviewSheet(BuildContext context, Note note) {
+    _unfocusSearch();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1796,6 +1838,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   void _showAddNoteDialog(BuildContext context) {
+    _unfocusSearch();
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -1854,7 +1897,6 @@ class _ScopedNoteCard extends ConsumerWidget {
     required this.colorIndex,
     required this.noteBackendLabel,
     required this.renderMode,
-    required this.pendingSuggestionCount,
     required this.dragging,
     required this.onBuildReported,
     required this.onTap,
@@ -1875,7 +1917,6 @@ class _ScopedNoteCard extends ConsumerWidget {
   final int? colorIndex;
   final String? noteBackendLabel;
   final _NotesRenderMode renderMode;
-  final int pendingSuggestionCount;
   final bool dragging;
   final VoidCallback onBuildReported;
   final _NoteCardOpenCallback onTap;
@@ -1921,6 +1962,8 @@ class _ScopedNoteCard extends ConsumerWidget {
         ),
       ),
     );
+    final pendingSuggestionCount =
+        ref.watch(pendingSuggestionCountForVisibleNoteProvider(note.id));
 
     return NoteCard(
       title: note.title,

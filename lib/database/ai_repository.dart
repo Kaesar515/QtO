@@ -126,7 +126,23 @@ class AiRepository {
   }
 
   Stream<int> watchPendingSuggestionCount() {
-    return watchPendingSuggestions().map((items) => items.length);
+    final countExpr = db.aiSuggestions.id.count();
+    final query = db.selectOnly(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
+      ..addColumns([countExpr])
+      ..where(
+        db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.notes.trashedAt.isNull(),
+      );
+
+    return query
+        .watchSingle()
+        .map((row) => row.read(countExpr) ?? 0)
+        .distinct();
   }
 
   Future<QueuedAiNote?> queueExistingNote({

@@ -118,6 +118,43 @@ class SettingsScreen extends ConsumerWidget {
                 ],
               ),
               _SettingsSectionCard(
+                title: localizedText(
+                  context,
+                  en: 'Safety',
+                  ar: 'الأمان',
+                  de: 'Sicherheit',
+                  ru: 'Безопасность',
+                ),
+                subtitle: localizedText(
+                  context,
+                  en: 'Thermal protection and local runtime safety',
+                  ar: 'الحماية الحرارية وأمان التشغيل المحلي',
+                  de: 'Thermoschutz und Sicherheit der lokalen Laufzeit',
+                  ru: 'Термозащита и безопасность локальной среды',
+                ),
+                children: [
+                  _SettingsTile(
+                    icon: Icons.device_thermostat_rounded,
+                    title: localizedText(
+                      context,
+                      en: 'Thermal & Safety',
+                      ar: 'الحرارة والأمان',
+                      de: 'Thermal & Sicherheit',
+                      ru: 'Температура и безопасность',
+                    ),
+                    subtitle: localizedText(
+                      context,
+                      en: 'Cooling, messages, and override controls',
+                      ar: 'التبريد والرسائل وعناصر التحكم في التجاوز',
+                      de: 'Abkühlung, Hinweise und Übersteuerung',
+                      ru: 'Охлаждение, сообщения и управление обходом',
+                    ),
+                    theme: theme,
+                    onTap: () => context.push('/settings/thermal'),
+                  ),
+                ],
+              ),
+              _SettingsSectionCard(
                 title: l10n.dataManagementSectionTitle,
                 subtitle: l10n.settingsDataSubtitle,
                 children: [

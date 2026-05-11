@@ -88,7 +88,11 @@ class StatsScreen extends ConsumerWidget {
               ),
             ),
             dashboardAsync.when(
-              data: (dashboard) => SliverList(
+              data: (dashboard) {
+                final hasRealInsights = dashboard.insights.any(
+                  (insight) => insight.kind != RoutineInsightKind.empty,
+                );
+                return SliverList(
                 delegate: SliverChildListDelegate(
                   [
                     Padding(
@@ -179,28 +183,30 @@ class StatsScreen extends ConsumerWidget {
                       child: _TaskProductivityCard(
                           summary: dashboard.weeklyTaskProductivity),
                     ),
-                    const SizedBox(height: 24),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalInset,
-                        0,
-                        horizontalInset,
-                        12,
+                    if (hasRealInsights) ...[
+                      const SizedBox(height: 24),
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalInset,
+                          0,
+                          horizontalInset,
+                          12,
+                        ),
+                        child: _SectionLabel(label: l10n.statsInsights),
                       ),
-                      child: _SectionLabel(label: l10n.statsInsights),
-                    ),
-                    Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: horizontalInset),
-                      child: Column(
-                        children: [
-                          for (final insight in dashboard.insights) ...[
-                            _InsightCard(insight: insight),
-                            const SizedBox(height: 12),
+                      Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: horizontalInset),
+                        child: Column(
+                          children: [
+                            for (final insight in dashboard.insights) ...[
+                              _InsightCard(insight: insight),
+                              const SizedBox(height: 12),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                     Padding(
                       padding: EdgeInsets.fromLTRB(
                         horizontalInset,
@@ -240,7 +246,8 @@ class StatsScreen extends ConsumerWidget {
                     const SizedBox(height: 100),
                   ],
                 ),
-              ),
+              );
+              },
               loading: () => const SliverFillRemaining(
                 child: Center(
                   child: CircularProgressIndicator(color: AppTheme.primary),
@@ -277,10 +284,10 @@ class _OverviewGrid extends StatelessWidget {
     final l10n = appL10n(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = useSingleColumnCards(constraints.maxWidth);
-        final cardWidth = compact
-            ? constraints.maxWidth
-            : (constraints.maxWidth - 12) / 2;
+        final useTwoColumns = constraints.maxWidth >= 320;
+        final cardWidth = useTwoColumns
+            ? (constraints.maxWidth - 12) / 2
+            : constraints.maxWidth;
 
         final cards = <Widget>[
           _MiniStatCard(
@@ -322,7 +329,10 @@ class _OverviewGrid extends StatelessWidget {
             for (final card in cards)
               SizedBox(
                 width: cardWidth,
-                child: card,
+                child: AspectRatio(
+                  aspectRatio: useTwoColumns ? 1.02 : 1.65,
+                  child: card,
+                ),
               ),
           ],
         );
@@ -350,7 +360,7 @@ class _MiniStatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -367,6 +377,8 @@ class _MiniStatCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
               color: Theme.of(context)

@@ -9,6 +9,9 @@ class AppSearchBar extends StatelessWidget {
     this.onChanged,
     this.trailing = const <Widget>[],
     this.autofocus = false,
+    this.focusNode,
+    this.onTapOutside,
+    this.textInputAction = TextInputAction.search,
   });
 
   final TextEditingController controller;
@@ -16,6 +19,9 @@ class AppSearchBar extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final List<Widget> trailing;
   final bool autofocus;
+  final FocusNode? focusNode;
+  final TapRegionCallback? onTapOutside;
+  final TextInputAction textInputAction;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +48,10 @@ class AppSearchBar extends StatelessWidget {
             child: TextField(
               controller: controller,
               autofocus: autofocus,
+              focusNode: focusNode,
               onChanged: onChanged,
+              onTapOutside: onTapOutside,
+              textInputAction: textInputAction,
               decoration: InputDecoration(
                 hintText: hintText,
                 hintStyle: theme.textTheme.bodyLarge?.copyWith(

@@ -32,11 +32,13 @@ final noteSuggestionsProvider = StreamProvider.autoDispose
 class AiNoteReviewSheet extends ConsumerStatefulWidget {
   final Note note;
   final int? noteRevisionOverride;
+  final ScrollController? scrollController;
 
   const AiNoteReviewSheet({
     super.key,
     required this.note,
     this.noteRevisionOverride,
+    this.scrollController,
   });
 
   @override
@@ -90,6 +92,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
               children: [
                 Expanded(
                   child: SingleChildScrollView(
+                    controller: widget.scrollController,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

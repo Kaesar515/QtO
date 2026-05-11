@@ -44,11 +44,15 @@ class TasksRepository {
   Stream<List<Task>> watchTodayTasks(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
+    final includeWeekPlacement = _isInCurrentWeek(date);
 
     return (_orderedActiveTasksQuery()
           ..where(
             (t) =>
                 t.placement.equals(TaskPlacement.today.value) |
+                (includeWeekPlacement
+                    ? t.placement.equals(TaskPlacement.week.value)
+                    : const Constant<bool>(false)) |
                 (t.sourceNoteId.isNotNull() &
                     t.placement.equals(TaskPlacement.backlog.value) &
                     t.dueAt.isNull()) |
@@ -75,9 +79,16 @@ class TasksRepository {
   Stream<List<Task>> watchTasksByDate(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
+    final includeWeekPlacement = _isInCurrentWeek(date);
 
     return (_orderedActiveTasksQuery()
-          ..where((t) => t.dueAt.isBetweenValues(startOfDay, endOfDay)))
+          ..where(
+            (t) =>
+                t.dueAt.isBetweenValues(startOfDay, endOfDay) |
+                (includeWeekPlacement
+                    ? t.placement.equals(TaskPlacement.week.value)
+                    : const Constant<bool>(false)),
+          ))
         .watch();
   }
 
@@ -306,6 +317,16 @@ class TasksRepository {
 
   DateTime _normalizeDay(DateTime date) {
     return DateTime(date.year, date.month, date.day);
+  }
+
+  bool _isInCurrentWeek(DateTime date) {
+    final normalized = _normalizeDay(date);
+    final today = _normalizeDay(DateTime.now());
+    final startOfCurrentWeek =
+        today.subtract(Duration(days: today.weekday - 1));
+    final endOfCurrentWeek = startOfCurrentWeek.add(const Duration(days: 7));
+    return !normalized.isBefore(startOfCurrentWeek) &&
+        normalized.isBefore(endOfCurrentWeek);
   }
 
   String _dayKey(DateTime date) {

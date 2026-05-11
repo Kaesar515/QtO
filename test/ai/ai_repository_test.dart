@@ -299,5 +299,42 @@ void main() {
       expect(note.aiStatus, AiNoteStatus.retrying);
       expect(note.aiError, 'AI was interrupted and will retry.');
     });
+
+    test('watchPendingSuggestionCount tracks only non-trashed pending suggestions',
+        () async {
+      final keptNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Kept',
+              originalText: 'alive',
+            ),
+          );
+      final trashedNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Trashed',
+              originalText: 'gone',
+              trashedAt: Value(DateTime.utc(2026, 5, 11, 12)),
+            ),
+          );
+
+      await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: keptNoteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Keep me',
+            ),
+          );
+      await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: trashedNoteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Ignore me',
+            ),
+          );
+
+      final count = await repository.watchPendingSuggestionCount().first;
+      expect(count, 1);
+    });
   });
 }

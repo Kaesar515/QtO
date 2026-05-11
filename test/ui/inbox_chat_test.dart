@@ -26,8 +26,10 @@ import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/inbox_screen_performance_probe.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
@@ -1195,6 +1197,7 @@ void main() {
         chatInferenceProvider.overrideWithValue(_NoopChatInference()),
         appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
         inboxFrameSamplerProvider.overrideWithValue(frameSampler),
+        uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
         ..._inboxContentOverrides(
           notes: [...activeNotes, ...suggestionNotes],
           suggestions: suggestions,
@@ -1487,7 +1490,7 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('inbox menu stays above the runtime control on compact widths',
+  testWidgets('inbox runtime control sits in the title row before the menu',
       (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
@@ -1522,9 +1525,28 @@ void main() {
       find.byKey(const ValueKey('inbox-settings-menu')),
     );
     final runtimeButtonRect = tester.getRect(find.byTooltip('Load AI'));
+    final titleRect = tester.getRect(find.text('AI Inbox'));
+    final runtimeControlFinder =
+        find.byKey(const ValueKey('inbox-runtime-control'));
 
-    expect(menuRect.top, lessThan(runtimeButtonRect.top));
-    expect(menuRect.right, greaterThanOrEqualTo(runtimeButtonRect.right));
+    expect((runtimeButtonRect.center.dy - titleRect.center.dy).abs(), lessThan(24));
+    expect(runtimeButtonRect.left, greaterThan(titleRect.right - 8));
+    expect(runtimeButtonRect.right, lessThan(menuRect.left));
+    expect((menuRect.center.dy - runtimeButtonRect.center.dy).abs(), lessThan(24));
+    expect(runtimeButtonRect.left - titleRect.right, lessThan(48));
+    expect(menuRect.left - runtimeButtonRect.right, greaterThan(6));
+    expect(
+      runtimeButtonRect.left - titleRect.right,
+      lessThanOrEqualTo(menuRect.left - runtimeButtonRect.right),
+    );
+    expect(runtimeControlFinder, findsOneWidget);
+    expect(
+      find.descendant(
+        of: runtimeControlFinder,
+        matching: find.byType(AppIconActionButton),
+      ),
+      findsNothing,
+    );
 
     await cleanup();
   });
