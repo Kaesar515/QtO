@@ -217,6 +217,7 @@ void main() {
     List<AiSuggestionEntry> suggestions = const <AiSuggestionEntry>[],
     Widget notesBody = const _PlaceholderBranchScreen('Notes branch'),
     Stream<List<AiSuggestionEntry>>? suggestionsStream,
+    Stream<int>? pendingCountStream,
     List<Override> overrides = const <Override>[],
   }) async {
     tester.view.physicalSize = size;
@@ -299,6 +300,11 @@ void main() {
         overrides: <Override>[
           pendingSuggestionsProvider.overrideWith((ref) {
             return suggestionsStream ?? Stream.value(suggestions);
+          }),
+          pendingSuggestionCountProvider.overrideWith((ref) {
+            return pendingCountStream ??
+                (suggestionsStream?.map((items) => items.length) ??
+                    Stream.value(suggestions.length));
           }),
           currentAiModelLabelProvider.overrideWithValue('Gemma 4 E2B'),
           ...overrides,
@@ -499,6 +505,21 @@ void main() {
       expect(data['frameSampleCount'], 2);
       expect(data['framesOver16ms'], 1);
       expect(data['maxFrameMs'], 28);
+    },
+  );
+
+  testWidgets(
+    'bottom bar badge can use lightweight pending count stream',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        suggestions: const <AiSuggestionEntry>[],
+        pendingCountStream: Stream<int>.value(7),
+      );
+
+      expect(find.text('7'), findsOneWidget);
     },
   );
 

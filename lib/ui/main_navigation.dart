@@ -296,9 +296,9 @@ class _InboxBottomNavItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pendingCount = ref.watch(
-      pendingSuggestionsProvider.select(
+      pendingSuggestionCountProvider.select(
         (value) => value.maybeWhen(
-          data: (items) => items.length,
+          data: (count) => count,
           orElse: () => 0,
         ),
       ),

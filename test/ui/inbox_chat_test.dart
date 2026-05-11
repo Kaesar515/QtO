@@ -334,6 +334,9 @@ List<Override> _inboxContentOverrides({
     pendingSuggestionsProvider.overrideWith(
       (ref) => Stream.value(suggestions),
     ),
+    pendingSuggestionCountProvider.overrideWith(
+      (ref) => Stream.value(suggestions.length),
+    ),
     inboxNotesProvider.overrideWith(
       (ref) => Stream.value(notes),
     ),
@@ -898,6 +901,66 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('pending suggestions render separate headers and row cards', (
+    tester,
+  ) async {
+    final note = _testNote(
+      id: 42,
+      title: 'Shopping note',
+      originalText: 'Buy milk and bread.',
+      aiStatus: AiNoteStatus.succeeded,
+    );
+    final firstSuggestion = _testSuggestion(
+      id: 421,
+      sourceNoteId: note.id,
+      title: 'Buy milk',
+      category: 'shopping',
+    );
+    final secondSuggestion = _testSuggestion(
+      id: 422,
+      sourceNoteId: note.id,
+      title: 'Buy bread',
+      category: 'shopping',
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(
+          notes: [note],
+          suggestions: [firstSuggestion, secondSuggestion],
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.byKey(ValueKey('inbox-pending-header-${note.id}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('inbox-pending-card-${firstSuggestion.id}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('inbox-pending-card-${secondSuggestion.id}')),
+      findsOneWidget,
+    );
+
+    await cleanup();
+  });
+
   testWidgets('pending suggestions localize chips and keep delete left of confirm',
       (tester) async {
     final note = _testNote(
@@ -1014,6 +1077,13 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('inbox-suggestion-confirm-13')),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pump();
 
       final rejectRect = tester.getRect(
         find.byKey(const ValueKey('inbox-suggestion-reject-13')),

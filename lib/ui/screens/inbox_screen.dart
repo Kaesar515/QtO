@@ -37,6 +37,11 @@ final pendingSuggestionsProvider =
   return ref.watch(aiRepositoryProvider).watchPendingSuggestions();
 });
 
+final pendingSuggestionCountProvider =
+    StreamProvider.autoDispose<int>((ref) {
+  return ref.watch(aiRepositoryProvider).watchPendingSuggestionCount();
+});
+
 final inboxNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   return ref.watch(notesRepositoryProvider).watchActiveNotes();
 });
@@ -168,15 +173,21 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     final horizontalInset = responsiveHorizontalInset(width);
     final activeBadgeColor = _aiActiveBadgeColor(context);
     final notesById = {for (final note in notes) note.id: note};
-    final grouped = <int, List<AiSuggestionEntry>>{};
-    for (final suggestion in suggestions) {
-      grouped.putIfAbsent(suggestion.sourceNoteId, () => []).add(suggestion);
-    }
+    final pendingSections = _buildPendingSuggestionSections(
+      suggestions,
+      notesById,
+    );
+    final pendingSuggestionItems = _flattenPendingSuggestionSections(
+      pendingSections,
+    );
+    final pendingSuggestionNoteIds = {
+      for (final section in pendingSections) section.noteId,
+    };
     final activeAiNotes = notes
         .where(
           (note) =>
               _isInboxActivityStatus(note.aiStatus) &&
-              !grouped.containsKey(note.id),
+              !pendingSuggestionNoteIds.contains(note.id),
         )
         .toList(growable: false)
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -257,7 +268,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         notification,
         suggestions: suggestions,
         activeAiNotes: activeAiNotes,
-        pendingSuggestionGroups: grouped.length,
+        pendingSuggestionGroups: pendingSections.length,
       ),
       child: CustomScrollView(
       slivers: [
@@ -347,7 +358,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               ),
             ),
           ),
-        if (activeAiNotes.isEmpty && grouped.isEmpty)
+        if (activeAiNotes.isEmpty && pendingSections.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
@@ -423,7 +434,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                 }, childCount: activeAiNotes.length),
               ),
             ),
-          if (grouped.isNotEmpty)
+          if (pendingSections.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
@@ -433,97 +444,49 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                 ),
               ),
             ),
-          if (grouped.isNotEmpty)
+          if (pendingSuggestionItems.isNotEmpty)
             SliverPadding(
               padding: EdgeInsets.all(horizontalInset),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
-                  final noteId = grouped.keys.elementAt(index);
-                  final noteSuggestions = grouped[noteId]!;
-                  final note = notesById[noteId];
+                  final item = pendingSuggestionItems[index];
+                  if (item is _PendingSuggestionHeaderItem) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _PendingSuggestionHeaderCard(
+                        key: ValueKey('inbox-pending-header-${item.noteId}'),
+                        noteId: item.noteId,
+                        note: item.note,
+                        suggestionCount: item.suggestionCount,
+                        onOpenReview: item.note == null
+                            ? null
+                            : () => _openReviewSheet(context, ref, item.note!),
+                      ),
+                    );
+                  }
 
+                  final entryItem = item as _PendingSuggestionEntryItem;
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: GlassCard(
+                      key: ValueKey(
+                        'inbox-pending-card-${entryItem.suggestion.id}',
+                      ),
                       padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      note?.title ?? 'Note #$noteId',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _pendingSuggestionCountLabel(
-                                        context,
-                                        noteSuggestions.length,
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface
-                                            .withValues(alpha: 0.56),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (note != null)
-                                IconButton(
-                                  key: ValueKey('inbox-review-note-$noteId'),
-                                  tooltip: localizedText(
-                                    context,
-                                    en: 'Review note',
-                                    ar: 'مراجعة الملاحظة',
-                                    de: 'Notiz prüfen',
-                                    ru: 'Проверить заметку',
-                                  ),
-                                  onPressed: () =>
-                                      _openReviewSheet(context, ref, note),
-                                  icon: const Icon(
-                                    Icons.rate_review_outlined,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          for (final suggestion in noteSuggestions) ...[
-                            _SuggestionRow(
-                              suggestion: suggestion,
-                              onConfirm: () =>
-                                  _confirmSuggestion(context, ref, suggestion),
-                              onReject: () =>
-                                  _rejectSuggestion(ref, suggestion),
-                              onBuildReported: _recordSuggestionRowBuild,
-                            ),
-                            if (suggestion != noteSuggestions.last)
-                              Divider(
-                                height: 20,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurface.withValues(alpha: 0.08),
-                              ),
-                          ],
-                        ],
+                      child: _SuggestionRow(
+                        suggestion: entryItem.suggestion,
+                        onConfirm: () => _confirmSuggestion(
+                          context,
+                          ref,
+                          entryItem.suggestion,
+                        ),
+                        onReject: () =>
+                            _rejectSuggestion(ref, entryItem.suggestion),
+                        onBuildReported: _recordSuggestionRowBuild,
                       ),
                     ),
                   );
-                }, childCount: grouped.length),
+                }, childCount: pendingSuggestionItems.length),
               ),
             ),
         ],
@@ -901,6 +864,75 @@ String _queueStageLabel(String? stage) {
       .where((part) => part.isNotEmpty)
       .map((part) => '${part[0].toUpperCase()}${part.substring(1)}')
       .join(' ');
+}
+
+List<_PendingSuggestionSection> _buildPendingSuggestionSections(
+  List<AiSuggestionEntry> suggestions,
+  Map<int, Note> notesById,
+) {
+  final grouped = <int, List<AiSuggestionEntry>>{};
+  for (final suggestion in suggestions) {
+    grouped.putIfAbsent(suggestion.sourceNoteId, () => []).add(suggestion);
+  }
+  return grouped.entries
+      .map(
+        (entry) => _PendingSuggestionSection(
+          noteId: entry.key,
+          note: notesById[entry.key],
+          suggestions: entry.value,
+        ),
+      )
+      .toList(growable: false);
+}
+
+List<_PendingSuggestionListItem> _flattenPendingSuggestionSections(
+  List<_PendingSuggestionSection> sections,
+) {
+  return [
+    for (final section in sections) ...[
+      _PendingSuggestionHeaderItem(
+        noteId: section.noteId,
+        note: section.note,
+        suggestionCount: section.suggestions.length,
+      ),
+      for (final suggestion in section.suggestions)
+        _PendingSuggestionEntryItem(suggestion: suggestion),
+    ],
+  ];
+}
+
+class _PendingSuggestionSection {
+  const _PendingSuggestionSection({
+    required this.noteId,
+    required this.note,
+    required this.suggestions,
+  });
+
+  final int noteId;
+  final Note? note;
+  final List<AiSuggestionEntry> suggestions;
+}
+
+sealed class _PendingSuggestionListItem {
+  const _PendingSuggestionListItem();
+}
+
+class _PendingSuggestionHeaderItem extends _PendingSuggestionListItem {
+  const _PendingSuggestionHeaderItem({
+    required this.noteId,
+    required this.note,
+    required this.suggestionCount,
+  });
+
+  final int noteId;
+  final Note? note;
+  final int suggestionCount;
+}
+
+class _PendingSuggestionEntryItem extends _PendingSuggestionListItem {
+  const _PendingSuggestionEntryItem({required this.suggestion});
+
+  final AiSuggestionEntry suggestion;
 }
 
 class _AiQueueStatusPanel extends StatelessWidget {
@@ -1287,6 +1319,89 @@ class _AiActivityCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PendingSuggestionHeaderCard extends StatelessWidget {
+  const _PendingSuggestionHeaderCard({
+    super.key,
+    required this.noteId,
+    required this.note,
+    required this.suggestionCount,
+    this.onOpenReview,
+  });
+
+  final int noteId;
+  final Note? note;
+  final int suggestionCount;
+  final VoidCallback? onOpenReview;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = note?.title ?? 'Note #$noteId';
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: const Icon(
+              Icons.note_alt_outlined,
+              size: 16,
+              color: AppTheme.primary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _pendingSuggestionCountLabel(context, suggestionCount),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onOpenReview != null)
+            IconButton(
+              key: ValueKey('inbox-pending-review-$noteId'),
+              tooltip: localizedText(
+                context,
+                en: 'Open AI review',
+                ar: 'افتح مراجعة الذكاء',
+                de: 'KI-Prüfung öffnen',
+                ru: 'Открыть AI-проверку',
+              ),
+              onPressed: onOpenReview,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.rate_review_outlined),
+            ),
         ],
       ),
     );
