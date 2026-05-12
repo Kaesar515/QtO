@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,6 +53,68 @@ final activeNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
     return repo.watchNotesWithLabel(selectedLabel);
   }
   return repo.watchActiveNotes();
+});
+
+final activeNoteViewSnapshotProvider =
+    StreamProvider.autoDispose<_ActiveNoteViewSnapshot>((ref) {
+  return ref.watch(activeNotesProvider.stream).map((notes) {
+    return _ActiveNoteViewSnapshot(
+      sourceOrderIds: notes.map((note) => note.id).toList(growable: false),
+      notesById: <int, _NoteCardViewData>{
+        for (final note in notes) note.id: _NoteCardViewData.fromNote(note),
+      },
+    );
+  }).distinct();
+});
+
+final visibleOrderedNoteSectionsProvider = Provider.autoDispose
+    .family<_VisibleOrderedNoteSections, _NotesSortMode>((ref, sortMode) {
+  final snapshot = ref.watch(activeNoteViewSnapshotProvider).valueOrNull;
+  if (snapshot == null) {
+    return const _VisibleOrderedNoteSections.empty();
+  }
+  final query = ref.watch(searchQueryProvider).trim().toLowerCase();
+  final visibleNotes = snapshot.notesById.values.where((note) {
+    if (query.isEmpty) {
+      return true;
+    }
+    return note.title.toLowerCase().contains(query) ||
+        note.originalText.toLowerCase().contains(query) ||
+        (note.refinedText?.toLowerCase().contains(query) ?? false);
+  }).toList(growable: false);
+
+  final sortedNotes = List<_NoteCardViewData>.from(visibleNotes);
+  switch (sortMode) {
+    case _NotesSortMode.modified:
+      sortedNotes.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      break;
+    case _NotesSortMode.created:
+      sortedNotes.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      break;
+    case _NotesSortMode.manual:
+      sortedNotes.sort((a, b) => a.manualOrder.compareTo(b.manualOrder));
+      break;
+  }
+
+  return _VisibleOrderedNoteSections(
+    pinnedIds: sortedNotes
+        .where((note) => note.isPinned)
+        .map((note) => note.id)
+        .toList(growable: false),
+    regularIds: sortedNotes
+        .where((note) => !note.isPinned)
+        .map((note) => note.id)
+        .toList(growable: false),
+  );
+});
+
+final noteCardViewDataProvider =
+    Provider.autoDispose.family<_NoteCardViewData?, int>((ref, noteId) {
+  return ref.watch(
+    activeNoteViewSnapshotProvider.select(
+      (value) => value.asData?.value.notesById[noteId],
+    ),
+  );
 });
 
 final pendingSuggestionCountsByNoteProvider =
@@ -197,6 +260,189 @@ enum _NotesSortMode { modified, created, manual }
 
 enum _NotesRenderMode { normal, queueActive, queueHot }
 
+@immutable
+class _NoteCardDiagnosticProjection {
+  const _NoteCardDiagnosticProjection({
+    required this.title,
+    required this.content,
+    required this.originalContent,
+    required this.tags,
+    required this.isPinned,
+    required this.aiStatus,
+    required this.resolvedColorIndex,
+    required this.isChecklist,
+  });
+
+  final String title;
+  final String content;
+  final String originalContent;
+  final String? tags;
+  final bool isPinned;
+  final String aiStatus;
+  final int? resolvedColorIndex;
+  final bool isChecklist;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NoteCardDiagnosticProjection &&
+          other.title == title &&
+          other.content == content &&
+          other.originalContent == originalContent &&
+          other.tags == tags &&
+          other.isPinned == isPinned &&
+          other.aiStatus == aiStatus &&
+          other.resolvedColorIndex == resolvedColorIndex &&
+          other.isChecklist == isChecklist;
+
+  @override
+  int get hashCode => Object.hash(
+        title,
+        content,
+        originalContent,
+        tags,
+        isPinned,
+        aiStatus,
+        resolvedColorIndex,
+        isChecklist,
+      );
+}
+
+@immutable
+class _NoteCardViewData {
+  const _NoteCardViewData({
+    required this.id,
+    required this.title,
+    required this.originalText,
+    required this.refinedText,
+    required this.tags,
+    required this.isPinned,
+    required this.aiStatus,
+    required this.colorIndex,
+    required this.isChecklist,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.manualOrder,
+  });
+
+  factory _NoteCardViewData.fromNote(Note note) {
+    return _NoteCardViewData(
+      id: note.id,
+      title: note.title,
+      originalText: note.originalText,
+      refinedText: note.refinedText,
+      tags: note.tags,
+      isPinned: note.isPinned,
+      aiStatus: note.aiStatus,
+      colorIndex: note.colorIndex,
+      isChecklist: note.isChecklist,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      manualOrder: note.manualOrder,
+    );
+  }
+
+  final int id;
+  final String title;
+  final String originalText;
+  final String? refinedText;
+  final String? tags;
+  final bool isPinned;
+  final String aiStatus;
+  final int? colorIndex;
+  final bool isChecklist;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final int manualOrder;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NoteCardViewData &&
+          other.id == id &&
+          other.title == title &&
+          other.originalText == originalText &&
+          other.refinedText == refinedText &&
+          other.tags == tags &&
+          other.isPinned == isPinned &&
+          other.aiStatus == aiStatus &&
+          other.colorIndex == colorIndex &&
+          other.isChecklist == isChecklist &&
+          other.createdAt == createdAt &&
+          other.updatedAt == updatedAt &&
+          other.manualOrder == manualOrder;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        title,
+        originalText,
+        refinedText,
+        tags,
+        isPinned,
+        aiStatus,
+        colorIndex,
+        isChecklist,
+        createdAt,
+        updatedAt,
+        manualOrder,
+      );
+}
+
+@immutable
+class _ActiveNoteViewSnapshot {
+  const _ActiveNoteViewSnapshot({
+    required this.sourceOrderIds,
+    required this.notesById,
+  });
+
+  final List<int> sourceOrderIds;
+  final Map<int, _NoteCardViewData> notesById;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ActiveNoteViewSnapshot &&
+          listEquals(other.sourceOrderIds, sourceOrderIds) &&
+          mapEquals(other.notesById, notesById);
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+        Object.hashAll(sourceOrderIds),
+        ...notesById.entries.map(
+          (entry) => Object.hash(entry.key, entry.value),
+        ),
+      ]);
+}
+
+@immutable
+class _VisibleOrderedNoteSections {
+  const _VisibleOrderedNoteSections({
+    required this.pinnedIds,
+    required this.regularIds,
+  });
+
+  const _VisibleOrderedNoteSections.empty()
+      : pinnedIds = const <int>[],
+        regularIds = const <int>[];
+
+  final List<int> pinnedIds;
+  final List<int> regularIds;
+
+  bool get isEmpty => pinnedIds.isEmpty && regularIds.isEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _VisibleOrderedNoteSections &&
+          listEquals(other.pinnedIds, pinnedIds) &&
+          listEquals(other.regularIds, regularIds);
+
+  @override
+  int get hashCode =>
+      Object.hash(Object.hashAll(pinnedIds), Object.hashAll(regularIds));
+}
+
 extension _NotesSortModeLabel on _NotesSortMode {
   String label(BuildContext context) {
     switch (this) {
@@ -256,6 +502,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   int _maxQueueDepthSeenInWindow = 0;
   int _maxActiveElapsedMsSeen = 0;
   final Set<int> _rebuiltNoteIds = <int>{};
+  final Set<int> _changedNoteIdsInWindow = <int>{};
+  final Set<int> _changedProjectionNoteIdsInWindow = <int>{};
+  Map<int, Note> _lastVisibleNotesById = <int, Note>{};
+  Map<int, _NoteCardDiagnosticProjection> _lastVisibleNoteProjectionsById =
+      <int, _NoteCardDiagnosticProjection>{};
+  List<int> _lastOrderedVisibleNoteIds = const <int>[];
+  int _orderedIdEmissionCount = 0;
   String? _lastRoutePolicySignature;
   DateTime? _scrollDiagnosticsStartedAt;
   int _scrollUpdateCount = 0;
@@ -298,25 +551,43 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     });
   }
 
-  bool _canShowOriginal(Note note) {
-    final refined = note.refinedText?.trim() ?? '';
-    final original = note.originalText.trim();
+  bool _canShowOriginal({
+    required String originalText,
+    required String? refinedText,
+  }) {
+    final refined = refinedText?.trim() ?? '';
+    final original = originalText.trim();
     return refined.isNotEmpty && original.isNotEmpty && refined != original;
   }
 
-  bool _isShowingOriginal(Note note) {
-    if (!_canShowOriginal(note)) {
+  bool _isShowingOriginal({
+    required int noteId,
+    required String originalText,
+    required String? refinedText,
+  }) {
+    if (!_canShowOriginal(
+      originalText: originalText,
+      refinedText: refinedText,
+    )) {
       return false;
     }
-    return _showOriginalByNoteId[note.id] ?? false;
+    return _showOriginalByNoteId[noteId] ?? false;
   }
 
-  void _setShowOriginal(Note note, bool showOriginal) {
-    if (!_canShowOriginal(note)) {
+  void _setShowOriginal(
+    int noteId,
+    bool showOriginal, {
+    required String originalText,
+    required String? refinedText,
+  }) {
+    if (!_canShowOriginal(
+      originalText: originalText,
+      refinedText: refinedText,
+    )) {
       return;
     }
     setState(() {
-      _showOriginalByNoteId[note.id] = showOriginal;
+      _showOriginalByNoteId[noteId] = showOriginal;
     });
   }
 
@@ -415,6 +686,21 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     _noteCardBuildCount += 1;
     _rebuiltNoteIds.add(noteId);
     _flushRebuildDiagnostics(reason: 'build_pressure');
+  }
+
+  Future<Note?> _loadCurrentNote(int noteId) {
+    return ref.read(notesRepositoryProvider).getNoteById(noteId);
+  }
+
+  Future<void> _withCurrentNote(
+    int noteId,
+    FutureOr<void> Function(Note note) action,
+  ) async {
+    final note = await _loadCurrentNote(noteId);
+    if (note == null) {
+      return;
+    }
+    await action(note);
   }
 
   Future<void> _moveNoteToTrash(Note note) async {
@@ -516,6 +802,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
     final status = _lastQueueStatus;
     final mediaQuery = MediaQuery.maybeOf(context);
+    final runtimeDiagnostics = _safeRuntimeDiagnosticsSnapshot();
     unawaited(
       ref.read(appDiagnosticsServiceProvider).logEvent(
         scope: 'ui.notes',
@@ -533,9 +820,24 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           'screenBuilds': _screenBuildCount,
           'noteCardBuilds': _noteCardBuildCount,
           'uniqueVisibleNotes': _rebuiltNoteIds.length,
+          'visibleNoteCount': _lastOrderedVisibleNoteIds.length,
+          'changedNoteCount': _changedNoteIdsInWindow.length,
+          'changedProjectionNoteCount': _changedProjectionNoteIdsInWindow.length,
+          'changedNoteIds': _changedNoteIdsInWindow.toList(growable: false),
+          'changedProjectionNoteIds':
+              _changedProjectionNoteIdsInWindow.toList(growable: false),
+          'orderedIdEmissionCount': _orderedIdEmissionCount,
           'queueDepth': _queueDepth(status),
           'activeStage': status?.activeStage,
           'activeElapsedMs': status?.activeElapsedMs,
+          'runtimeResidency': runtimeDiagnostics['runtimeResidency'],
+          'runtimeResting': runtimeDiagnostics['runtimeResting'],
+          'runtimeWarmCount': runtimeDiagnostics['runtimeWarmCount'],
+          'runtimeRestEntryCount': runtimeDiagnostics['runtimeRestEntryCount'],
+          'memoryPressureDeferredCount':
+              runtimeDiagnostics['memoryPressureDeferredCount'],
+          'memoryPressureReleaseCount':
+              runtimeDiagnostics['memoryPressureReleaseCount'],
           'frameSampleCount': _scrollFrameStats.frameCount,
           'framesOver16ms': _scrollFrameStats.framesOver16ms,
           'framesOver33ms': _scrollFrameStats.framesOver33ms,
@@ -582,12 +884,17 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (!force && elapsed < _rebuildDiagnosticsWindow) {
       return;
     }
-    if (_noteCardBuildCount == 0 && _screenBuildCount == 0) {
+    if (_noteCardBuildCount == 0 &&
+        _screenBuildCount == 0 &&
+        _changedNoteIdsInWindow.isEmpty &&
+        _changedProjectionNoteIdsInWindow.isEmpty &&
+        _orderedIdEmissionCount == 0) {
       _rebuildWindowStartedAt = now;
       return;
     }
 
     final status = _lastQueueStatus;
+    final runtimeDiagnostics = _safeRuntimeDiagnosticsSnapshot();
     unawaited(
       ref.read(appDiagnosticsServiceProvider).logEvent(
         scope: 'ui.notes',
@@ -600,11 +907,26 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           'screenBuilds': _screenBuildCount,
           'noteCardBuilds': _noteCardBuildCount,
           'uniqueVisibleNotes': _rebuiltNoteIds.length,
+          'visibleNoteCount': _lastOrderedVisibleNoteIds.length,
+          'changedNoteCount': _changedNoteIdsInWindow.length,
+          'changedProjectionNoteCount': _changedProjectionNoteIdsInWindow.length,
+          'changedNoteIds': _changedNoteIdsInWindow.toList(growable: false),
+          'changedProjectionNoteIds':
+              _changedProjectionNoteIdsInWindow.toList(growable: false),
+          'orderedIdEmissionCount': _orderedIdEmissionCount,
           'activeStage': status?.activeStage,
           'activeElapsedMs': status?.activeElapsedMs,
           'queueDepth': _queueDepth(status),
           'maxQueueDepthSeen': _maxQueueDepthSeenInWindow,
           'maxActiveElapsedMsSeen': _maxActiveElapsedMsSeen,
+          'runtimeResidency': runtimeDiagnostics['runtimeResidency'],
+          'runtimeResting': runtimeDiagnostics['runtimeResting'],
+          'runtimeWarmCount': runtimeDiagnostics['runtimeWarmCount'],
+          'runtimeRestEntryCount': runtimeDiagnostics['runtimeRestEntryCount'],
+          'memoryPressureDeferredCount':
+              runtimeDiagnostics['memoryPressureDeferredCount'],
+          'memoryPressureReleaseCount':
+              runtimeDiagnostics['memoryPressureReleaseCount'],
         },
       ),
     );
@@ -615,6 +937,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     _maxQueueDepthSeenInWindow = _queueDepth(status);
     _maxActiveElapsedMsSeen = status?.activeElapsedMs ?? 0;
     _rebuiltNoteIds.clear();
+    _changedNoteIdsInWindow.clear();
+    _changedProjectionNoteIdsInWindow.clear();
+    _orderedIdEmissionCount = 0;
   }
 
   bool _queueIsBusy(AiNoteQueueStatus? status) => _queueDepth(status) > 0;
@@ -628,6 +953,80 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   int _queueDepth(AiNoteQueueStatus? status) =>
       (status?.queuedCount ?? 0) + (status?.activeCount ?? 0);
+
+  Map<String, Object?> _safeRuntimeDiagnosticsSnapshot() {
+    try {
+      return ref.read(aiRuntimeManagerProvider).currentPerformanceDiagnostics();
+    } catch (_) {
+      return const <String, Object?>{};
+    }
+  }
+
+  void _recordVisibleNotesAttribution(
+    List<Note> orderedVisibleNotes,
+    Map<String, int> labelColorDefaults,
+  ) {
+    final currentNotesById = <int, Note>{
+      for (final note in orderedVisibleNotes) note.id: note,
+    };
+    final currentProjectionsById = <int, _NoteCardDiagnosticProjection>{
+      for (final note in orderedVisibleNotes)
+        note.id: _NoteCardDiagnosticProjection(
+          title: note.title,
+          content: note.refinedText ?? '',
+          originalContent: note.originalText,
+          tags: note.tags,
+          isPinned: note.isPinned,
+          aiStatus: note.aiStatus,
+          resolvedColorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
+          isChecklist: note.isChecklist,
+        ),
+    };
+    final orderedVisibleNoteIds = orderedVisibleNotes
+        .map((note) => note.id)
+        .toList(growable: false);
+
+    if (ref.read(uiPerformanceDiagnosticsEnabledProvider) &&
+        _shouldCollectBuildDiagnostics()) {
+      final changedNoteIds = _collectChangedIds<Note>(
+        _lastVisibleNotesById,
+        currentNotesById,
+      );
+      final changedProjectionNoteIds =
+          _collectChangedIds<_NoteCardDiagnosticProjection>(
+        _lastVisibleNoteProjectionsById,
+        currentProjectionsById,
+      );
+
+      if (changedNoteIds.isNotEmpty) {
+        _changedNoteIdsInWindow.addAll(changedNoteIds);
+      }
+      if (changedProjectionNoteIds.isNotEmpty) {
+        _changedProjectionNoteIdsInWindow.addAll(changedProjectionNoteIds);
+      }
+      if (!listEquals(_lastOrderedVisibleNoteIds, orderedVisibleNoteIds)) {
+        _orderedIdEmissionCount += 1;
+      }
+    }
+
+    _lastVisibleNotesById = currentNotesById;
+    _lastVisibleNoteProjectionsById = currentProjectionsById;
+    _lastOrderedVisibleNoteIds = orderedVisibleNoteIds;
+  }
+
+  List<int> _collectChangedIds<T>(
+    Map<int, T> previous,
+    Map<int, T> current,
+  ) {
+    final ids = <int>{
+      ...previous.keys,
+      ...current.keys,
+    }.toList(growable: false)
+      ..sort();
+    return ids
+        .where((id) => previous[id] != current[id])
+        .toList(growable: false);
+  }
 
   _NotesRenderMode _deriveRenderMode(AiNoteQueueStatus? status) {
     final queueDepth = _queueDepth(status);
@@ -668,6 +1067,18 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = appL10n(context);
+    ref.listen<AsyncValue<List<Note>>>(activeNotesProvider, (previous, next) {
+      final notes = next.valueOrNull;
+      if (notes == null) {
+        return;
+      }
+      final labelColorDefaults =
+          ref.read(labelColorDefaultsProvider).asData?.value ??
+              const <String, int>{};
+      final visibleNotes = _filterNotes(notes, ref.read(searchQueryProvider));
+      final orderedNotes = _sortNotes(visibleNotes);
+      _recordVisibleNotesAttribution(orderedNotes, labelColorDefaults);
+    });
     ref.listen<AsyncValue<AiNoteQueueStatus>>(aiNoteQueueStatusProvider, (
       previous,
       next,
@@ -686,11 +1097,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     });
     _recordScreenBuild();
     _reportNotesScreenBuild(ref, 'screen');
-    final notesAsync = ref.watch(activeNotesProvider);
+    final noteViewsAsync = ref.watch(activeNoteViewSnapshotProvider);
+    final visibleSections = ref.watch(visibleOrderedNoteSectionsProvider(_sortMode));
     final noteBackendLabel = ref.watch(noteBackendLabelProvider);
-    final labelColorDefaults =
-        ref.watch(labelColorDefaultsProvider).asData?.value ??
-            const <String, int>{};
     final query = ref.watch(searchQueryProvider);
     final renderMode = _renderMode;
     final width = MediaQuery.sizeOf(context).width;
@@ -717,18 +1126,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 ),
                 _buildPinnedLabelsBar(context),
                 Expanded(
-                  child: notesAsync.when(
-                    data: (notes) {
-                      final visibleNotes = _filterNotes(notes, query);
-                      final orderedNotes = _sortNotes(visibleNotes);
-                      final pinnedNotes = orderedNotes
-                          .where((note) => note.isPinned)
-                          .toList(growable: false);
-                      final regularNotes = orderedNotes
-                          .where((note) => !note.isPinned)
-                          .toList(growable: false);
-
-                      if (visibleNotes.isEmpty) {
+                  child: noteViewsAsync.when(
+                    data: (snapshot) {
+                      if (visibleSections.isEmpty) {
                         return _EmptyNotesState(
                           query: query,
                           l10n: l10n,
@@ -741,18 +1141,17 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         child: CustomScrollView(
                           cacheExtent: _cacheExtentForRenderMode(),
                           slivers: [
-                            if (pinnedNotes.isNotEmpty)
+                            if (visibleSections.pinnedIds.isNotEmpty)
                               ..._buildNoteSectionSlivers(
                                 context: context,
                                 screenPadding: screenPadding,
-                                allNotes: notes,
-                                sectionNotes: pinnedNotes,
-                                labelColorDefaults: labelColorDefaults,
+                                allNoteIds: snapshot.sourceOrderIds,
+                                sectionNoteIds: visibleSections.pinnedIds,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
                               ),
-                            if (pinnedNotes.isNotEmpty &&
-                                regularNotes.isNotEmpty)
+                            if (visibleSections.pinnedIds.isNotEmpty &&
+                                visibleSections.regularIds.isNotEmpty)
                               SliverPadding(
                                 padding: EdgeInsets.fromLTRB(
                                   screenPadding.left,
@@ -764,13 +1163,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   child: _PinnedDivider(),
                                 ),
                               ),
-                            if (regularNotes.isNotEmpty)
+                            if (visibleSections.regularIds.isNotEmpty)
                               ..._buildNoteSectionSlivers(
                                 context: context,
                                 screenPadding: screenPadding,
-                                allNotes: notes,
-                                sectionNotes: regularNotes,
-                                labelColorDefaults: labelColorDefaults,
+                                allNoteIds: snapshot.sourceOrderIds,
+                                sectionNoteIds: visibleSections.regularIds,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
                               ),
@@ -959,13 +1357,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   List<Widget> _buildNoteSectionSlivers({
     required BuildContext context,
     required EdgeInsets screenPadding,
-    required List<Note> allNotes,
-    required List<Note> sectionNotes,
-    required Map<String, int> labelColorDefaults,
+    required List<int> allNoteIds,
+    required List<int> sectionNoteIds,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
   }) {
-    if (sectionNotes.isEmpty) {
+    if (sectionNoteIds.isEmpty) {
       return const <Widget>[];
     }
 
@@ -984,7 +1381,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             itemExtent: _notesListItemExtent,
             delegate: SliverChildBuilderDelegate(
               (context, index) {
-                final note = sectionNotes[index];
+                final noteId = sectionNoteIds[index];
                 return Align(
                   alignment: Alignment.topCenter,
                   child: Padding(
@@ -993,10 +1390,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       height: _notesListCardHeight,
                       child: _buildReorderableCard(
                         context: context,
-                        note: note,
-                        sectionNotes: sectionNotes,
-                        allNotes: allNotes,
-                        labelColorDefaults: labelColorDefaults,
+                        noteId: noteId,
+                        sectionNoteIds: sectionNoteIds,
+                        allNoteIds: allNoteIds,
                         noteBackendLabel: noteBackendLabel,
                         renderMode: renderMode,
                         width: listItemWidth,
@@ -1005,7 +1401,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                   ),
                 );
               },
-              childCount: sectionNotes.length,
+              childCount: sectionNoteIds.length,
             ),
           ),
         ),
@@ -1033,19 +1429,18 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         sliver: SliverGrid(
           delegate: SliverChildBuilderDelegate(
             (context, index) {
-              final note = sectionNotes[index];
+              final noteId = sectionNoteIds[index];
               return _buildReorderableCard(
                 context: context,
-                note: note,
-                sectionNotes: sectionNotes,
-                allNotes: allNotes,
-                labelColorDefaults: labelColorDefaults,
+                noteId: noteId,
+                sectionNoteIds: sectionNoteIds,
+                allNoteIds: allNoteIds,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
                 width: itemWidth,
               );
             },
-            childCount: sectionNotes.length,
+            childCount: sectionNoteIds.length,
           ),
           gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: maxCrossAxisExtent,
@@ -1060,10 +1455,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   Widget _buildReorderableCard({
     required BuildContext context,
-    required Note note,
-    required List<Note> sectionNotes,
-    required List<Note> allNotes,
-    required Map<String, int> labelColorDefaults,
+    required int noteId,
+    required List<int> sectionNoteIds,
+    required List<int> allNoteIds,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
     required double width,
@@ -1071,10 +1465,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     if (_draggingNoteId == null) {
       return _buildNoteCard(
         context: context,
-        note: note,
-        sectionNotes: sectionNotes,
-        allNotes: allNotes,
-        labelColorDefaults: labelColorDefaults,
+        noteId: noteId,
+        sectionNoteIds: sectionNoteIds,
+        allNoteIds: allNoteIds,
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
         width: width,
@@ -1083,13 +1476,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
 
     return DragTarget<int>(
-      onWillAcceptWithDetails: (details) => details.data != note.id,
+      onWillAcceptWithDetails: (details) => details.data != noteId,
       onAcceptWithDetails: (details) {
         _reorderNotes(
           draggedId: details.data,
-          targetId: note.id,
-          sectionNotes: sectionNotes,
-          allNotes: allNotes,
+          targetId: noteId,
+          sectionNoteIds: sectionNoteIds,
+          allNoteIds: allNoteIds,
         );
       },
       builder: (context, candidates, rejected) {
@@ -1105,14 +1498,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             ),
             child: _buildNoteCard(
               context: context,
-              note: note,
-              sectionNotes: sectionNotes,
-              allNotes: allNotes,
-              labelColorDefaults: labelColorDefaults,
+              noteId: noteId,
+              sectionNoteIds: sectionNoteIds,
+              allNoteIds: allNoteIds,
               noteBackendLabel: noteBackendLabel,
               renderMode: renderMode,
               width: width,
-              dragging: _draggingNoteId == note.id,
+              dragging: _draggingNoteId == noteId,
             ),
           ),
         );
@@ -1122,10 +1514,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   Widget _buildNoteCard({
     required BuildContext context,
-    required Note note,
-    required List<Note> sectionNotes,
-    required List<Note> allNotes,
-    required Map<String, int> labelColorDefaults,
+    required int noteId,
+    required List<int> sectionNoteIds,
+    required List<int> allNoteIds,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
     required double width,
@@ -1134,54 +1525,87 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }) {
     return RepaintBoundary(
       child: _ScopedNoteCard(
-        key: ValueKey(note.id),
-        note: note,
-        showOriginal: _isShowingOriginal(note),
-        onVersionChanged: (showOriginal) => _setShowOriginal(note, showOriginal),
+        key: ValueKey(noteId),
+        noteId: noteId,
+        resolveShowOriginal: (note) => _isShowingOriginal(
+          noteId: note.id,
+          originalText: note.originalText,
+          refinedText: note.refinedText,
+        ),
+        onVersionChanged: (note, showOriginal) => _setShowOriginal(
+          note.id,
+          showOriginal,
+          originalText: note.originalText,
+          refinedText: note.refinedText,
+        ),
         viewMode: _viewMode == _NotesViewMode.grid
             ? NoteCardViewMode.grid
             : NoteCardViewMode.list,
-        colorIndex: _resolvedNoteColorIndex(note, labelColorDefaults),
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
         dragging: dragging,
-        onBuildReported: () => _recordNoteCardBuild(note.id),
+        onBuildReported: () => _recordNoteCardBuild(noteId),
         onTap: (attachments) {
           _unfocusSearch();
-          _showEditNoteDialog(
-            context,
-            note,
-            attachments,
-            showOriginal: _isShowingOriginal(note),
+          unawaited(
+            _withCurrentNote(noteId, (note) async {
+              if (!mounted) {
+                return;
+              }
+              _showEditNoteDialog(
+                context,
+                note,
+                attachments,
+                showOriginal: _isShowingOriginal(
+                  noteId: note.id,
+                  originalText: note.originalText,
+                  refinedText: note.refinedText,
+                ),
+              );
+            }),
           );
         },
-        onLongPressStart: (details, attachments, pendingSuggestionCount) =>
-            _showNoteActionsSheet(
-          context: context,
-          globalPosition: details.globalPosition,
-          note: note,
-          attachments: attachments,
-          pendingSuggestionCount: pendingSuggestionCount,
+        onLongPressStart: (details, attachments, pendingSuggestionCount) {
+          unawaited(
+            _withCurrentNote(
+              noteId,
+              (note) => _showNoteActionsSheet(
+                context: context,
+                globalPosition: details.globalPosition,
+                note: note,
+                attachments: attachments,
+                pendingSuggestionCount: pendingSuggestionCount,
+              ),
+            ),
+          );
+        },
+        onPin: () => ref.read(notesRepositoryProvider).togglePin(noteId),
+        onCopy: () =>
+            unawaited(_withCurrentNote(noteId, (note) => _copyNote(note))),
+        onSend: () => unawaited(
+          _withCurrentNote(noteId, (note) => _showExportNoteDialog(note)),
         ),
-        onPin: () => ref.read(notesRepositoryProvider).togglePin(note.id),
-        onCopy: () => _copyNote(note),
-        onSend: () => _showExportNoteDialog(note),
-        onDelete: () => _moveNoteToTrash(note),
+        onDelete: () => unawaited(
+          _withCurrentNote(noteId, (note) => _moveNoteToTrash(note)),
+        ),
         onReviewAi: () {
           _unfocusSearch();
-          _showAiReviewSheet(context, note);
+          unawaited(
+            _withCurrentNote(noteId, (note) => _showAiReviewSheet(context, note)),
+          );
         },
         onAiStatusTap: () {
           _unfocusSearch();
-          _showAiReviewSheet(context, note);
+          unawaited(
+            _withCurrentNote(noteId, (note) => _showAiReviewSheet(context, note)),
+          );
         },
         dragHandle: includeDragHandle
             ? _buildDragHandle(
                 context: context,
-                note: note,
-                sectionNotes: sectionNotes,
-                allNotes: allNotes,
-                labelColorDefaults: labelColorDefaults,
+                noteId: noteId,
+                sectionNoteIds: sectionNoteIds,
+                allNoteIds: allNoteIds,
                 noteBackendLabel: noteBackendLabel,
                 renderMode: renderMode,
                 width: width,
@@ -1193,20 +1617,19 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   Widget _buildDragHandle({
     required BuildContext context,
-    required Note note,
-    required List<Note> sectionNotes,
-    required List<Note> allNotes,
-    required Map<String, int> labelColorDefaults,
+    required int noteId,
+    required List<int> sectionNoteIds,
+    required List<int> allNoteIds,
     required String? noteBackendLabel,
     required _NotesRenderMode renderMode,
     required double width,
   }) {
     return LongPressDraggable<int>(
-      data: note.id,
+      data: noteId,
       delay: _noteDragHandleDelay,
       maxSimultaneousDrags: 1,
       dragAnchorStrategy: (_, __, ___) => Offset(width / 2, 12),
-      onDragStarted: () => setState(() => _draggingNoteId = note.id),
+      onDragStarted: () => setState(() => _draggingNoteId = noteId),
       onDragCompleted: () => setState(() => _draggingNoteId = null),
       onDraggableCanceled: (_, __) => setState(() => _draggingNoteId = null),
       onDragEnd: (_) => setState(() => _draggingNoteId = null),
@@ -1216,10 +1639,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           width: width,
           child: _buildNoteCard(
             context: context,
-            note: note,
-            sectionNotes: sectionNotes,
-            allNotes: allNotes,
-            labelColorDefaults: labelColorDefaults,
+            noteId: noteId,
+            sectionNoteIds: sectionNoteIds,
+            allNoteIds: allNoteIds,
             noteBackendLabel: noteBackendLabel,
             renderMode: renderMode,
             width: width,
@@ -1229,7 +1651,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         ),
       ),
       child: Container(
-        key: ValueKey('note-drag-handle-${note.id}'),
+        key: ValueKey('note-drag-handle-$noteId'),
         width: 46,
         height: 18,
         alignment: Alignment.topCenter,
@@ -1287,11 +1709,10 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Future<void> _reorderNotes({
     required int draggedId,
     required int targetId,
-    required List<Note> sectionNotes,
-    required List<Note> allNotes,
+    required List<int> sectionNoteIds,
+    required List<int> allNoteIds,
   }) async {
-    final visibleIds =
-        sectionNotes.map((note) => note.id).toList(growable: true);
+    final visibleIds = sectionNoteIds.toList(growable: true);
     final fromIndex = visibleIds.indexOf(draggedId);
     final toIndex = visibleIds.indexOf(targetId);
     if (fromIndex == -1 || toIndex == -1 || fromIndex == toIndex) {
@@ -1303,12 +1724,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
     final reorderedIds = <int>[];
     var visibleIndex = 0;
-    for (final note in allNotes) {
-      if (sectionNotes.any((item) => item.id == note.id)) {
+    final sectionNoteIdSet = sectionNoteIds.toSet();
+    for (final noteId in allNoteIds) {
+      if (sectionNoteIdSet.contains(noteId)) {
         reorderedIds.add(visibleIds[visibleIndex]);
         visibleIndex += 1;
       } else {
-        reorderedIds.add(note.id);
+        reorderedIds.add(noteId);
       }
     }
 
@@ -1895,8 +2317,10 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             : NoteEditorContentVersion.refined,
         onContentVersionChanged: (version) {
           _setShowOriginal(
-            note,
+            note.id,
             version == NoteEditorContentVersion.original,
+            originalText: note.originalText,
+            refinedText: note.refinedText,
           );
         },
       ),
@@ -1922,11 +2346,10 @@ typedef _NoteCardLongPressCallback = void Function(
 class _ScopedNoteCard extends ConsumerWidget {
   const _ScopedNoteCard({
     super.key,
-    required this.note,
-    required this.showOriginal,
+    required this.noteId,
+    required this.resolveShowOriginal,
     required this.onVersionChanged,
     required this.viewMode,
-    required this.colorIndex,
     required this.noteBackendLabel,
     required this.renderMode,
     required this.dragging,
@@ -1942,11 +2365,11 @@ class _ScopedNoteCard extends ConsumerWidget {
     this.dragHandle,
   });
 
-  final Note note;
-  final bool showOriginal;
-  final ValueChanged<bool> onVersionChanged;
+  final int noteId;
+  final bool Function(_NoteCardViewData note) resolveShowOriginal;
+  final void Function(_NoteCardViewData note, bool showOriginal)
+      onVersionChanged;
   final NoteCardViewMode viewMode;
-  final int? colorIndex;
   final String? noteBackendLabel;
   final _NotesRenderMode renderMode;
   final bool dragging;
@@ -1963,11 +2386,20 @@ class _ScopedNoteCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final note = ref.watch(noteCardViewDataProvider(noteId));
+    if (note == null) {
+      return const SizedBox.shrink();
+    }
     _reportNotesScreenBuild(ref, 'note:${note.id}');
     onBuildReported();
-    final attachments =
-        ref.watch(noteAttachmentsProvider(note.id)).valueOrNull ??
-            const <NoteAttachment>[];
+    final attachments = ref.watch(
+      noteAttachmentsByNoteProvider.select(
+        (value) => value.asData?.value[note.id] ?? const <NoteAttachment>[],
+      ),
+    );
+    final labelColorDefaults =
+        ref.watch(labelColorDefaultsProvider).asData?.value ??
+            const <String, int>{};
     final aiFlowLabel = ref.watch(
       noteAiFlowLabelProvider(
         (
@@ -1996,13 +2428,19 @@ class _ScopedNoteCard extends ConsumerWidget {
     );
     final pendingSuggestionCount =
         ref.watch(pendingSuggestionCountForVisibleNoteProvider(note.id));
+    final showOriginal = resolveShowOriginal(note);
+    final colorIndex = note.colorIndex ??
+        ref.read(notesRepositoryProvider).resolveDefaultColorForLabels(
+              decodeStoredLabels(note.tags),
+              colorDefaults: labelColorDefaults,
+            );
 
     return NoteCard(
       title: note.title,
       content: note.refinedText ?? '',
       originalContent: note.originalText,
       showOriginal: showOriginal,
-      onVersionChanged: onVersionChanged,
+      onVersionChanged: (value) => onVersionChanged(note, value),
       isPinned: note.isPinned,
       viewMode: viewMode,
       aiStatus: note.aiStatus,

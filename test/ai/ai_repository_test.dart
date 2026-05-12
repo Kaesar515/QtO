@@ -324,6 +324,82 @@ void main() {
       expect(job!.status, AiJobStatus.failed.value);
     });
 
+    test(
+        'persistIntermediateRefinement skips note row churn when only hidden AI bookkeeping changes',
+        () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 12, 10, 0);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'original text',
+              refinedText: const Value('Refined text'),
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+
+      final persisted = await repository.persistIntermediateRefinement(
+        noteId: noteId,
+        expectedRevision: queued!.note.aiRevision,
+        resolvedTitle: 'Test',
+        result: AiProcessResult.success(
+          refinedText: 'Refined text',
+          decisionReason: 'hidden intermediate reason',
+        ),
+      );
+
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+
+      expect(persisted, isTrue);
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiDecisionReason, equals(null));
+    });
+
+    test(
+        'persistSuccess keeps updatedAt stable when only AI bookkeeping and status change',
+        () async {
+      final originalUpdatedAt = DateTime.utc(2026, 5, 12, 10, 15);
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Stable title',
+              originalText: 'original text',
+              refinedText: const Value('Refined text'),
+              updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+
+      final persisted = await repository.persistSuccess(
+        jobId: queued!.jobId,
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+        resolvedTitle: 'Stable title',
+        result: AiProcessResult.success(
+          refinedText: 'Refined text',
+          decisionReason: 'final hidden reason',
+          commandIntent: AiCommandIntent.none,
+        ),
+      );
+
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+
+      expect(persisted, isTrue);
+      expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
+      expect(note.aiStatus, AiNoteStatus.succeeded);
+      expect(note.lastAiProcessedAt, isNotNull);
+      expect(note.aiDecisionReason, 'final hidden reason');
+    });
+
     test('recoverInterruptedNoteJobs keeps updatedAt stable', () async {
       final originalUpdatedAt = DateTime.utc(2026, 5, 10, 18, 30);
       final noteId = await db.into(db.notes).insert(

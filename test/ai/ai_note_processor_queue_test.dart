@@ -967,5 +967,48 @@ void main() {
       expect(timeoutInference.callCount, 2);
       expect(recoveredNote!.aiStatus, AiNoteStatus.succeeded);
     });
+
+    test('memory pressure pauses queued follow-up note starts until cooldown ends',
+        () async {
+      final delayedInference = _BlockingNoteInference();
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: delayedInference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          memoryPressureCooldown: Duration(milliseconds: 800),
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 3),
+        ),
+      );
+
+      final firstNoteId = await notesRepository.addNote('First', 'first');
+      final secondNoteId = await notesRepository.addNote('Second', 'second');
+
+      await processor.queueAndProcess(firstNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+      await processor.queueAndProcess(secondNoteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+
+      await processor.handleMemoryPressure(reason: 'test memory pressure');
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+      expect(processor.currentQueueStatus.pauseReason, 'test memory pressure');
+
+      delayedInference.releaseNext();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(delayedInference.requestPayloads, hasLength(1));
+
+      await _waitForCondition(
+        () => delayedInference.requestPayloads.length == 2,
+        timeout: const Duration(milliseconds: 1200),
+      );
+      expect(delayedInference.requestPayloads, hasLength(2));
+
+      delayedInference.releaseNext();
+      await allowQueueToAdvance();
+    });
   });
 }

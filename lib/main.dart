@@ -329,6 +329,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   @override
   void didHaveMemoryPressure() {
     final diagnostics = ref.read(appDiagnosticsServiceProvider);
+    final reason = 'app_memory_pressure';
     final snapshot = <String, Object?>{
       'processId': pid,
       'processSessionId': _appProcessSessionId,
@@ -350,6 +351,14 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
           ...snapshot,
         },
       ),
+    );
+    unawaited(
+      ref
+          .read(aiNoteProcessorProvider)
+          .handleMemoryPressure(reason: 'QtO is easing note AI after memory pressure.'),
+    );
+    unawaited(
+      ref.read(aiRuntimeManagerProvider).handleMemoryPressure(reason),
     );
   }
 

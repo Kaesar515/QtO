@@ -1466,6 +1466,121 @@ void main() {
   });
 
   group('managed model flow', () {
+    test('processNote uses the low-impact runtime profile on single-lane note work',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_low_impact_profile_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.success(
+          refinedText: 'done',
+          suggestions: const [],
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        isAndroidRuntimeOverride: true,
+      );
+
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.initialize();
+      await manager.processNote('hello');
+
+      expect(
+        engine.lastProcessNoteRuntimeProfile,
+        startsWith('background_low_impact'),
+      );
+    });
+
+    test('processNote releases the runtime after the note path goes idle',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_idle_release_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.success(
+          refinedText: 'done',
+          suggestions: const [],
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        isAndroidRuntimeOverride: true,
+        noteIdleReleaseDelayOverride: const Duration(milliseconds: 5),
+      );
+
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.initialize();
+      await manager.processNote('hello');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(
+        manager.currentRuntimeControlStatus.residency.name,
+        'unloaded',
+      );
+    });
+
     test('seeds Gemma 4 LiteRT-LM as the default active model', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
@@ -2795,6 +2910,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   int processNoteCalls = 0;
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
+  String? lastProcessNoteRuntimeProfile;
   AiBackendType? lastProcessChatStreamBackendType;
   String? lastProcessChatStreamModelFileName;
   AiBackendType? lastWarmBackendType;
@@ -2871,6 +2987,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     Duration? cancelDrainTimeout,
   }) async {
     processNoteCalls++;
+    lastProcessNoteRuntimeProfile = runtimeProfileOverride;
     final error = processNoteError;
     if (error != null) {
       throw error;

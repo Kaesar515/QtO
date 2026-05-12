@@ -1741,6 +1741,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     bool? isAndroidRuntimeOverride,
     bool? isIosRuntimeOverride,
     bool Function()? readThermalOverrideEnabled,
+    Duration? noteIdleReleaseDelayOverride,
   })  : _backgroundOrchestrator = backgroundOrchestrator,
         _managedModelDownloader = managedModelDownloader,
         _thermalGuard =
@@ -1755,7 +1756,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
           nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
         ),
         _isAndroidRuntime = isAndroidRuntimeOverride ?? Platform.isAndroid,
-        _isIosRuntime = isIosRuntimeOverride ?? Platform.isIOS;
+        _isIosRuntime = isIosRuntimeOverride ?? Platform.isIOS,
+        _noteIdleReleaseDelay =
+            noteIdleReleaseDelayOverride ?? const Duration(seconds: 8);
 
   final AiRuntimeRepository repository;
   final AiRuntimeEngine orchestrator;
@@ -1768,6 +1771,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final Map<String, Object?> _nativeRuntimeInfo;
   final bool _isAndroidRuntime;
   final bool _isIosRuntime;
+  final Duration _noteIdleReleaseDelay;
   final AiWorkScheduler _workScheduler = AiWorkScheduler();
   final StreamController<AiRuntimeControlStatus> _runtimeControlStatusController =
       StreamController<AiRuntimeControlStatus>.broadcast();
@@ -1796,6 +1800,15 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   int _consecutiveHardCancels = 0;
   DateTime? _runtimeRestUntil;
   String? _runtimeRestReason;
+  bool _memoryPressureReleasePending = false;
+  String? _memoryPressureReleaseReason;
+  int _runtimeWarmCount = 0;
+  int _runtimeRestEntryCount = 0;
+  int _memoryPressureDeferredCount = 0;
+  int _memoryPressureReleaseCount = 0;
+  int _noteIdleReleaseCount = 0;
+  Timer? _noteIdleReleaseTimer;
+  int _noteIdleReleaseGeneration = 0;
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
@@ -1834,6 +1847,21 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Map<String, Object?> nativeRuntimeInfo() {
     return _nativeRuntimeInfo;
+  }
+
+  Map<String, Object?> currentPerformanceDiagnostics() {
+    return <String, Object?>{
+      'runtimeResidency': _runtimeResidency.name,
+      'runtimeResting': _runtimeRestUntil != null,
+      'runtimeWarmCount': _runtimeWarmCount,
+      'runtimeRestEntryCount': _runtimeRestEntryCount,
+      'memoryPressureDeferredCount': _memoryPressureDeferredCount,
+      'memoryPressureReleaseCount': _memoryPressureReleaseCount,
+      'noteIdleReleaseCount': _noteIdleReleaseCount,
+      'activeInferenceCount': _activeInferenceCount,
+      'activeBackgroundInferenceCount': _activeBackgroundInferenceCount,
+      'activeInteractiveInferenceCount': _activeInteractiveInferenceCount,
+    };
   }
 
   AiBackgroundPauseHandle pauseBackgroundRefinement(String reason) {
@@ -1883,6 +1911,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> loadRuntimeNow() {
+    _cancelNoteIdleReleaseTimer();
     return _runManualRuntimeOperation(
       actionLabel: 'load AI',
       reason:
@@ -1917,6 +1946,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> unloadRuntimeNow() {
+    _cancelNoteIdleReleaseTimer();
     return _runManualRuntimeOperation(
       actionLabel: 'unload AI',
       allowWhileRuntimeResting: true,
@@ -2165,6 +2195,55 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.runtime',
         event: 'background_runtime_released',
+        data: <String, Object?>{
+          'reason': reason,
+          'activeInteractive': _activeInteractiveInferenceCount,
+          'activeBackground': _activeBackgroundInferenceCount,
+        },
+      ),
+    );
+  }
+
+  Future<void> handleMemoryPressure(String reason) async {
+    if (_activeInferenceCount > 0) {
+      _memoryPressureReleasePending = true;
+      _memoryPressureReleaseReason = reason;
+      _memoryPressureDeferredCount++;
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'memory_pressure_release_deferred',
+          data: <String, Object?>{
+            'reason': reason,
+            'activeInteractive': _activeInteractiveInferenceCount,
+            'activeBackground': _activeBackgroundInferenceCount,
+          },
+        ),
+      );
+      return;
+    }
+    await _releaseForMemoryPressure(reason);
+  }
+
+  Future<void> _flushDeferredMemoryPressureReleaseIfIdle() async {
+    if (!_memoryPressureReleasePending || _activeInferenceCount > 0) {
+      return;
+    }
+    final reason =
+        _memoryPressureReleaseReason ?? 'memory_pressure_release_deferred';
+    _memoryPressureReleasePending = false;
+    _memoryPressureReleaseReason = null;
+    await _releaseForMemoryPressure(reason);
+  }
+
+  Future<void> _releaseForMemoryPressure(String reason) async {
+    _cancelNoteIdleReleaseTimer();
+    _memoryPressureReleaseCount++;
+    await _unloadAllRuntimeModels();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'memory_pressure_runtime_released',
         data: <String, Object?>{
           'reason': reason,
           'activeInteractive': _activeInteractiveInferenceCount,
@@ -3022,6 +3101,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final watch = Stopwatch()..start();
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
+      _cancelNoteIdleReleaseTimer();
       await initialize();
       final runtimeRestingFailure = _runtimeRestingNoteFailure();
       if (runtimeRestingFailure != null) {
@@ -3069,6 +3149,12 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
       final engine = _engineForWork(AiWorkType.noteRefine, route);
       final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
+      final noteRuntimeProfile =
+          _shouldUseLowImpactNoteRuntimeProfile(
+            usingBackgroundEngine: usingBackgroundEngine,
+          )
+          ? backgroundRuntimeProfile
+          : standardRuntimeProfile;
       unawaited(
         AppDiagnosticsService.instance.logEvent(
           scope: 'ai.runtime',
@@ -3110,9 +3196,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
               fallbackCommandIntent: fallbackCommandIntent,
               modelFileName: route.modelFileName,
               backendType: route.backendType,
-              runtimeProfileOverride: usingBackgroundEngine
-                  ? backgroundRuntimeProfile
-                  : standardRuntimeProfile,
+              runtimeProfileOverride: noteRuntimeProfile,
               requestTimeout: requestTimeout,
               cancelDrainTimeout: cancelDrainTimeout,
             ),
@@ -3218,6 +3302,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         if (usingBackgroundEngine) {
           await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
+        await _flushDeferredMemoryPressureReleaseIfIdle();
+        _armNoteIdleReleaseIfNeeded(reason: 'note_runtime_idle');
       }
     } finally {
       thermalPauseHandle?.release();
@@ -3236,6 +3322,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final watch = Stopwatch()..start();
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
+      _cancelNoteIdleReleaseTimer();
       await initialize();
       _throwIfRuntimeResting('chat');
       var route = await _resolveRoute(
@@ -3396,6 +3483,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         if (_workScheduler.isParallelSupported) {
           await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
+        await _flushDeferredMemoryPressureReleaseIfIdle();
       }
     } finally {
       thermalPauseHandle?.release();
@@ -3415,6 +3503,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final watch = Stopwatch()..start();
     AiBackgroundPauseHandle? thermalPauseHandle;
     try {
+      _cancelNoteIdleReleaseTimer();
       await initialize();
       _throwIfRuntimeResting('chat');
       var route = await _resolveRoute(
@@ -3575,6 +3664,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         if (_workScheduler.isParallelSupported) {
           await _setBackgroundRuntimeProfile(standardRuntimeProfile);
         }
+        await _flushDeferredMemoryPressureReleaseIfIdle();
       }
     } finally {
       thermalPauseHandle?.release();
@@ -3783,6 +3873,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     final blockedUntil = DateTime.now().add(_runtimeRestDuration);
     _runtimeRestUntil = blockedUntil;
     _runtimeRestReason = _runtimeRestMessage(detail);
+    _runtimeRestEntryCount++;
     _emitRuntimeControlStatus();
 
     unawaited(
@@ -6598,6 +6689,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       }
     }
     if (warmed) {
+      _runtimeWarmCount++;
       _setRuntimeResidency(AiRuntimeResidency.loaded);
     } else {
       _setRuntimeResidency(AiRuntimeResidency.unloaded);
@@ -6931,6 +7023,52 @@ class AiRuntimeManager implements NoteInference, ChatInference {
     return '$baseProfile;litert_executor=${effectivePreference.value}';
   }
 
+  bool _shouldUseLowImpactNoteRuntimeProfile({
+    required bool usingBackgroundEngine,
+  }) {
+    if (usingBackgroundEngine) {
+      return true;
+    }
+    return !_workScheduler.isParallelSupported;
+  }
+
+  void _armNoteIdleReleaseIfNeeded({required String reason}) {
+    if (_noteIdleReleaseDelay <= Duration.zero ||
+        _activeInferenceCount > 0 ||
+        _activeInteractiveInferenceCount > 0 ||
+        _runtimeResidency != AiRuntimeResidency.loaded ||
+        _memoryPressureReleasePending) {
+      return;
+    }
+    final generation = ++_noteIdleReleaseGeneration;
+    _noteIdleReleaseTimer?.cancel();
+    _noteIdleReleaseTimer = Timer(_noteIdleReleaseDelay, () async {
+      if (generation != _noteIdleReleaseGeneration ||
+          _activeInferenceCount > 0 ||
+          _activeInteractiveInferenceCount > 0 ||
+          _runtimeResidency != AiRuntimeResidency.loaded) {
+        return;
+      }
+      _noteIdleReleaseCount++;
+      await _unloadAllRuntimeModels();
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'note_runtime_idle_released',
+          data: <String, Object?>{
+            'reason': reason,
+          },
+        ),
+      );
+    });
+  }
+
+  void _cancelNoteIdleReleaseTimer() {
+    _noteIdleReleaseGeneration++;
+    _noteIdleReleaseTimer?.cancel();
+    _noteIdleReleaseTimer = null;
+  }
+
   Future<void> _setBackgroundRuntimeProfile(String runtimeProfile) async {
     final background = _backgroundOrchestrator;
     if (background == null) {
@@ -6940,6 +7078,7 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Future<void> _unloadAllRuntimeModels() async {
+    _cancelNoteIdleReleaseTimer();
     await orchestrator.unloadCurrentModel();
     final background = _backgroundOrchestrator;
     if (background != null) {

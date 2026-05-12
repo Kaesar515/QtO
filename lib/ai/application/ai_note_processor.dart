@@ -84,6 +84,7 @@ class AiNoteRuntimePressureConfig {
     this.longJobCooldown = const Duration(seconds: 4),
     this.queuePressureCooldown = const Duration(seconds: 6),
     this.runtimeFailureCooldown = const Duration(seconds: 10),
+    this.memoryPressureCooldown = const Duration(seconds: 45),
     this.queuePressureThreshold = 3,
     this.maxPressureLevel = 3,
   });
@@ -96,6 +97,7 @@ class AiNoteRuntimePressureConfig {
   final Duration longJobCooldown;
   final Duration queuePressureCooldown;
   final Duration runtimeFailureCooldown;
+  final Duration memoryPressureCooldown;
   final int queuePressureThreshold;
   final int maxPressureLevel;
 }
@@ -279,6 +281,7 @@ class AiNoteProcessor {
   int _runtimePressureLevel = 0;
   String? _runtimePressureReason;
   DateTime? _runtimeCooldownUntil;
+  bool _memoryPressureBackoffActive = false;
   AiBackgroundPauseHandle? _runtimePressurePauseHandle;
   bool _backgroundDrainMode = false;
   int _backgroundDrainRemainingQueuedNotes = 0;
@@ -524,6 +527,38 @@ class AiNoteProcessor {
       );
     }
     _scheduleQueueDrain();
+  }
+
+  Future<void> handleMemoryPressure({
+    String reason = 'System memory pressure detected.',
+  }) async {
+    _runtimePressureLevel = runtimePressureConfig.maxPressureLevel;
+    _runtimePressureReason = reason;
+    if (_activeNoteId != null || _queuedNoteOrder.isNotEmpty) {
+      _memoryPressureBackoffActive = true;
+      _armRuntimeCooldown(
+        duration: runtimePressureConfig.memoryPressureCooldown,
+        reason: reason,
+        trigger: 'memory_pressure',
+        elapsedMs: 0,
+      );
+    } else {
+      _emitQueueStatus();
+    }
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'memory_pressure_backoff_armed',
+        data: <String, Object?>{
+          'reason': reason,
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+          'cooldownMs':
+              runtimePressureConfig.memoryPressureCooldown.inMilliseconds,
+          'pressureLevel': _runtimePressureLevel,
+        },
+      ),
+    );
   }
 
   Future<int> cancelQueuedNoteIds(
@@ -1019,6 +1054,7 @@ class AiNoteProcessor {
       ),
     );
     await Future<void>.delayed(Duration(milliseconds: remainingMs));
+    _memoryPressureBackoffActive = false;
     _clearRuntimeCooldownState(clearPressure: false);
     _emitQueueStatus();
     unawaited(
@@ -1039,6 +1075,10 @@ class AiNoteProcessor {
     required int elapsedMs,
     required bool willRetry,
   }) {
+    if (_memoryPressureBackoffActive) {
+      _emitQueueStatus();
+      return;
+    }
     final hasQueuedFollowup = _queuedNoteOrder.isNotEmpty || willRetry;
     final runtimeFailure = _countsAsRuntimePressureFailure(result);
     final longJob =
@@ -1159,6 +1199,7 @@ class AiNoteProcessor {
 
   void _releaseRuntimeCooldownPauseHandleIfIdle() {
     if (_queuedNoteOrder.isEmpty && _activeNoteId == null) {
+      _memoryPressureBackoffActive = false;
       _clearRuntimeCooldownState(clearPressure: false);
       _emitQueueStatus();
     }

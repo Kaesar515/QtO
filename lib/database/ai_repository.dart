@@ -314,6 +314,16 @@ class AiRepository {
       }
 
       final now = DateTime.now();
+      final nextColorIndex = note.colorIndex ?? result.suggestedColorIndex;
+      final nextDecisionReason = result.decisionReason?.trim().isEmpty == true
+          ? null
+          : result.decisionReason;
+      final hasCardVisibleChange = _noteCardVisibleFieldsChanged(
+        note,
+        resolvedTitle: resolvedTitle,
+        refinedText: result.refinedText,
+        colorIndex: nextColorIndex,
+      );
       await (db.delete(db.aiSuggestions)
             ..where(
               (t) =>
@@ -362,14 +372,10 @@ class AiRepository {
               aiPrimaryCategory: Value(result.primaryCategory?.value),
               aiConfidence: Value(result.confidence),
               aiIntentClass: Value(result.noteIntentClass?.value),
-              aiDecisionReason: Value(
-                result.decisionReason?.trim().isEmpty == true
-                    ? null
-                    : result.decisionReason,
-              ),
-              colorIndex: Value(note.colorIndex ?? result.suggestedColorIndex),
+              aiDecisionReason: Value(nextDecisionReason),
+              colorIndex: Value(nextColorIndex),
               lastAiProcessedAt: Value(now),
-              updatedAt: now,
+              updatedAt: hasCardVisibleChange ? now : note.updatedAt,
             ),
           );
 
@@ -400,6 +406,16 @@ class AiRepository {
         return false;
       }
 
+      final nextColorIndex = note.colorIndex ?? result.suggestedColorIndex;
+      if (!_noteCardVisibleFieldsChanged(
+        note,
+        resolvedTitle: resolvedTitle,
+        refinedText: result.refinedText,
+        colorIndex: nextColorIndex,
+      )) {
+        return true;
+      }
+
       final now = DateTime.now();
       await db.update(db.notes).replace(
             note.copyWith(
@@ -414,7 +430,7 @@ class AiRepository {
                     ? null
                     : result.decisionReason,
               ),
-              colorIndex: Value(note.colorIndex ?? result.suggestedColorIndex),
+              colorIndex: Value(nextColorIndex),
               updatedAt: now,
             ),
           );
@@ -499,6 +515,17 @@ class AiRepository {
       strength: preferred.strength,
       surfaceState: preferred.surfaceState,
     );
+  }
+
+  bool _noteCardVisibleFieldsChanged(
+    Note note, {
+    required String resolvedTitle,
+    required String? refinedText,
+    required int? colorIndex,
+  }) {
+    return note.title != resolvedTitle ||
+        note.refinedText != refinedText ||
+        note.colorIndex != colorIndex;
   }
 
   int _suggestionDraftScore(AiSuggestionDraft suggestion) {

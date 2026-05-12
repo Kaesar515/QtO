@@ -300,6 +300,9 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
@@ -793,6 +796,9 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
@@ -897,6 +903,9 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
@@ -975,6 +984,9 @@ void main() {
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
@@ -1041,6 +1053,9 @@ void main() {
             ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
             ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
@@ -1175,6 +1190,9 @@ void main() {
             ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
             ),
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
@@ -1388,6 +1406,122 @@ void main() {
       expect(data['scrollUpdateCount'], greaterThanOrEqualTo(0));
       expect(data['noteCardBuilds'], greaterThan(0));
       expect(data['uniqueVisibleNotes'], greaterThan(0));
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'rebuild diagnostics distinguish full note changes from unchanged card projections',
+        (tester) async {
+      final diagnostics = _RecordingDiagnosticsService();
+      final noteId = await repository.addNote(
+        'Projection note',
+        'Alpha',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      final initialNote = (await repository.getNoteById(noteId))!;
+      final notesUpdates = StreamController<List<Note>>.broadcast();
+      final queueUpdates = StreamController<AiNoteQueueStatus>.broadcast();
+
+      addTearDown(notesUpdates.close);
+      addTearDown(queueUpdates.close);
+
+      Stream<List<Note>> notesStream() async* {
+        yield <Note>[initialNote];
+        yield* notesUpdates.stream;
+      }
+
+      Stream<AiNoteQueueStatus> queueStream() async* {
+        yield const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 0,
+          maxQueuedCount: 6,
+        );
+        yield* queueUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith((ref) => notesStream()),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+            uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
+            aiNoteQueueStatusProvider.overrideWith((ref) => queueStream()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      diagnostics.events.clear();
+      queueUpdates.add(
+        const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 1,
+          maxQueuedCount: 6,
+          activeNoteId: 999,
+          activeStage: 'refine_only',
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      notesUpdates.add(<Note>[
+        initialNote.copyWith(
+          aiDecisionReason: const Value('background bookkeeping changed'),
+        ),
+      ]);
+      await pumpTestFrames(tester);
+
+      queueUpdates.add(
+        const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 0,
+          maxQueuedCount: 6,
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      final events = diagnostics.recentEvents(
+        scope: 'ui.notes',
+        event: 'rebuild_pressure_window',
+      );
+      expect(events, isNotEmpty);
+
+      final data = events.last.data;
+      expect(data['changedNoteCount'], 1);
+      expect(data['changedProjectionNoteCount'], 0);
+      expect(data['changedNoteIds'], <int>[noteId]);
+      expect(data['changedProjectionNoteIds'], isEmpty);
 
       await cleanupNotesScreen(tester);
     });
