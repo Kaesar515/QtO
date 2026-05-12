@@ -339,7 +339,10 @@ List<Override> _inboxContentOverrides({
     pendingSuggestionCountProvider.overrideWith(
       (ref) => Stream.value(suggestions.length),
     ),
-    inboxNotesProvider.overrideWith(
+    inboxPendingNotesByIdProvider.overrideWith(
+      (ref) => Stream.value({for (final note in notes) note.id: note}),
+    ),
+    inboxActivitySourceNotesProvider.overrideWith(
       (ref) => Stream.value(notes),
     ),
   ];
@@ -1529,11 +1532,17 @@ void main() {
     final runtimeControlFinder =
         find.byKey(const ValueKey('inbox-runtime-control'));
 
-    expect((runtimeButtonRect.center.dy - titleRect.center.dy).abs(), lessThan(24));
+    expect(
+      (runtimeButtonRect.center.dy - titleRect.center.dy).abs(),
+      lessThan(18),
+    );
     expect(runtimeButtonRect.left, greaterThan(titleRect.right - 8));
     expect(runtimeButtonRect.right, lessThan(menuRect.left));
-    expect((menuRect.center.dy - runtimeButtonRect.center.dy).abs(), lessThan(24));
-    expect(runtimeButtonRect.left - titleRect.right, lessThan(48));
+    expect(
+      (menuRect.center.dy - runtimeButtonRect.center.dy).abs(),
+      lessThan(24),
+    );
+    expect(runtimeButtonRect.left - titleRect.right, lessThan(24));
     expect(menuRect.left - runtimeButtonRect.right, greaterThan(6));
     expect(
       runtimeButtonRect.left - titleRect.right,
@@ -1546,6 +1555,15 @@ void main() {
         matching: find.byType(AppIconActionButton),
       ),
       findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: runtimeControlFinder,
+        matching: find.byKey(
+          const ValueKey('inbox-runtime-control-affordance'),
+        ),
+      ),
+      findsOneWidget,
     );
 
     await cleanup();

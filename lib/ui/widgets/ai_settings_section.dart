@@ -293,10 +293,10 @@ class AiSettingsSection extends ConsumerWidget {
                   Text(
                     localizedText(
                       context,
-                      en: 'Gemma 4 E2B is active. CPU is the safe baseline. GPU or Android NPU only stay visible after this phone verifies them.',
-                      ar: 'Gemma 4 E2B هو نواة الذكاء النشطة الوحيدة. المعالج المركزي هو الأساس الآمن، ويُستخدم المعالج الرسومي أو Android NPU فقط عندما يتحقق هذا الإصدار وهذا الهاتف من الواجهة بأمان.',
-                      de: 'Gemma 4 E2B ist der einzige aktive KI-Kern. Die CPU ist eine gültige Basis, und GPU oder Android NPU werden nur genutzt, wenn dieser Build und dieses Gerät das Backend sicher verifizieren.',
-                      ru: 'Gemma 4 E2B — единственное активное ядро ИИ. CPU остаётся надёжной базой, а GPU или Android NPU используются только тогда, когда эта сборка и это устройство безопасно подтверждают бэкенд.',
+                      en: 'Gemma 4 E2B is the active local model. Faster backends appear only after this phone verifies them.',
+                      ar: 'Gemma 4 E2B هو النموذج المحلي النشط. تظهر المسارات الأسرع فقط بعد أن يتحقق هذا الهاتف منها.',
+                      de: 'Gemma 4 E2B ist das aktive lokale Modell. Schnellere Backends erscheinen erst, wenn dieses Gerät sie bestätigt.',
+                      ru: 'Gemma 4 E2B — активная локальная модель. Более быстрые пути появятся только после проверки на этом устройстве.',
                     ),
                     style: theme.textTheme.bodySmall,
                   ),
@@ -445,8 +445,8 @@ class AiSettingsSection extends ConsumerWidget {
                   children: [
                     Text(
                       activeModel?.modelId == 'gemma-3-1b-it-litert-lm'
-                          ? 'Choose whether LiteRT-LM should prefer CPU or GPU here. Gemma 3 starts on CPU by default.'
-                          : 'Choose whether LiteRT-LM should prefer CPU or GPU here. Auto keeps GPU first with CPU fallback.',
+                          ? 'Choose the preferred LiteRT path here. Gemma 3 starts on CPU by default.'
+                          : 'Choose the preferred LiteRT path here. Auto keeps GPU first with CPU fallback.',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),
@@ -498,8 +498,8 @@ class AiSettingsSection extends ConsumerWidget {
                   const SizedBox(height: 8),
                   Text(
                     Platform.isIOS
-                        ? 'Only iPhone backends are shown here.'
-                        : 'Only Android backends are shown here.',
+                        ? 'iPhone backends only.'
+                        : 'Android backends only.',
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
@@ -543,23 +543,16 @@ class AiSettingsSection extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                    Text(
-                      liteRtDeepBenchmarkDisabled
-                          ? 'Backend check verifies CPU and accelerators safely. Run speed benchmark when you want practical LiteRT timing.'
-                          : 'Backend check verifies CPU and accelerators safely. Run speed benchmark when you want practical timing numbers.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      liteRtDeepBenchmarkDisabled
-                          ? 'Quick benchmark stays available. Deep benchmark stays off on current LiteRT builds to avoid heavier timing loops.'
-                          : 'Quick benchmark shortens itself on heavier local models. Use deep benchmark only for slower investigation work.',
-                      style: theme.textTheme.bodySmall,
-                    ),
+                  Text(
+                    liteRtDeepBenchmarkDisabled
+                        ? 'Run backend check for safe compatibility. Use speed benchmark for practical LiteRT timing.'
+                        : 'Run backend check for safe compatibility. Use speed benchmark for practical timing numbers.',
+                    style: theme.textTheme.bodySmall,
+                  ),
                   if (Platform.isAndroid) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Clear accelerator lock removes saved accelerator safety blocks without deleting the local model file.',
+                      'Clear accelerator lock removes saved safety blocks without deleting the local model file.',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -683,7 +676,7 @@ class AiSettingsSection extends ConsumerWidget {
                         onPressed: events.isEmpty
                             ? null
                             : () => _showFallbackHistory(context, events),
-                        child: const Text('Runtime history'),
+                        child: const Text('History'),
                       ),
                       if (Platform.isAndroid)
                         OutlinedButton(
@@ -706,24 +699,17 @@ class AiSettingsSection extends ConsumerWidget {
                         ),
                     ],
                   ),
-                    const SizedBox(height: 8),
-                    Text(
-                      liteRtDeepBenchmarkDisabled
-                          ? 'LiteRT quick benchmark is available. Deep benchmark stays disabled on the current build; compatibility checks keep their existing behavior.'
-                          : 'Run speed benchmark for the normal short timing check. Run deep benchmark only for slower investigation work. On very large local models, the quick path stays practical by trimming the case list.',
-                      style: theme.textTheme.bodySmall,
-                    ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
             _SectionCard(
-              title: 'Device Backend Check',
+              title: 'Backend check details',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Check CPU, GPU, and NPU compatibility only when you need to compare local backends directly.',
+                    'Open this only when you want raw backend details.',
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 10),

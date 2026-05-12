@@ -433,7 +433,8 @@ void main() {
       await pumpTestFrames(tester);
 
       expect(find.text('Theme'), findsOneWidget);
-      expect(find.byType(Switch), findsWidgets);
+      expect(find.byKey(const ValueKey('drawer-theme-toggle')), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
       expect(find.text('Data & Export'), findsOneWidget);
       expect(find.text('Settings'), findsWidgets);
       expect(find.text('Thermal & Performance'), findsNothing);
@@ -522,7 +523,7 @@ void main() {
       );
 
       expect(inkResponse.highlightShape, BoxShape.circle);
-      expect(inkResponse.radius, 26);
+      expect(inkResponse.radius, 30);
     },
   );
 

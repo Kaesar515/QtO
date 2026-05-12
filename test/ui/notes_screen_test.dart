@@ -733,6 +733,31 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('reviewing AI suggestions from notes uses draggable sheet route',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'AI note',
+        'Alpha',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+
+      await pumpNotesScreen(
+        tester,
+        overrides: [
+          pendingSuggestionCountsByNoteProvider.overrideWith(
+            (ref) => Stream.value(<int, int>{noteId: 1}),
+          ),
+        ],
+      );
+
+      await tester.tap(find.byIcon(Icons.auto_awesome_rounded));
+      await pumpTestFrames(tester);
+
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('queue activity does not cause repeated visible-note churn',
         (tester) async {
       for (var index = 0; index < 8; index++) {
@@ -820,6 +845,104 @@ void main() {
       expect(buildCounts['note:2'], greaterThan(0));
       expect(noteBuilds.keys.length, lessThanOrEqualTo(8));
       expect(noteBuilds.values.every((count) => count == 1), isTrue);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'single active note update does not rebuild succeeded visible notes',
+        (tester) async {
+      await repository.addNote(
+        'Active note',
+        'Alpha',
+        aiStatus: AiNoteStatus.processing,
+      );
+      await repository.addNote(
+        'Stable note',
+        'Beta',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      await repository.addNote(
+        'Stable note 2',
+        'Gamma',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+
+      final buildCounts = <String, int>{};
+      final queueUpdates = StreamController<AiNoteQueueStatus>.broadcast();
+
+      addTearDown(queueUpdates.close);
+
+      Stream<AiNoteQueueStatus> queueStream() async* {
+        yield const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 0,
+          maxQueuedCount: 6,
+        );
+        yield* queueUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            noteBackendLabelProvider.overrideWith(
+              (ref) => 'CPU (llama.cpp)',
+            ),
+            notesScreenBuildObserverProvider.overrideWith(
+              (ref) => (target) {
+                buildCounts[target] = (buildCounts[target] ?? 0) + 1;
+              },
+            ),
+            aiNoteQueueStatusProvider.overrideWith((ref) => queueStream()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      buildCounts.clear();
+      queueUpdates.add(
+        const AiNoteQueueStatus(
+          queuedCount: 0,
+          activeCount: 1,
+          maxQueuedCount: 6,
+          activeNoteId: 1,
+          activeStage: 'refine_only',
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(buildCounts['screen'] ?? 0, lessThanOrEqualTo(1));
+      expect(buildCounts['note:1'], greaterThan(0));
+      expect(buildCounts['note:2'] ?? 0, 0);
+      expect(buildCounts['note:3'] ?? 0, 0);
 
       await cleanupNotesScreen(tester);
     });
@@ -941,6 +1064,7 @@ void main() {
                   activeStage: 'refine_only_note',
                   activeElapsedMs: 4000,
                   queuedNoteIds: <int>[2],
+                  queuedNoteIdSet: <int>{2},
                 ),
               ),
             ),
@@ -991,6 +1115,7 @@ void main() {
                 activeStage: 'refine_only_note',
                 activeElapsedMs: 4800,
                 queuedNoteIds: <int>[2],
+                queuedNoteIdSet: <int>{2},
               ),
             ),
           ),
@@ -1073,6 +1198,7 @@ void main() {
                   activeStage: 'extract_actions',
                   activeElapsedMs: 18000,
                   queuedNoteIds: <int>[2, 3, 4],
+                  queuedNoteIdSet: <int>{2, 3, 4},
                 ),
               ),
             ),

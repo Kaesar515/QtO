@@ -372,7 +372,7 @@ class _StaticBottomNavButton extends StatelessWidget {
       child: InkResponse(
         onTap: onTap,
         containedInkWell: true,
-        radius: 26,
+        radius: 30,
         highlightShape: BoxShape.circle,
         customBorder: const CircleBorder(),
         child: Center(
@@ -660,14 +660,59 @@ class _CompactThemePanelTile extends StatelessWidget {
               ),
             ),
           ),
-          Switch.adaptive(
-            key: const ValueKey('drawer-theme-switch'),
+          _InstantThemeToggle(
             value: value,
-            activeThumbColor: Colors.black,
-            activeTrackColor: AppTheme.primary,
             onChanged: onChanged,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _InstantThemeToggle extends StatelessWidget {
+  const _InstantThemeToggle({
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      toggled: value,
+      label: value ? 'Dark mode' : 'Light mode',
+      child: GestureDetector(
+        key: const ValueKey('drawer-theme-toggle'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!value),
+        child: Container(
+          width: 62,
+          height: 34,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: value ? AppTheme.primary : theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.78),
+            ),
+          ),
+          child: Align(
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: value ? Colors.black : AppTheme.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

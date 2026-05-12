@@ -90,6 +90,53 @@ void main() {
       expect(attachments, hasLength(2));
     });
 
+    test('watchNotesByIds returns only the requested active notes', () async {
+      final firstId = await repository.addNote('First', 'one');
+      final secondId = await repository.addNote(
+        'Second',
+        'two',
+        trashedAt: DateTime.utc(2026, 5, 11, 12),
+      );
+      final thirdId = await repository.addNote('Third', 'three');
+
+      final notes = await repository.watchNotesByIds(<int>[
+        firstId,
+        secondId,
+        thirdId,
+      ]).first;
+
+      expect(notes.map((note) => note.id), <int>[thirdId, firstId]);
+    });
+
+    test('watchInboxActivityNotes only returns visible AI activity notes',
+        () async {
+      await repository.addNote(
+        'Processing',
+        'active',
+        aiStatus: AiNoteStatus.processing,
+      );
+      await repository.addNote(
+        'Queued',
+        'pending',
+        aiStatus: AiNoteStatus.queued,
+      );
+      await repository.addNote(
+        'Succeeded',
+        'done',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      await repository.addNote(
+        'Trashed',
+        'hidden',
+        aiStatus: AiNoteStatus.failed,
+        trashedAt: DateTime.utc(2026, 5, 11, 12),
+      );
+
+      final notes = await repository.watchInboxActivityNotes().first;
+
+      expect(notes.map((note) => note.title), <String>['Queued', 'Processing']);
+    });
+
     test(
       'permanentlyDeleteNote preserves applied tasks and routines but clears note links',
       () async {

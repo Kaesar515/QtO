@@ -39,6 +39,8 @@ final _gemmaControlTokenPattern = RegExp(
 );
 const _assistantIdentityReply =
     "I'm QtO AI, running locally on $aiActiveModelLabel on your device.";
+const _chatProgressMinWriteInterval = Duration(milliseconds: 120);
+const _chatProgressMinNewChars = 32;
 
 final chatConversationsProvider =
     StreamProvider.autoDispose<List<AiChatConversation>>((ref) {
@@ -331,6 +333,8 @@ class AiChatService {
     final watch = Stopwatch()..start();
     final rawBuffer = StringBuffer();
     var lastVisibleReply = '';
+    var lastPersistedReply = '';
+    var lastPersistedAt = DateTime.fromMillisecondsSinceEpoch(0);
     int? firstChunkMs;
 
     await for (final chunk in responseStream) {
@@ -344,6 +348,15 @@ class AiChatService {
         continue;
       }
       lastVisibleReply = visibleReply;
+      if (!_shouldPersistStreamingProgress(
+        visibleReply: visibleReply,
+        lastPersistedReply: lastPersistedReply,
+        lastPersistedAt: lastPersistedAt,
+      )) {
+        continue;
+      }
+      lastPersistedReply = visibleReply;
+      lastPersistedAt = DateTime.now();
       await repository.updateAssistantMessageProgress(
         messageId: assistantMessageId,
         text: visibleReply,
@@ -351,7 +364,7 @@ class AiChatService {
     }
 
     final finalVisibleReply = _normalizeStreamingReply(rawBuffer.toString());
-    if (finalVisibleReply != lastVisibleReply) {
+    if (finalVisibleReply != lastPersistedReply) {
       await repository.updateAssistantMessageProgress(
         messageId: assistantMessageId,
         text: finalVisibleReply,
@@ -361,6 +374,26 @@ class AiChatService {
       rawText: rawBuffer.toString(),
       firstChunkMs: firstChunkMs,
     );
+  }
+
+  bool _shouldPersistStreamingProgress({
+    required String visibleReply,
+    required String lastPersistedReply,
+    required DateTime lastPersistedAt,
+  }) {
+    if (visibleReply.isEmpty) {
+      return false;
+    }
+    if (lastPersistedReply.isEmpty) {
+      return true;
+    }
+    final now = DateTime.now();
+    final enoughTimePassed =
+        now.difference(lastPersistedAt) >= _chatProgressMinWriteInterval;
+    final enoughNewChars =
+        visibleReply.length - lastPersistedReply.length >=
+            _chatProgressMinNewChars;
+    return enoughTimePassed || enoughNewChars;
   }
 
   Future<String> _buildPrompt({

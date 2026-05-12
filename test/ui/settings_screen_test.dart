@@ -1115,7 +1115,7 @@ void main() {
 
     expect(
       find.textContaining(
-        'Run speed benchmark when you want practical LiteRT timing.',
+        'Use speed benchmark for practical LiteRT timing.',
       ),
       findsOneWidget,
     );

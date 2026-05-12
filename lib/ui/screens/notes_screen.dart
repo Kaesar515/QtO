@@ -83,21 +83,37 @@ final noteBackendLabelProvider = Provider.autoDispose<String?>((ref) {
   );
 });
 
+final noteQueuePresentationProvider = Provider.autoDispose.family<
+    ({bool isActive, bool isQueued, String? activeStage}),
+    int>((ref, noteId) {
+  return ref.watch(
+    aiNoteQueueStatusProvider.select((value) {
+      final status = value.valueOrNull;
+      final queuedSet = status?.queuedNoteIdSet ?? const <int>{};
+      return (
+        isActive: status?.activeNoteId == noteId,
+        isQueued: queuedSet.contains(noteId),
+        activeStage: status?.activeNoteId == noteId ? status?.activeStage : null,
+      );
+    }),
+  );
+});
+
 final noteAiFlowLabelProvider = Provider.autoDispose
     .family<String?, ({int noteId, String aiStatus, String? backendLabel})>(
   (ref, args) {
+    switch (args.aiStatus) {
+      case AiNoteStatus.failed:
+        return aiNoteStageLabel(null, fallbackStatus: args.aiStatus);
+      case AiNoteStatus.processing:
+      case AiNoteStatus.queued:
+      case AiNoteStatus.retrying:
+        break;
+      default:
+        return null;
+    }
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
-    final queueState = ref.watch(
-      aiNoteQueueStatusProvider.select((value) {
-        final status = value.valueOrNull;
-        return (
-          isActive: status?.activeNoteId == args.noteId,
-          isQueued: status?.queuedNoteIds.contains(args.noteId) ?? false,
-          activeStage:
-              status?.activeNoteId == args.noteId ? status?.activeStage : null,
-        );
-      }),
-    );
+    final queueState = ref.watch(noteQueuePresentationProvider(args.noteId));
     return aiNoteFlowLabelForState(
       aiStatus: args.aiStatus,
       isActive: queueState.isActive,
@@ -111,32 +127,39 @@ final noteAiFlowLabelProvider = Provider.autoDispose
 final noteCardAiIndicatorModeProvider = Provider.autoDispose
     .family<NoteCardAiIndicatorMode, ({int noteId, String aiStatus})>(
   (ref, args) {
-    return ref.watch(
-      aiNoteQueueStatusProvider.select((value) {
-        final status = value.valueOrNull;
-        final isActive = status?.activeNoteId == args.noteId;
-        final isQueued = status?.queuedNoteIds.contains(args.noteId) ?? false;
-        return switch (args.aiStatus) {
-          AiNoteStatus.processing => isActive
-              ? NoteCardAiIndicatorMode.active
-              : NoteCardAiIndicatorMode.queued,
-          AiNoteStatus.retrying => isActive
-              ? NoteCardAiIndicatorMode.active
-              : NoteCardAiIndicatorMode.queued,
-          AiNoteStatus.queued => isActive || isQueued
-              ? NoteCardAiIndicatorMode.queued
-              : NoteCardAiIndicatorMode.idle,
-          _ => NoteCardAiIndicatorMode.idle,
-        };
-      }),
-    );
+    switch (args.aiStatus) {
+      case AiNoteStatus.processing:
+      case AiNoteStatus.retrying:
+      case AiNoteStatus.queued:
+        break;
+      default:
+        return NoteCardAiIndicatorMode.idle;
+    }
+    final queueState = ref.watch(noteQueuePresentationProvider(args.noteId));
+    return switch (args.aiStatus) {
+      AiNoteStatus.processing => queueState.isActive
+          ? NoteCardAiIndicatorMode.active
+          : NoteCardAiIndicatorMode.queued,
+      AiNoteStatus.retrying => queueState.isActive
+          ? NoteCardAiIndicatorMode.active
+          : NoteCardAiIndicatorMode.queued,
+      AiNoteStatus.queued => queueState.isActive || queueState.isQueued
+          ? NoteCardAiIndicatorMode.queued
+          : NoteCardAiIndicatorMode.idle,
+      _ => NoteCardAiIndicatorMode.idle,
+    };
   },
 );
 
 final noteCardPerformanceModeProvider = Provider.autoDispose
     .family<NoteCardPerformanceMode, ({int noteId, String aiStatus, _NotesRenderMode renderMode})>(
   (ref, args) {
-    if (args.renderMode == _NotesRenderMode.normal) {
+    final hasLiveAiState = switch (args.aiStatus) {
+      AiNoteStatus.processing || AiNoteStatus.queued || AiNoteStatus.retrying =>
+        true,
+      _ => false,
+    };
+    if (args.renderMode == _NotesRenderMode.normal && !hasLiveAiState) {
       return NoteCardPerformanceMode.normal;
     }
     final indicatorMode = ref.watch(
@@ -612,7 +635,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       return _NotesRenderMode.normal;
     }
     if (queueDepth <= 1) {
-      return _NotesRenderMode.queueActive;
+      return _NotesRenderMode.normal;
     }
     final runtimePressureLevel = status?.runtimePressureLevel ?? 0;
     final activeElapsedMs = status?.activeElapsedMs ?? 0;
@@ -1828,11 +1851,20 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      enableDrag: true,
+      showDragHandle: true,
+      useSafeArea: true,
       backgroundColor: AppTheme.sheetSurfaceColor(context),
       shape: AppTheme.bottomSheetShape(),
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.92,
-        child: AiNoteReviewSheet(note: note),
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.92,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        builder: (context, scrollController) => AiNoteReviewSheet(
+          note: note,
+          scrollController: scrollController,
+        ),
       ),
     );
   }

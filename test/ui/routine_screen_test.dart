@@ -178,10 +178,11 @@ void main() {
       expect(countRect.left, greaterThan(titleRect.right - 8));
       expect(
         countText.style?.color,
-        Theme.of(countContext).colorScheme.onSurface,
+        isNot(Theme.of(countContext).colorScheme.onSurface),
       );
-      expect(countText.style?.fontSize, 16);
-      expect(countText.style?.fontWeight, FontWeight.w700);
+      expect((countRect.bottom - titleRect.bottom).abs(), lessThan(8));
+      expect(countText.style?.fontSize, lessThan(16));
+      expect(countText.style?.fontWeight, FontWeight.w500);
 
       await cleanupRoutineScreen(tester);
     });
@@ -194,6 +195,73 @@ void main() {
       await tester.pump();
 
       expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('completed routines fall below unfinished routines after toggle',
+        (tester) async {
+      final selectedDate = DateTime(2026, 5, 12);
+      routines = <RoutineItem>[
+        RoutineItem(
+          id: 1,
+          title: 'Morning stretch',
+          details: null,
+          repeatPattern: 'daily',
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 0,
+          archived: false,
+        ),
+        RoutineItem(
+          id: 2,
+          title: 'Read book',
+          details: null,
+          repeatPattern: 'daily',
+          createdAt: DateTime(2026, 4, 15, 12),
+          manualOrder: 1,
+          archived: false,
+        ),
+      ];
+      final logs = <RoutineLog>[
+        RoutineLog(
+          id: 1,
+          routineItemId: 1,
+          dayKey: '2026-05-12',
+          completed: true,
+          completedAt: selectedDate,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeRoutinesProvider.overrideWith(
+              (ref) => Stream.value(routines),
+            ),
+            archivedRoutinesProvider.overrideWith(
+              (ref) => Stream.value(const <RoutineItem>[]),
+            ),
+            selectedRoutineLogsProvider.overrideWith(
+              (ref) => Stream.value(logs),
+            ),
+            selectedRoutineDateProvider.overrideWith(
+              (ref) => selectedDate,
+            ),
+          ],
+          child: MaterialApp(
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            theme: AppTheme.darkTheme,
+            home: const RoutineScreen(),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(
+        tester.getTopLeft(find.text('Read book')).dy,
+        lessThan(tester.getTopLeft(find.text('Morning stretch')).dy),
+      );
 
       await cleanupRoutineScreen(tester);
     });

@@ -79,6 +79,40 @@ class NotesRepository {
     ).watch();
   }
 
+  Stream<List<Note>> watchNotesByIds(Iterable<int> noteIds) {
+    final ids = noteIds.toSet();
+    if (ids.isEmpty) {
+      return Stream.value(const <Note>[]);
+    }
+    return (db.select(db.notes)
+          ..where((t) => t.id.isIn(ids) & t.trashedAt.isNull())
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+        .watch();
+  }
+
+  Stream<List<Note>> watchInboxActivityNotes() {
+    return (db.select(db.notes)
+          ..where(
+            (t) =>
+                t.isArchived.equals(false) &
+                t.trashedAt.isNull() &
+                t.aiStatus.isIn(const <String>[
+                  AiNoteStatus.queued,
+                  AiNoteStatus.processing,
+                  AiNoteStatus.retrying,
+                  AiNoteStatus.failed,
+                ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.updatedAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+        .watch();
+  }
+
   Stream<List<Note>> watchArchivedNotes() {
     return _orderedNotesQuery(
       filter: (t) => t.isArchived.equals(true) & t.trashedAt.isNull(),

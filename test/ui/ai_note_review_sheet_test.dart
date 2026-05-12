@@ -246,7 +246,7 @@ void main() {
     await cleanupWidgetTest(tester);
   });
 
-  testWidgets('AiNoteReviewSheet attaches provided scroll controller', (
+  testWidgets('AiNoteReviewSheet attaches provided sheet scroll controller', (
     tester,
   ) async {
     final note = _testNote(
@@ -277,10 +277,11 @@ void main() {
     );
     await pumpTestFrames(tester);
 
-    final scrollView = tester.widget<SingleChildScrollView>(
-      find.byType(SingleChildScrollView).first,
+    final scrollView = tester.widget<CustomScrollView>(
+      find.byType(CustomScrollView).first,
     );
     expect(scrollView.controller, same(controller));
+    expect(find.byType(SingleChildScrollView), findsNothing);
 
     await cleanupWidgetTest(tester);
   });

@@ -1,10 +1,14 @@
 import 'package:drift/drift.dart' hide isNotNull;
+import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/domain/entities/ai_job_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/entities/ai_category.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 
@@ -139,6 +143,58 @@ void main() {
 
       expect(applied, isTrue);
       expect(note.colorIndex, 2);
+    });
+
+    test('persistSuccess stores multiple deduped suggestions', () async {
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'buy milk and call Diana tomorrow',
+            ),
+          );
+      final queued = await repository.queueExistingNote(
+        noteId: noteId,
+        modelName: 'test-model',
+        promptVersion: 'test-prompt',
+      );
+
+      final applied = await repository.persistSuccess(
+        jobId: queued!.jobId,
+        noteId: noteId,
+        expectedRevision: queued.note.aiRevision,
+        resolvedTitle: 'Buy milk and call Diana tomorrow',
+        result: AiProcessResult.success(
+          refinedText: 'Buy milk and call Diana tomorrow.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Buy milk',
+              category: AiCategory.task,
+              suggestedDestination: 'today',
+              extractedText: 'buy milk',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana tomorrow',
+              category: AiCategory.task,
+              suggestedDestination: 'week',
+              extractedText: 'call Diana tomorrow',
+            ),
+          ],
+        ),
+      );
+
+      final suggestions = await (db.select(db.aiSuggestions)
+            ..where((t) => t.sourceNoteId.equals(noteId))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+
+      expect(applied, isTrue);
+      expect(suggestions, hasLength(2));
+      expect(
+        suggestions.map((item) => item.title),
+        <String>['Buy milk', 'Call Diana tomorrow'],
+      );
     });
 
     test('queueExistingNote preserves existing refined text and updatedAt',

@@ -11,6 +11,7 @@ import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/components/header_title_count.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/widgets/routine_editor_dialog.dart';
@@ -76,29 +77,14 @@ class RoutineScreen extends ConsumerWidget {
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              l10n.routineTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: isPhone ? 28 : 32,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: -0.5,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          _RoutineCompletionBadge(
-                            routinesAsync: routinesAsync,
-                            logsAsync: logsAsync,
-                            selectedDate: selectedDate,
-                          ),
-                        ],
+                      HeaderTitleCount(
+                        title: l10n.routineTitle,
+                        countText: _routineCompletionText(
+                          routinesAsync,
+                          logsAsync,
+                          selectedDate,
+                        ),
+                        titleFontSize: isPhone ? 28 : 32,
                       ),
                       Text(
                         selectedDateLabel,
@@ -537,7 +523,7 @@ class RoutineScreen extends ConsumerWidget {
             ? Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
-                  padding: EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.only(bottom: 4),
                   child: Text(
                     localizedText(
                       context,
@@ -711,12 +697,29 @@ class RoutineScreen extends ConsumerWidget {
     List<_RoutineListEntry> entries, {
     required _RoutineSortMode sortMode,
   }) {
-    if (sortMode == _RoutineSortMode.manual) {
-      return entries;
-    }
-
     final sorted = List<_RoutineListEntry>.from(entries);
     sorted.sort((a, b) {
+      final completionCompare = (a.completedOnSelectedDate ? 1 : 0).compareTo(
+        b.completedOnSelectedDate ? 1 : 0,
+      );
+      if (completionCompare != 0) {
+        return completionCompare;
+      }
+
+      if (sortMode == _RoutineSortMode.manual) {
+        final manualCompare =
+            a.routine.manualOrder.compareTo(b.routine.manualOrder);
+        if (manualCompare != 0) {
+          return manualCompare;
+        }
+        final createdCompare =
+            a.routine.createdAt.compareTo(b.routine.createdAt);
+        if (createdCompare != 0) {
+          return createdCompare;
+        }
+        return a.routine.id.compareTo(b.routine.id);
+      }
+
       final aMinutes = a.routine.scheduledMinutes;
       final bMinutes = b.routine.scheduledMinutes;
       if (aMinutes != null && bMinutes != null) {
@@ -744,46 +747,18 @@ class RoutineScreen extends ConsumerWidget {
   }
 }
 
-class _RoutineCompletionBadge extends StatelessWidget {
-  const _RoutineCompletionBadge({
-    required this.routinesAsync,
-    required this.logsAsync,
-    required this.selectedDate,
-  });
-
-  final AsyncValue<List<RoutineItem>> routinesAsync;
-  final AsyncValue<List<RoutineLog>> logsAsync;
-  final DateTime selectedDate;
-
-  @override
-  Widget build(BuildContext context) {
-    return routinesAsync.when(
-      data: (routines) => logsAsync.when(
-        data: (logs) {
-          final dueToday = routines
-              .where(
-                  (routine) => isRoutineScheduledOnDate(routine, selectedDate))
-              .toList(growable: false);
-          final completedCount = logs.where((log) => log.completed).length;
-          final totalCount = dueToday.length;
-          final titleColor = Theme.of(context).colorScheme.onSurface;
-          return Text(
-            '$completedCount/$totalCount',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: titleColor,
-              letterSpacing: -0.1,
-            ),
-          );
-        },
-        loading: () => const SizedBox.shrink(),
-        error: (_, __) => const SizedBox.shrink(),
-      ),
-      loading: () => const SizedBox.shrink(),
-      error: (_, __) => const SizedBox.shrink(),
-    );
-  }
+String _routineCompletionText(
+  AsyncValue<List<RoutineItem>> routinesAsync,
+  AsyncValue<List<RoutineLog>> logsAsync,
+  DateTime selectedDate,
+) {
+  final routines = routinesAsync.valueOrNull ?? const <RoutineItem>[];
+  final logs = logsAsync.valueOrNull ?? const <RoutineLog>[];
+  final dueCount = routines
+      .where((routine) => isRoutineScheduledOnDate(routine, selectedDate))
+      .length;
+  final completedCount = logs.where((log) => log.completed).length;
+  return '$completedCount/$dueCount';
 }
 
 class _RoutineCard extends StatelessWidget {

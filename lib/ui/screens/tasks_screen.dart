@@ -16,6 +16,7 @@ import 'package:mind_flow/ui/components/app_menu_option_row.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
+import 'package:mind_flow/ui/components/header_title_count.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
@@ -141,7 +142,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       : isPhone
                           ? 28.0
                           : 32.0;
-                  final headerGap = isCompactPhone ? 6.0 : 10.0;
                   final actionButtonSize = isCompactPhone
                       ? 36.0
                       : isPhone
@@ -156,34 +156,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   final titleBlock = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Text(
-                              l10n.tasksTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: titleFontSize,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: -0.5,
-                              ),
-                            ),
-                            SizedBox(width: headerGap),
-                            _InlineHeaderCount(
-                              current: remainingCount,
-                              total: totalCount,
-                              fontSize: isCompactPhone ? 15 : 16,
-                              onTap: () => _showRemainingSummary(
-                                remainingCount,
-                                totalCount,
-                              ),
-                            ),
-                          ],
+                      HeaderTitleCount(
+                        title: l10n.tasksTitle,
+                        countText: '$remainingCount/$totalCount',
+                        titleFontSize: titleFontSize,
+                        onCountTap: () => _showRemainingSummary(
+                          remainingCount,
+                          totalCount,
                         ),
                       ),
                       Text(
@@ -2251,48 +2230,6 @@ String _formatExpandedTaskDueText(BuildContext context, DateTime date) {
     final compact = _formatTaskDueText(context, date);
     if (compact.isNotEmpty) return compact;
     return _formatChipDate(context, date);
-  }
-}
-
-class _InlineHeaderCount extends StatelessWidget {
-  const _InlineHeaderCount({
-    required this.current,
-    required this.total,
-    this.fontSize = 16,
-    this.onTap,
-  });
-
-  final int current;
-  final int total;
-  final double fontSize;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = '$current/$total';
-    final titleColor = Theme.of(context).colorScheme.onSurface;
-    final countText = Text(
-      text,
-      style: TextStyle(
-        fontSize: fontSize,
-        fontWeight: FontWeight.w700,
-        color: titleColor,
-        letterSpacing: -0.1,
-      ),
-    );
-
-    if (onTap == null) {
-      return countText;
-    }
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-        child: countText,
-      ),
-    );
   }
 }
 

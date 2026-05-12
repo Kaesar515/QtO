@@ -88,6 +88,14 @@ void main() {
     expect(todayTasksRect.width, lessThan(screenWidth * 0.7));
   });
 
+  testWidgets('stats overview heading uses the calmer compact title size',
+      (tester) async {
+    await pumpStatsScreen(tester);
+
+    final title = tester.widget<Text>(find.text('Overview'));
+    expect(title.style?.fontSize, 28);
+  });
+
   testWidgets('stats hides the insights section when only placeholder insight exists',
       (tester) async {
     await pumpStatsScreen(tester);

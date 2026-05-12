@@ -823,6 +823,7 @@ void main() {
 
       expect(inference.requestPayloads, hasLength(2));
       expect(processor.currentQueueStatus.queuedNoteIds, contains(thirdNoteId));
+      expect(processor.currentQueueStatus.queuedNoteIdSet, contains(thirdNoteId));
       expect(processor.currentQueueStatus.isPaused, isTrue);
       expect(processor.currentQueueStatus.pauseReason, 'test_background');
       expect(releasedReasons, contains('test_background'));

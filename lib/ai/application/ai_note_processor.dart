@@ -147,6 +147,7 @@ class AiNoteQueueStatus {
     this.activeModelFileName,
     this.activeModelDisplayName,
     this.queuedNoteIds = const <int>[],
+    this.queuedNoteIdSet = const <int>{},
     this.lastTransitionAt,
     this.isPaused = false,
     this.pauseReason,
@@ -166,6 +167,7 @@ class AiNoteQueueStatus {
   final String? activeModelFileName;
   final String? activeModelDisplayName;
   final List<int> queuedNoteIds;
+  final Set<int> queuedNoteIdSet;
   final DateTime? lastTransitionAt;
   final bool isPaused;
   final String? pauseReason;
@@ -273,6 +275,7 @@ class AiNoteProcessor {
   bool _isDrainingQueue = false;
   DateTime? _lastQueueDiagnosticsAt;
   String? _lastQueueDiagnosticsSignature;
+  String? _lastEmittedQueueUiSignature;
   int _runtimePressureLevel = 0;
   String? _runtimePressureReason;
   DateTime? _runtimeCooldownUntil;
@@ -332,6 +335,8 @@ class AiNoteProcessor {
                 ? _backgroundDrainReason
                 : null;
     return AiNoteQueueStatus(
+      queuedNoteIds: _queuedNoteOrder.toList(growable: false),
+      queuedNoteIdSet: _queuedNoteOrder.toSet(),
       queuedCount: _queuedNoteOrder.length,
       activeCount: _activeNoteId == null ? 0 : 1,
       activeNoteId: _activeNoteId,
@@ -344,7 +349,6 @@ class AiNoteProcessor {
       activeModelDisplayName: activeModelFileName == null
           ? null
           : _resolveModelDisplayName(activeModelFileName),
-      queuedNoteIds: _queuedNoteOrder.toList(growable: false),
       lastTransitionAt: activeWork?.updatedAt,
       maxQueuedCount: 0,
       isPaused:
@@ -755,9 +759,35 @@ class AiNoteProcessor {
   }
 
   void _emitQueueStatus() {
-    if (!_queueStatusController.isClosed) {
-      _queueStatusController.add(currentQueueStatus);
+    final status = currentQueueStatus;
+    final signature = _queueUiSignature(status);
+    if (_lastEmittedQueueUiSignature == signature ||
+        _queueStatusController.isClosed) {
+      return;
     }
+    _lastEmittedQueueUiSignature = signature;
+    _queueStatusController.add(status);
+  }
+
+  String _queueUiSignature(AiNoteQueueStatus status) {
+    final activeElapsedBucket =
+        status.activeElapsedMs == null ? 'none' : status.activeElapsedMs! ~/ 5000;
+    final cooldownBucket = status.runtimeCooldownRemainingMs == null
+        ? 'none'
+        : ((status.runtimeCooldownRemainingMs! + 999) ~/ 1000);
+    return [
+      status.queuedCount,
+      status.activeCount,
+      status.activeNoteId ?? 'none',
+      status.activeStage ?? 'idle',
+      status.activeAttempt ?? 'none',
+      status.queuedNoteIds.join(','),
+      status.isPaused,
+      status.pauseReason ?? '',
+      status.runtimePressureLevel,
+      cooldownBucket,
+      activeElapsedBucket,
+    ].join('|');
   }
 
   void _logQueueStateChanged({required int noteId}) {

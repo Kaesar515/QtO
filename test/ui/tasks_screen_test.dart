@@ -1009,10 +1009,11 @@ void main() {
       expect(countRect.left, greaterThan(titleRect.right - 8));
       expect(
         countText.style?.color,
-        Theme.of(countContext).colorScheme.onSurface,
+        isNot(Theme.of(countContext).colorScheme.onSurface),
       );
-      expect(countText.style?.fontSize, 16);
-      expect(countText.style?.fontWeight, FontWeight.w700);
+      expect((countRect.bottom - titleRect.bottom).abs(), lessThan(8));
+      expect(countText.style?.fontSize, lessThan(16));
+      expect(countText.style?.fontWeight, FontWeight.w500);
     });
 
     testWidgets('switching task day chips does not flash a central loading spinner',

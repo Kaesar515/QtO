@@ -46,7 +46,7 @@ class StatsScreen extends ConsumerWidget {
                       Text(
                         l10n.overviewTitle,
                         style: TextStyle(
-                          fontSize: isPhone ? 30 : 32,
+                          fontSize: isPhone ? 28 : 30,
                           fontWeight: FontWeight.bold,
                           letterSpacing: -0.5,
                         ),

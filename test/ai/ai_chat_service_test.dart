@@ -192,6 +192,24 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
   }
 }
 
+class _RecordingAiChatRepository extends AiChatRepository {
+  _RecordingAiChatRepository(super.db);
+
+  final List<String> progressWrites = <String>[];
+
+  @override
+  Future<void> updateAssistantMessageProgress({
+    required int messageId,
+    required String text,
+  }) async {
+    progressWrites.add(text);
+    await super.updateAssistantMessageProgress(
+      messageId: messageId,
+      text: text,
+    );
+  }
+}
+
 void main() {
   group('AiChatService', () {
     late AppDatabase db;
@@ -447,6 +465,33 @@ void main() {
       expect(messages.last.content, 'Once there was a tiny lantern.');
       expect(messages.last.content, isNot(contains('The user asked')));
       expect(messages.last.content, isNot(contains('<channel')));
+    });
+
+    test('throttles chat progress writes while streaming short chunks',
+        () async {
+      repository = _RecordingAiChatRepository(db);
+      final inference = _FakeChatInference(
+        streamResponses: const <List<String>>[
+          <String>['Hello', ' there', ' again'],
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'say hi',
+      );
+
+      final progressWrites =
+          (repository as _RecordingAiChatRepository).progressWrites;
+      expect(progressWrites, <String>['Hello', 'Hello there again']);
     });
 
     test('retries when the model returns an incomplete think block', () async {

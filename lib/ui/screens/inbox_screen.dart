@@ -41,29 +41,45 @@ final pendingSuggestionCountProvider =
   return ref.watch(aiRepositoryProvider).watchPendingSuggestionCount();
 });
 
-final inboxNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
-  return ref.watch(notesRepositoryProvider).watchActiveNotes();
+final inboxPendingSuggestionNoteIdsProvider =
+    Provider.autoDispose<Set<int>>((ref) {
+  return ref.watch(
+    pendingSuggestionsProvider.select(
+      (value) => value.maybeWhen(
+        data: (suggestions) =>
+            suggestions.map((item) => item.sourceNoteId).toSet(),
+        orElse: () => const <int>{},
+      ),
+    ),
+  );
 });
 
-final inboxNotesByIdProvider = Provider.autoDispose<AsyncValue<Map<int, Note>>>((
-  ref,
-) {
-  final notesAsync = ref.watch(inboxNotesProvider);
-  return notesAsync.whenData(
-    (notes) => {for (final note in notes) note.id: note},
-  );
+final inboxPendingNotesByIdProvider =
+    StreamProvider.autoDispose<Map<int, Note>>((ref) {
+  final noteIds = ref.watch(inboxPendingSuggestionNoteIdsProvider);
+  if (noteIds.isEmpty) {
+    return Stream.value(const <int, Note>{});
+  }
+  return ref.watch(notesRepositoryProvider).watchNotesByIds(noteIds).map(
+        (notes) => {for (final note in notes) note.id: note},
+      );
+});
+
+final inboxActivitySourceNotesProvider =
+    StreamProvider.autoDispose<List<Note>>((ref) {
+  return ref.watch(notesRepositoryProvider).watchInboxActivityNotes();
 });
 
 final inboxPendingSuggestionSectionsProvider =
     Provider.autoDispose<AsyncValue<List<_PendingSuggestionSection>>>((ref) {
   final suggestionsAsync = ref.watch(pendingSuggestionsProvider);
-  final notesAsync = ref.watch(inboxNotesProvider);
+  final notesAsync = ref.watch(inboxPendingNotesByIdProvider);
   return suggestionsAsync.when(
     data: (suggestions) => notesAsync.when(
-      data: (notes) => AsyncValue.data(
+      data: (notesById) => AsyncValue.data(
         _buildPendingSuggestionSections(
           suggestions,
-          {for (final note in notes) note.id: note},
+          notesById,
         ),
       ),
       loading: () => const AsyncValue.loading(),
@@ -83,27 +99,20 @@ final inboxPendingSuggestionItemsProvider =
 final inboxActivityNotesProvider = Provider.autoDispose<AsyncValue<List<Note>>>((
   ref,
 ) {
-  final notesAsync = ref.watch(inboxNotesProvider);
-  final pendingSectionsAsync = ref.watch(inboxPendingSuggestionSectionsProvider);
+  final notesAsync = ref.watch(inboxActivitySourceNotesProvider);
+  final pendingNoteIds = ref.watch(inboxPendingSuggestionNoteIdsProvider);
   return notesAsync.when(
-    data: (notes) => pendingSectionsAsync.when(
-      data: (pendingSections) {
-        final pendingSuggestionNoteIds = {
-          for (final section in pendingSections) section.noteId,
-        };
-        final activity = notes
-            .where(
-              (note) =>
-                  _isInboxActivityStatus(note.aiStatus) &&
-                  !pendingSuggestionNoteIds.contains(note.id),
-            )
-            .toList(growable: false)
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-        return AsyncValue.data(activity);
-      },
-      loading: () => const AsyncValue.loading(),
-      error: AsyncValue.error,
-    ),
+    data: (notes) {
+      final activity = notes
+          .where(
+            (note) =>
+                _isInboxActivityStatus(note.aiStatus) &&
+                !pendingNoteIds.contains(note.id),
+          )
+          .toList(growable: false)
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      return AsyncValue.data(activity);
+    },
     loading: () => const AsyncValue.loading(),
     error: AsyncValue.error,
   );
@@ -192,7 +201,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   @override
   Widget build(BuildContext context) {
     _recordScreenBuild();
-    ref.listen<AsyncValue<Map<int, Note>>>(inboxNotesByIdProvider, (
+    ref.listen<AsyncValue<Map<int, Note>>>(inboxPendingNotesByIdProvider, (
       previous,
       next,
     ) {
@@ -230,7 +239,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                 onActivityBuildReported: _recordActivityCardBuild,
                 onSuggestionBuildReported: _recordSuggestionRowBuild,
               ),
-              SliverToBoxAdapter(child: SizedBox(height: 100)),
+              const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),
         ),
@@ -767,8 +776,15 @@ class _InboxHeroSummary extends StatelessWidget {
               ),
             ),
             if (titleTrailing != null) ...[
-              const SizedBox(width: 8),
-              titleTrailing!,
+              const SizedBox(width: 4),
+              Transform.translate(
+                offset: const Offset(0, 1),
+                child: SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Center(child: titleTrailing!),
+                ),
+              ),
             ],
           ],
         ),
@@ -1378,16 +1394,28 @@ class _InboxRuntimeControl extends StatelessWidget {
           child: InkResponse(
             onTap: onPressed,
             containedInkWell: true,
-            radius: 24,
+            radius: 20,
             highlightShape: BoxShape.circle,
             child: SizedBox(
-              width: 42,
-              height: 42,
+              width: 34,
+              height: 34,
               child: Center(
-                child: Icon(
-                  actionIcon,
-                  size: 24,
-                  color: iconColor,
+                child: Container(
+                  key: const ValueKey('inbox-runtime-control-affordance'),
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: iconColor.withValues(alpha: 0.12),
+                    border: Border.all(
+                      color: iconColor.withValues(alpha: 0.26),
+                    ),
+                  ),
+                  child: Icon(
+                    actionIcon,
+                    size: 20,
+                    color: iconColor,
+                  ),
                 ),
               ),
             ),

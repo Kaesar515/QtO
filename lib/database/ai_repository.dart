@@ -322,8 +322,12 @@ class AiRepository {
             ))
           .go();
 
-      for (final suggestion in _dedupeSuggestionDrafts(result.suggestions)) {
-        await db.into(db.aiSuggestions).insert(
+      final dedupedSuggestions = _dedupeSuggestionDrafts(result.suggestions);
+      if (dedupedSuggestions.isNotEmpty) {
+        await db.batch((batch) {
+          for (final suggestion in dedupedSuggestions) {
+            batch.insert(
+              db.aiSuggestions,
               AiSuggestionsCompanion.insert(
                 sourceNoteId: noteId,
                 noteRevision: expectedRevision,
@@ -344,6 +348,8 @@ class AiRepository {
                 surfaceState: Value(suggestion.surfaceState.value),
               ),
             );
+          }
+        });
       }
 
       await db.update(db.notes).replace(

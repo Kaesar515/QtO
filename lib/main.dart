@@ -467,6 +467,8 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
+      themeAnimationDuration: Duration.zero,
+      themeAnimationCurve: Curves.linear,
       locale: locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,

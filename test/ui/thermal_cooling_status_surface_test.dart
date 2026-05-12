@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
@@ -80,7 +81,10 @@ void main() {
         pendingSuggestionsProvider.overrideWith(
           (ref) => Stream.value(const <AiSuggestionEntry>[]),
         ),
-        inboxNotesProvider.overrideWith(
+        inboxPendingNotesByIdProvider.overrideWith(
+          (ref) => Stream.value(const <int, Note>{}),
+        ),
+        inboxActivitySourceNotesProvider.overrideWith(
           (ref) => Stream.value(const <Note>[]),
         ),
         aiNoteQueueStatusProvider.overrideWith(
@@ -155,6 +159,14 @@ void main() {
         aiRuntimeWorkStatusProvider.overrideWith(
           (ref) => Stream.value(_idleWorkStatus),
         ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.loaded,
+              backgroundQueuePaused: false,
+            ),
+          ),
+        ),
         aiThermalGuardStateProvider.overrideWith(
           (ref) => Stream.value(
             AiThermalGuardState(
@@ -192,7 +204,7 @@ void main() {
     expect(find.textContaining('Cooling down'), findsOneWidget);
     expect(
       find.textContaining(
-        'QtO is taking a short cooling break to protect performance and battery health.',
+        'Your device is hotter than usual.',
       ),
       findsOneWidget,
     );
