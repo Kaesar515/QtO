@@ -5,9 +5,17 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
@@ -253,6 +261,82 @@ class _FakeNotesFrameSampler implements NotesFrameSampler {
       listener(samples);
     }
   }
+}
+
+class _UiTestRuntimeEngine implements AiRuntimeEngine {
+  @override
+  Future<String> ensureModelIsLocal(String modelFileName) async =>
+      '/tmp/$modelFileName';
+
+  @override
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+    String? runtimeProfileOverride,
+  }) async => <String, dynamic>{'success': true};
+
+  @override
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String? runtimeProfileOverride,
+  }) async => <String, dynamic>{'successful': true};
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async => AiProcessResult.success(refinedText: 'ok', suggestions: const []);
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async => 'ok';
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    yield 'ok';
+  }
+
+  @override
+  Future<bool> removeLocalModelCopy(String modelFileName) async => true;
+
+  @override
+  Future<bool> setRuntimeProfile(String runtimeProfile) async => true;
+
+  @override
+  Future<void> unloadCurrentModel() async {}
+
+  @override
+  Future<bool> warmModel({
+    String modelFileName = aiActiveModelName,
+    AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
+  }) async => true;
+}
+
+class _UiTestManagedModelDownloader implements AiManagedModelDownloader {
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+  }) async => targetPath;
 }
 
 void main() {
@@ -1343,54 +1427,75 @@ void main() {
       final diagnostics = _RecordingDiagnosticsService();
       final frameSampler = _FakeNotesFrameSampler();
 
-      await pumpNotesScreen(
-        tester,
-        size: const Size(360, 640),
-        overrides: [
-          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
-          notesFrameSamplerProvider.overrideWithValue(frameSampler),
-          uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
-          aiNoteQueueStatusProvider.overrideWith(
-            (ref) => Stream.value(
-              const AiNoteQueueStatus(
-                queuedCount: 2,
-                activeCount: 1,
-                maxQueuedCount: 6,
-                activeNoteId: 1,
-                activeStage: 'refine_only_note',
-                activeElapsedMs: 5200,
-                queuedNoteIds: <int>[2, 3],
-              ),
-            ),
-          ),
-        ],
+      final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(runtimeDb.close);
+      final runtimeRepository = AiRuntimeRepository(runtimeDb);
+      await runtimeRepository.ensureBundledModelsSeeded();
+      final runtimeManager = AiRuntimeManager(
+        repository: runtimeRepository,
+        orchestrator: _UiTestRuntimeEngine(),
+        managedModelDownloader: _UiTestManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
       );
 
-      final scrollable = find.byType(CustomScrollView);
-      expect(scrollable, findsOneWidget);
+      await runtimeManager.withScenarioNoteBackendLock(
+        backendType: AiBackendType.androidLiteRtLm,
+        reason: 'scenario_run:action_recall_smoke',
+        run: () async {
+          await pumpNotesScreen(
+            tester,
+            size: const Size(360, 640),
+            overrides: [
+              appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+              notesFrameSamplerProvider.overrideWithValue(frameSampler),
+              uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
+              aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+              aiNoteQueueStatusProvider.overrideWith(
+                (ref) => Stream.value(
+                  const AiNoteQueueStatus(
+                    queuedCount: 2,
+                    activeCount: 1,
+                    maxQueuedCount: 6,
+                    activeNoteId: 1,
+                    activeStage: 'refine_only_note',
+                    activeElapsedMs: 5200,
+                    queuedNoteIds: <int>[2, 3],
+                  ),
+                ),
+              ),
+            ],
+          );
 
-      final gesture = await tester.startGesture(tester.getCenter(scrollable));
-      await gesture.moveBy(const Offset(0, -240));
-      frameSampler.emit(const <NotesFrameSample>[
-        NotesFrameSample(
-          buildDuration: Duration(milliseconds: 8),
-          rasterDuration: Duration(milliseconds: 6),
-          totalSpan: Duration(milliseconds: 15),
-        ),
-        NotesFrameSample(
-          buildDuration: Duration(milliseconds: 12),
-          rasterDuration: Duration(milliseconds: 11),
-          totalSpan: Duration(milliseconds: 28),
-        ),
-        NotesFrameSample(
-          buildDuration: Duration(milliseconds: 18),
-          rasterDuration: Duration(milliseconds: 17),
-          totalSpan: Duration(milliseconds: 39),
-        ),
-      ]);
-      await tester.pump();
-      await gesture.up();
-      await pumpTestFrames(tester);
+          final scrollable = find.byType(CustomScrollView);
+          expect(scrollable, findsOneWidget);
+
+          final gesture = await tester.startGesture(tester.getCenter(scrollable));
+          await gesture.moveBy(const Offset(0, -240));
+          frameSampler.emit(const <NotesFrameSample>[
+            NotesFrameSample(
+              buildDuration: Duration(milliseconds: 8),
+              rasterDuration: Duration(milliseconds: 6),
+              totalSpan: Duration(milliseconds: 15),
+            ),
+            NotesFrameSample(
+              buildDuration: Duration(milliseconds: 12),
+              rasterDuration: Duration(milliseconds: 11),
+              totalSpan: Duration(milliseconds: 28),
+            ),
+            NotesFrameSample(
+              buildDuration: Duration(milliseconds: 18),
+              rasterDuration: Duration(milliseconds: 17),
+              totalSpan: Duration(milliseconds: 39),
+            ),
+          ]);
+          await tester.pump();
+          await gesture.up();
+          await pumpTestFrames(tester);
+        },
+      );
 
       final events = diagnostics.recentEvents(
         scope: 'ui.notes',
@@ -1403,6 +1508,19 @@ void main() {
       expect(data['frameSampleCount'], 3);
       expect(data['framesOver16ms'], 2);
       expect(data['framesOver33ms'], 1);
+      expect(data['runtimeBusy'], isFalse);
+      expect(data['activeInferenceCount'], 0);
+      expect(data['activeNoteInferenceCount'], 0);
+      expect(data['usingBackgroundEngine'], isFalse);
+      expect(data['scenarioRunActive'], isFalse);
+      expect(data['scenarioRunId'], isNull);
+      expect(data['scenarioMode'], isNull);
+      expect(data['parallelSupported'], isFalse);
+      expect(data['scenarioRouteLockActive'], isTrue);
+      expect(
+        data['scenarioRouteLockBackend'],
+        AiBackendType.androidLiteRtLm.value,
+      );
       expect(data['scrollUpdateCount'], greaterThanOrEqualTo(0));
       expect(data['noteCardBuilds'], greaterThan(0));
       expect(data['uniqueVisibleNotes'], greaterThan(0));

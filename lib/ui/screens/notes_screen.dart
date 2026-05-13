@@ -831,6 +831,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           'activeStage': status?.activeStage,
           'activeElapsedMs': status?.activeElapsedMs,
           'runtimeResidency': runtimeDiagnostics['runtimeResidency'],
+          'runtimeBusy': runtimeDiagnostics['runtimeBusy'],
+          'runtimeBusyReason': runtimeDiagnostics['runtimeBusyReason'],
           'runtimeResting': runtimeDiagnostics['runtimeResting'],
           'runtimeWarmCount': runtimeDiagnostics['runtimeWarmCount'],
           'runtimeRestEntryCount': runtimeDiagnostics['runtimeRestEntryCount'],
@@ -838,6 +840,27 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               runtimeDiagnostics['memoryPressureDeferredCount'],
           'memoryPressureReleaseCount':
               runtimeDiagnostics['memoryPressureReleaseCount'],
+          'scenarioRunActive': runtimeDiagnostics['scenarioRunActive'],
+          'scenarioRunId': runtimeDiagnostics['scenarioRunId'],
+          'scenarioMode': runtimeDiagnostics['scenarioMode'],
+          'parallelSupported': runtimeDiagnostics['parallelSupported'],
+          'benchmarkActive': runtimeDiagnostics['benchmarkActive'],
+          'activeWorkTypes': runtimeDiagnostics['activeWorkTypes'],
+          'activeInferenceCount': runtimeDiagnostics['activeInferenceCount'],
+          'activeNoteInferenceCount':
+              runtimeDiagnostics['activeNoteInferenceCount'],
+          'activeBackgroundInferenceCount':
+              runtimeDiagnostics['activeBackgroundInferenceCount'],
+          'activeDetachedBackgroundEngineCount':
+              runtimeDiagnostics['activeDetachedBackgroundEngineCount'],
+          'usingBackgroundEngine':
+              runtimeDiagnostics['usingBackgroundEngine'],
+          'scenarioRouteLockActive':
+              runtimeDiagnostics['scenarioRouteLockActive'],
+          'scenarioRouteLockBackend':
+              runtimeDiagnostics['scenarioRouteLockBackend'],
+          'scenarioRouteLockReason':
+              runtimeDiagnostics['scenarioRouteLockReason'],
           'frameSampleCount': _scrollFrameStats.frameCount,
           'framesOver16ms': _scrollFrameStats.framesOver16ms,
           'framesOver33ms': _scrollFrameStats.framesOver33ms,
@@ -920,6 +943,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           'maxQueueDepthSeen': _maxQueueDepthSeenInWindow,
           'maxActiveElapsedMsSeen': _maxActiveElapsedMsSeen,
           'runtimeResidency': runtimeDiagnostics['runtimeResidency'],
+          'runtimeBusy': runtimeDiagnostics['runtimeBusy'],
+          'runtimeBusyReason': runtimeDiagnostics['runtimeBusyReason'],
           'runtimeResting': runtimeDiagnostics['runtimeResting'],
           'runtimeWarmCount': runtimeDiagnostics['runtimeWarmCount'],
           'runtimeRestEntryCount': runtimeDiagnostics['runtimeRestEntryCount'],
@@ -927,6 +952,27 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               runtimeDiagnostics['memoryPressureDeferredCount'],
           'memoryPressureReleaseCount':
               runtimeDiagnostics['memoryPressureReleaseCount'],
+          'scenarioRunActive': runtimeDiagnostics['scenarioRunActive'],
+          'scenarioRunId': runtimeDiagnostics['scenarioRunId'],
+          'scenarioMode': runtimeDiagnostics['scenarioMode'],
+          'parallelSupported': runtimeDiagnostics['parallelSupported'],
+          'benchmarkActive': runtimeDiagnostics['benchmarkActive'],
+          'activeWorkTypes': runtimeDiagnostics['activeWorkTypes'],
+          'activeInferenceCount': runtimeDiagnostics['activeInferenceCount'],
+          'activeNoteInferenceCount':
+              runtimeDiagnostics['activeNoteInferenceCount'],
+          'activeBackgroundInferenceCount':
+              runtimeDiagnostics['activeBackgroundInferenceCount'],
+          'activeDetachedBackgroundEngineCount':
+              runtimeDiagnostics['activeDetachedBackgroundEngineCount'],
+          'usingBackgroundEngine':
+              runtimeDiagnostics['usingBackgroundEngine'],
+          'scenarioRouteLockActive':
+              runtimeDiagnostics['scenarioRouteLockActive'],
+          'scenarioRouteLockBackend':
+              runtimeDiagnostics['scenarioRouteLockBackend'],
+          'scenarioRouteLockReason':
+              runtimeDiagnostics['scenarioRouteLockReason'],
         },
       ),
     );

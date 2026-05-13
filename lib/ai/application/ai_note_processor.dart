@@ -1663,12 +1663,14 @@ class AiNoteProcessor {
 
     work.markStage('persisting_partial', attempt: attempt);
     _emitQueueStatus();
+    final persistPartialWatch = Stopwatch()..start();
     await aiRepository.persistIntermediateRefinement(
       noteId: queued.note.id,
       expectedRevision: queued.note.aiRevision,
       resolvedTitle: resolvedRefinedTitle,
       result: normalizedRefineResult,
     );
+    final persistPartialMs = persistPartialWatch.elapsedMilliseconds;
 
     final extractionSourceText = normalizedRefineResult.refinedText!;
     var preparedExtractPayload = _prepareActionExtractPayload(
@@ -1803,6 +1805,7 @@ class AiNoteProcessor {
             phaseTimings: <String, Object?>{
               'queueWaitMs': queueWaitMs,
               'refineOnlyMs': refineWatch.elapsedMilliseconds,
+              'persistPartialMs': persistPartialMs,
               'actionExtractMs': actionExtractWatch.elapsedMilliseconds,
               'staged': true,
               'actionExtractRan': true,
@@ -1871,6 +1874,7 @@ class AiNoteProcessor {
       phaseTimings: <String, Object?>{
         'queueWaitMs': queueWaitMs,
         'refineOnlyMs': refineWatch.elapsedMilliseconds,
+        'persistPartialMs': persistPartialMs,
         'actionExtractMs': actionExtractWatch.elapsedMilliseconds,
         'staged': true,
         'actionExtractRan': true,
@@ -2782,6 +2786,7 @@ class AiNoteProcessor {
         },
       ),
     );
+    final persistSuccessWatch = Stopwatch()..start();
     final persisted = await aiRepository.persistSuccess(
       jobId: queued.jobId,
       noteId: queued.note.id,
@@ -2800,6 +2805,8 @@ class AiNoteProcessor {
           'modelDisplayName': _resolveModelDisplayName(
             _queuedModelFileName(queued),
           ),
+          ...phaseTimings,
+          'persistSuccessMs': persistSuccessWatch.elapsedMilliseconds,
           'persisted': persisted,
           'resolvedTitleChars': resolvedTitle.length,
           'refinedTextChars': result.refinedText?.length,

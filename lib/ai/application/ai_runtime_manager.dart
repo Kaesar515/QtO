@@ -1783,6 +1783,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   int _activeInferenceCount = 0;
   int _activeBackgroundInferenceCount = 0;
   int _activeInteractiveInferenceCount = 0;
+  int _activeNoteInferenceCount = 0;
+  int _activeDetachedBackgroundEngineCount = 0;
 
   final Map<String, int> _loadFailureCounts = <String, int>{};
   final Map<String, int> _invalidOutputCounts = <String, int>{};
@@ -1792,6 +1794,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   final Map<String, Set<AiBackendType>> _autoDisabledRiskyBackendsCache =
       <String, Set<AiBackendType>>{};
   _ScenarioNoteBackendLock? _scenarioNoteBackendLock;
+  String? _activeScenarioRunId;
+  String? _activeScenarioMode;
   AiRuntimeResidency _runtimeResidency = AiRuntimeResidency.unloaded;
   AiBackgroundPauseHandle? _manualBackgroundPauseHandle;
   String? _manualBackgroundPauseReason;
@@ -1850,17 +1854,45 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   Map<String, Object?> currentPerformanceDiagnostics() {
+    final schedulerStatus = _workScheduler.currentStatus;
+    final busyReason = _activeInteractiveInferenceCount > 0
+        ? 'interactive'
+        : _activeNoteInferenceCount > 0
+        ? 'note'
+        : null;
     return <String, Object?>{
       'runtimeResidency': _runtimeResidency.name,
+      'runtimeBusy': _activeInferenceCount > 0,
+      'runtimeBusyReason': busyReason,
       'runtimeResting': _runtimeRestUntil != null,
       'runtimeWarmCount': _runtimeWarmCount,
       'runtimeRestEntryCount': _runtimeRestEntryCount,
       'memoryPressureDeferredCount': _memoryPressureDeferredCount,
       'memoryPressureReleaseCount': _memoryPressureReleaseCount,
       'noteIdleReleaseCount': _noteIdleReleaseCount,
+      'scenarioRunActive': _activeScenarioRunId != null,
+      'scenarioRunId': _activeScenarioRunId,
+      'scenarioMode': _activeScenarioMode,
+      'parallelSupported': schedulerStatus.parallelSupported,
+      'pendingInteractiveWork': schedulerStatus.pendingInteractive,
+      'pendingBackgroundWork': schedulerStatus.pendingBackground,
+      'pendingMaintenanceWork': schedulerStatus.pendingMaintenance,
+      'activeWorkTypes': schedulerStatus.activeWorkTypes
+          .map((item) => item.name)
+          .toList(growable: false),
+      'benchmarkActive': schedulerStatus.activeWorkTypes.contains(
+        AiWorkType.benchmark,
+      ),
+      'scenarioRouteLockActive': _scenarioNoteBackendLock != null,
+      'scenarioRouteLockBackend': _scenarioNoteBackendLock?.backendType.value,
+      'scenarioRouteLockReason': _scenarioNoteBackendLock?.reason,
       'activeInferenceCount': _activeInferenceCount,
       'activeBackgroundInferenceCount': _activeBackgroundInferenceCount,
       'activeInteractiveInferenceCount': _activeInteractiveInferenceCount,
+      'activeNoteInferenceCount': _activeNoteInferenceCount,
+      'activeDetachedBackgroundEngineCount':
+          _activeDetachedBackgroundEngineCount,
+      'usingBackgroundEngine': _activeDetachedBackgroundEngineCount > 0,
     };
   }
 
@@ -2356,6 +2388,14 @@ class AiRuntimeManager implements NoteInference, ChatInference {
       reason: reason,
       source: 'scenario_run_update',
     );
+  }
+
+  void setScenarioRunDiagnosticsContext({
+    String? runId,
+    String? mode,
+  }) {
+    _activeScenarioRunId = runId;
+    _activeScenarioMode = mode;
   }
 
   Future<void> installModel(String modelId) async {
@@ -3167,6 +3207,8 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             'selectedBackend': selectedRoute.backendType.value,
             'scenarioLockBackend': _scenarioNoteBackendLock?.backendType.value,
             'usingBackgroundEngine': usingBackgroundEngine,
+            'parallelSupported': _workScheduler.isParallelSupported,
+            'runtimeProfile': noteRuntimeProfile,
             'inputChars': text.length,
             'fallbackCommandIntent': fallbackCommandIntent.value,
             'requestTimeoutMs': requestTimeout?.inMilliseconds,
@@ -3179,6 +3221,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
       _activeInferenceCount++;
       _activeBackgroundInferenceCount++;
+      _activeNoteInferenceCount++;
+      if (usingBackgroundEngine) {
+        _activeDetachedBackgroundEngineCount++;
+      }
       try {
         final result = await _withDangerousOperationMarker(
           operation: _runtimeNoteOperation,
@@ -3219,6 +3265,9 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 'elapsedMs': watch.elapsedMilliseconds,
                 'success': true,
                 'stage': routedResult.stage,
+                'usingBackgroundEngine': usingBackgroundEngine,
+                'parallelSupported': _workScheduler.isParallelSupported,
+                'runtimeProfile': noteRuntimeProfile,
               },
             ),
           );
@@ -3298,6 +3347,13 @@ class AiRuntimeManager implements NoteInference, ChatInference {
         _activeInferenceCount--;
         if (_activeBackgroundInferenceCount > 0) {
           _activeBackgroundInferenceCount--;
+        }
+        if (_activeNoteInferenceCount > 0) {
+          _activeNoteInferenceCount--;
+        }
+        if (usingBackgroundEngine &&
+            _activeDetachedBackgroundEngineCount > 0) {
+          _activeDetachedBackgroundEngineCount--;
         }
         if (usingBackgroundEngine) {
           await _setBackgroundRuntimeProfile(standardRuntimeProfile);
@@ -7033,20 +7089,26 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   void _armNoteIdleReleaseIfNeeded({required String reason}) {
+    final schedulerStatus = _workScheduler.currentStatus;
     if (_noteIdleReleaseDelay <= Duration.zero ||
         _activeInferenceCount > 0 ||
         _activeInteractiveInferenceCount > 0 ||
         _runtimeResidency != AiRuntimeResidency.loaded ||
-        _memoryPressureReleasePending) {
+        _memoryPressureReleasePending ||
+        schedulerStatus.pendingBackground > 0 ||
+        _scenarioNoteBackendLock != null) {
       return;
     }
     final generation = ++_noteIdleReleaseGeneration;
     _noteIdleReleaseTimer?.cancel();
     _noteIdleReleaseTimer = Timer(_noteIdleReleaseDelay, () async {
+      final latestSchedulerStatus = _workScheduler.currentStatus;
       if (generation != _noteIdleReleaseGeneration ||
           _activeInferenceCount > 0 ||
           _activeInteractiveInferenceCount > 0 ||
-          _runtimeResidency != AiRuntimeResidency.loaded) {
+          _runtimeResidency != AiRuntimeResidency.loaded ||
+          latestSchedulerStatus.pendingBackground > 0 ||
+          _scenarioNoteBackendLock != null) {
         return;
       }
       _noteIdleReleaseCount++;

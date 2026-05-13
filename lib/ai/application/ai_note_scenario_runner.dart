@@ -201,6 +201,10 @@ class AiNoteScenarioRunner {
       'activeScenarioRunId': runId,
       'activeScenarioMode': mode.analyticsValue,
     });
+    runtimeManager.setScenarioRunDiagnosticsContext(
+      runId: runId,
+      mode: mode.analyticsValue,
+    );
     await diagnostics.recordAppSessionSnapshot(
       phase: 'scenario_run_started',
       data: <String, Object?>{
@@ -519,6 +523,7 @@ class AiNoteScenarioRunner {
     );
       return export;
     } finally {
+      runtimeManager.setScenarioRunDiagnosticsContext();
       diagnostics.clearAppSessionContextKeys(const <String>[
         'activeScenarioRunId',
         'activeScenarioMode',

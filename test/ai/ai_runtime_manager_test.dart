@@ -20,6 +20,7 @@ import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -1462,6 +1463,7 @@ void main() {
 
       expect(downloader.calls, 1);
       expect(reply, 'chat-ok');
+      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=cpu'));
     });
   });
 
@@ -1579,6 +1581,83 @@ void main() {
         manager.currentRuntimeControlStatus.residency.name,
         'unloaded',
       );
+    });
+
+    test('currentPerformanceDiagnostics exposes note attribution fields at rest',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        isAndroidRuntimeOverride: true,
+      );
+
+      final diagnostics = manager.currentPerformanceDiagnostics();
+      expect(diagnostics['runtimeBusy'], isFalse);
+      expect(diagnostics['runtimeBusyReason'], isNull);
+      expect(diagnostics['activeInferenceCount'], 0);
+      expect(diagnostics['activeNoteInferenceCount'], 0);
+      expect(diagnostics['activeBackgroundInferenceCount'], 0);
+      expect(diagnostics['activeDetachedBackgroundEngineCount'], 0);
+      expect(diagnostics['usingBackgroundEngine'], isFalse);
+      expect(diagnostics['parallelSupported'], isFalse);
+      expect(diagnostics['scenarioRunActive'], isFalse);
+      expect(diagnostics['scenarioRunId'], isNull);
+      expect(diagnostics['scenarioMode'], isNull);
+      expect(diagnostics['scenarioRouteLockActive'], isFalse);
+    });
+
+    test('currentPerformanceDiagnostics exposes scenario note-route lock state',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        isAndroidRuntimeOverride: true,
+      );
+
+      manager.setScenarioRunDiagnosticsContext(
+        runId: 'run-123',
+        mode: 'action_recall_smoke',
+      );
+      await manager.withScenarioNoteBackendLock(
+        backendType: AiBackendType.androidLiteRtLm,
+        reason: 'scenario_run:action_recall_smoke',
+        run: () async {
+          final diagnostics = manager.currentPerformanceDiagnostics();
+          expect(diagnostics['scenarioRunActive'], isTrue);
+          expect(diagnostics['scenarioRunId'], 'run-123');
+          expect(diagnostics['scenarioMode'], 'action_recall_smoke');
+          expect(diagnostics['scenarioRouteLockActive'], isTrue);
+          expect(
+            diagnostics['scenarioRouteLockBackend'],
+            AiBackendType.androidLiteRtLm.value,
+          );
+          expect(
+            diagnostics['scenarioRouteLockReason'],
+            'scenario_run:action_recall_smoke',
+          );
+        },
+      );
+
+      manager.setScenarioRunDiagnosticsContext();
+      final after = manager.currentPerformanceDiagnostics();
+      expect(after['scenarioRunActive'], isFalse);
+      expect(after['scenarioRunId'], isNull);
+      expect(after['scenarioMode'], isNull);
+      expect(after['scenarioRouteLockActive'], isFalse);
+      expect(after['scenarioRouteLockBackend'], isNull);
+      expect(after['scenarioRouteLockReason'], isNull);
     });
 
     test('seeds Gemma 4 LiteRT-LM as the default active model', () async {
@@ -2507,6 +2586,7 @@ void main() {
         AiBackendType.androidLiteRtLm,
       );
       expect(engine.lastProcessChatModelFileName, 'gemma-4-E2B-it.litertlm');
+      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=cpu'));
     });
 
     test('processChat enters a short runtime rest after repeated native session failures',
@@ -2910,6 +2990,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   int processNoteCalls = 0;
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
+  String? lastProcessChatRuntimeProfile;
   String? lastProcessNoteRuntimeProfile;
   AiBackendType? lastProcessChatStreamBackendType;
   String? lastProcessChatStreamModelFileName;
@@ -2957,6 +3038,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     processChatCalls++;
     lastProcessChatModelFileName = modelFileName;
     lastProcessChatBackendType = backendType;
+    lastProcessChatRuntimeProfile = runtimeProfileOverride;
     final error = processChatError;
     if (error != null) {
       throw error;
@@ -3117,11 +3199,15 @@ Future<void> _cleanupTempDir(Directory tempDir) async {
 }
 
 void _mockPathProvider(String path) {
+  _pathProviderPlatformOverride ??= PathProviderPlatform.instance;
+  PathProviderPlatform.instance = _FakePathProviderPlatform(path);
   const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(pathProviderChannel, (call) async {
     if (call.method == 'getApplicationDocumentsDirectory' ||
-        call.method == 'getApplicationSupportDirectory') {
+        call.method == 'getApplicationSupportDirectory' ||
+        call.method == 'getApplicationDocumentsPath' ||
+        call.method == 'getApplicationSupportPath') {
       return path;
     }
     return null;
@@ -3129,7 +3215,25 @@ void _mockPathProvider(String path) {
 }
 
 void _clearMockPathProvider() {
+  final original = _pathProviderPlatformOverride;
+  if (original != null) {
+    PathProviderPlatform.instance = original;
+  }
   const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(pathProviderChannel, null);
+}
+
+PathProviderPlatform? _pathProviderPlatformOverride;
+
+class _FakePathProviderPlatform extends PathProviderPlatform {
+  _FakePathProviderPlatform(this.path);
+
+  final String path;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => path;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => path;
 }

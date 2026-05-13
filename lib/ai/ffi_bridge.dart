@@ -143,6 +143,78 @@ typedef AiCancelActiveInference = int Function();
 typedef AiRuntimeInfoNative = Pointer<Utf8> Function();
 typedef AiRuntimeInfo = Pointer<Utf8> Function();
 
+String? _runtimeProfileValue(String runtimeProfile, String key) {
+  final marker = '$key=';
+  final start = runtimeProfile.indexOf(marker);
+  if (start == -1) {
+    return null;
+  }
+
+  final valueStart = start + marker.length;
+  final valueEnd = runtimeProfile.indexOf(';', valueStart);
+  final rawValue = valueEnd == -1
+      ? runtimeProfile.substring(valueStart)
+      : runtimeProfile.substring(valueStart, valueEnd);
+  final normalized = rawValue.trim().toLowerCase();
+  return normalized.isEmpty ? null : normalized;
+}
+
+String _canonicalLiteRtExecutor(String runtimeProfile) {
+  final explicit = _runtimeProfileValue(runtimeProfile, 'litert_executor');
+  if (explicit == 'cpu' || explicit == 'gpu' || explicit == 'auto') {
+    return explicit!;
+  }
+  if (runtimeProfile.contains('background_low_impact')) {
+    return 'cpu';
+  }
+  return 'auto';
+}
+
+String _canonicalLiteRtEngineProfile(String runtimeProfile) {
+  final context = _runtimeProfileValue(runtimeProfile, 'litert_context');
+  if (context == null) {
+    return '';
+  }
+  return 'litert_context=$context';
+}
+
+String _modelResidencyKey({
+  required String modelPath,
+  required AiBackendType backendType,
+  required String runtimeProfile,
+}) {
+  if (backendType != AiBackendType.androidLiteRtLm) {
+    return '$modelPath|${backendType.value}';
+  }
+
+  final executor = _canonicalLiteRtExecutor(runtimeProfile);
+  final engineProfile = _canonicalLiteRtEngineProfile(runtimeProfile);
+  return '$modelPath|${backendType.value}|executor=$executor|engine=$engineProfile';
+}
+
+@visibleForTesting
+String? runtimeProfileValueForTesting(String runtimeProfile, String key) =>
+    _runtimeProfileValue(runtimeProfile, key);
+
+@visibleForTesting
+String canonicalLiteRtExecutorForTesting(String runtimeProfile) =>
+    _canonicalLiteRtExecutor(runtimeProfile);
+
+@visibleForTesting
+String canonicalLiteRtEngineProfileForTesting(String runtimeProfile) =>
+    _canonicalLiteRtEngineProfile(runtimeProfile);
+
+@visibleForTesting
+String modelResidencyKeyForTesting({
+  required String modelPath,
+  required AiBackendType backendType,
+  required String runtimeProfile,
+}) => _modelResidencyKey(
+  modelPath: modelPath,
+  backendType: backendType,
+  runtimeProfile: runtimeProfile,
+);
+
 class FfiBridge {
   late DynamicLibrary _dylib;
 
@@ -168,7 +240,8 @@ class FfiBridge {
   bool _isLibraryLoaded = false;
   String? _lastError;
   String? _lastLoadedModelPath;
-  String? _lastLoadedBackend;
+  String? _lastLoadedResidencyKey;
+  String? _lastAppliedRuntimeProfile;
 
   FfiBridge() {
     // Load the library
@@ -363,6 +436,23 @@ class FfiBridge {
     }
   }
 
+  @visibleForTesting
+  FfiBridge.test({
+    AiLoadModel? loadModel,
+    AiLoadModelWithBackend? loadModelWithBackend,
+    AiLoadModelWithBackendProfile? loadModelWithBackendProfile,
+    AiUnloadModel? unloadModel,
+    AiSetRuntimeProfile? setRuntimeProfile,
+  }) {
+    _isLibraryLoaded = true;
+    _handle = Pointer<Void>.fromAddress(1);
+    _aiLoadModel = loadModel;
+    _aiLoadModelWithBackend = loadModelWithBackend;
+    _aiLoadModelWithBackendProfile = loadModelWithBackendProfile;
+    _aiUnloadModel = unloadModel;
+    _aiSetRuntimeProfile = setRuntimeProfile;
+  }
+
   bool get isLoaded => _isLibraryLoaded;
   bool get isInitialized => _handle != null;
   String? get lastError => _lastError;
@@ -501,8 +591,13 @@ class FfiBridge {
       _setLastError('ai_load_model called before bridge initialization.');
       return false;
     }
+    final residencyKey = _modelResidencyKey(
+      modelPath: modelPath,
+      backendType: AiBackendType.llamaCpu,
+      runtimeProfile: 'standard',
+    );
     if (modelPath == _lastLoadedModelPath &&
-        _lastLoadedBackend == AiBackendType.llamaCpu.value) {
+        residencyKey == _lastLoadedResidencyKey) {
       return true;
     }
 
@@ -512,7 +607,8 @@ class FfiBridge {
         final res = _aiLoadModel!(_handle!, pathPtr);
         if (res == 0) {
           _lastLoadedModelPath = modelPath;
-          _lastLoadedBackend = AiBackendType.llamaCpu.value;
+          _lastLoadedResidencyKey = residencyKey;
+          _lastAppliedRuntimeProfile = 'standard';
           _lastError = null;
           return true;
         }
@@ -537,9 +633,38 @@ class FfiBridge {
       _setLastError('ai_load_model called before bridge initialization.');
       return false;
     }
-    if (modelPath == _lastLoadedModelPath &&
-        '${backendType.value}:$runtimeProfile' == _lastLoadedBackend) {
-      return true;
+    final residencyKey = _modelResidencyKey(
+      modelPath: modelPath,
+      backendType: backendType,
+      runtimeProfile: runtimeProfile,
+    );
+    final cacheHit = modelPath == _lastLoadedModelPath &&
+        residencyKey == _lastLoadedResidencyKey;
+    debugPrint(
+      '[FfiBridge] load identity: backend=${backendType.value}, '
+      'profile=$runtimeProfile, residencyKey=$residencyKey, '
+      'last=$_lastLoadedResidencyKey, cacheHit=$cacheHit',
+    );
+    if (cacheHit) {
+      if (backendType != AiBackendType.androidLiteRtLm ||
+          runtimeProfile == _lastAppliedRuntimeProfile) {
+        return true;
+      }
+
+      final applied = _aiSetRuntimeProfile != null &&
+          setRuntimeProfile(runtimeProfile);
+      if (applied) {
+        _lastAppliedRuntimeProfile = runtimeProfile;
+        debugPrint(
+          '[FfiBridge] Reused LiteRT residency and applied request profile '
+          'without reload: $runtimeProfile',
+        );
+        return true;
+      }
+      debugPrint(
+        '[FfiBridge] LiteRT residency matched but runtime-profile update '
+        'failed; falling back to reload for $runtimeProfile',
+      );
     }
 
     if (_aiLoadModelWithBackendProfile == null &&
@@ -567,7 +692,16 @@ class FfiBridge {
           : _aiLoadModelWithBackend!(_handle!, pathPtr, backendPtr);
       if (res == 0) {
         _lastLoadedModelPath = modelPath;
-        _lastLoadedBackend = '${backendType.value}:$runtimeProfile';
+        _lastLoadedResidencyKey = residencyKey;
+        _lastAppliedRuntimeProfile = runtimeProfile;
+        if (_aiLoadModelWithBackendProfile == null &&
+            backendType == AiBackendType.androidLiteRtLm &&
+            _aiSetRuntimeProfile != null) {
+          final applied = setRuntimeProfile(runtimeProfile);
+          if (applied) {
+            _lastAppliedRuntimeProfile = runtimeProfile;
+          }
+        }
         _lastError = null;
         return true;
       }
@@ -587,7 +721,8 @@ class FfiBridge {
       return true;
     }
     _lastLoadedModelPath = null;
-    _lastLoadedBackend = null;
+    _lastLoadedResidencyKey = null;
+    _lastAppliedRuntimeProfile = null;
     if (_aiUnloadModel == null) {
       final previousHandle = _handle!;
       _handle = null;
@@ -1002,6 +1137,7 @@ class FfiBridge {
       _handle = null;
     }
     _lastLoadedModelPath = null;
-    _lastLoadedBackend = null;
+    _lastLoadedResidencyKey = null;
+    _lastAppliedRuntimeProfile = null;
   }
 }

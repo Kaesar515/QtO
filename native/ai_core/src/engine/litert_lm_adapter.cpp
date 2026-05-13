@@ -10,6 +10,9 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <cerrno>
+#include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -621,10 +624,113 @@ std::vector<const char*> ordered_executor_backends_for_profile(
     return {"gpu", "cpu"};
 }
 
+bool runtime_profile_requests_low_impact_thread(
+    const std::string& runtime_profile
+) {
+    return runtime_profile.find("background_low_impact") != std::string::npos;
+}
+
+bool is_note_operation_mode(const std::string& operation_mode) {
+    return operation_mode == "refine_only_note" ||
+        operation_mode == "extract_actions";
+}
+
+#ifdef __ANDROID__
+class ScopedLowImpactThreadPriority {
+public:
+    explicit ScopedLowImpactThreadPriority(bool enabled) {
+        if (!enabled) {
+            return;
+        }
+        thread_id_ = gettid();
+        errno = 0;
+        const int current_priority = getpriority(PRIO_PROCESS, thread_id_);
+        if (current_priority == -1 && errno != 0) {
+            return;
+        }
+        original_priority_ = current_priority;
+        const int target_priority = std::max(current_priority, 10);
+        if (target_priority == current_priority) {
+            requested_ = true;
+            return;
+        }
+        if (setpriority(PRIO_PROCESS, thread_id_, target_priority) == 0) {
+            requested_ = true;
+            applied_ = true;
+            target_priority_ = target_priority;
+        }
+    }
+
+    ~ScopedLowImpactThreadPriority() {
+        if (!applied_) {
+            return;
+        }
+        setpriority(PRIO_PROCESS, thread_id_, original_priority_);
+    }
+
+    bool requested() const { return requested_; }
+    bool applied() const { return applied_; }
+    int target_priority() const { return target_priority_; }
+
+private:
+    bool requested_ = false;
+    bool applied_ = false;
+    int original_priority_ = 0;
+    int target_priority_ = 0;
+    pid_t thread_id_ = 0;
+};
+#else
+class ScopedLowImpactThreadPriority {
+public:
+    explicit ScopedLowImpactThreadPriority(bool enabled) : requested_(enabled) {}
+
+    bool requested() const { return requested_; }
+    bool applied() const { return false; }
+    int target_priority() const { return 0; }
+
+private:
+    bool requested_ = false;
+};
+#endif
+
+LiteRtLmSamplerParams conservative_refine_note_sampler() {
+    LiteRtLmSamplerParams params{};
+    params.type = kLiteRtLmSamplerTypeTopP;
+    params.top_k = 16;
+    params.top_p = 0.90f;
+    params.temperature = 0.05f;
+    params.seed = 7;
+    return params;
+}
+
+bool is_conservative_refine_sampler(const LiteRtLmSamplerParams& params) {
+    return params.type == kLiteRtLmSamplerTypeTopP &&
+        params.top_k == 16 &&
+        std::abs(params.top_p - 0.90f) < 0.0001f &&
+        std::abs(params.temperature - 0.05f) < 0.0001f;
+}
+
+std::string sampler_kind_label(const LiteRtLmSamplerParams& params) {
+    if (params.type == kLiteRtLmSamplerTypeGreedy) {
+        return "greedy";
+    }
+    if (is_conservative_refine_sampler(params)) {
+        return "conservative_refine";
+    }
+    if (params.type == kLiteRtLmSamplerTypeTopP) {
+        return "top_p";
+    }
+    return "unknown";
+}
+
 LiteRtLmSamplerParams sampler_for_note_operation(
-    const std::string& operation_mode
+    const std::string& operation_mode,
+    const std::string& executor_backend
 ) {
     LiteRtLmSamplerParams params{};
+    if (operation_mode == "refine_only_note" && executor_backend == "cpu") {
+        return conservative_refine_note_sampler();
+    }
     if (operation_mode == "refine_only_note") {
         params.type = kLiteRtLmSamplerTypeGreedy;
         params.top_k = 1;
@@ -638,16 +744,6 @@ LiteRtLmSamplerParams sampler_for_note_operation(
     params.top_k = 40;
     params.top_p = 0.95f;
     params.temperature = 0.10f;
-    params.seed = 7;
-    return params;
-}
-
-LiteRtLmSamplerParams conservative_refine_note_sampler() {
-    LiteRtLmSamplerParams params{};
-    params.type = kLiteRtLmSamplerTypeTopP;
-    params.top_k = 16;
-    params.top_p = 0.90f;
-    params.temperature = 0.05f;
     params.seed = 7;
     return params;
 }
@@ -1466,7 +1562,33 @@ public:
                 "\"}";
         }
         const LiteRtLmSamplerParams primary_sampler =
-            sampler_for_note_operation(operation_mode);
+            sampler_for_note_operation(
+                operation_mode,
+                loaded_executor_backend_
+            );
+        const bool wants_low_impact_thread =
+            is_note_operation_mode(operation_mode) &&
+            runtime_profile_requests_low_impact_thread(loaded_runtime_profile_);
+        ScopedLowImpactThreadPriority low_impact_thread_scope(
+            wants_low_impact_thread
+        );
+        ai_core_info(
+            "LiteRT-LM note session_create_start file=" +
+            loaded_model_basename_ +
+            " executor=" + loaded_executor_backend_ +
+            " operation=" + operation_mode +
+            " sampler=" + sampler_kind_label(primary_sampler) +
+            " low_impact_thread_requested=" +
+                std::string(
+                    low_impact_thread_scope.requested() ? "true" : "false"
+                ) +
+            " low_impact_thread_applied=" +
+                std::string(
+                    low_impact_thread_scope.applied() ? "true" : "false"
+                ) +
+            " prompt_chars=" + std::to_string(prompt.size()) +
+            " max_output_tokens=" + std::to_string(max_output_tokens)
+        );
         GenerationResult result = run_generation(
             engine_,
             prompt,
@@ -1477,11 +1599,22 @@ public:
         if (!result.success &&
             operation_mode == "refine_only_note" &&
             loaded_executor_backend_ == "cpu" &&
-            result.error == "Failed to create LiteRT-LM session.") {
+            result.error == "Failed to create LiteRT-LM session." &&
+            !is_conservative_refine_sampler(primary_sampler)) {
             ai_core_warn(
-                "LiteRT-LM refine_only_note session creation failed on CPU. "
-                "Retrying with conservative sampler file=" +
+                "LiteRT-LM note session_create_failed file=" +
                 loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " operation=" + operation_mode +
+                " sampler=" + sampler_kind_label(primary_sampler) +
+                " error=" + result.error
+            );
+            ai_core_warn(
+                "LiteRT-LM note session_create_retry file=" +
+                loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " operation=" + operation_mode +
+                " sampler=conservative_refine" +
                 " prompt_chars=" + std::to_string(prompt.size()) +
                 " max_output_tokens=" + std::to_string(max_output_tokens)
             );
@@ -1511,7 +1644,15 @@ public:
             "LiteRT-LM infer_note ok file=" + loaded_model_basename_ +
             " executor=" + loaded_executor_backend_ +
             " operation=" + operation_mode +
-            " response_chars=" + std::to_string(result.text.size())
+            " sampler=" + sampler_kind_label(primary_sampler) +
+            " response_chars=" + std::to_string(result.text.size()) +
+            " total_ms=" + std::to_string(result.metrics.total_ms) +
+            " prompt_ms=" + std::to_string(result.metrics.prompt_ms) +
+            " first_token_ms=" + std::to_string(result.metrics.first_token_ms) +
+            " decode_ms_per_token=" +
+                std::to_string(result.metrics.decode_ms_per_token) +
+            " generated_tokens=" +
+                std::to_string(result.metrics.generated_tokens)
         );
         return ensure_note_json_prefix(result.text);
 #else
@@ -1719,7 +1860,7 @@ public:
 
         const LiteRtLmSamplerParams sampler = operation == "chat"
             ? sampler_for_chat_model(loaded_model_basename_)
-            : sampler_for_note_operation(operation);
+            : sampler_for_note_operation(operation, loaded_executor_backend_);
         GenerationResult result = run_generation(
             engine_,
             prompt,
