@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
+import 'package:mind_flow/ai/application/ai_background_drain_policy.dart';
+import 'package:mind_flow/ai/application/ai_background_drain_session.dart';
 import 'package:mind_flow/ai/application/ai_failure_policy.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
 import 'package:mind_flow/ai/application/event_handoff_payload_builder.dart';
@@ -51,6 +53,9 @@ const Duration _largeExplicitCommandWatchdog = Duration(minutes: 3);
 const Duration _cancelDrainGrace = Duration(seconds: 8);
 const Duration _watchdogResultSettleGrace = Duration(seconds: 2);
 const Duration _queueDiagnosticsMinInterval = Duration(milliseconds: 750);
+const Duration _defaultBackgroundDrainMaxDuration = Duration(seconds: 75);
+typedef AiBackgroundDrainModeChanged =
+    Future<void> Function(bool active, String reason);
 
 class _AiPromptBudget {
   const _AiPromptBudget({
@@ -87,6 +92,9 @@ class AiNoteRuntimePressureConfig {
     this.memoryPressureCooldown = const Duration(seconds: 45),
     this.queuePressureThreshold = 3,
     this.maxPressureLevel = 3,
+    this.sequentialRuntimeReleaseMinPressureLevel = 2,
+    this.sequentialRuntimeReleaseMinHeavyStreak = 2,
+    this.sequentialRuntimeReleaseMinGap = const Duration(seconds: 45),
   });
 
   final Duration longJobThreshold;
@@ -100,6 +108,9 @@ class AiNoteRuntimePressureConfig {
   final Duration memoryPressureCooldown;
   final int queuePressureThreshold;
   final int maxPressureLevel;
+  final int sequentialRuntimeReleaseMinPressureLevel;
+  final int sequentialRuntimeReleaseMinHeavyStreak;
+  final Duration sequentialRuntimeReleaseMinGap;
 }
 
 Future<String> _defaultActiveModelFileNameResolver() async {
@@ -119,6 +130,7 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     requestActiveInferenceCancel:
         runtimeManager.requestBackgroundRefinementYield,
     pauseBackgroundRefinement: runtimeManager.pauseBackgroundRefinement,
+    onBackgroundDrainModeChanged: runtimeManager.setHiddenBackgroundDrainActive,
     releaseBackgroundRuntimeResources:
         runtimeManager.releaseBackgroundResources,
   );
@@ -260,6 +272,7 @@ class AiNoteProcessor {
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
   final AiBackgroundPauseHandle Function(String reason)?
       pauseBackgroundRefinement;
+  final AiBackgroundDrainModeChanged? onBackgroundDrainModeChanged;
   final Future<void> Function(String reason)? releaseBackgroundRuntimeResources;
   final Duration Function({
     required String operationMode,
@@ -267,6 +280,8 @@ class AiNoteProcessor {
     required int requestPayloadChars,
   })? watchdogTimeoutResolver;
   final AiNoteRuntimePressureConfig runtimePressureConfig;
+  final AiBackgroundDrainPolicy _backgroundDrainPolicy =
+      const AiBackgroundDrainPolicy();
   final ListQueue<int> _queuedNoteOrder = ListQueue<int>();
   final Map<int, _QueuedNoteWork> _queuedWorkByNoteId =
       <int, _QueuedNoteWork>{};
@@ -284,17 +299,20 @@ class AiNoteProcessor {
   bool _memoryPressureBackoffActive = false;
   AiBackgroundPauseHandle? _runtimePressurePauseHandle;
   bool _backgroundDrainMode = false;
-  int _backgroundDrainRemainingQueuedNotes = 0;
-  String? _backgroundDrainReason;
+  AiBackgroundDrainSession? _backgroundDrainSession;
   bool _backgroundRuntimeReleased = false;
+  bool _runtimeCooldownRuntimeReleased = false;
+  bool _runtimeResourcesPreparedForNextNote = false;
+  int _sustainedRuntimePressureNoteStreak = 0;
+  DateTime? _lastRuntimePressureResourceReleaseAt;
   bool _manualRuntimeProcessingBlocked = false;
   String? _manualRuntimeProcessingBlockReason;
 
   bool get _isBackgroundDrainPaused =>
       _backgroundDrainMode &&
-      _backgroundDrainRemainingQueuedNotes <= 0 &&
       _activeNoteId == null &&
-      _queuedNoteOrder.isNotEmpty;
+      _queuedNoteOrder.isNotEmpty &&
+      !_backgroundDrainDecision().allowNextHiddenStart;
 
   bool get _isQueueDrainBlocked =>
       _isBackgroundDrainPaused || _manualRuntimeProcessingBlocked;
@@ -308,6 +326,7 @@ class AiNoteProcessor {
     Future<String> Function()? activeModelFileNameResolver,
     this.requestActiveInferenceCancel,
     this.pauseBackgroundRefinement,
+    this.onBackgroundDrainModeChanged,
     this.releaseBackgroundRuntimeResources,
     this.watchdogTimeoutResolver,
     this.runtimePressureConfig = const AiNoteRuntimePressureConfig(),
@@ -316,9 +335,12 @@ class AiNoteProcessor {
         activeModelFileNameResolver =
             activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver;
 
+  AiBackgroundDrainSession? get backgroundDrainSession => _backgroundDrainSession;
+
   AiNoteQueueStatus get currentQueueStatus {
     final activeWork = _activeWork;
     final now = DateTime.now();
+    final backgroundDecision = _backgroundDrainDecision(now);
     final activeModelFileName =
         activeWork == null ? null : _queuedModelFileName(activeWork.queued);
     final cooldownRemainingMs = _runtimeCooldownRemainingMs(now);
@@ -335,7 +357,7 @@ class AiNoteProcessor {
             : manualRuntimePauseActive
                 ? _manualRuntimeProcessingBlockReason
                 : backgroundPauseActive
-                ? _backgroundDrainReason
+                ? backgroundDecision.reason
                 : null;
     return AiNoteQueueStatus(
       queuedNoteIds: _queuedNoteOrder.toList(growable: false),
@@ -394,6 +416,17 @@ class AiNoteProcessor {
     if (recoveredNoteIds.isEmpty) {
       return;
     }
+    final previousAppSession =
+        AppDiagnosticsService.instance.lastRecoveredAppSessionSnapshot;
+    final previousSnapshot = previousAppSession?['previousSnapshot'];
+    final previousSnapshotMap = previousSnapshot is Map<String, Object?>
+        ? previousSnapshot
+        : previousSnapshot is Map
+            ? <String, Object?>{
+                for (final entry in previousSnapshot.entries)
+                  '${entry.key}': entry.value,
+              }
+            : null;
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.note',
@@ -402,6 +435,20 @@ class AiNoteProcessor {
           'reason': reason,
           'noteCount': recoveredNoteIds.length,
           'noteIds': recoveredNoteIds,
+          if (previousAppSession != null)
+            'previousRecoveryKind': previousAppSession['recoveryKind'],
+          if (previousSnapshotMap != null) ...<String, Object?>{
+            'previousHiddenBackgroundDrainActive':
+                previousSnapshotMap['hiddenBackgroundDrainActive'],
+            'previousHiddenBackgroundDrainReason':
+                previousSnapshotMap['hiddenBackgroundDrainReason'],
+            'previousHiddenBackgroundDrainStopReason':
+                previousSnapshotMap['hiddenBackgroundDrainStopReason'],
+            'previousHiddenBackgroundDrainStartedAt':
+                previousSnapshotMap['hiddenBackgroundDrainStartedAt'],
+            'previousHiddenBackgroundDrainStoppedAt':
+                previousSnapshotMap['hiddenBackgroundDrainStoppedAt'],
+          },
         },
       ),
     );
@@ -482,11 +529,24 @@ class AiNoteProcessor {
 
   Future<void> enterBackgroundDrainMode({
     String reason = 'app_background',
-    int maxAdditionalQueuedNotes = 3,
+    int maxTotalBackgroundNotes = 3,
+    Duration maxDuration = _defaultBackgroundDrainMaxDuration,
   }) async {
     _backgroundDrainMode = true;
-    _backgroundDrainReason = reason;
-    _backgroundDrainRemainingQueuedNotes = maxAdditionalQueuedNotes.clamp(0, 3);
+    await onBackgroundDrainModeChanged?.call(true, reason);
+    final maxTotalNotes = maxTotalBackgroundNotes.clamp(0, 3);
+    final activeAlreadyRunning = _activeNoteId != null;
+    final remainingAdditionalStarts =
+        (maxTotalNotes - (activeAlreadyRunning ? 1 : 0)).clamp(0, 3);
+    _backgroundDrainSession = AiBackgroundDrainSession(
+      reason: reason,
+      maxTotalNotes: maxTotalNotes,
+      activeCountedInBudget: activeAlreadyRunning,
+      remainingAdditionalStarts: remainingAdditionalStarts,
+      startedAt: DateTime.now(),
+      maxDuration: maxDuration,
+    );
+    _recordBackgroundDrainSessionContext();
     _backgroundRuntimeReleased = false;
     _emitQueueStatus();
     unawaited(
@@ -495,7 +555,19 @@ class AiNoteProcessor {
         event: 'background_drain_enabled',
         data: <String, Object?>{
           'reason': reason,
-          'remainingQueuedNotes': _backgroundDrainRemainingQueuedNotes,
+          'maxTotalNotes': maxTotalNotes,
+          'activeCountedInBudget': activeAlreadyRunning,
+          'remainingAdditionalStarts': remainingAdditionalStarts,
+          'maxDurationMs': maxDuration.inMilliseconds,
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+        },
+      ),
+    );
+    unawaited(
+      AppDiagnosticsService.instance.recordAppSessionSnapshot(
+        phase: 'background_drain_started',
+        data: <String, Object?>{
           'queueDepth': _queuedNoteOrder.length,
           'activeNoteId': _activeNoteId,
         },
@@ -508,10 +580,16 @@ class AiNoteProcessor {
     String reason = 'app_resumed',
   }) async {
     final wasBackground = _backgroundDrainMode;
+    if (wasBackground) {
+      await onBackgroundDrainModeChanged?.call(false, reason);
+    }
+    if (wasBackground) {
+      _markBackgroundDrainStopped('app_resumed');
+    }
     _backgroundDrainMode = false;
-    _backgroundDrainRemainingQueuedNotes = 0;
-    _backgroundDrainReason = null;
+    _backgroundDrainSession = null;
     _backgroundRuntimeReleased = false;
+    _clearBackgroundDrainSessionContext();
     _emitQueueStatus();
     if (wasBackground) {
       unawaited(
@@ -532,6 +610,12 @@ class AiNoteProcessor {
   Future<void> handleMemoryPressure({
     String reason = 'System memory pressure detected.',
   }) async {
+    if (_backgroundDrainMode && _backgroundDrainSession != null) {
+      _backgroundDrainSession = _backgroundDrainSession!.copyWith(
+        memoryPressureSeen: true,
+        stopReason: 'memory_pressure',
+      );
+    }
     _runtimePressureLevel = runtimePressureConfig.maxPressureLevel;
     _runtimePressureReason = reason;
     if (_activeNoteId != null || _queuedNoteOrder.isNotEmpty) {
@@ -827,6 +911,7 @@ class AiNoteProcessor {
 
   void _logQueueStateChanged({required int noteId}) {
     final status = currentQueueStatus;
+    final backgroundSession = _backgroundDrainSession;
     final signature = [
       status.queuedCount,
       status.activeCount,
@@ -861,6 +946,13 @@ class AiNoteProcessor {
           'maxQueueDepth': status.maxQueuedCount,
           'isPaused': status.isPaused,
           'pauseReason': status.pauseReason,
+          'backgroundDrainMode': _backgroundDrainMode,
+          'backgroundDrainStopReason': backgroundSession?.stopReason,
+          'backgroundDrainMaxTotalNotes': backgroundSession?.maxTotalNotes,
+          'backgroundDrainActiveCountedInBudget':
+              backgroundSession?.activeCountedInBudget,
+          'backgroundDrainRemainingAdditionalStarts':
+              backgroundSession?.remainingAdditionalStarts,
         },
       ),
     );
@@ -893,6 +985,13 @@ class AiNoteProcessor {
       while (_queuedNoteOrder.isNotEmpty) {
         await _waitForRuntimeCooldownIfNeeded();
         if (_isQueueDrainBlocked) {
+          await _applyBackgroundDrainPauseIfNeeded();
+          _emitQueueStatus();
+          break;
+        }
+        await _prepareRuntimeResourcesForNextNoteIfNeeded();
+        if (_isQueueDrainBlocked) {
+          await _applyBackgroundDrainPauseIfNeeded();
           _emitQueueStatus();
           break;
         }
@@ -913,10 +1012,8 @@ class AiNoteProcessor {
         final requeueNoteId = work.queued.note.id;
 
         try {
-          if (_backgroundDrainMode &&
-              _backgroundDrainRemainingQueuedNotes > 0) {
-            _backgroundDrainRemainingQueuedNotes -= 1;
-          }
+          _consumeBackgroundDrainStartIfNeeded();
+          _runtimeResourcesPreparedForNextNote = false;
           _activeWork = work;
           _activeNoteId = work.queued.note.id;
           work.markStage('starting', attempt: 0);
@@ -965,6 +1062,10 @@ class AiNoteProcessor {
         } finally {
           final shouldRequeue = work.shouldRequeueAfterCompletion;
           requeueReason = work.requeueReason ?? '';
+          final postFailureRuntimeReleaseReason =
+              work.postFailureRuntimeReleaseReason;
+          final postFailureRuntimeReleaseStage =
+              work.postFailureRuntimeReleaseStage;
           final shouldThermalRequeue =
               shouldRequeue && requeueReason == 'thermal_cooldown';
           requeueExistingWork = shouldThermalRequeue;
@@ -972,6 +1073,13 @@ class AiNoteProcessor {
           _activeWork = null;
           _activeNoteId = null;
           _emitQueueStatus();
+          if (postFailureRuntimeReleaseReason != null &&
+              postFailureRuntimeReleaseStage != null) {
+            await _releaseRuntimeResourcesAfterFailureIfNeeded(
+              reason: postFailureRuntimeReleaseReason,
+              stage: postFailureRuntimeReleaseStage,
+            );
+          }
           if (!requeueExistingWork) {
             work.complete();
           }
@@ -1012,10 +1120,138 @@ class AiNoteProcessor {
         (_queuedNoteOrder.isNotEmpty && !_isBackgroundDrainPaused)) {
       return;
     }
+    if (_queuedNoteOrder.isEmpty) {
+      _markBackgroundDrainStopped('queue_empty');
+    }
     _backgroundRuntimeReleased = true;
     await releaseBackgroundRuntimeResources?.call(
-      _backgroundDrainReason ?? 'app_background_idle',
+      _backgroundDrainSession?.stopReason ??
+          _backgroundDrainSession?.reason ??
+          'app_background_idle',
     );
+  }
+
+  AiBackgroundDrainPolicyDecision _backgroundDrainDecision([DateTime? now]) {
+    final session = _backgroundDrainSession;
+    if (!_backgroundDrainMode || session == null) {
+      return const AiBackgroundDrainPolicyDecision(
+        allowNextHiddenStart: true,
+        reason: 'Background drain is inactive.',
+      );
+    }
+    return _backgroundDrainPolicy.evaluate(
+      session: session,
+      hasQueuedNotes: _queuedNoteOrder.isNotEmpty,
+      manualRuntimeBlocked: _manualRuntimeProcessingBlocked,
+      cooldownActive: _runtimeCooldownRemainingMs(now) != null,
+      cooldownReason: _runtimePressureReason,
+      now: now,
+    );
+  }
+
+  Future<void> _applyBackgroundDrainPauseIfNeeded() async {
+    if (!_backgroundDrainMode) {
+      return;
+    }
+    final decision = _backgroundDrainDecision();
+    if (decision.allowNextHiddenStart) {
+      return;
+    }
+    if (decision.stopReason != null) {
+      _markBackgroundDrainStopped(decision.stopReason!);
+    }
+  }
+
+  void _consumeBackgroundDrainStartIfNeeded() {
+    final session = _backgroundDrainSession;
+    if (!_backgroundDrainMode || session == null) {
+      return;
+    }
+    if (session.remainingAdditionalStarts <= 0) {
+      return;
+    }
+    _backgroundDrainSession = session.copyWith(
+      remainingAdditionalStarts: session.remainingAdditionalStarts - 1,
+    );
+  }
+
+  void _markBackgroundDrainStopped(String reason) {
+    final session = _backgroundDrainSession;
+    if (session == null) {
+      return;
+    }
+    final normalizedReason = reason.trim().isEmpty ? 'manual_stop' : reason;
+    if (session.stopReason == normalizedReason) {
+      return;
+    }
+    _backgroundDrainSession = session.copyWith(stopReason: normalizedReason);
+    _recordBackgroundDrainSessionContext();
+    final elapsedMs =
+        DateTime.now().difference(session.startedAt).inMilliseconds;
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'background_drain_stopped',
+        data: <String, Object?>{
+          'reason': session.reason,
+          'stopReason': normalizedReason,
+          'elapsedMs': elapsedMs,
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+          'maxTotalNotes': session.maxTotalNotes,
+          'activeCountedInBudget': session.activeCountedInBudget,
+          'remainingAdditionalStarts': session.remainingAdditionalStarts,
+          'memoryPressureSeen': session.memoryPressureSeen,
+        },
+      ),
+    );
+    unawaited(
+      AppDiagnosticsService.instance.recordAppSessionSnapshot(
+        phase: 'background_drain_stopped',
+        data: <String, Object?>{
+          'queueDepth': _queuedNoteOrder.length,
+          'activeNoteId': _activeNoteId,
+          'hiddenBackgroundDrainStopReason': normalizedReason,
+        },
+      ),
+    );
+  }
+
+  void _recordBackgroundDrainSessionContext() {
+    final session = _backgroundDrainSession;
+    if (!_backgroundDrainMode || session == null) {
+      return;
+    }
+    AppDiagnosticsService.instance.setAppSessionContext(<String, Object?>{
+      'hiddenBackgroundDrainActive': true,
+      'hiddenBackgroundDrainReason': session.reason,
+      'hiddenBackgroundDrainStartedAt': session.startedAt.toIso8601String(),
+      'hiddenBackgroundDrainMaxDurationMs': session.maxDuration.inMilliseconds,
+      'hiddenBackgroundDrainActiveCountedInBudget':
+          session.activeCountedInBudget,
+      'hiddenBackgroundDrainMaxTotalNotes': session.maxTotalNotes,
+      'hiddenBackgroundDrainRemainingAdditionalStarts':
+          session.remainingAdditionalStarts,
+      'hiddenBackgroundDrainMemoryPressureSeen': session.memoryPressureSeen,
+      'hiddenBackgroundDrainStopReason': session.stopReason,
+      'hiddenBackgroundDrainStoppedAt':
+          session.stopReason == null ? null : DateTime.now().toIso8601String(),
+    });
+  }
+
+  void _clearBackgroundDrainSessionContext() {
+    AppDiagnosticsService.instance.clearAppSessionContextKeys(const <String>[
+      'hiddenBackgroundDrainActive',
+      'hiddenBackgroundDrainReason',
+      'hiddenBackgroundDrainStartedAt',
+      'hiddenBackgroundDrainMaxDurationMs',
+      'hiddenBackgroundDrainActiveCountedInBudget',
+      'hiddenBackgroundDrainMaxTotalNotes',
+      'hiddenBackgroundDrainRemainingAdditionalStarts',
+      'hiddenBackgroundDrainMemoryPressureSeen',
+      'hiddenBackgroundDrainStopReason',
+      'hiddenBackgroundDrainStoppedAt',
+    ]);
   }
 
   int? _runtimeCooldownRemainingMs([DateTime? now]) {
@@ -1037,6 +1273,11 @@ class AiNoteProcessor {
       _clearRuntimeCooldownState(clearPressure: false);
       return;
     }
+    await _releaseRuntimeResourcesForCooldownIfNeeded(
+      reason:
+          _runtimePressureReason ??
+          'AI is cooling down briefly after heavy work.',
+    );
     final reason = _runtimePressureReason ??
         'AI is cooling down briefly after heavy work.';
     _runtimePressurePauseHandle ??= pauseBackgroundRefinement?.call(reason);
@@ -1070,6 +1311,125 @@ class AiNoteProcessor {
     );
   }
 
+  Future<void> _releaseRuntimeResourcesForCooldownIfNeeded({
+    required String reason,
+  }) async {
+    if (_runtimeCooldownRuntimeReleased || _activeNoteId != null) {
+      return;
+    }
+    _runtimeCooldownRuntimeReleased = true;
+    await _releaseRuntimeResourcesBeforeNextNoteIfNeeded(
+      reason: 'runtime_cooldown:$reason',
+      startedEvent: 'runtime_backoff_runtime_release_started',
+      finishedEvent: 'runtime_backoff_runtime_release_finished',
+      failedEvent: 'runtime_backoff_runtime_release_failed',
+    );
+  }
+
+  Future<void> _prepareRuntimeResourcesForNextNoteIfNeeded() async {
+    if (_runtimePressureLevel <= 0 ||
+        _runtimeResourcesPreparedForNextNote ||
+        _activeNoteId != null) {
+      return;
+    }
+    if (!_shouldReleaseRuntimeResourcesBeforeNextNote()) {
+      return;
+    }
+    final reason =
+        _runtimePressureReason ?? 'AI is recovering from earlier heavy work.';
+    await _releaseRuntimeResourcesBeforeNextNoteIfNeeded(
+      reason: 'runtime_pressure_resume:$reason',
+      startedEvent: 'runtime_pressure_resume_runtime_release_started',
+      finishedEvent: 'runtime_pressure_resume_runtime_release_finished',
+      failedEvent: 'runtime_pressure_resume_runtime_release_failed',
+    );
+  }
+
+  Future<void> _releaseRuntimeResourcesAfterFailureIfNeeded({
+    required String reason,
+    required String stage,
+  }) async {
+    if (releaseBackgroundRuntimeResources == null || _activeNoteId != null) {
+      return;
+    }
+    await _releaseRuntimeResourcesBeforeNextNoteIfNeeded(
+      reason: reason,
+      startedEvent: 'runtime_failure_runtime_release_started',
+      finishedEvent: 'runtime_failure_runtime_release_finished',
+      failedEvent: 'runtime_failure_runtime_release_failed',
+    );
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'runtime_failure_runtime_release_marked',
+        data: <String, Object?>{
+          'reason': reason,
+          'stage': stage,
+          'queueDepth': _queuedNoteOrder.length,
+          'pressureLevel': _runtimePressureLevel,
+        },
+      ),
+    );
+  }
+
+  Future<void> _releaseRuntimeResourcesBeforeNextNoteIfNeeded({
+    required String reason,
+    required String startedEvent,
+    required String finishedEvent,
+    required String failedEvent,
+  }) async {
+    if (_runtimeResourcesPreparedForNextNote ||
+        releaseBackgroundRuntimeResources == null ||
+        _activeNoteId != null) {
+      return;
+    }
+    _runtimeResourcesPreparedForNextNote = true;
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: startedEvent,
+        data: <String, Object?>{
+          'reason': reason,
+          'queueDepth': _queuedNoteOrder.length,
+          'pressureLevel': _runtimePressureLevel,
+          'memoryPressureBackoffActive': _memoryPressureBackoffActive,
+        },
+      ),
+    );
+    try {
+      await releaseBackgroundRuntimeResources!.call(reason);
+      _lastRuntimePressureResourceReleaseAt = DateTime.now();
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: finishedEvent,
+          data: <String, Object?>{
+            'reason': reason,
+            'queueDepth': _queuedNoteOrder.length,
+            'pressureLevel': _runtimePressureLevel,
+            'memoryPressureBackoffActive': _memoryPressureBackoffActive,
+          },
+        ),
+      );
+    } catch (error, stackTrace) {
+      _runtimeResourcesPreparedForNextNote = false;
+      unawaited(
+        AppDiagnosticsService.instance.logError(
+          scope: 'ai.note',
+          event: failedEvent,
+          error: error,
+          stackTrace: stackTrace,
+          data: <String, Object?>{
+            'reason': reason,
+            'queueDepth': _queuedNoteOrder.length,
+            'pressureLevel': _runtimePressureLevel,
+            'memoryPressureBackoffActive': _memoryPressureBackoffActive,
+          },
+        ),
+      );
+    }
+  }
+
   void _applyRuntimePressureFromOutcome({
     required AiProcessResult result,
     required int elapsedMs,
@@ -1090,6 +1450,7 @@ class AiNoteProcessor {
       _relieveRuntimePressure(elapsedMs: elapsedMs);
       return;
     }
+    _sustainedRuntimePressureNoteStreak++;
 
     final nextLevel = (_runtimePressureLevel + 1).clamp(
       1,
@@ -1137,6 +1498,9 @@ class AiNoteProcessor {
     if (!recoveredQuickly) {
       _clearRuntimeCooldownState(clearPressure: false);
       return;
+    }
+    if (_sustainedRuntimePressureNoteStreak > 0) {
+      _sustainedRuntimePressureNoteStreak--;
     }
     _runtimePressureLevel--;
     if (_runtimePressureLevel <= 0) {
@@ -1189,12 +1553,31 @@ class AiNoteProcessor {
 
   void _clearRuntimeCooldownState({required bool clearPressure}) {
     _runtimeCooldownUntil = null;
+    _runtimeCooldownRuntimeReleased = false;
     _runtimePressurePauseHandle?.release();
     _runtimePressurePauseHandle = null;
     if (clearPressure) {
       _runtimePressureLevel = 0;
       _runtimePressureReason = null;
+      _sustainedRuntimePressureNoteStreak = 0;
     }
+  }
+
+  bool _shouldReleaseRuntimeResourcesBeforeNextNote() {
+    if (_runtimePressureLevel <
+        runtimePressureConfig.sequentialRuntimeReleaseMinPressureLevel) {
+      return false;
+    }
+    if (_sustainedRuntimePressureNoteStreak <
+        runtimePressureConfig.sequentialRuntimeReleaseMinHeavyStreak) {
+      return false;
+    }
+    final lastReleaseAt = _lastRuntimePressureResourceReleaseAt;
+    if (lastReleaseAt == null) {
+      return true;
+    }
+    return DateTime.now().difference(lastReleaseAt) >=
+        runtimePressureConfig.sequentialRuntimeReleaseMinGap;
   }
 
   void _releaseRuntimeCooldownPauseHandleIfIdle() {
@@ -1219,6 +1602,7 @@ class AiNoteProcessor {
     final error = result.error?.toLowerCase() ?? '';
     return result.stage == 'timeout' ||
         result.stage == 'cancelled' ||
+        result.stage == 'runtime_resting' ||
         (result.stage == 'process_note' &&
             (error.contains('failed to decode prompt') ||
                 error.contains('cancelled') ||
@@ -2916,6 +3300,14 @@ class AiNoteProcessor {
         },
       ),
     );
+    final postFailureRuntimeReleaseReason =
+        _postFailureRuntimeReleaseReason(result);
+    if (postFailureRuntimeReleaseReason != null) {
+      work.requestPostFailureRuntimeRelease(
+        reason: postFailureRuntimeReleaseReason,
+        stage: result.stage,
+      );
+    }
     final persisted = await aiRepository.persistFailure(
       jobId: queued.jobId,
       noteId: queued.note.id,
@@ -2942,6 +3334,21 @@ class AiNoteProcessor {
         },
       ),
     );
+  }
+
+  String? _postFailureRuntimeReleaseReason(AiProcessResult result) {
+    final lowerError = result.error?.toLowerCase() ?? '';
+    if (result.stage == 'runtime_resting') {
+      return 'runtime_failure:runtime_resting';
+    }
+    if (result.stage != 'timeout') {
+      return null;
+    }
+    if (lowerError.contains('cancellation did not finish') ||
+        lowerError.contains('did not stop cleanly')) {
+      return 'runtime_failure:timeout_stuck_cancel';
+    }
+    return null;
   }
 
   bool _looksLikeCancellation(AiProcessResult result) {
@@ -4884,6 +5291,8 @@ class _QueuedNoteWork {
   final DateTime enqueuedAt;
   final Completer<void> _completer = Completer<void>();
   String? _requeueReason;
+  String? _postFailureRuntimeReleaseReason;
+  String? _postFailureRuntimeReleaseStage;
   bool _requeueAfterCompletion = false;
   String stage = 'queued';
   int attempt = 0;
@@ -4893,6 +5302,9 @@ class _QueuedNoteWork {
   Future<void> get done => _completer.future;
   String? get requeueReason => _requeueReason;
   bool get shouldRequeueAfterCompletion => _requeueAfterCompletion;
+  String? get postFailureRuntimeReleaseReason =>
+      _postFailureRuntimeReleaseReason;
+  String? get postFailureRuntimeReleaseStage => _postFailureRuntimeReleaseStage;
 
   void requestRequeue(String reason) {
     _requeueAfterCompletion = true;
@@ -4907,9 +5319,20 @@ class _QueuedNoteWork {
     updatedAt = DateTime.now();
   }
 
+  void requestPostFailureRuntimeRelease({
+    required String reason,
+    required String stage,
+  }) {
+    _postFailureRuntimeReleaseReason = reason;
+    _postFailureRuntimeReleaseStage = stage;
+    updatedAt = DateTime.now();
+  }
+
   void resetForRequeue() {
     _requeueAfterCompletion = false;
     _requeueReason = null;
+    _postFailureRuntimeReleaseReason = null;
+    _postFailureRuntimeReleaseStage = null;
     stage = 'queued';
     attempt = 0;
     startedAt = null;

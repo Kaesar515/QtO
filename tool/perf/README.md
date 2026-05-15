@@ -15,6 +15,18 @@ Use this workflow for:
 
 Do not use this workflow to judge AI inference speed or model load time.
 
+For AI-active Notes contention, use the dedicated workflow:
+
+```powershell
+.\tool\perf\capture_note_ai_android_contention.ps1 -Serial <adb-serial> -PrepareProfileBuild
+```
+
+That workflow is specifically for:
+- Notes idle scroll with AI unloaded
+- Notes scroll during `refine_only_note`
+- Notes scroll during `extract_actions`
+- tab switching and post-AI Notes scroll
+
 ## Why this exists
 
 Phase 4 requires real profile-mode evidence, not debug-mode impressions. The repo now provides:
@@ -64,6 +76,16 @@ Run from the repo root:
 ```powershell
 .\tool\perf\capture_non_ai_android_baseline.ps1 -Serial <adb-serial>
 ```
+
+## AI contention capture script
+
+Run from the repo root:
+
+```powershell
+.\tool\perf\capture_note_ai_android_contention.ps1 -Serial <adb-serial>
+```
+
+This script intentionally stays manual at the interaction step, just like the non-AI one, but it focuses on active note-runtime contention instead of general shell/UI smoothness.
 
 If only one device is attached, `-Serial` is optional.
 

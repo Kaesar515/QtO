@@ -8,6 +8,7 @@ import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -63,6 +64,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     final runtimeControlStatus =
         ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
             const AiRuntimeControlStatus(
@@ -123,6 +126,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                 context,
                                 coolingStatus: coolingStatus,
                                 runtimeControlStatus: runtimeControlStatus,
+                                queueStatus: queueStatus,
+                                workStatus: workStatus,
                               ),
                               const SizedBox(height: 12),
                             ],
@@ -506,6 +511,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     BuildContext context, {
     required AiCoolingStatus coolingStatus,
     required AiRuntimeControlStatus runtimeControlStatus,
+    required AiNoteQueueStatus? queueStatus,
+    required AiWorkSchedulerStatus? workStatus,
   }) {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
@@ -514,6 +521,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       note: widget.note,
       coolingStatus: coolingStatus,
       runtimeControlStatus: runtimeControlStatus,
+      queueStatus: queueStatus,
+      workStatus: workStatus,
     );
 
     return DecoratedBox(

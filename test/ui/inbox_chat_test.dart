@@ -304,6 +304,16 @@ const _idleWorkStatus = AiWorkSchedulerStatus(
   backgroundManuallyPaused: false,
 );
 
+const _activeNoteWorkStatus = AiWorkSchedulerStatus(
+  parallelSupported: false,
+  activeWorkTypes: <AiWorkType>[AiWorkType.noteRefine],
+  pendingInteractive: 0,
+  pendingBackground: 0,
+  pendingMaintenance: 0,
+  backgroundPausedForInteractive: false,
+  backgroundManuallyPaused: false,
+);
+
 const _loadedRuntimeControlStatus = AiRuntimeControlStatus(
   residency: AiRuntimeResidency.loaded,
   backgroundQueuePaused: false,
@@ -311,6 +321,11 @@ const _loadedRuntimeControlStatus = AiRuntimeControlStatus(
 
 const _unloadedRuntimeControlStatus = AiRuntimeControlStatus(
   residency: AiRuntimeResidency.unloaded,
+  backgroundQueuePaused: false,
+);
+
+const _loadingRuntimeControlStatus = AiRuntimeControlStatus(
+  residency: AiRuntimeResidency.loading,
   backgroundQueuePaused: false,
 );
 
@@ -652,6 +667,91 @@ void main() {
 
     expect(find.text('AI unloaded'), findsOneWidget);
     expect(find.text('AI is queued'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets(
+      'inbox does not show unloaded status while note work is actively running',
+      (tester) async {
+    final note = _testNote(
+      id: 142,
+      title: 'Active note',
+      originalText: 'Draft note body for AI processing.',
+      aiStatus: AiNoteStatus.processing,
+      aiRevision: 1,
+    );
+
+    const queueStatus = AiNoteQueueStatus(
+      queuedCount: 0,
+      activeCount: 1,
+      maxQueuedCount: 32,
+      activeNoteId: 142,
+      activeStage: 'extract_actions',
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(queueStatus),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(_activeNoteWorkStatus),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+        ..._inboxContentOverrides(notes: [note]),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('AI unloaded'), findsNothing);
+    expect(find.text('AI is working on this note'), findsOneWidget);
+    expect(find.text('AI Active'), findsOneWidget);
+    expect(find.text('Load AI to continue pending work.'), findsNothing);
+    expect(find.byKey(const ValueKey('inbox-runtime-control')), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('inbox hides runtime control while AI is loading without actions', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_loadingRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(const ValueKey('inbox-runtime-control')), findsNothing);
 
     await cleanup();
   });

@@ -1,0 +1,103 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/platform/background_ai_service_bridge.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const channel = MethodChannel('mindflow/background_ai_service');
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
+  test('initializes and consumes the initial background drain action', () async {
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'consumeInitialBackgroundDrainAction') {
+        return <String, Object?>{'action': 'pause'};
+      }
+      return null;
+    });
+
+    final bridge = BackgroundAiServiceBridge(
+      channel: channel,
+      supportsPlatformOverride: true,
+    );
+    addTearDown(bridge.dispose);
+
+    await bridge.initialize();
+
+    await expectLater(
+      bridge.actionStream,
+      emits(BackgroundAiServiceAction.pause),
+    );
+    expect(
+      calls,
+      containsAll(<String>[
+        'initializeBackgroundDrainService',
+        'consumeInitialBackgroundDrainAction',
+      ]),
+    );
+  });
+
+  test('starts, updates, and stops the native drain notification', () async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+
+    final bridge = BackgroundAiServiceBridge(
+      channel: channel,
+      supportsPlatformOverride: true,
+    );
+    addTearDown(bridge.dispose);
+
+    const request = BackgroundAiServiceRequest(
+      reason: 'app_hidden',
+      maxTotalNotes: 3,
+      remainingAdditionalStarts: 2,
+      queuedCount: 1,
+      activeCount: 1,
+      queuePaused: false,
+      activeNoteId: 77,
+    );
+
+    await bridge.syncBackgroundDrainNotification(request);
+    await bridge.syncBackgroundDrainNotification(
+      const BackgroundAiServiceRequest(
+        reason: 'app_hidden',
+        maxTotalNotes: 3,
+        remainingAdditionalStarts: 1,
+        queuedCount: 0,
+        activeCount: 1,
+        queuePaused: true,
+        activeNoteId: 77,
+        stopReason: 'thermal_pause',
+      ),
+    );
+    await bridge.stopBackgroundDrainNotification(stopReason: 'app_resumed');
+
+    expect(
+      calls.map((call) => call.method),
+      <String>[
+        'startBackgroundDrainNotification',
+        'updateBackgroundDrainNotification',
+        'stopBackgroundDrainNotification',
+      ],
+    );
+    expect(
+      (calls.first.arguments as Map)['activeNoteId'],
+      77,
+    );
+    expect(
+      (calls[1].arguments as Map)['stopReason'],
+      'thermal_pause',
+    );
+  });
+}

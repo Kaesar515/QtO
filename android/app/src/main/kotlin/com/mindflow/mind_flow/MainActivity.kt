@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private val calendarChannel = "mindflow/calendar_handoff"
     private val notificationsChannelName = "mindflow/ai_notifications"
     private val reminderChannelName = "mindflow/reminder_notifications"
+    private val backgroundAiServiceChannelName = "mindflow/background_ai_service"
     private val shareChannelName = "mindflow/platform_share"
     private val notePhotoTextChannelName = "mindflow/note_photo_text_extractor"
     private val bundledModelAssetChannelName = "mindflow/bundled_model_assets"
@@ -49,8 +50,10 @@ class MainActivity : FlutterActivity() {
 
     private var notificationsChannel: MethodChannel? = null
     private var reminderChannel: MethodChannel? = null
+    private var backgroundAiServiceChannel: MethodChannel? = null
     private var initialNotificationPayload: Map<String, Any>? = null
     private var initialReminderPayload: Map<String, Any>? = null
+    private var initialBackgroundDrainActionPayload: Map<String, Any>? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private val thermalGuardBridge by lazy { ThermalGuardBridge(this) }
 
@@ -122,6 +125,69 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        backgroundAiServiceChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            backgroundAiServiceChannelName
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "initializeBackgroundDrainService" -> {
+                        initialBackgroundDrainActionPayload =
+                            extractBackgroundDrainActionPayload(intent)
+                        result.success(null)
+                    }
+
+                    "startBackgroundDrainNotification" -> {
+                        val arguments = call.arguments as? Map<*, *>
+                        if (arguments == null) {
+                            result.error(
+                                "invalid_args",
+                                "Background drain notification payload is required.",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
+                        AiBackgroundDrainService.startOrUpdate(
+                            applicationContext,
+                            AiBackgroundDrainService.ACTION_START,
+                            arguments
+                        )
+                        result.success(true)
+                    }
+
+                    "updateBackgroundDrainNotification" -> {
+                        val arguments = call.arguments as? Map<*, *>
+                        if (arguments == null) {
+                            result.error(
+                                "invalid_args",
+                                "Background drain notification payload is required.",
+                                null
+                            )
+                            return@setMethodCallHandler
+                        }
+                        AiBackgroundDrainService.startOrUpdate(
+                            applicationContext,
+                            AiBackgroundDrainService.ACTION_UPDATE,
+                            arguments
+                        )
+                        result.success(true)
+                    }
+
+                    "stopBackgroundDrainNotification" -> {
+                        AiBackgroundDrainService.stop(applicationContext)
+                        result.success(true)
+                    }
+
+                    "consumeInitialBackgroundDrainAction" -> {
+                        result.success(initialBackgroundDrainActionPayload)
+                        initialBackgroundDrainActionPayload = null
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             shareChannelName
@@ -169,6 +235,10 @@ class MainActivity : FlutterActivity() {
         extractReminderPayload(intent)?.let { payload ->
             initialReminderPayload = payload
             reminderChannel?.invokeMethod("onReminderTapped", payload)
+        }
+        extractBackgroundDrainActionPayload(intent)?.let { payload ->
+            initialBackgroundDrainActionPayload = payload
+            backgroundAiServiceChannel?.invokeMethod("onBackgroundDrainAction", payload)
         }
     }
 
@@ -519,6 +589,16 @@ class MainActivity : FlutterActivity() {
             "routeType" to routeType,
             "entityId" to entityId
         )
+    }
+
+    private fun extractBackgroundDrainActionPayload(intent: Intent?): Map<String, Any>? {
+        val action = intent?.getStringExtra(AiBackgroundDrainService.EXTRA_NOTIFICATION_ACTION)
+            ?.trim()
+            .orEmpty()
+        if (action.isEmpty()) {
+            return null
+        }
+        return mapOf("action" to action)
     }
 
     private fun reminderPreferences() = getSharedPreferences(

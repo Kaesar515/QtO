@@ -1248,37 +1248,93 @@ GenerationResult run_generation(
         return result;
     }
 
-    SessionPtr session(
-        litert_lm_engine_create_session(engine, config.get()),
-        litert_lm_session_delete
-    );
-    if (!session) {
-        result.error = "Failed to create LiteRT-LM session.";
-        return result;
-    }
-
     const LiteRtLmInputData input_data{
         kLiteRtLmInputDataTypeText,
         prompt_text.c_str(),
         prompt_text.size(),
     };
 
-    const auto started_at = std::chrono::steady_clock::now();
-    ActiveSessionScope active_scope(session.get());
-    const int prefill_result = litert_lm_session_run_prefill(
-        session.get(),
-        &input_data,
-        1
-    );
-    if (prefill_result != 0) {
-        result.error = "LiteRT-LM prefill failed with code " +
-            std::to_string(prefill_result) + ".";
-        ai_core_warn(
-            "LiteRT-LM prefill failed. Retrying with stream fallback "
-            "prompt_chars=" + std::to_string(prompt_text.size()) +
-            " max_output_tokens=" + std::to_string(max_output_tokens) +
-            " code=" + std::to_string(prefill_result)
+    bool use_stream_fallback = false;
+    std::string fallback_reason;
+
+    {
+        SessionPtr session(
+            litert_lm_engine_create_session(engine, config.get()),
+            litert_lm_session_delete
         );
+        if (!session) {
+            result.error = "Failed to create LiteRT-LM session.";
+            return result;
+        }
+
+        const auto started_at = std::chrono::steady_clock::now();
+        ActiveSessionScope active_scope(session.get());
+        const int prefill_result = litert_lm_session_run_prefill(
+            session.get(),
+            &input_data,
+            1
+        );
+        if (prefill_result != 0) {
+            result.error = "LiteRT-LM prefill failed with code " +
+                std::to_string(prefill_result) + ".";
+            use_stream_fallback = true;
+            fallback_reason =
+                "LiteRT-LM prefill failed. Retrying with stream fallback "
+                "after releasing primary session prompt_chars=" +
+                std::to_string(prompt_text.size()) +
+                " max_output_tokens=" + std::to_string(max_output_tokens) +
+                " code=" + std::to_string(prefill_result);
+        } else {
+            ResponsesPtr responses(
+                litert_lm_session_run_decode(session.get()),
+                litert_lm_responses_delete
+            );
+            const auto finished_at = std::chrono::steady_clock::now();
+
+            const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+                std::chrono::milliseconds>(finished_at - started_at).count());
+
+            if (!responses) {
+                result.error = "LiteRT-LM decode returned no response.";
+                result.metrics.total_ms = elapsed_ms;
+                use_stream_fallback = true;
+                fallback_reason =
+                    "LiteRT-LM decode returned no response. Retrying with "
+                    "stream fallback after releasing primary session "
+                    "prompt_chars=" +
+                    std::to_string(prompt_text.size()) +
+                    " max_output_tokens=" +
+                    std::to_string(max_output_tokens);
+            } else if (
+                litert_lm_responses_get_num_candidates(responses.get()) <= 0
+            ) {
+                result.error = "LiteRT-LM generation returned zero candidates.";
+                result.metrics.total_ms = elapsed_ms;
+                return result;
+            } else {
+                const char* response_text =
+                    litert_lm_responses_get_response_text_at(
+                        responses.get(),
+                        0
+                    );
+                if (response_text == nullptr) {
+                    result.error =
+                        "LiteRT-LM generation returned an empty candidate.";
+                    result.metrics.total_ms = elapsed_ms;
+                    return result;
+                }
+
+                result.success = true;
+                result.text = response_text;
+                result.metrics =
+                    benchmark_metrics_from_session(session.get(), elapsed_ms);
+                return result;
+            }
+        }
+    }
+
+    if (use_stream_fallback) {
+        ai_core_warn(fallback_reason);
         return run_generation_stream_collect(
             engine,
             prompt_text,
@@ -1288,49 +1344,6 @@ GenerationResult run_generation(
         );
     }
 
-    ResponsesPtr responses(
-        litert_lm_session_run_decode(session.get()),
-        litert_lm_responses_delete
-    );
-    const auto finished_at = std::chrono::steady_clock::now();
-
-    const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
-        std::chrono::milliseconds>(finished_at - started_at).count());
-
-    if (!responses) {
-        result.error = "LiteRT-LM decode returned no response.";
-        result.metrics.total_ms = elapsed_ms;
-        ai_core_warn(
-            "LiteRT-LM decode returned no response. Retrying with stream "
-            "fallback prompt_chars=" + std::to_string(prompt_text.size()) +
-            " max_output_tokens=" + std::to_string(max_output_tokens)
-        );
-        return run_generation_stream_collect(
-            engine,
-            prompt_text,
-            max_output_tokens,
-            sampler_params,
-            runtime_profile
-        );
-    }
-
-    if (litert_lm_responses_get_num_candidates(responses.get()) <= 0) {
-        result.error = "LiteRT-LM generation returned zero candidates.";
-        result.metrics.total_ms = elapsed_ms;
-        return result;
-    }
-
-    const char* response_text =
-        litert_lm_responses_get_response_text_at(responses.get(), 0);
-    if (response_text == nullptr) {
-        result.error = "LiteRT-LM generation returned an empty candidate.";
-        result.metrics.total_ms = elapsed_ms;
-        return result;
-    }
-
-    result.success = true;
-    result.text = response_text;
-    result.metrics = benchmark_metrics_from_session(session.get(), elapsed_ms);
     return result;
 }
 

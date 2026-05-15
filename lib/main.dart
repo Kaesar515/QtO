@@ -15,6 +15,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_diagnostics_context.dart';
 import 'package:mind_flow/platform/reminder_notification_service.dart';
+import 'package:mind_flow/platform/background_ai_service_bridge.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/theme/theme_provider.dart';
 import 'package:mind_flow/database/database_seeder.dart';
@@ -217,6 +218,9 @@ class MindFlowApp extends ConsumerStatefulWidget {
 class _MindFlowAppState extends ConsumerState<MindFlowApp>
     with WidgetsBindingObserver {
   StreamSubscription<Object?>? _reminderTapSubscription;
+  StreamSubscription<AiNoteQueueStatus>? _backgroundDrainQueueSubscription;
+  StreamSubscription<BackgroundAiServiceAction>?
+      _backgroundDrainActionSubscription;
   String? _lastLoggedRoute;
   bool _uiContextCaptureScheduled = false;
   bool _backgroundDrainEntered = false;
@@ -245,6 +249,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     WidgetsBinding.instance.addObserver(this);
     appRouter.routerDelegate.addListener(_logCurrentRoute);
     final reminderService = ref.read(reminderNotificationServiceProvider);
+    final backgroundDrainBridge = ref.read(backgroundAiServiceBridgeProvider);
     _reminderTapSubscription = reminderService.tapStream.listen((
       payload,
     ) {
@@ -259,6 +264,15 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       }
     });
     unawaited(reminderService.initialize());
+    _backgroundDrainQueueSubscription =
+        ref.read(aiNoteProcessorProvider).watchQueueStatus().listen((status) {
+      unawaited(_syncBackgroundDrainNotification(status));
+    });
+    _backgroundDrainActionSubscription =
+        backgroundDrainBridge.actionStream.listen((action) {
+      unawaited(_handleBackgroundDrainAction(action));
+    });
+    unawaited(backgroundDrainBridge.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _logCurrentRoute();
       unawaited(() async {
@@ -319,9 +333,12 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
         ),
       );
       unawaited(
-        ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
-              reason: 'app_${state.name}',
-            ),
+        () async {
+          await ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
+                reason: 'app_${state.name}',
+              );
+          await _syncBackgroundDrainNotification();
+        }(),
       );
     }
   }
@@ -329,7 +346,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   @override
   void didHaveMemoryPressure() {
     final diagnostics = ref.read(appDiagnosticsServiceProvider);
-    final reason = 'app_memory_pressure';
+    const reason = 'app_memory_pressure';
     final snapshot = <String, Object?>{
       'processId': pid,
       'processSessionId': _appProcessSessionId,
@@ -363,6 +380,12 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   }
 
   Future<void> _handleAppResumed() async {
+    ref.read(aiRuntimeManagerProvider).recordUserInteraction(
+          reason: 'app_resumed',
+        );
+    await ref
+        .read(backgroundAiServiceBridgeProvider)
+        .stopBackgroundDrainNotification(stopReason: 'app_resumed');
     await ref
         .read(aiNoteProcessorProvider)
         .resumeForegroundProcessing(reason: 'app_resumed');
@@ -396,6 +419,8 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     appRouter.routerDelegate.removeListener(_logCurrentRoute);
     WidgetsBinding.instance.removeObserver(this);
     _reminderTapSubscription?.cancel();
+    _backgroundDrainQueueSubscription?.cancel();
+    _backgroundDrainActionSubscription?.cancel();
     super.dispose();
   }
 
@@ -406,6 +431,9 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       return;
     }
     _lastLoggedRoute = location;
+    ref.read(aiRuntimeManagerProvider).recordUserInteraction(
+          reason: 'route_changed:$location',
+        );
     unawaited(
       ref.read(appDiagnosticsServiceProvider).logEvent(
         scope: 'ui',
@@ -461,6 +489,46 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
             shellDirection: Directionality.maybeOf(context),
           ),
         );
+  }
+
+  Future<void> _syncBackgroundDrainNotification([
+    AiNoteQueueStatus? status,
+  ]) async {
+    final bridge = ref.read(backgroundAiServiceBridgeProvider);
+    final processor = ref.read(aiNoteProcessorProvider);
+    final request = resolveBackgroundAiServiceRequest(
+      backgroundDrainEntered: _backgroundDrainEntered,
+      session: processor.backgroundDrainSession,
+      queueStatus: status ?? processor.currentQueueStatus,
+    );
+    await bridge.syncBackgroundDrainNotification(request);
+  }
+
+  Future<void> _handleBackgroundDrainAction(
+    BackgroundAiServiceAction action,
+  ) async {
+    final diagnostics = ref.read(appDiagnosticsServiceProvider);
+    await diagnostics.logEvent(
+      scope: 'app',
+      event: 'background_drain_notification_action',
+      data: <String, Object?>{
+        'action': action.name,
+        ..._runtimeSnapshot(),
+      },
+    );
+    _backgroundDrainEntered = false;
+    await ref
+        .read(backgroundAiServiceBridgeProvider)
+        .stopBackgroundDrainNotification(stopReason: action.name);
+    switch (action) {
+      case BackgroundAiServiceAction.pause:
+        await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
+        break;
+      case BackgroundAiServiceAction.stop:
+        await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
+        await ref.read(unloadAiRuntimeControlProvider)();
+        break;
+    }
   }
 
   @override

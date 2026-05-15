@@ -623,7 +623,8 @@ class _InboxHeroSliver extends ConsumerWidget {
       workStatus: workStatus,
     );
     final runtimeActive =
-        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
+        runtimeControlPresentation.statusKind !=
+        AiRuntimeControlStatusKind.unloaded;
     final runtimeBadgeLabel = runtimeActive
         ? coolingStatus.isVisible &&
                 coolingStatus.kind != AiCoolingStatusKind.quickBreak
@@ -673,14 +674,19 @@ class _InboxHeroSliver extends ConsumerWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compactHeader = constraints.maxWidth < 360;
-              final availableTitleWidth =
-                  constraints.maxWidth - 36 - 10 - (runtimeControlPresentation.hasAction ? 50 : 0);
-              final runtimeControl = _InboxRuntimeControl(
-                presentation: runtimeControlPresentation,
-                onPressed: runtimeControlPresentation.hasAction
-                    ? () => onRuntimeAction(runtimeControlPresentation.action)
-                    : null,
-              );
+              final runtimeControl = runtimeControlPresentation.hasAction
+                  ? _InboxRuntimeControl(
+                      presentation: runtimeControlPresentation,
+                      coolingStatus: coolingStatus,
+                      onPressed: () =>
+                          onRuntimeAction(runtimeControlPresentation.action),
+                    )
+                  : null;
+              final availableTitleWidth = constraints.maxWidth -
+                  36 -
+                  10 -
+                  50 -
+                  (runtimeControl == null ? 0 : 34);
               const menuButton = AppIconActionButton(
                 key: ValueKey('inbox-settings-menu'),
                 icon: Icons.menu_rounded,
@@ -702,9 +708,7 @@ class _InboxHeroSliver extends ConsumerWidget {
                             maxTitleWidth: availableTitleWidth
                                 .clamp(120.0, constraints.maxWidth)
                                 .toDouble(),
-                            titleTrailing: runtimeControlPresentation.hasAction
-                                ? runtimeControl
-                                : null,
+                            titleTrailing: runtimeControl,
                             badges: heroBadges,
                           ),
                         ),
@@ -723,9 +727,7 @@ class _InboxHeroSliver extends ConsumerWidget {
                       maxTitleWidth: availableTitleWidth
                           .clamp(120.0, constraints.maxWidth)
                           .toDouble(),
-                      titleTrailing: runtimeControlPresentation.hasAction
-                          ? runtimeControl
-                          : null,
+                      titleTrailing: runtimeControl,
                       badges: heroBadges,
                     ),
                   ),
@@ -808,10 +810,18 @@ class _InboxQueuePanelSliver extends ConsumerWidget {
               residency: AiRuntimeResidency.unloaded,
               backgroundQueuePaused: false,
             );
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     final retryableAiNotes =
         ref.watch(inboxRetryableActivityCountProvider).valueOrNull ?? 0;
+    final runtimeControlPresentation = deriveAiRuntimeControlPresentation(
+      controlStatus: runtimeControlStatus,
+      coolingStatus: coolingStatus,
+      queueStatus: queueStatus,
+      workStatus: workStatus,
+    );
     final runtimeActive =
-        runtimeControlStatus.residency != AiRuntimeResidency.unloaded;
+        runtimeControlPresentation.statusKind !=
+        AiRuntimeControlStatusKind.unloaded;
     final hasPendingRuntimeWork =
         (queueStatus?.activeCount ?? 0) > 0 || (queueStatus?.queuedCount ?? 0) > 0;
     final width = MediaQuery.sizeOf(context).width;
@@ -1353,41 +1363,67 @@ class _HeaderBadge extends StatelessWidget {
 class _InboxRuntimeControl extends StatelessWidget {
   const _InboxRuntimeControl({
     required this.presentation,
+    required this.coolingStatus,
     this.onPressed,
   });
 
   final AiRuntimeControlPresentation presentation;
+  final AiCoolingStatus coolingStatus;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final actionLabel = presentation.hasAction
+    final tooltipLabel = presentation.hasAction
         ? localizedAiRuntimeActionLabel(context, presentation.action)
-        : null;
-    final actionIcon = switch (presentation.action) {
-      AiRuntimeControlAction.load => Icons.play_arrow_rounded,
-      AiRuntimeControlAction.unload => Icons.eject_rounded,
-      AiRuntimeControlAction.pauseQueue => Icons.pause_rounded,
-      AiRuntimeControlAction.resumeQueue => Icons.play_arrow_rounded,
-      AiRuntimeControlAction.none => Icons.hourglass_disabled_rounded,
-    };
-    final iconColor = switch (presentation.action) {
-      AiRuntimeControlAction.load => AppTheme.primary,
-      AiRuntimeControlAction.resumeQueue => AppTheme.primary,
-      AiRuntimeControlAction.pauseQueue => Colors.orangeAccent,
-      AiRuntimeControlAction.unload =>
-        AppTheme.mutedTextColor(context, opacity: 0.92),
-      AiRuntimeControlAction.none =>
-        AppTheme.mutedTextColor(context, opacity: 0.58),
-    };
-    if (!presentation.hasAction) {
-      return const SizedBox.shrink();
-    }
+        : _runtimeStatusTooltipLabel(context, presentation, coolingStatus);
+    final actionIcon = presentation.hasAction
+        ? switch (presentation.action) {
+            AiRuntimeControlAction.load => Icons.play_arrow_rounded,
+            AiRuntimeControlAction.unload => Icons.eject_rounded,
+            AiRuntimeControlAction.pauseQueue => Icons.pause_rounded,
+            AiRuntimeControlAction.resumeQueue => Icons.play_arrow_rounded,
+            AiRuntimeControlAction.none => Icons.hourglass_disabled_rounded,
+          }
+        : switch (presentation.statusKind) {
+            AiRuntimeControlStatusKind.cooling =>
+              localizedAiCoolingIcon(coolingStatus),
+            AiRuntimeControlStatusKind.resting =>
+              Icons.power_settings_new_rounded,
+            AiRuntimeControlStatusKind.loading => Icons.hourglass_top_rounded,
+            AiRuntimeControlStatusKind.unloading => Icons.eject_rounded,
+            AiRuntimeControlStatusKind.loaded => Icons.auto_awesome_rounded,
+            AiRuntimeControlStatusKind.unloaded =>
+              Icons.hourglass_disabled_rounded,
+          };
+    final iconColor = presentation.hasAction
+        ? switch (presentation.action) {
+            AiRuntimeControlAction.load => AppTheme.primary,
+            AiRuntimeControlAction.resumeQueue => AppTheme.primary,
+            AiRuntimeControlAction.pauseQueue => Colors.orangeAccent,
+            AiRuntimeControlAction.unload =>
+              AppTheme.mutedTextColor(context, opacity: 0.92),
+            AiRuntimeControlAction.none =>
+              AppTheme.mutedTextColor(context, opacity: 0.58),
+          }
+        : switch (presentation.statusKind) {
+            AiRuntimeControlStatusKind.cooling => Colors.orangeAccent,
+            AiRuntimeControlStatusKind.resting =>
+              AppTheme.mutedTextColor(context, opacity: 0.72),
+            AiRuntimeControlStatusKind.loading => AppTheme.primary,
+            AiRuntimeControlStatusKind.unloading =>
+              AppTheme.mutedTextColor(context, opacity: 0.72),
+            AiRuntimeControlStatusKind.loaded => AppTheme.primary,
+            AiRuntimeControlStatusKind.unloaded =>
+              AppTheme.mutedTextColor(context, opacity: 0.58),
+          };
+    final affordanceAlpha = presentation.hasAction ? 0.12 : 0.08;
+    final borderAlpha = presentation.hasAction ? 0.26 : 0.16;
     return Tooltip(
-      message: actionLabel!,
+      message: tooltipLabel,
       child: Semantics(
-        button: true,
-        label: actionLabel,
+        button: presentation.hasAction,
+        enabled: presentation.hasAction,
+        label: tooltipLabel,
         child: Material(
           key: const ValueKey('inbox-runtime-control'),
           color: Colors.transparent,
@@ -1406,9 +1442,9 @@ class _InboxRuntimeControl extends StatelessWidget {
                   height: 28,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: iconColor.withValues(alpha: 0.12),
+                    color: iconColor.withValues(alpha: affordanceAlpha),
                     border: Border.all(
-                      color: iconColor.withValues(alpha: 0.26),
+                      color: iconColor.withValues(alpha: borderAlpha),
                     ),
                   ),
                   child: Icon(
@@ -1424,6 +1460,27 @@ class _InboxRuntimeControl extends StatelessWidget {
       ),
     );
   }
+}
+
+String _runtimeStatusTooltipLabel(
+  BuildContext context,
+  AiRuntimeControlPresentation presentation,
+  AiCoolingStatus coolingStatus,
+) {
+  if (presentation.statusKind == AiRuntimeControlStatusKind.loaded &&
+      presentation.statusLabel != 'AI loaded') {
+    return presentation.reason == null
+        ? presentation.statusLabel
+        : '${presentation.statusLabel}: ${presentation.reason!}';
+  }
+  final localizedStatus = localizedAiRuntimeStatusLabel(
+    context,
+    presentation,
+    coolingStatus: coolingStatus,
+  );
+  return presentation.reason == null
+      ? localizedStatus
+      : '$localizedStatus: ${presentation.reason!}';
 }
 
 class _InboxSectionHeader extends StatelessWidget {
@@ -1474,6 +1531,8 @@ class _AiActivityCard extends ConsumerWidget {
     onBuildReported?.call();
     final theme = Theme.of(context);
     final coolingStatus = ref.watch(aiCoolingStatusProvider);
+    final queueStatus = ref.watch(aiNoteQueueStatusProvider).valueOrNull;
+    final workStatus = ref.watch(aiRuntimeWorkStatusProvider).valueOrNull;
     final runtimeControlStatus =
         ref.watch(aiRuntimeControlStatusProvider).valueOrNull ??
             const AiRuntimeControlStatus(
@@ -1485,6 +1544,8 @@ class _AiActivityCard extends ConsumerWidget {
       note: note,
       coolingStatus: coolingStatus,
       runtimeControlStatus: runtimeControlStatus,
+      queueStatus: queueStatus,
+      workStatus: workStatus,
     );
     return GlassCard(
       padding: const EdgeInsets.all(12),

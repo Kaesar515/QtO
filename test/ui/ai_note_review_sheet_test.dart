@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -196,6 +198,71 @@ void main() {
 
     expect(find.text('Cooling down'), findsWidgets);
     expect(find.text('AI is working on this note'), findsNothing);
+
+    await cleanupWidgetTest(tester);
+  });
+
+  testWidgets(
+      'AiNoteReviewSheet does not show unloaded status while note work is active',
+      (tester) async {
+    final note = _testNote(
+      id: 191,
+      title: 'Review active note',
+      originalText: 'messy note text',
+      refinedText: 'Clean note text.',
+      aiStatus: AiNoteStatus.processing,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          noteSuggestionsProvider(
+            (noteId: note.id, noteRevision: note.aiRevision),
+          ).overrideWith((ref) => Stream.value(const <AiSuggestionEntry>[])),
+          aiNoteQueueStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiNoteQueueStatus(
+                queuedCount: 0,
+                activeCount: 1,
+                maxQueuedCount: 32,
+                activeNoteId: 191,
+                activeStage: 'extract_actions',
+              ),
+            ),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[AiWorkType.noteRefine],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeControlStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiRuntimeControlStatus(
+                residency: AiRuntimeResidency.unloaded,
+                backgroundQueuePaused: false,
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: AiNoteReviewSheet(note: note),
+          ),
+        ),
+      ),
+    );
+    await pumpTestFrames(tester);
+
+    expect(find.text('AI unloaded'), findsNothing);
+    expect(find.text('AI is working on this note'), findsOneWidget);
 
     await cleanupWidgetTest(tester);
   });

@@ -111,6 +111,62 @@ void main() {
     );
   });
 
+  test('app session recovery preserves hidden background drain truth', () async {
+    final tempDir = Directory.systemTemp.createTempSync(
+      'mindflow_app_session_hidden_drain_test_',
+    );
+    _mockPathProvider(tempDir.path);
+    addTearDown(() async {
+      _clearMockPathProvider();
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final diagnostics = AppDiagnosticsService.instance;
+    _resetDiagnosticsContext(diagnostics);
+    diagnostics.setDeviceContext(const <String, Object?>{
+      'processSessionId': 'session-a',
+      'processId': 111,
+      'model': 'SM-S908B',
+    });
+    diagnostics.setAppSessionContext(const <String, Object?>{
+      'hiddenBackgroundDrainActive': true,
+      'hiddenBackgroundDrainReason': 'app_hidden',
+      'hiddenBackgroundDrainStartedAt': '2026-05-14T15:39:00.000000',
+      'hiddenBackgroundDrainStopReason': 'memory_pressure',
+      'hiddenBackgroundDrainStoppedAt': '2026-05-14T15:39:30.000000',
+    });
+    await diagnostics.recordAppSessionSnapshot(
+      phase: 'background_drain_stopped',
+      data: const <String, Object?>{
+        'lastLifecycleState': 'hidden',
+        'queueDepth': 1,
+      },
+    );
+
+    diagnostics.setDeviceContext(const <String, Object?>{
+      'processSessionId': 'session-b',
+      'processId': 222,
+      'model': 'SM-S908B',
+    });
+    final recovered = await diagnostics.recoverPreviousAppSessionSnapshot();
+
+    expect(recovered, isNotNull);
+    final previousSnapshot =
+        recovered!['previousSnapshot'] as Map<String, Object?>;
+    expect(previousSnapshot['hiddenBackgroundDrainActive'], isTrue);
+    expect(previousSnapshot['hiddenBackgroundDrainReason'], 'app_hidden');
+    expect(
+      previousSnapshot['hiddenBackgroundDrainStopReason'],
+      'memory_pressure',
+    );
+    expect(
+      previousSnapshot['hiddenBackgroundDrainStoppedAt'],
+      '2026-05-14T15:39:30.000000',
+    );
+  });
+
   test('app session recovery classifies process restart when pid changes',
       () async {
     final tempDir = Directory.systemTemp.createTempSync(

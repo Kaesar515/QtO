@@ -322,4 +322,42 @@ void main() {
     expect(find.byType(LayoutBuilder), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('NoteCard grid mode drops card shadow under active queue pressure',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Queued grid note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                performanceMode: NoteCardPerformanceMode.queueActive,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    final decoratedBox = tester.widget<DecoratedBox>(
+      find.byType(DecoratedBox).first,
+    );
+    final decoration = decoratedBox.decoration as BoxDecoration;
+
+    expect(decoration.boxShadow, isEmpty);
+  });
 }

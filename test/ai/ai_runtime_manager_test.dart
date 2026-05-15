@@ -438,6 +438,19 @@ void main() {
         isFalse,
       );
     });
+
+    test(
+        'treats completed note results with no usable output as runtime issues',
+        () {
+      expect(
+        aiNoteFailureCountsAsRuntimeFailure(
+          AiProcessResult.fromActionExtractionResponse(
+            '{"stage":"completed","suggestions":[]}',
+          ),
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('aiNoteRuntimeFailureCountIsDegraded', () {
@@ -1524,6 +1537,68 @@ void main() {
       );
     });
 
+    test(
+        'hidden Android drain forces CPU note routing even when Vulkan is selected',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_hidden_drain_cpu_route_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.success(
+          refinedText: 'done',
+          suggestions: const [],
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        isAndroidRuntimeOverride: true,
+      );
+
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaVulkan,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaVulkan],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+
+      await manager.setHiddenBackgroundDrainActive(true, 'app_hidden');
+      await manager.processNote('hello');
+
+      expect(engine.lastProcessNoteBackendType, AiBackendType.llamaCpu);
+      expect(
+        engine.lastProcessNoteRuntimeProfile,
+        startsWith('background_low_impact'),
+      );
+      expect(
+        manager.currentPerformanceDiagnostics()['hiddenBackgroundDrainActive'],
+        isTrue,
+      );
+    });
+
     test('processNote releases the runtime after the note path goes idle',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
@@ -1581,6 +1656,62 @@ void main() {
         manager.currentRuntimeControlStatus.residency.name,
         'unloaded',
       );
+    });
+
+    test(
+        'manual runtime-changing actions are rejected while hidden drain is active',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_hidden_drain_manual_block_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.setHiddenBackgroundDrainActive(true, 'app_hidden');
+
+      Future<void> expectHiddenDrainBlocked(Future<void> future) async {
+        await expectLater(
+          future,
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.toString(),
+              'message',
+              contains('Hidden background drain is active right now.'),
+            ),
+          ),
+        );
+      }
+
+      await expectHiddenDrainBlocked(
+        manager.setLiteRtExecutorPreference(AiLiteRtExecutorPreference.gpu),
+      );
+      await expectHiddenDrainBlocked(manager.runBenchmarkNow());
+      await expectHiddenDrainBlocked(manager.recheckCompatibility());
     });
 
     test('currentPerformanceDiagnostics exposes note attribution fields at rest',
@@ -1756,6 +1887,162 @@ void main() {
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
       expect(activeModel!.installState, AiModelInstallState.notDownloaded);
+    });
+
+    test(
+        'initialize does not immediately warm or auto-calibrate on first launch',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        autoScheduleStartupMaintenanceOverride: false,
+      );
+
+      await manager.initialize();
+
+      expect(engine.warmModelCalls, 0);
+      expect(engine.benchmarkRuntimeProfiles, isEmpty);
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      final selection = await repository.getSelection(
+        deviceKey: manager.deviceKey,
+        modelId: activeModel!.modelId,
+      );
+      expect(selection, isNotNull);
+      expect(
+        selection!.calibrationState,
+        AiCalibrationState.neverRun.value,
+      );
+    });
+
+    test('startup maintenance waits for the initial quiet window', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_quiet_window_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        startupMaintenanceInitialDelayOverride: Duration.zero,
+        startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
+        startupMaintenanceInteractionQuietPeriodOverride: const Duration(
+          milliseconds: 120,
+        ),
+        startupMaintenanceCalibrationQuietPeriodOverride: const Duration(
+          milliseconds: 120,
+        ),
+        autoScheduleStartupMaintenanceOverride: true,
+      );
+
+      await manager.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(engine.warmModelCalls, 0);
+
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('recent interaction extends the startup maintenance gate', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_interaction_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        startupMaintenanceInitialDelayOverride: Duration.zero,
+        startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
+        startupMaintenanceInteractionQuietPeriodOverride: const Duration(
+          milliseconds: 120,
+        ),
+        startupMaintenanceCalibrationQuietPeriodOverride: const Duration(
+          milliseconds: 120,
+        ),
+        autoScheduleStartupMaintenanceOverride: true,
+      );
+
+      await manager.initialize();
+      manager.recordUserInteraction(reason: 'test_recent_navigation');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(engine.warmModelCalls, 0);
+
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('first-launch calibration waits longer than ordinary warmup', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_calibration_quiet_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        startupMaintenanceInitialDelayOverride: Duration.zero,
+        startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
+        startupMaintenanceInteractionQuietPeriodOverride: const Duration(
+          milliseconds: 80,
+        ),
+        startupMaintenanceCalibrationQuietPeriodOverride: const Duration(
+          milliseconds: 220,
+        ),
+        autoScheduleStartupMaintenanceOverride: true,
+      );
+
+      await manager.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(engine.benchmarkRuntimeProfiles, isEmpty);
+
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(engine.benchmarkRuntimeProfiles, isNotEmpty);
     });
 
     test(
@@ -2700,6 +2987,174 @@ void main() {
       expect(third.error, contains('short reset'));
       expect(engine.processNoteCalls, 2);
     });
+
+    test(
+        'processNote rests the runtime immediately after a timeout that did not stop cleanly',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_rest_after_stuck_timeout_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.failure(
+          stage: 'timeout',
+          error:
+              'AI note processing timed out and cancellation did not finish.',
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      final first = await manager.processNote('one');
+      await Future<void>.delayed(Duration.zero);
+      final second = await manager.processNote('two');
+
+      expect(first.stage, 'timeout');
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isTrue);
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(second.stage, 'runtime_resting');
+      expect(second.error, contains('short reset'));
+      expect(engine.processNoteCalls, 1);
+    });
+
+    test(
+        'processNote returns runtime resting after repeated completed note failures with empty output',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_rest_after_empty_completed_results_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.fromActionExtractionResponse(
+          '{"stage":"completed","suggestions":[]}',
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      final first = await manager.processNote('one');
+      final second = await manager.processNote('two');
+      await Future<void>.delayed(Duration.zero);
+      final third = await manager.processNote('three');
+
+      expect(first.stage, 'completed');
+      expect(first.isSuccess, isFalse);
+      expect(second.stage, 'completed');
+      expect(second.isSuccess, isFalse);
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isTrue);
+      expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
+      expect(third.stage, 'runtime_resting');
+      expect(third.error, contains('short reset'));
+      expect(engine.processNoteCalls, 2);
+    });
+
+    test(
+        'processNote does not enter runtime resting after one compact action-extract completed failure',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_rest_after_compact_action_extract_failure_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResults.addAll(<AiProcessResult>[
+          AiProcessResult.fromActionExtractionResponse(
+            '{"stage":"completed","suggestions":[{"type":"task","text":"Call Sara"}]}',
+          ),
+          AiProcessResult.success(refinedText: 'Recovered note'),
+        ]);
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      final first = await manager.processNote('one');
+      final second = await manager.processNote('two');
+
+      expect(first.stage, 'completed');
+      expect(first.isSuccess, isFalse);
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isFalse);
+      expect(engine.unloadCurrentModelCalls, 0);
+      expect(second.stage, 'completed');
+      expect(second.isSuccess, isTrue);
+      expect(engine.processNoteCalls, 2);
+    });
   });
 
   group('AiRuntimeRepository note route policy', () {
@@ -2991,6 +3446,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
   String? lastProcessChatRuntimeProfile;
+  AiBackendType? lastProcessNoteBackendType;
   String? lastProcessNoteRuntimeProfile;
   AiBackendType? lastProcessChatStreamBackendType;
   String? lastProcessChatStreamModelFileName;
@@ -3005,6 +3461,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   Object? processChatError;
   Object? processNoteError;
   AiProcessResult? processNoteResult;
+  final List<AiProcessResult> processNoteResults = <AiProcessResult>[];
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -3069,10 +3526,14 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     Duration? cancelDrainTimeout,
   }) async {
     processNoteCalls++;
+    lastProcessNoteBackendType = backendType;
     lastProcessNoteRuntimeProfile = runtimeProfileOverride;
     final error = processNoteError;
     if (error != null) {
       throw error;
+    }
+    if (processNoteResults.isNotEmpty) {
+      return processNoteResults.removeAt(0);
     }
     return processNoteResult ??
         AiProcessResult.failure(stage: 'test', error: 'not used');

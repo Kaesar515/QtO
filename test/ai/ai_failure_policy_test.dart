@@ -40,6 +40,19 @@ void main() {
         isFalse,
       );
     });
+
+    test('does not retry severe stuck-timeout failures', () {
+      final result = AiProcessResult.failure(
+        stage: 'timeout',
+        error:
+            'AI note processing exceeded the note time budget and did not stop cleanly.',
+      );
+
+      expect(
+        AiFailurePolicy.shouldRetryOnce(result, attempt: 0),
+        isFalse,
+      );
+    });
   });
 
   group('AiFailurePolicy.friendlyFailureMessage', () {
@@ -71,6 +84,23 @@ void main() {
           hasExplicitCommand: false,
         ),
         'AI note runtime is struggling on this device right now and could not finish this note. Try again.',
+      );
+    });
+
+    test('surfaces runtime rest clearly after a severe timeout lane trips rest',
+        () {
+      final result = AiProcessResult.failure(
+        stage: 'runtime_resting',
+        error:
+            'QtO is resting the AI runtime after a note timeout did not stop cleanly.',
+      );
+
+      expect(
+        AiFailurePolicy.friendlyFailureMessage(
+          result,
+          hasExplicitCommand: false,
+        ),
+        'AI runtime is resetting after the last note problem. Try again in a moment.',
       );
     });
   });

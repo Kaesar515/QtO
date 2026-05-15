@@ -62,6 +62,18 @@ class AiRuntimeControlPresentation {
   bool get hasAction => action != AiRuntimeControlAction.none && actionLabel != null;
 }
 
+bool aiRuntimeHasActiveNoteWork({
+  AiNoteQueueStatus? queueStatus,
+  AiWorkSchedulerStatus? workStatus,
+}) {
+  if ((queueStatus?.activeCount ?? 0) > 0) {
+    return true;
+  }
+  final activeTypes = workStatus?.activeWorkTypes ?? const <AiWorkType>[];
+  return activeTypes.contains(AiWorkType.noteRefine) ||
+      activeTypes.contains(AiWorkType.noteRetry);
+}
+
 AiRuntimeControlPresentation deriveAiRuntimeControlPresentation({
   required AiRuntimeControlStatus controlStatus,
   required AiCoolingStatus coolingStatus,
@@ -72,6 +84,10 @@ AiRuntimeControlPresentation deriveAiRuntimeControlPresentation({
   final hasBusyInteractive = activeTypes.contains(AiWorkType.chatInteractive);
   final hasBusyMaintenance = activeTypes.contains(AiWorkType.benchmark) ||
       activeTypes.contains(AiWorkType.warmup);
+  final hasBusyNote = aiRuntimeHasActiveNoteWork(
+    queueStatus: queueStatus,
+    workStatus: workStatus,
+  );
   final hasHotCooldown =
       coolingStatus.kind == AiCoolingStatusKind.hot ||
       coolingStatus.kind == AiCoolingStatusKind.critical;
@@ -116,7 +132,7 @@ AiRuntimeControlPresentation deriveAiRuntimeControlPresentation({
   }
 
   if (controlStatus.residency == AiRuntimeResidency.loaded) {
-    final statusLabel = hasBusyInteractive || hasBusyMaintenance
+    final statusLabel = hasBusyInteractive || hasBusyMaintenance || hasBusyNote
         ? 'AI busy'
         : controlStatus.backgroundQueuePaused
             ? 'AI paused'
@@ -127,6 +143,14 @@ AiRuntimeControlPresentation deriveAiRuntimeControlPresentation({
       action: AiRuntimeControlAction.unload,
       actionLabel: 'Unload AI',
       reason: controlStatus.backgroundPauseReason,
+    );
+  }
+
+  if (hasBusyNote) {
+    return const AiRuntimeControlPresentation(
+      statusKind: AiRuntimeControlStatusKind.loaded,
+      statusLabel: 'AI busy',
+      action: AiRuntimeControlAction.none,
     );
   }
 

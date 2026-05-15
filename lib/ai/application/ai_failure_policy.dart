@@ -24,6 +24,11 @@ class AiFailurePolicy {
           error.contains('[route=')) {
         return false;
       }
+      if ((result.stage == 'timeout' || result.stage == 'cancelled') &&
+          (error.contains('cancellation did not finish') ||
+              error.contains('did not stop cleanly'))) {
+        return false;
+      }
       return true;
     }
 
@@ -66,12 +71,13 @@ class AiFailurePolicy {
       return 'AI note runtime is struggling on this device right now and could not finish this note. Try again.';
     }
 
-    if (lowerError.contains('timeout')) {
-      return 'AI took too long to answer. Try again.';
-    }
-
     switch (result.stage) {
+      case 'runtime_resting':
+        return 'AI runtime is resetting after the last note problem. Try again in a moment.';
       case 'timeout':
+        if (lowerError.contains('timeout')) {
+          return 'AI took too long to answer. Try again.';
+        }
         return 'AI took too long to refine this note. The original note was kept.';
       case 'cancelled':
         return 'AI stopped before it could finish this note. Try again.';

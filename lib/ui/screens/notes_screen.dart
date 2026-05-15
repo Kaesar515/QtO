@@ -67,13 +67,38 @@ final activeNoteViewSnapshotProvider =
   }).distinct();
 });
 
+final activeNoteSourceOrderIdsProvider = StreamProvider.autoDispose<List<int>>((
+  ref,
+) {
+  return ref
+      .watch(activeNotesProvider.stream)
+      .map((notes) => notes.map((note) => note.id).toList(growable: false))
+      .distinct(listEquals);
+});
+
 final visibleOrderedNoteSectionsProvider = Provider.autoDispose
     .family<_VisibleOrderedNoteSections, _NotesSortMode>((ref, sortMode) {
-  final snapshot = ref.watch(activeNoteViewSnapshotProvider).valueOrNull;
-  if (snapshot == null) {
-    return const _VisibleOrderedNoteSections.empty();
-  }
   final query = ref.watch(searchQueryProvider).trim().toLowerCase();
+  return ref.watch(
+    activeNoteViewSnapshotProvider.select((value) {
+      final snapshot = value.asData?.value;
+      if (snapshot == null) {
+        return const _VisibleOrderedNoteSections.empty();
+      }
+      return _buildVisibleOrderedNoteSections(
+        snapshot: snapshot,
+        query: query,
+        sortMode: sortMode,
+      );
+    }),
+  );
+});
+
+_VisibleOrderedNoteSections _buildVisibleOrderedNoteSections({
+  required _ActiveNoteViewSnapshot snapshot,
+  required String query,
+  required _NotesSortMode sortMode,
+}) {
   final visibleNotes = snapshot.notesById.values.where((note) {
     if (query.isEmpty) {
       return true;
@@ -106,7 +131,7 @@ final visibleOrderedNoteSectionsProvider = Provider.autoDispose
         .map((note) => note.id)
         .toList(growable: false),
   );
-});
+}
 
 final noteCardViewDataProvider =
     Provider.autoDispose.family<_NoteCardViewData?, int>((ref, noteId) {
@@ -114,6 +139,23 @@ final noteCardViewDataProvider =
     activeNoteViewSnapshotProvider.select(
       (value) => value.asData?.value.notesById[noteId],
     ),
+  );
+});
+
+final noteCardAttachmentPathsProvider =
+    Provider.autoDispose.family<_NoteAttachmentPathSnapshot, int>((ref, noteId) {
+  return ref.watch(
+    noteAttachmentsByNoteProvider.select((value) {
+      final attachments = value.asData?.value[noteId];
+      if (attachments == null || attachments.isEmpty) {
+        return const _NoteAttachmentPathSnapshot.empty();
+      }
+      return _NoteAttachmentPathSnapshot(
+        attachments
+            .map((attachment) => attachment.filePath)
+            .toList(growable: false),
+      );
+    }),
   );
 });
 
@@ -315,7 +357,7 @@ class _NoteCardViewData {
     required this.title,
     required this.originalText,
     required this.refinedText,
-    required this.tags,
+    required this.tagPreview,
     required this.isPinned,
     required this.aiStatus,
     required this.colorIndex,
@@ -331,7 +373,7 @@ class _NoteCardViewData {
       title: note.title,
       originalText: note.originalText,
       refinedText: note.refinedText,
-      tags: note.tags,
+      tagPreview: _buildNoteTagPreview(note.tags),
       isPinned: note.isPinned,
       aiStatus: note.aiStatus,
       colorIndex: note.colorIndex,
@@ -346,7 +388,7 @@ class _NoteCardViewData {
   final String title;
   final String originalText;
   final String? refinedText;
-  final String? tags;
+  final List<String> tagPreview;
   final bool isPinned;
   final String aiStatus;
   final int? colorIndex;
@@ -363,7 +405,7 @@ class _NoteCardViewData {
           other.title == title &&
           other.originalText == originalText &&
           other.refinedText == refinedText &&
-          other.tags == tags &&
+          listEquals(other.tagPreview, tagPreview) &&
           other.isPinned == isPinned &&
           other.aiStatus == aiStatus &&
           other.colorIndex == colorIndex &&
@@ -378,7 +420,7 @@ class _NoteCardViewData {
         title,
         originalText,
         refinedText,
-        tags,
+        Object.hashAll(tagPreview),
         isPinned,
         aiStatus,
         colorIndex,
@@ -387,6 +429,31 @@ class _NoteCardViewData {
         updatedAt,
         manualOrder,
       );
+}
+
+List<String> _buildNoteTagPreview(String? rawTags) {
+  final decoded = decodeStoredLabels(rawTags);
+  if (decoded.isEmpty) {
+    return const <String>[];
+  }
+  return decoded.take(3).toList(growable: false);
+}
+
+@immutable
+class _NoteAttachmentPathSnapshot {
+  const _NoteAttachmentPathSnapshot(this.paths);
+
+  const _NoteAttachmentPathSnapshot.empty() : paths = const <String>[];
+
+  final List<String> paths;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NoteAttachmentPathSnapshot && listEquals(other.paths, paths);
+
+  @override
+  int get hashCode => Object.hashAll(paths);
 }
 
 @immutable
@@ -1105,8 +1172,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     }
     return switch (_renderMode) {
       _NotesRenderMode.normal => 1100,
-      _NotesRenderMode.queueActive => 900,
-      _NotesRenderMode.queueHot => 900,
+      _NotesRenderMode.queueActive => 800,
+      _NotesRenderMode.queueHot => 550,
     };
   }
 
@@ -1143,7 +1210,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     });
     _recordScreenBuild();
     _reportNotesScreenBuild(ref, 'screen');
-    final noteViewsAsync = ref.watch(activeNoteViewSnapshotProvider);
+    final sourceOrderIdsAsync = ref.watch(activeNoteSourceOrderIdsProvider);
     final visibleSections = ref.watch(visibleOrderedNoteSectionsProvider(_sortMode));
     final noteBackendLabel = ref.watch(noteBackendLabelProvider);
     final query = ref.watch(searchQueryProvider);
@@ -1172,8 +1239,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 ),
                 _buildPinnedLabelsBar(context),
                 Expanded(
-                  child: noteViewsAsync.when(
-                    data: (snapshot) {
+                  child: sourceOrderIdsAsync.when(
+                    data: (sourceOrderIds) {
                       if (visibleSections.isEmpty) {
                         return _EmptyNotesState(
                           query: query,
@@ -1191,7 +1258,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                               ..._buildNoteSectionSlivers(
                                 context: context,
                                 screenPadding: screenPadding,
-                                allNoteIds: snapshot.sourceOrderIds,
+                                allNoteIds: sourceOrderIds,
                                 sectionNoteIds: visibleSections.pinnedIds,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
@@ -1213,7 +1280,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                               ..._buildNoteSectionSlivers(
                                 context: context,
                                 screenPadding: screenPadding,
-                                allNoteIds: snapshot.sourceOrderIds,
+                                allNoteIds: sourceOrderIds,
                                 sectionNoteIds: visibleSections.regularIds,
                                 noteBackendLabel: noteBackendLabel,
                                 renderMode: renderMode,
@@ -1587,6 +1654,12 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         viewMode: _viewMode == _NotesViewMode.grid
             ? NoteCardViewMode.grid
             : NoteCardViewMode.list,
+        gridCompactHeader: _viewMode == _NotesViewMode.grid
+            ? width < 170
+            : null,
+        gridCompactActions: _viewMode == _NotesViewMode.grid
+            ? width < 210
+            : null,
         noteBackendLabel: noteBackendLabel,
         renderMode: renderMode,
         dragging: dragging,
@@ -2408,6 +2481,8 @@ class _ScopedNoteCard extends ConsumerWidget {
     required this.onDelete,
     required this.onReviewAi,
     required this.onAiStatusTap,
+    required this.gridCompactHeader,
+    required this.gridCompactActions,
     this.dragHandle,
   });
 
@@ -2428,6 +2503,8 @@ class _ScopedNoteCard extends ConsumerWidget {
   final VoidCallback onDelete;
   final VoidCallback onReviewAi;
   final VoidCallback onAiStatusTap;
+  final bool? gridCompactHeader;
+  final bool? gridCompactActions;
   final Widget? dragHandle;
 
   @override
@@ -2438,14 +2515,7 @@ class _ScopedNoteCard extends ConsumerWidget {
     }
     _reportNotesScreenBuild(ref, 'note:${note.id}');
     onBuildReported();
-    final attachments = ref.watch(
-      noteAttachmentsByNoteProvider.select(
-        (value) => value.asData?.value[note.id] ?? const <NoteAttachment>[],
-      ),
-    );
-    final labelColorDefaults =
-        ref.watch(labelColorDefaultsProvider).asData?.value ??
-            const <String, int>{};
+    final attachmentPaths = ref.watch(noteCardAttachmentPathsProvider(note.id));
     final aiFlowLabel = ref.watch(
       noteAiFlowLabelProvider(
         (
@@ -2475,11 +2545,25 @@ class _ScopedNoteCard extends ConsumerWidget {
     final pendingSuggestionCount =
         ref.watch(pendingSuggestionCountForVisibleNoteProvider(note.id));
     final showOriginal = resolveShowOriginal(note);
-    final colorIndex = note.colorIndex ??
-        ref.read(notesRepositoryProvider).resolveDefaultColorForLabels(
-              decodeStoredLabels(note.tags),
-              colorDefaults: labelColorDefaults,
-            );
+    int? colorIndex = note.colorIndex;
+    if (colorIndex == null && note.tagPreview.isNotEmpty) {
+      final labelColorDefaults =
+          ref.watch(labelColorDefaultsProvider).asData?.value ??
+              const <String, int>{};
+      colorIndex = resolveDefaultNoteColorForLabels(
+        note.tagPreview,
+        colorDefaults: labelColorDefaults,
+      );
+    }
+
+    List<NoteAttachment> currentAttachments() {
+      final direct = ref.read(noteAttachmentsProvider(note.id)).valueOrNull;
+      if (direct != null) {
+        return direct;
+      }
+      return ref.read(noteAttachmentsByNoteProvider).valueOrNull?[note.id] ??
+          const <NoteAttachment>[];
+    }
 
     return NoteCard(
       title: note.title,
@@ -2494,17 +2578,17 @@ class _ScopedNoteCard extends ConsumerWidget {
       pendingSuggestionCount: pendingSuggestionCount,
       performanceMode: performanceMode,
       aiIndicatorMode: aiIndicatorMode,
-      attachmentPaths: attachments
-          .map((attachment) => attachment.filePath)
-          .toList(growable: false),
+      gridCompactHeader: gridCompactHeader,
+      gridCompactActions: gridCompactActions,
+      attachmentPaths: attachmentPaths.paths,
       colorIndex: colorIndex,
       isChecklist: note.isChecklist,
-      tags: note.tags,
+      tagPreview: note.tagPreview,
       dragging: dragging,
-      onTap: () => onTap(attachments),
+      onTap: () => onTap(currentAttachments()),
       onLongPressStart: (details) => onLongPressStart(
         details,
-        attachments,
+        currentAttachments(),
         pendingSuggestionCount,
       ),
       onPin: onPin,

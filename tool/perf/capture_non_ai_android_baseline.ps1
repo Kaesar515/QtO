@@ -18,7 +18,17 @@ function Invoke-Adb {
         [switch]$AllowFailure
     )
 
-    $output = & adb @Arguments 2>&1
+    $previousErrorActionPreference = $ErrorActionPreference
+    $previousNativeErrorPreference = $PSNativeCommandUseErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        $output = & adb @Arguments 2>&1
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $previousNativeErrorPreference
+    }
+
     if (-not $AllowFailure -and $LASTEXITCODE -ne 0) {
         throw "adb $($Arguments -join ' ') failed.`n$output"
     }
@@ -259,7 +269,7 @@ try {
             Invoke-Adb -Arguments @("-s", $resolvedSerial, "shell", "rm", "-f", $deviceTracePath) -AllowFailure | Out-Null
             Invoke-Adb -Arguments @(
                 "-s", $resolvedSerial, "shell", "perfetto",
-                "--background-wait",
+                "--background",
                 "-o", $deviceTracePath,
                 "-t", "${TraceDurationSeconds}s",
                 "--app", $PackageName,

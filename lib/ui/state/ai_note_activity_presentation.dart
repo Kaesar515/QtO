@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
+import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
@@ -30,6 +32,8 @@ AiNoteActivityPresentation deriveAiNoteActivityPresentation(
   required Note note,
   required AiCoolingStatus coolingStatus,
   required AiRuntimeControlStatus runtimeControlStatus,
+  AiNoteQueueStatus? queueStatus,
+  AiWorkSchedulerStatus? workStatus,
 }) {
   final theme = Theme.of(context);
   final l10n = appL10n(context);
@@ -39,7 +43,11 @@ AiNoteActivityPresentation deriveAiNoteActivityPresentation(
       status == AiNoteStatus.queued ||
       status == AiNoteStatus.retrying;
   final runtimeUnloaded =
-      runtimeControlStatus.residency == AiRuntimeResidency.unloaded;
+      runtimeControlStatus.residency == AiRuntimeResidency.unloaded &&
+      !aiRuntimeHasActiveNoteWork(
+        queueStatus: queueStatus,
+        workStatus: workStatus,
+      );
   final coolingOverride = coolingStatus.kind == AiCoolingStatusKind.hot ||
       coolingStatus.kind == AiCoolingStatusKind.critical ||
       coolingStatus.kind == AiCoolingStatusKind.quickBreak;

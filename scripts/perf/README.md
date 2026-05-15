@@ -34,5 +34,7 @@ Important:
 - This is the quick baseline path.
 - The more detailed per-flow capture path still lives in:
   - `C:\NoteAppProject\tool\perf\capture_non_ai_android_baseline.ps1`
+- The AI-specific contention capture path now also lives in:
+  - `C:\NoteAppProject\tool\perf\capture_note_ai_android_contention.ps1`
 - Use the quick script first for an overall baseline.
 - Use the `tool\perf` script later when you need per-flow evidence.

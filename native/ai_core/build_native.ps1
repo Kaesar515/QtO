@@ -340,6 +340,27 @@ function Remove-DirectoryRobustly {
     }
 }
 
+function Move-PathRobustly {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [string]$Destination
+    )
+
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
+        try {
+            Move-Item -Path $Path -Destination $Destination -Force
+            return
+        } catch {
+            if ($attempt -ge 7) {
+                throw
+            }
+            Start-Sleep -Milliseconds (400 * ($attempt + 1))
+        }
+    }
+}
+
 Push-Location $ScriptRoot
 try {
     $RuntimeContractPath = Join-Path $ScriptRoot "runtime_contract.json"
@@ -596,9 +617,9 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
     }
 
     if (Test-Path $JNILIBS_DIR) {
-        Move-Item -Path $JNILIBS_DIR -Destination $BACKUP_JNILIBS_DIR -Force
+        Move-PathRobustly -Path $JNILIBS_DIR -Destination $BACKUP_JNILIBS_DIR
     }
-    Move-Item -Path $STAGING_JNILIBS_DIR -Destination $JNILIBS_DIR -Force
+    Move-PathRobustly -Path $STAGING_JNILIBS_DIR -Destination $JNILIBS_DIR
     if (Test-Path $BACKUP_JNILIBS_DIR) {
         Remove-DirectoryRobustly -Path $BACKUP_JNILIBS_DIR
     }
