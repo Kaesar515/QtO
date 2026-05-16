@@ -30,6 +30,7 @@ void main() {
           activeAttempt: 2,
           queuedNoteIds: <int>[2],
         ),
+        thermalState: null,
         noteBackendLabel: 'CPU (llama.cpp)',
       );
 
@@ -47,6 +48,7 @@ void main() {
           activeNoteId: 1,
           queuedNoteIds: <int>[2, 3],
         ),
+        thermalState: null,
         noteBackendLabel: 'CPU (llama.cpp)',
       );
 

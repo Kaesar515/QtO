@@ -276,14 +276,16 @@ class _UiTestRuntimeEngine implements AiRuntimeEngine {
     required String prompt,
     required int maxGenTokens,
     String? runtimeProfileOverride,
-  }) async => <String, dynamic>{'success': true};
+  }) async =>
+      <String, dynamic>{'success': true};
 
   @override
   Future<Map<String, dynamic>> probeBackend({
     String modelFileName = aiActiveModelName,
     required AiBackendType backendType,
     String? runtimeProfileOverride,
-  }) async => <String, dynamic>{'successful': true};
+  }) async =>
+      <String, dynamic>{'successful': true};
 
   @override
   Future<AiProcessResult> processNote(
@@ -294,7 +296,8 @@ class _UiTestRuntimeEngine implements AiRuntimeEngine {
     String? runtimeProfileOverride,
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
-  }) async => AiProcessResult.success(refinedText: 'ok', suggestions: const []);
+  }) async =>
+      AiProcessResult.success(refinedText: 'ok', suggestions: const []);
 
   @override
   Future<String> processChat(
@@ -302,7 +305,8 @@ class _UiTestRuntimeEngine implements AiRuntimeEngine {
     String? modelFileName,
     AiBackendType? backendType,
     String? runtimeProfileOverride,
-  }) async => 'ok';
+  }) async =>
+      'ok';
 
   @override
   Stream<String> processChatStream(
@@ -328,7 +332,8 @@ class _UiTestRuntimeEngine implements AiRuntimeEngine {
     String modelFileName = aiActiveModelName,
     AiBackendType backendType = AiBackendType.llamaCpu,
     String? runtimeProfileOverride,
-  }) async => true;
+  }) async =>
+      true;
 }
 
 class _UiTestManagedModelDownloader implements AiManagedModelDownloader {
@@ -336,7 +341,17 @@ class _UiTestManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
-  }) async => targetPath;
+  }) async =>
+      targetPath;
+}
+
+Note? _noteForId(Iterable<Note> notes, int noteId) {
+  for (final note in notes) {
+    if (note.id == noteId) {
+      return note;
+    }
+  }
+  return null;
 }
 
 void main() {
@@ -381,6 +396,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -390,14 +409,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             aiNoteQueueStatusProvider.overrideWith(
               (ref) => Stream.value(
@@ -667,8 +688,7 @@ void main() {
       final fixedExtentList = find.byType(SliverFixedExtentList);
       expect(fixedExtentList, findsOneWidget);
 
-      final widget =
-          tester.widget<SliverFixedExtentList>(fixedExtentList);
+      final widget = tester.widget<SliverFixedExtentList>(fixedExtentList);
       expect(widget.itemExtent, 220);
 
       await cleanupNotesScreen(tester);
@@ -714,7 +734,8 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
-    testWidgets('grid mode trims cache extent more aggressively under hot queue pressure',
+    testWidgets(
+        'grid mode trims cache extent more aggressively under hot queue pressure',
         (tester) async {
       for (var index = 0; index < 4; index++) {
         await repository.addNote(
@@ -795,6 +816,7 @@ void main() {
       await repository.setLabelDefaultColor('Work', 3);
 
       await pumpNotesScreen(tester);
+      await pumpTestFrames(tester);
 
       final card = tester.widget<NoteCard>(find.byType(NoteCard).first);
       expect(card.colorIndex, 3);
@@ -894,7 +916,8 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
-    testWidgets('reviewing AI suggestions from notes uses draggable sheet route',
+    testWidgets(
+        'reviewing AI suggestions from notes uses draggable sheet route',
         (tester) async {
       final noteId = await repository.addNote(
         'AI note',
@@ -908,10 +931,21 @@ void main() {
           pendingSuggestionCountsByNoteProvider.overrideWith(
             (ref) => Stream.value(<int, int>{noteId: 1}),
           ),
+          pendingSuggestionCountForVisibleNoteProvider.overrideWith(
+            (ref, currentNoteId) => currentNoteId == noteId ? 1 : 0,
+          ),
+          pendingSuggestionCountStreamProvider.overrideWith(
+            (ref, currentNoteId) =>
+                Stream.value(currentNoteId == noteId ? 1 : 0),
+          ),
         ],
       );
+      await pumpTestFrames(tester);
 
-      await tester.tap(find.byIcon(Icons.auto_awesome_rounded));
+      await tester.longPress(find.text('AI note'));
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.text('Review AI suggestions'));
       await pumpTestFrames(tester);
 
       expect(find.byType(DraggableScrollableSheet), findsOneWidget);
@@ -951,6 +985,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -960,14 +998,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             notesScreenBuildObserverProvider.overrideWith(
               (ref) => (target) {
@@ -1009,6 +1049,202 @@ void main() {
       expect(buildCounts['note:2'], greaterThan(0));
       expect(noteBuilds.keys.length, lessThanOrEqualTo(8));
       expect(noteBuilds.values.every((count) => count == 1), isTrue);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'pending suggestion updates surface the review action in note menu',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Review note',
+        'Alpha',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+
+      final buildCounts = <String, int>{};
+      final pendingCountsUpdates = StreamController<Map<int, int>>.broadcast();
+
+      addTearDown(pendingCountsUpdates.close);
+
+      Stream<Map<int, int>> pendingCountsStream() async* {
+        yield const <int, int>{};
+        yield* pendingCountsUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, currentNoteId) =>
+                  Stream.value(_noteForId(repository.notes, currentNoteId)),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, currentNoteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => pendingCountsStream(),
+            ),
+            pendingSuggestionCountForVisibleNoteProvider.overrideWith(
+              (ref, currentNoteId) => ref.watch(
+                pendingSuggestionCountsByNoteProvider.select((value) {
+                  final counts = value.valueOrNull;
+                  return counts?[currentNoteId] ?? 0;
+                }),
+              ),
+            ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, currentNoteId) => pendingCountsStream()
+                  .map((counts) => counts[currentNoteId] ?? 0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            notesScreenBuildObserverProvider.overrideWith(
+              (ref) => (target) {
+                buildCounts[target] = (buildCounts[target] ?? 0) + 1;
+              },
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 0,
+                  activeCount: 0,
+                  maxQueuedCount: 6,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      buildCounts.clear();
+      pendingCountsUpdates.add(<int, int>{noteId: 2});
+      await pumpTestFrames(tester);
+      await pumpTestFrames(tester);
+
+      await tester.longPress(find.text('Review note'));
+      await pumpTestFrames(tester);
+
+      expect(find.text('Review AI suggestions'), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'pending suggestion updates surface the direct review icon on the note card',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Review card note',
+        'Alpha',
+        aiStatus: AiNoteStatus.processing,
+      );
+
+      final pendingCountsUpdates = StreamController<Map<int, int>>.broadcast();
+
+      addTearDown(pendingCountsUpdates.close);
+
+      Stream<Map<int, int>> pendingCountsStream() async* {
+        yield const <int, int>{};
+        yield* pendingCountsUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            activeNotesProvider.overrideWith(
+              (ref) => Stream.value(repository.notes),
+            ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, currentNoteId) =>
+                  Stream.value(_noteForId(repository.notes, currentNoteId)),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, currentNoteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => pendingCountsStream(),
+            ),
+            pendingSuggestionCountForVisibleNoteProvider.overrideWith(
+              (ref, currentNoteId) => ref.watch(
+                pendingSuggestionCountsByNoteProvider.select((value) {
+                  final counts = value.valueOrNull;
+                  return counts?[currentNoteId] ?? 0;
+                }),
+              ),
+            ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, currentNoteId) => pendingCountsStream()
+                  .map((counts) => counts[currentNoteId] ?? 0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 0,
+                  activeCount: 1,
+                  maxQueuedCount: 6,
+                  activeNoteId: 1,
+                  activeStage: 'extract_actions',
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.byTooltip('Review AI suggestions'), findsNothing);
+
+      pendingCountsUpdates.add(<int, int>{noteId: 2});
+      await pumpTestFrames(tester);
+      await pumpTestFrames(tester);
+
+      expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
 
       await cleanupNotesScreen(tester);
     });
@@ -1058,6 +1294,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1067,14 +1307,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             notesScreenBuildObserverProvider.overrideWith(
               (ref) => (target) {
@@ -1154,6 +1396,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1163,14 +1409,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => labelDefaultsStream(),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             notesScreenBuildObserverProvider.overrideWith(
               (ref) => (target) {
@@ -1233,6 +1481,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1242,14 +1494,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             aiNoteQueueStatusProvider.overrideWith(
               (ref) => Stream.value(
@@ -1303,6 +1557,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1312,14 +1570,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             aiNoteQueueStatusProvider.overrideWith(
               (ref) => Stream.value(
@@ -1349,10 +1609,14 @@ void main() {
 
       final cards = tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(cards, isNotEmpty);
-      expect(cards.elementAt(0).performanceMode, NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(2).performanceMode, NoteCardPerformanceMode.normal);
-      expect(cards.elementAt(3).performanceMode, NoteCardPerformanceMode.normal);
+      expect(cards.elementAt(0).performanceMode,
+          NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode,
+          NoteCardPerformanceMode.queueActive);
+      expect(
+          cards.elementAt(2).performanceMode, NoteCardPerformanceMode.normal);
+      expect(
+          cards.elementAt(3).performanceMode, NoteCardPerformanceMode.normal);
 
       await cleanupNotesScreen(tester);
     });
@@ -1395,7 +1659,8 @@ void main() {
       var cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
       expect(cards, isNotEmpty);
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode,
+          NoteCardPerformanceMode.queueActive);
 
       final gesture = await tester.startGesture(tester.getCenter(scrollable));
       await gesture.moveBy(const Offset(0, -160));
@@ -1404,11 +1669,12 @@ void main() {
       cards = tester.widgetList<NoteCard>(find.byType(NoteCard)).toList();
       expect(cards, isNotEmpty);
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(1).performanceMode, NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(1).performanceMode,
+          NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(2).every(
-          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
-        ),
+              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+            ),
         isTrue,
       );
 
@@ -1440,6 +1706,10 @@ void main() {
             activeNotesProvider.overrideWith(
               (ref) => Stream.value(repository.notes),
             ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) =>
+                  Stream.value(_noteForId(repository.notes, noteId)),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1449,14 +1719,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             aiNoteQueueStatusProvider.overrideWith(
               (ref) => Stream.value(
@@ -1530,8 +1802,8 @@ void main() {
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(1).every(
-          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
-        ),
+              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+            ),
         isTrue,
       );
 
@@ -1545,7 +1817,8 @@ void main() {
         await repository.addNote(
           'Pressure note $index',
           'Body $index',
-          aiStatus: index == 0 ? AiNoteStatus.processing : AiNoteStatus.succeeded,
+          aiStatus:
+              index == 0 ? AiNoteStatus.processing : AiNoteStatus.succeeded,
         );
       }
 
@@ -1573,8 +1846,8 @@ void main() {
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(1).every(
-          (card) => card.performanceMode == NoteCardPerformanceMode.normal,
-        ),
+              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+            ),
         isTrue,
       );
 
@@ -1640,7 +1913,8 @@ void main() {
           final scrollable = find.byType(CustomScrollView);
           expect(scrollable, findsOneWidget);
 
-          final gesture = await tester.startGesture(tester.getCenter(scrollable));
+          final gesture =
+              await tester.startGesture(tester.getCenter(scrollable));
           await gesture.moveBy(const Offset(0, -240));
           frameSampler.emit(const <NotesFrameSample>[
             NotesFrameSample(
@@ -1736,6 +2010,11 @@ void main() {
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
             activeNotesProvider.overrideWith((ref) => notesStream()),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) => notesStream().map(
+                (notes) => _noteForId(notes, noteId),
+              ),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1745,14 +2024,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
             uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
@@ -1854,6 +2135,11 @@ void main() {
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
             activeNotesProvider.overrideWith((ref) => notesStream()),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, noteId) => notesStream().map(
+                (notes) => _noteForId(notes, noteId),
+              ),
+            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -1863,14 +2149,16 @@ void main() {
             pendingSuggestionCountsByNoteProvider.overrideWith(
               (ref) => Stream.value(const <int, int>{}),
             ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
             labelColorDefaultsProvider.overrideWith(
               (ref) => Stream.value(repository.labelColorDefaults),
             ),
             pinnedLabelsProvider.overrideWith(
               (ref) => Stream.value(const <String>[]),
-            ),
-            noteBackendLabelProvider.overrideWith(
-              (ref) => 'CPU (llama.cpp)',
             ),
             notesScreenBuildObserverProvider.overrideWith(
               (ref) => (target) {
@@ -1944,6 +2232,14 @@ void main() {
             yield <Note>[visibleNote, hiddenNote];
             yield* notesUpdates.stream;
           }),
+          noteCardNoteStreamProvider.overrideWith(
+            (ref, noteId) => (() async* {
+              yield _noteForId(<Note>[visibleNote, hiddenNote], noteId);
+              yield* notesUpdates.stream.map(
+                (notes) => _noteForId(notes, noteId),
+              );
+            })(),
+          ),
           noteAttachmentsProvider.overrideWith(
             (ref, noteId) => Stream.value(const <NoteAttachment>[]),
           ),
@@ -1953,13 +2249,17 @@ void main() {
           pendingSuggestionCountsByNoteProvider.overrideWith(
             (ref) => Stream.value(const <int, int>{}),
           ),
+          pendingSuggestionCountStreamProvider.overrideWith(
+            (ref, noteId) => ref
+                .watch(pendingSuggestionCountsByNoteProvider.stream)
+                .map((counts) => counts[noteId] ?? 0),
+          ),
           labelColorDefaultsProvider.overrideWith(
             (ref) => Stream.value(repository.labelColorDefaults),
           ),
           pinnedLabelsProvider.overrideWith(
             (ref) => Stream.value(const <String>[]),
           ),
-          noteBackendLabelProvider.overrideWith((ref) => 'CPU (llama.cpp)'),
           notesScreenBuildObserverProvider.overrideWith(
             (ref) => (target) {
               buildCounts[target] = (buildCounts[target] ?? 0) + 1;
@@ -2016,8 +2316,7 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
-    testWidgets(
-        'ordinary idle scrolling keeps visible cards in normal mode',
+    testWidgets('ordinary idle scrolling keeps visible cards in normal mode',
         (tester) async {
       for (var index = 0; index < 4; index++) {
         await repository.addNote('Scroll mode $index', 'Body $index');
@@ -2031,7 +2330,8 @@ void main() {
       final scrollable = find.byType(CustomScrollView);
       expect(scrollable, findsOneWidget);
 
-      final beforeScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      final beforeScrollCards =
+          tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(beforeScrollCards, isNotEmpty);
       expect(
         beforeScrollCards.every(
@@ -2044,7 +2344,8 @@ void main() {
       await gesture.moveBy(const Offset(0, -180));
       await tester.pump();
 
-      final duringScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      final duringScrollCards =
+          tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(duringScrollCards, isNotEmpty);
       expect(
         duringScrollCards.every(
@@ -2056,7 +2357,8 @@ void main() {
       await gesture.up();
       await pumpTestFrames(tester);
 
-      final afterScrollCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
+      final afterScrollCards =
+          tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(afterScrollCards, isNotEmpty);
       expect(
         afterScrollCards.every(

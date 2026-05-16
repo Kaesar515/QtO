@@ -3239,6 +3239,35 @@ class AiNoteProcessor {
       return;
     }
 
+    if (result.stage == 'runtime_resting' && attempt == 0) {
+      final retryDelay = runtimePressureConfig.runtimeFailureCooldown;
+      final retryMessage =
+          'AI runtime is resetting after the last note problem. QtO will retry this note in a moment.';
+      work.markStage('runtime_rest_wait', attempt: attempt + 1);
+      _emitQueueStatus();
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'ai_refinement_runtime_rest_retrying',
+          data: <String, Object?>{
+            'noteId': queued.note.id,
+            'jobId': queued.jobId,
+            'elapsedMs': elapsedMs,
+            'stage': result.stage,
+            'error': result.error,
+            'retryDelayMs': retryDelay.inMilliseconds,
+          },
+        ),
+      );
+      await aiRepository.markNoteRetrying(
+        noteId: queued.note.id,
+        expectedRevision: queued.note.aiRevision,
+        message: retryMessage,
+      );
+      await Future<void>.delayed(retryDelay);
+      return _processQueuedNote(work, attempt: attempt + 1);
+    }
+
     final friendlyError = AiFailurePolicy.friendlyFailureMessage(
       result,
       hasExplicitCommand: !commandIntent.isNone,

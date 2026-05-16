@@ -93,6 +93,11 @@ class NotesRepository {
         .watch();
   }
 
+  Stream<Note?> watchNoteByIdStream(int id) {
+    return (db.select(db.notes)..where((t) => t.id.equals(id)))
+        .watchSingleOrNull();
+  }
+
   Stream<List<Note>> watchInboxActivityNotes() {
     return (db.select(db.notes)
           ..where(

@@ -269,6 +269,38 @@ class _StuckTimeoutThenSuccessNoteInference implements NoteInference {
   }
 }
 
+class _TimeoutThenRuntimeRestThenSuccessNoteInference implements NoteInference {
+  int callCount = 0;
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    callCount++;
+    if (callCount == 1) {
+      return AiProcessResult.failure(
+        stage: 'timeout',
+        error:
+            'AI note processing exceeded the note time budget and did not stop cleanly.',
+      );
+    }
+    if (callCount == 2) {
+      return AiProcessResult.failure(
+        stage: 'runtime_resting',
+        error:
+            'QtO is resting the AI runtime after a note timeout did not stop cleanly.',
+      );
+    }
+    return AiProcessResult.success(refinedText: 'Recovered after runtime rest');
+  }
+}
+
 void main() {
   group('AiNoteProcessor queue', () {
     late AppDatabase db;
@@ -1261,7 +1293,7 @@ void main() {
       await allowQueueToAdvance();
     });
 
-    test('runtime resting failures pause queued follow-up notes behind runtime cooldown',
+    test('runtime resting failures retry the active note before queued follow-up notes continue',
         () async {
       final restingInference = _RuntimeRestThenSuccessNoteInference();
       processor = AiNoteProcessor(
@@ -1289,18 +1321,14 @@ void main() {
       await _waitForCondition(
         () =>
             restingInference.callCount == 1 &&
-            processor.currentQueueStatus.isPaused,
+            processor.currentQueueStatus.activeStage == 'runtime_rest_wait',
         timeout: const Duration(milliseconds: 600),
       );
       expect(restingInference.callCount, 1);
-      expect(processor.currentQueueStatus.isPaused, isTrue);
-      expect(
-        processor.currentQueueStatus.pauseReason,
-        'AI slowed note work down after runtime trouble on this device.',
-      );
+      expect(processor.currentQueueStatus.activeStage, 'runtime_rest_wait');
 
       await _waitForCondition(
-        () => restingInference.callCount == 2,
+        () => restingInference.callCount == 3,
         timeout: const Duration(milliseconds: 600),
       );
 
@@ -1308,18 +1336,14 @@ void main() {
     });
 
     test(
-        'runtime resting final failures release runtime resources before the next note',
+        'runtime resting retries the same note once before surfacing a final failure',
         () async {
-      final releasedReasons = <String>[];
       processor = AiNoteProcessor(
         aiRepository: aiRepository,
         orchestrator: _RuntimeRestThenSuccessNoteInference(),
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
         activeModelFileNameResolver: () async => 'test-model.gguf',
-        releaseBackgroundRuntimeResources: (reason) async {
-          releasedReasons.add(reason);
-        },
         runtimePressureConfig: const AiNoteRuntimePressureConfig(
           runtimeFailureCooldown: Duration(milliseconds: 40),
           baseRetryDelay: Duration(milliseconds: 1),
@@ -1332,10 +1356,50 @@ void main() {
 
       await processor.queueAndProcess(noteId, waitForCompletion: true);
 
-      expect(
-        releasedReasons,
-        contains('runtime_failure:runtime_resting'),
+      final note = await notesRepository.getNoteById(noteId);
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(note.aiError, isNull);
+    });
+
+    test(
+        'runtime resting after a prior stuck timeout waits and retries instead of failing the next note immediately',
+        () async {
+      final inference = _TimeoutThenRuntimeRestThenSuccessNoteInference();
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          runtimeFailureCooldown: Duration(milliseconds: 40),
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 3),
+        ),
       );
+
+      final firstNoteId = await notesRepository.addNote('Timeout first', 'one');
+      final secondNoteId =
+          await notesRepository.addNote('Resting second', 'two');
+
+      final firstFuture =
+          processor.queueAndProcess(firstNoteId, waitForCompletion: true);
+      final secondFuture =
+          processor.queueAndProcess(secondNoteId, waitForCompletion: true);
+
+      await Future.wait<void>(<Future<void>>[firstFuture, secondFuture]);
+
+      final firstNote = await notesRepository.getNoteById(firstNoteId);
+      final secondNote = await notesRepository.getNoteById(secondNoteId);
+
+      expect(firstNote, isNotNull);
+      expect(secondNote, isNotNull);
+      expect(firstNote!.aiStatus, AiNoteStatus.failed);
+      expect(secondNote!.aiStatus, AiNoteStatus.succeeded);
+      expect(secondNote.aiError, isNull);
+      expect(inference.callCount, 3);
     });
 
     test('severe stuck timeout does not retry and releases runtime resources',

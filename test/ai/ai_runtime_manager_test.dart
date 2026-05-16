@@ -3155,6 +3155,68 @@ void main() {
       expect(second.isSuccess, isTrue);
       expect(engine.processNoteCalls, 2);
     });
+
+    test(
+        'processNote does not enter runtime resting after repeated recoverable compact action-extract results',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_note_recoverable_compact_action_extract_results_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResults.addAll(<AiProcessResult>[
+          AiProcessResult.fromActionExtractionResponse(
+            '{"stage":"completed","suggestions":[{"type":"task","text":"Call Sara"}]}',
+          ),
+          AiProcessResult.fromActionExtractionResponse(
+            '{"stage":"completed","suggestions":[{"type":"task","text":"Email Omar"}]}',
+          ),
+          AiProcessResult.success(refinedText: 'Recovered note'),
+        ]);
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      final first = await manager.processNote('one');
+      final second = await manager.processNote('two');
+      final third = await manager.processNote('three');
+
+      expect(first.stage, 'completed');
+      expect(first.isSuccess, isFalse);
+      expect(second.stage, 'completed');
+      expect(second.isSuccess, isFalse);
+      expect(manager.currentRuntimeControlStatus.runtimeResting, isFalse);
+      expect(engine.unloadCurrentModelCalls, 0);
+      expect(third.stage, 'completed');
+      expect(third.isSuccess, isTrue);
+      expect(engine.processNoteCalls, 3);
+    });
   });
 
   group('AiRuntimeRepository note route policy', () {

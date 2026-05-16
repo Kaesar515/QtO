@@ -42,6 +42,9 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
   Map<String, Object?>? get lastRecoveredDangerousOperation => null;
 
   @override
+  Map<String, Object?>? get lastRecoveredAppSessionSnapshot => null;
+
+  @override
   Future<void> clearTemporaryDiagnostics() async {}
 
   @override
@@ -52,6 +55,12 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
 
   @override
   Future<void> initialize() async {}
+
+  @override
+  Future<void> recordAppSessionSnapshot({
+    required String phase,
+    Map<String, Object?>? data,
+  }) async {}
 
   @override
   Future<void> beginDangerousOperation({
@@ -104,6 +113,11 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
 
   @override
   Future<Map<String, Object?>?> recoverUnfinishedDangerousOperation() async {
+    return null;
+  }
+
+  @override
+  Future<Map<String, Object?>?> recoverPreviousAppSessionSnapshot() async {
     return null;
   }
 }

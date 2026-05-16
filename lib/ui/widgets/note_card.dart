@@ -30,6 +30,7 @@ class NoteCard extends StatefulWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onSend;
   final VoidCallback? onPin;
+  final Widget? aiFlowChipSlot;
   final VoidCallback? onReviewAi;
   final VoidCallback? onAiStatusTap;
   final Widget? dragHandle;
@@ -63,6 +64,7 @@ class NoteCard extends StatefulWidget {
     this.onDelete,
     this.onSend,
     this.onPin,
+    this.aiFlowChipSlot,
     this.onReviewAi,
     this.onAiStatusTap,
     this.dragHandle,
@@ -120,7 +122,7 @@ class _NoteCardState extends State<NoteCard> {
 
   Widget? _buildStatusBadge({required bool compact}) {
     if (widget.pendingSuggestionCount > 0) {
-      return _StatusBadge(
+      return NoteCardStatusBadge(
         text: '${widget.pendingSuggestionCount}',
         icon: Icons.auto_awesome_rounded,
         color: AppTheme.primary,
@@ -136,14 +138,34 @@ class _NoteCardState extends State<NoteCard> {
     required Color defaultColor,
     required bool compact,
   }) {
+    final hasReviewSuggestions =
+        widget.pendingSuggestionCount > 0 && widget.onReviewAi != null;
     switch (widget.aiStatus) {
       case AiNoteStatus.queued:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         return _QueuedAiIndicator(
           compact: compact,
           color: _aiWorkingColor,
           onTap: widget.onAiStatusTap,
         );
       case AiNoteStatus.processing:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         return _ProcessingAiIndicator(
           compact: compact,
           color: _aiWorkingColor,
@@ -151,6 +173,15 @@ class _NoteCardState extends State<NoteCard> {
           onTap: widget.onAiStatusTap,
         );
       case AiNoteStatus.retrying:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         return widget.aiIndicatorMode == NoteCardAiIndicatorMode.active
             ? _ProcessingAiIndicator(
                 compact: compact,
@@ -165,6 +196,15 @@ class _NoteCardState extends State<NoteCard> {
                 onTap: widget.onAiStatusTap,
               );
       case AiNoteStatus.dismissed:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         return _ActionIcon(
           icon: Icons.auto_awesome_outlined,
           onPressed: widget.onAiStatusTap,
@@ -179,6 +219,15 @@ class _NoteCardState extends State<NoteCard> {
           compact: compact,
         );
       case AiNoteStatus.succeeded:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         if (_canToggleOriginal) {
           return _ActionIcon(
             icon: Icons.history_toggle_off_rounded,
@@ -194,6 +243,15 @@ class _NoteCardState extends State<NoteCard> {
           compact: compact,
         );
       default:
+        if (hasReviewSuggestions) {
+          return _ActionIcon(
+            icon: Icons.auto_awesome_rounded,
+            onPressed: widget.onReviewAi,
+            color: AppTheme.primary,
+            compact: compact,
+            tooltip: 'Review AI suggestions',
+          );
+        }
         return _ActionIcon(
           icon: Icons.history_toggle_off_rounded,
           onPressed: _canToggleOriginal
@@ -331,9 +389,7 @@ class _NoteCardState extends State<NoteCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _ActionIcon(
-              icon: widget.isPinned
-                  ? Icons.push_pin
-                  : Icons.push_pin_outlined,
+              icon: widget.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
               color: iconColor,
               onPressed: widget.onPin,
             ),
@@ -426,11 +482,13 @@ class _NoteCardState extends State<NoteCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: statusBadge,
-        ),
-        const SizedBox(height: 4),
+        ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: statusBadge,
+          ),
+          const SizedBox(height: 4),
+        ],
         titleRow,
       ],
     );
@@ -497,11 +555,10 @@ class _NoteCardState extends State<NoteCard> {
     return Row(
       children: [
         Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+          child: Align(
             alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Wrap(
+              spacing: compactActions ? 0 : 2,
               children: [
                 _ActionIcon(
                   icon: Icons.content_copy_outlined,
@@ -511,7 +568,6 @@ class _NoteCardState extends State<NoteCard> {
                   ),
                   compact: compactActions,
                 ),
-                const SizedBox(width: 2),
                 _ActionIcon(
                   icon: Icons.send_outlined,
                   onPressed: widget.onSend,
@@ -520,7 +576,6 @@ class _NoteCardState extends State<NoteCard> {
                   ),
                   compact: compactActions,
                 ),
-                const SizedBox(width: 2),
                 _ActionIcon(
                   icon: Icons.delete_outline_rounded,
                   onPressed: widget.onDelete,
@@ -554,12 +609,17 @@ class _NoteCardState extends State<NoteCard> {
     final backgroundColor =
         AppTheme.noteSurfaceColor(context, widget.colorIndex);
     final hasTags = widget.tagPreview.isNotEmpty;
+    final aiFlowChipSlot = widget.aiFlowChipSlot;
     final aiFlowLabel = widget.aiFlowLabel?.trim();
     final iconColor =
         widget.isPinned ? AppTheme.primary : onSurface.withValues(alpha: 0.52);
     final hasAttachments = widget.attachmentPaths.isNotEmpty;
+    final textScaleFactor = MediaQuery.textScalerOf(context).scale(1.0);
+    final gridHeightBoost = textScaleFactor > 1
+        ? ((textScaleFactor - 1) * 60).clamp(0, 36).toDouble()
+        : 0.0;
     final cardHeight = widget.viewMode == NoteCardViewMode.grid
-        ? ((hasAttachments || hasTags) ? 244.0 : 222.0)
+        ? ((hasAttachments || hasTags) ? 244.0 : 222.0) + gridHeightBoost
         : 208.0;
     final contentMaxLines = widget.viewMode == NoteCardViewMode.grid
         ? (hasAttachments ? 1 : (hasTags ? 2 : 3))
@@ -589,76 +649,78 @@ class _NoteCardState extends State<NoteCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                          widget.viewMode == NoteCardViewMode.list
-                              ? _buildListHeader(
-                                  context,
-                                  iconColor: iconColor,
-                                  onSurface: onSurface,
-                                )
-                              : _buildGridHeader(
-                                  iconColor: iconColor,
-                                  onSurface: onSurface,
-                                ),
-                          const SizedBox(height: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: widget.isChecklist
-                                      ? _buildChecklistPreview(context)
-                                      : Text(
-                                          _displayContent,
-                                          maxLines: contentMaxLines,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            height: 1.5,
-                                            color: onSurface.withValues(
-                                              alpha: 0.78,
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                                if (hasAttachments) ...[
-                                  const SizedBox(height: 6),
-                                  _NoteAttachmentStrip(
-                                    attachmentPaths: widget.attachmentPaths,
-                                    maxVisibleAttachments:
-                                        _attachmentPreviewLimit(),
-                                  ),
-                                ],
-                                if (hasTags) ...[
-                                  const SizedBox(height: 6),
-                                  _NoteTagStrip(tags: widget.tagPreview),
-                                ],
-                                if (aiFlowLabel != null &&
-                                    aiFlowLabel.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  _AiFlowChip(
-                                    label: aiFlowLabel,
-                                    compact: widget.viewMode ==
-                                        NoteCardViewMode.grid,
-                                  ),
-                                ],
-                              ],
+                      widget.viewMode == NoteCardViewMode.list
+                          ? _buildListHeader(
+                              context,
+                              iconColor: iconColor,
+                              onSurface: onSurface,
+                            )
+                          : _buildGridHeader(
+                              iconColor: iconColor,
+                              onSurface: onSurface,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            height: 1,
-                            color: borderColor.withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(height: 4),
-                          widget.viewMode == NoteCardViewMode.list
-                              ? _buildListActions(
-                                  context,
-                                  onSurface: onSurface,
-                                )
-                              : _buildGridActions(
-                                  context,
-                                  onSurface: onSurface,
-                                ),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: widget.isChecklist
+                                  ? _buildChecklistPreview(context)
+                                  : Text(
+                                      _displayContent,
+                                      maxLines: contentMaxLines,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        height: 1.5,
+                                        color: onSurface.withValues(
+                                          alpha: 0.78,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                            if (hasAttachments) ...[
+                              const SizedBox(height: 6),
+                              _NoteAttachmentStrip(
+                                attachmentPaths: widget.attachmentPaths,
+                                maxVisibleAttachments:
+                                    _attachmentPreviewLimit(),
+                              ),
+                            ],
+                            if (hasTags) ...[
+                              const SizedBox(height: 6),
+                              _NoteTagStrip(tags: widget.tagPreview),
+                            ],
+                            if (aiFlowChipSlot != null)
+                              aiFlowChipSlot
+                            else if (aiFlowLabel != null &&
+                                aiFlowLabel.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              NoteCardAiFlowChip(
+                                label: aiFlowLabel,
+                                compact:
+                                    widget.viewMode == NoteCardViewMode.grid,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        height: 1,
+                        color: borderColor.withValues(alpha: 0.7),
+                      ),
+                      const SizedBox(height: 4),
+                      widget.viewMode == NoteCardViewMode.list
+                          ? _buildListActions(
+                              context,
+                              onSurface: onSurface,
+                            )
+                          : _buildGridActions(
+                              context,
+                              onSurface: onSurface,
+                            ),
                     ],
                   ),
                 ),
@@ -696,23 +758,26 @@ class _ActionIcon extends StatelessWidget {
   final VoidCallback? onPressed;
   final Color color;
   final bool compact;
+  final String? tooltip;
 
   const _ActionIcon({
     required this.icon,
     required this.onPressed,
     required this.color,
     this.compact = false,
+    this.tooltip,
   });
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       onPressed: onPressed,
-      icon: Icon(icon, size: compact ? 16 : 18, color: color),
-      splashRadius: compact ? 18 : 20,
+      tooltip: tooltip,
+      icon: Icon(icon, size: compact ? 15 : 18, color: color),
+      splashRadius: compact ? 16 : 20,
       constraints: BoxConstraints.tightFor(
-        width: compact ? 28 : 34,
-        height: compact ? 28 : 34,
+        width: compact ? 24 : 34,
+        height: compact ? 24 : 34,
       ),
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.compact,
@@ -720,14 +785,14 @@ class _ActionIcon extends StatelessWidget {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
+class NoteCardStatusBadge extends StatelessWidget {
   final String text;
   final IconData icon;
   final Color color;
   final VoidCallback? onTap;
   final bool compact;
 
-  const _StatusBadge({
+  const NoteCardStatusBadge({
     required this.text,
     required this.icon,
     required this.color,
@@ -835,8 +900,8 @@ class _QueuedAiIndicator extends StatelessWidget {
   }
 }
 
-class _AiFlowChip extends StatelessWidget {
-  const _AiFlowChip({
+class NoteCardAiFlowChip extends StatelessWidget {
+  const NoteCardAiFlowChip({
     required this.label,
     required this.compact,
   });

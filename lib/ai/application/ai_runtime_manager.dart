@@ -1524,8 +1524,25 @@ bool _looksLikeCompletedEmptyNoteFailure(AiProcessResult result) {
   if (result.stage.trim().toLowerCase() != 'completed' || result.isSuccess) {
     return false;
   }
+  if (_isRecoverableCompactActionExtractResult(result)) {
+    return false;
+  }
   final error = result.error?.trim();
   return error == null || error.isEmpty;
+}
+
+bool _isRecoverableCompactActionExtractResult(AiProcessResult result) {
+  if (result.stage.trim().toLowerCase() != 'completed' || result.isSuccess) {
+    return false;
+  }
+  final error = result.error?.trim();
+  if (error != null && error.isNotEmpty) {
+    return false;
+  }
+  if (result.suggestions.isEmpty) {
+    return false;
+  }
+  return result.warnings.contains('compact_action_extract_result');
 }
 
 _AiRuntimeInstabilityKind? _runtimeInstabilityKindForFailure({
@@ -3395,6 +3412,32 @@ class AiRuntimeManager implements NoteInference, ChatInference {
                 'elapsedMs': watch.elapsedMilliseconds,
                 'success': true,
                 'stage': routedResult.stage,
+                'usingBackgroundEngine': usingBackgroundEngine,
+                'parallelSupported': _workScheduler.isParallelSupported,
+                'runtimeProfile': noteRuntimeProfile,
+              },
+            ),
+          );
+          return routedResult;
+        }
+
+        if (_isRecoverableCompactActionExtractResult(routedResult)) {
+          _setRuntimeResidency(AiRuntimeResidency.loaded);
+          _clearNoteFailureCounts(route.sessionKey);
+          _clearRuntimeInstabilityCounts();
+          unawaited(
+            AppDiagnosticsService.instance.logEvent(
+              scope: 'ai.runtime',
+              event: 'process_note_recoverable_action_extract',
+              data: <String, Object?>{
+                'modelId': route.modelId,
+                'modelDisplayName': route.modelDisplayName,
+                'modelFileName': route.modelFileName,
+                'backend': route.backendType.value,
+                'elapsedMs': watch.elapsedMilliseconds,
+                'stage': routedResult.stage,
+                'suggestionCount': routedResult.suggestions.length,
+                'warningCount': routedResult.warnings.length,
                 'usingBackgroundEngine': usingBackgroundEngine,
                 'parallelSupported': _workScheduler.isParallelSupported,
                 'runtimeProfile': noteRuntimeProfile,

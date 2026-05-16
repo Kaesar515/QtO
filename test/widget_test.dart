@@ -22,20 +22,25 @@ void main() {
           activeNotesProvider.overrideWith(
             (ref) => Stream.value(const <Note>[]),
           ),
+          noteCardNoteStreamProvider.overrideWith(
+            (ref, noteId) => Stream.value(null),
+          ),
           noteAttachmentsProvider.overrideWith(
             (ref, noteId) => Stream.value(const <NoteAttachment>[]),
           ),
           pendingSuggestionCountsByNoteProvider.overrideWith(
             (ref) => Stream.value(const <int, int>{}),
           ),
+          pendingSuggestionCountStreamProvider.overrideWith(
+            (ref, noteId) => ref
+                .watch(pendingSuggestionCountsByNoteProvider.stream)
+                .map((counts) => counts[noteId] ?? 0),
+          ),
           labelColorDefaultsProvider.overrideWith(
             (ref) => Stream.value(const <String, int>{}),
           ),
           pinnedLabelsProvider.overrideWith(
             (ref) => Stream.value(const <String>[]),
-          ),
-          noteBackendLabelProvider.overrideWith(
-            (ref) => 'CPU (llama.cpp)',
           ),
           aiRuntimeSelectionProvider.overrideWith(
             (ref) => Stream.value(null),

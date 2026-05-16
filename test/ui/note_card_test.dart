@@ -12,7 +12,7 @@ void main() {
         home: Scaffold(
           body: Center(
             child: SizedBox(
-              width: 220,
+              width: 320,
               child: NoteCard(
                 title: 'Quick note',
                 content: 'Refined summary',
@@ -75,6 +75,48 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'NoteCard keeps a direct suggestion review control visible on compact grid cards when suggestions are pending',
+      (tester) async {
+    var reviewTapCount = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 148,
+              child: NoteCard(
+                title: 'Quick note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.succeeded,
+                pendingSuggestionCount: 2,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {
+                  reviewTapCount++;
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Review AI suggestions'));
+    await tester.pump();
+
+    expect(reviewTapCount, 1);
+  });
+
   testWidgets('NoteCard uses a calm pulse indicator while AI is processing',
       (tester) async {
     await tester.pumpWidget(
@@ -106,6 +148,51 @@ void main() {
 
     expect(find.byType(SlowPulseIndicator), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets(
+      'NoteCard keeps the direct suggestion review control visible while processing when suggestions already exist',
+      (tester) async {
+    var reviewTapCount = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 148,
+              child: NoteCard(
+                title: 'Quick note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                pendingSuggestionCount: 2,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {
+                  reviewTapCount++;
+                },
+                onAiStatusTap: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
+    expect(find.byType(SlowPulseIndicator), findsNothing);
+
+    await tester.tap(find.byTooltip('Review AI suggestions'));
+    await tester.pump();
+
+    expect(reviewTapCount, 1);
   });
 
   testWidgets('NoteCard keeps refining state visible while in scrolling mode',
@@ -141,7 +228,8 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
+    expect(find.byType(SlowPulseIndicator), findsNothing);
     expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('Refined summary'), findsOneWidget);
@@ -315,7 +403,8 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
+    expect(find.byType(SlowPulseIndicator), findsNothing);
     expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
     expect(find.byType(FittedBox), findsNothing);
@@ -359,5 +448,40 @@ void main() {
     final decoration = decoratedBox.decoration as BoxDecoration;
 
     expect(decoration.boxShadow, isEmpty);
+  });
+
+  testWidgets('NoteCard grid mode uses static actions without fitted scaling',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 176,
+              child: NoteCard(
+                title: 'Grid note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                gridCompactActions: true,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+                onAiStatusTap: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byType(FittedBox), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

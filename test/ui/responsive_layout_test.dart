@@ -75,6 +75,15 @@ final _sampleDashboard = StatsDashboardData(
   ),
 );
 
+Note? _noteForId(Iterable<Note> notes, int noteId) {
+  for (final note in notes) {
+    if (note.id == noteId) {
+      return note;
+    }
+  }
+  return null;
+}
+
 void main() {
   Future<void> pumpAtSize(
     WidgetTester tester, {
@@ -116,16 +125,25 @@ void main() {
   }
 
   List<Override> buildNotesOverrides(List<Note> notes) {
-    final repository = NotesRepository(AppDatabase.forTesting(NativeDatabase.memory()));
+    final repository =
+        NotesRepository(AppDatabase.forTesting(NativeDatabase.memory()));
     addTearDown(() => repository.db.close());
     return <Override>[
       notesRepositoryProvider.overrideWithValue(repository),
       activeNotesProvider.overrideWith((ref) => Stream.value(notes)),
+      noteCardNoteStreamProvider.overrideWith(
+        (ref, noteId) => Stream.value(_noteForId(notes, noteId)),
+      ),
       noteAttachmentsProvider.overrideWith(
         (ref, noteId) => Stream.value(const <NoteAttachment>[]),
       ),
       pendingSuggestionCountsByNoteProvider.overrideWith(
         (ref) => Stream.value(const <int, int>{}),
+      ),
+      pendingSuggestionCountStreamProvider.overrideWith(
+        (ref, noteId) => ref
+            .watch(pendingSuggestionCountsByNoteProvider.stream)
+            .map((counts) => counts[noteId] ?? 0),
       ),
       labelColorDefaultsProvider.overrideWith(
         (ref) => Stream.value(const <String, int>{}),
@@ -133,7 +151,6 @@ void main() {
       pinnedLabelsProvider.overrideWith(
         (ref) => Stream.value(const <String>[]),
       ),
-      noteBackendLabelProvider.overrideWith((ref) => 'CPU (llama.cpp)'),
       aiNoteQueueStatusProvider.overrideWith(
         (ref) => Stream.value(
           const AiNoteQueueStatus(
@@ -169,7 +186,8 @@ void main() {
         tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
         allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
         archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
-        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+        taskDayKeysProvider
+            .overrideWith((ref) => Stream.value(const <String>{})),
       ],
       child: const TasksScreen(),
     );
@@ -226,7 +244,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('notes screen survives small phone width with text scale pressure',
+  testWidgets(
+      'notes screen survives small phone width with text scale pressure',
       (tester) async {
     final note = Note(
       id: 1,
@@ -269,7 +288,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tasks screen survives small phone width in Russian', (tester) async {
+  testWidgets('tasks screen survives small phone width in Russian',
+      (tester) async {
     await pumpAtSize(
       tester,
       size: const Size(320, 640),
@@ -279,7 +299,8 @@ void main() {
         tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
         allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
         archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
-        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+        taskDayKeysProvider
+            .overrideWith((ref) => Stream.value(const <String>{})),
       ],
       child: const TasksScreen(),
     );
@@ -288,7 +309,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('routine screen survives small phone width in Arabic', (tester) async {
+  testWidgets('routine screen survives small phone width in Arabic',
+      (tester) async {
     await pumpAtSize(
       tester,
       size: const Size(320, 640),
@@ -373,7 +395,8 @@ void main() {
         tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
         allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
         archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
-        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+        taskDayKeysProvider
+            .overrideWith((ref) => Stream.value(const <String>{})),
       ],
       child: const TasksScreen(),
     );
@@ -490,7 +513,8 @@ void main() {
         tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
         allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
         archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
-        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+        taskDayKeysProvider
+            .overrideWith((ref) => Stream.value(const <String>{})),
       ],
       child: const TasksScreen(),
     );
@@ -563,7 +587,8 @@ void main() {
         tasksForSelectionProvider.overrideWith((ref) => Stream.value(const [])),
         allActiveTasksProvider.overrideWith((ref) => Stream.value(const [])),
         archivedTasksProvider.overrideWith((ref) => Stream.value(const [])),
-        taskDayKeysProvider.overrideWith((ref) => Stream.value(const <String>{})),
+        taskDayKeysProvider
+            .overrideWith((ref) => Stream.value(const <String>{})),
       ],
       child: const TasksScreen(),
     );
