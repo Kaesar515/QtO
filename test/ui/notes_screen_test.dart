@@ -1508,6 +1508,11 @@ void main() {
       await pumpTestFrames(tester);
       await pumpTestFrames(tester);
 
+      expect(buildCounts['screen'] ?? 0, 0);
+      expect(buildCounts['note:$noteId'] ?? 0, 0);
+      expect(buildCounts['note-status:$noteId'], greaterThan(0));
+      expect(buildCounts['note-ai:$noteId'] ?? 0, 0);
+
       await tester.longPress(find.text('Review note'));
       await pumpTestFrames(tester);
 
@@ -1606,6 +1611,113 @@ void main() {
 
       expect(find.text('2'), findsOneWidget);
       expect(find.byTooltip('Review AI suggestions'), findsNothing);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'ai indicator mode changes rebuild only the note ai control slot when render mode stays stable',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Indicator note',
+        'Alpha',
+        aiStatus: AiNoteStatus.processing,
+      );
+      await repository.addNote(
+        'Queued sibling',
+        'Beta',
+        aiStatus: AiNoteStatus.queued,
+      );
+
+      final buildCounts = <String, int>{};
+      final queueUpdates = StreamController<AiNoteQueueStatus>.broadcast();
+
+      addTearDown(queueUpdates.close);
+
+      Stream<AiNoteQueueStatus> queueStream() async* {
+        yield AiNoteQueueStatus(
+          queuedCount: 1,
+          activeCount: 1,
+          maxQueuedCount: 6,
+          activeNoteId: noteId + 1,
+          activeStage: 'extract_actions',
+          queuedNoteIds: [noteId],
+          queuedNoteIdSet: {noteId},
+        );
+        yield* queueUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, currentNoteId) =>
+                  Stream.value(_noteForId(repository.notes, currentNoteId)),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, currentNoteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
+            ),
+            pendingSuggestionCountForVisibleNoteProvider.overrideWith(
+              (ref, currentNoteId) => 0,
+            ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, currentNoteId) => Stream.value(0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            notesScreenBuildObserverProvider.overrideWith(
+              (ref) => (target) {
+                buildCounts[target] = (buildCounts[target] ?? 0) + 1;
+              },
+            ),
+            aiNoteQueueStatusProvider.overrideWith((ref) => queueStream()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      buildCounts.clear();
+      queueUpdates.add(
+        AiNoteQueueStatus(
+          queuedCount: 1,
+          activeCount: 1,
+          maxQueuedCount: 6,
+          activeNoteId: noteId,
+          activeStage: 'refine_only',
+          queuedNoteIds: [noteId + 1],
+          queuedNoteIdSet: {noteId + 1},
+        ),
+      );
+      await pumpTestFrames(tester);
+      await pumpTestFrames(tester);
+
+      expect(buildCounts['screen'] ?? 0, 0);
+      expect(buildCounts['note:$noteId'] ?? 0, 0);
+      expect(buildCounts['note-ai:$noteId'], greaterThan(0));
+      expect(buildCounts['note:${noteId + 1}'] ?? 0, 0);
 
       await cleanupNotesScreen(tester);
     });

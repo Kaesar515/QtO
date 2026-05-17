@@ -12,6 +12,16 @@ enum NoteCardPerformanceMode { normal, scrolling, queueActive, queueHot }
 
 enum NoteCardAiIndicatorMode { idle, queued, active }
 
+typedef NoteCardStatusBadgeBuilder = Widget? Function(
+  BuildContext context,
+  bool compact,
+);
+
+typedef NoteCardAiStateControlBuilder = Widget Function(
+  BuildContext context,
+  NoteCardAiStateControlConfig config,
+);
+
 const _aiSuccessColor = Color(0xFF34D27A);
 const _aiWorkingColor = Color(0xFFFFC247);
 
@@ -48,6 +58,8 @@ class NoteCard extends StatefulWidget {
   final NoteCardAiIndicatorMode aiIndicatorMode;
   final bool? gridCompactHeader;
   final bool? gridCompactActions;
+  final NoteCardStatusBadgeBuilder? statusBadgeBuilder;
+  final NoteCardAiStateControlBuilder? aiStateControlBuilder;
 
   const NoteCard({
     super.key,
@@ -83,6 +95,8 @@ class NoteCard extends StatefulWidget {
     this.aiIndicatorMode = NoteCardAiIndicatorMode.idle,
     this.gridCompactHeader,
     this.gridCompactActions,
+    this.statusBadgeBuilder,
+    this.aiStateControlBuilder,
   });
 
   @override
@@ -133,78 +147,39 @@ class _NoteCardState extends State<NoteCard> {
     return null;
   }
 
+  NoteCardAiStateControlConfig _aiStateControlConfig({
+    required Color defaultColor,
+    required bool compact,
+  }) {
+    return NoteCardAiStateControlConfig(
+      aiStatus: widget.aiStatus,
+      compact: compact,
+      defaultColor: defaultColor,
+      canToggleOriginal: _canToggleOriginal,
+      onToggleOriginal: _canToggleOriginal
+          ? () => _setShowOriginal(!_showOriginal)
+          : null,
+      onTap: widget.onAiStatusTap,
+    );
+  }
+
   Widget _buildAiStateControl({
     required BuildContext context,
     required Color defaultColor,
     required bool compact,
   }) {
-    switch (widget.aiStatus) {
-      case AiNoteStatus.queued:
-        return _QueuedAiIndicator(
-          compact: compact,
-          color: _aiWorkingColor,
-          onTap: widget.onAiStatusTap,
-        );
-      case AiNoteStatus.processing:
-        return _ProcessingAiIndicator(
-          compact: compact,
-          color: _aiWorkingColor,
-          active: widget.aiIndicatorMode == NoteCardAiIndicatorMode.active,
-          onTap: widget.onAiStatusTap,
-        );
-      case AiNoteStatus.retrying:
-        return widget.aiIndicatorMode == NoteCardAiIndicatorMode.active
-            ? _ProcessingAiIndicator(
-                compact: compact,
-                color: _aiWorkingColor,
-                active: true,
-                onTap: widget.onAiStatusTap,
-              )
-            : _QueuedAiIndicator(
-                compact: compact,
-                color: _aiWorkingColor,
-                icon: Icons.sync_rounded,
-                onTap: widget.onAiStatusTap,
-              );
-      case AiNoteStatus.dismissed:
-        return _ActionIcon(
-          icon: Icons.auto_awesome_outlined,
-          onPressed: widget.onAiStatusTap,
-          color: defaultColor,
-          compact: compact,
-        );
-      case AiNoteStatus.failed:
-        return _ActionIcon(
-          icon: Icons.replay_rounded,
-          onPressed: widget.onAiStatusTap,
-          color: AppTheme.secondary,
-          compact: compact,
-        );
-      case AiNoteStatus.succeeded:
-        if (_canToggleOriginal) {
-          return _ActionIcon(
-            icon: Icons.history_toggle_off_rounded,
-            onPressed: () => _setShowOriginal(!_showOriginal),
-            color: _aiSuccessColor,
-            compact: compact,
-          );
-        }
-        return _ActionIcon(
-          icon: Icons.check_circle_outline_rounded,
-          onPressed: widget.onAiStatusTap,
-          color: _aiSuccessColor,
-          compact: compact,
-        );
-      default:
-        return _ActionIcon(
-          icon: Icons.history_toggle_off_rounded,
-          onPressed: _canToggleOriginal
-              ? () => _setShowOriginal(!_showOriginal)
-              : widget.onAiStatusTap,
-          color: defaultColor,
-          compact: compact,
-        );
+    final builder = widget.aiStateControlBuilder;
+    final config = _aiStateControlConfig(
+      defaultColor: defaultColor,
+      compact: compact,
+    );
+    if (builder != null) {
+      return builder(context, config);
     }
+    return NoteCardAiStateControl(
+      config: config,
+      aiIndicatorMode: widget.aiIndicatorMode,
+    );
   }
 
   List<BoxShadow> _panelShadow(BuildContext context) {
@@ -317,15 +292,18 @@ class _NoteCardState extends State<NoteCard> {
     required Color iconColor,
     required Color onSurface,
   }) {
-    final statusBadge = _buildStatusBadge(compact: false);
+    final statusBadge = widget.statusBadgeBuilder?.call(context, false);
+    final fallbackStatusBadge = _buildStatusBadge(compact: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (statusBadge != null) ...[
+        if (statusBadge != null)
+          statusBadge
+        else if (fallbackStatusBadge != null) ...[
           Align(
             alignment: Alignment.centerRight,
-            child: statusBadge,
+            child: fallbackStatusBadge,
           ),
           const SizedBox(height: 4),
         ],
@@ -361,12 +339,14 @@ class _NoteCardState extends State<NoteCard> {
   }
 
   Widget _buildGridHeader({
+    required BuildContext context,
     required Color iconColor,
     required Color onSurface,
   }) {
     final compactHeader = widget.gridCompactHeader;
     if (compactHeader != null) {
       return _buildGridHeaderContent(
+        context: context,
         compactHeader: compactHeader,
         iconColor: iconColor,
         onSurface: onSurface,
@@ -374,6 +354,7 @@ class _NoteCardState extends State<NoteCard> {
     }
     return LayoutBuilder(
       builder: (context, constraints) => _buildGridHeaderContent(
+        context: context,
         compactHeader: constraints.maxWidth < 170,
         iconColor: iconColor,
         onSurface: onSurface,
@@ -382,13 +363,13 @@ class _NoteCardState extends State<NoteCard> {
   }
 
   Widget _buildGridHeaderContent({
+    required BuildContext context,
     required bool compactHeader,
     required Color iconColor,
     required Color onSurface,
   }) {
-    final statusBadge = _buildStatusBadge(
-      compact: true,
-    );
+    final statusBadge = widget.statusBadgeBuilder?.call(context, true);
+    final fallbackStatusBadge = _buildStatusBadge(compact: true);
 
     final titleRow = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,17 +400,19 @@ class _NoteCardState extends State<NoteCard> {
       ],
     );
 
-    if (statusBadge == null) {
+    if (statusBadge == null && fallbackStatusBadge == null) {
       return titleRow;
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ...[
+        if (statusBadge != null)
+          statusBadge
+        else ...[
           Align(
             alignment: Alignment.centerRight,
-            child: statusBadge,
+            child: fallbackStatusBadge!,
           ),
           const SizedBox(height: 4),
         ],
@@ -600,6 +583,7 @@ class _NoteCardState extends State<NoteCard> {
                               onSurface: onSurface,
                             )
                           : _buildGridHeader(
+                              context: context,
                               iconColor: iconColor,
                               onSurface: onSurface,
                             ),
@@ -697,6 +681,107 @@ class _NoteCardState extends State<NoteCard> {
   }
 }
 
+@immutable
+class NoteCardAiStateControlConfig {
+  const NoteCardAiStateControlConfig({
+    required this.aiStatus,
+    required this.compact,
+    required this.defaultColor,
+    required this.canToggleOriginal,
+    this.onToggleOriginal,
+    this.onTap,
+  });
+
+  final String aiStatus;
+  final bool compact;
+  final Color defaultColor;
+  final bool canToggleOriginal;
+  final VoidCallback? onToggleOriginal;
+  final VoidCallback? onTap;
+}
+
+class NoteCardAiStateControl extends StatelessWidget {
+  const NoteCardAiStateControl({
+    super.key,
+    required this.config,
+    required this.aiIndicatorMode,
+  });
+
+  final NoteCardAiStateControlConfig config;
+  final NoteCardAiIndicatorMode aiIndicatorMode;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (config.aiStatus) {
+      case AiNoteStatus.queued:
+        return _QueuedAiIndicator(
+          compact: config.compact,
+          color: _aiWorkingColor,
+          onTap: config.onTap,
+        );
+      case AiNoteStatus.processing:
+        return _ProcessingAiIndicator(
+          compact: config.compact,
+          color: _aiWorkingColor,
+          active: aiIndicatorMode == NoteCardAiIndicatorMode.active,
+          onTap: config.onTap,
+        );
+      case AiNoteStatus.retrying:
+        return aiIndicatorMode == NoteCardAiIndicatorMode.active
+            ? _ProcessingAiIndicator(
+                compact: config.compact,
+                color: _aiWorkingColor,
+                active: true,
+                onTap: config.onTap,
+              )
+            : _QueuedAiIndicator(
+                compact: config.compact,
+                color: _aiWorkingColor,
+                icon: Icons.sync_rounded,
+                onTap: config.onTap,
+              );
+      case AiNoteStatus.dismissed:
+        return _ActionIcon(
+          icon: Icons.auto_awesome_outlined,
+          onPressed: config.onTap,
+          color: config.defaultColor,
+          compact: config.compact,
+        );
+      case AiNoteStatus.failed:
+        return _ActionIcon(
+          icon: Icons.replay_rounded,
+          onPressed: config.onTap,
+          color: AppTheme.secondary,
+          compact: config.compact,
+        );
+      case AiNoteStatus.succeeded:
+        if (config.canToggleOriginal) {
+          return _ActionIcon(
+            icon: Icons.history_toggle_off_rounded,
+            onPressed: config.onToggleOriginal,
+            color: _aiSuccessColor,
+            compact: config.compact,
+          );
+        }
+        return _ActionIcon(
+          icon: Icons.check_circle_outline_rounded,
+          onPressed: config.onTap,
+          color: _aiSuccessColor,
+          compact: config.compact,
+        );
+      default:
+        return _ActionIcon(
+          icon: Icons.history_toggle_off_rounded,
+          onPressed: config.canToggleOriginal
+              ? config.onToggleOriginal
+              : config.onTap,
+          color: config.defaultColor,
+          compact: config.compact,
+        );
+    }
+  }
+}
+
 class _ActionIcon extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
@@ -734,6 +819,7 @@ class NoteCardStatusBadge extends StatelessWidget {
   final bool compact;
 
   const NoteCardStatusBadge({
+    super.key,
     required this.text,
     required this.icon,
     required this.color,
@@ -843,6 +929,7 @@ class _QueuedAiIndicator extends StatelessWidget {
 
 class NoteCardAiFlowChip extends StatelessWidget {
   const NoteCardAiFlowChip({
+    super.key,
     required this.label,
     required this.compact,
   });

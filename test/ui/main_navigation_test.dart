@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'dart:async';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -503,6 +504,49 @@ void main() {
       );
 
       expect(find.text('7'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'pending badge count changes rebuild the badge subtree without rebuilding the inbox nav button',
+    (tester) async {
+      final diagnostics = _RecordingDiagnosticsService();
+      final pendingCounts = StreamController<int>.broadcast();
+      addTearDown(pendingCounts.close);
+
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        suggestions: const <AiSuggestionEntry>[],
+        pendingCountStream: (() async* {
+          yield 0;
+          yield* pendingCounts.stream;
+        })(),
+        overrides: <Override>[
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          uiPerformanceDiagnosticsEnabledProvider.overrideWithValue(true),
+        ],
+      );
+
+      pendingCounts.add(3);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('3'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+
+      final events = diagnostics.recentEvents(
+        scope: 'ui.shell_nav',
+        event: 'bottom_bar_performance_window',
+      );
+      expect(events, isNotEmpty);
+
+      final data = events.last.data;
+      expect(data['interaction'], 'pending_badge_0_to_3');
+      expect(data['inboxNavBuilds'], 0);
+      expect(data['inboxBadgeBuilds'], 1);
+      expect(data['pendingCount'], 3);
     },
   );
 

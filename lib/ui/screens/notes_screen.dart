@@ -2440,14 +2440,6 @@ class _ScopedNoteCard extends ConsumerWidget {
     _reportNotesScreenBuild(ref, 'note:${note.id}');
     onBuildReported();
     final attachmentPaths = ref.watch(noteCardAttachmentPathsProvider(note.id));
-    final aiIndicatorMode = ref.watch(
-      noteCardAiIndicatorModeProvider(
-        (
-          noteId: note.id,
-          aiStatus: note.aiStatus,
-        ),
-      ),
-    );
     final performanceMode = ref.watch(
       noteCardPerformanceModeProvider(
         (
@@ -2473,9 +2465,6 @@ class _ScopedNoteCard extends ConsumerWidget {
         ref.read(noteAttachmentsProvider(note.id)).valueOrNull ??
         const <NoteAttachment>[];
 
-    final pendingSuggestionCount =
-        ref.watch(pendingSuggestionCountForVisibleNoteProvider(note.id));
-
     return NoteCard(
       title: note.title,
       content: note.refinedText ?? '',
@@ -2490,21 +2479,29 @@ class _ScopedNoteCard extends ConsumerWidget {
         aiStatus: note.aiStatus,
         compact: viewMode == NoteCardViewMode.grid,
       ),
+      statusBadgeBuilder: (context, compact) => _NoteCardStatusBadgeSlot(
+        noteId: note.id,
+        compact: compact,
+        onReviewAi: onReviewAi,
+      ),
+      aiStateControlBuilder: (context, config) => _NoteCardAiStateControlSlot(
+        noteId: note.id,
+        aiStatus: note.aiStatus,
+        config: config,
+      ),
       performanceMode: performanceMode,
-      aiIndicatorMode: aiIndicatorMode,
       gridCompactHeader: gridCompactHeader,
       gridCompactActions: gridCompactActions,
       attachmentPaths: attachmentPaths.paths,
       colorIndex: colorIndex,
       isChecklist: note.isChecklist,
       tagPreview: note.tagPreview,
-      pendingSuggestionCount: pendingSuggestionCount,
       dragging: dragging,
       onTap: () => onTap(currentAttachments()),
       onLongPressStart: (details) => onLongPressStart(
         details,
         currentAttachments(),
-        pendingSuggestionCount,
+        ref.read(pendingSuggestionCountForVisibleNoteProvider(note.id)),
       ),
       onPin: onPin,
       onCopy: onCopy,
@@ -2552,6 +2549,77 @@ class _NoteCardAiFlowChipSlot extends ConsumerWidget {
           compact: compact,
         ),
       ],
+    );
+  }
+}
+
+class _NoteCardStatusBadgeSlot extends ConsumerWidget {
+  const _NoteCardStatusBadgeSlot({
+    required this.noteId,
+    required this.compact,
+    required this.onReviewAi,
+  });
+
+  final int noteId;
+  final bool compact;
+  final VoidCallback onReviewAi;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pendingSuggestionCount =
+        ref.watch(pendingSuggestionCountForVisibleNoteProvider(noteId));
+    _reportNotesScreenBuild(ref, 'note-status:$noteId');
+    if (pendingSuggestionCount <= 0) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: NoteCardStatusBadge(
+            text: '$pendingSuggestionCount',
+            icon: Icons.auto_awesome_rounded,
+            color: AppTheme.primary,
+            onTap: onReviewAi,
+            compact: compact,
+          ),
+        ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+class _NoteCardAiStateControlSlot extends ConsumerWidget {
+  const _NoteCardAiStateControlSlot({
+    required this.noteId,
+    required this.aiStatus,
+    required this.config,
+  });
+
+  final int noteId;
+  final String aiStatus;
+  final NoteCardAiStateControlConfig config;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final aiIndicatorMode = switch (aiStatus) {
+      AiNoteStatus.processing || AiNoteStatus.queued || AiNoteStatus.retrying =>
+        ref.watch(
+          noteCardAiIndicatorModeProvider(
+            (
+              noteId: noteId,
+              aiStatus: aiStatus,
+            ),
+          ),
+        ),
+      _ => NoteCardAiIndicatorMode.idle,
+    };
+    _reportNotesScreenBuild(ref, 'note-ai:$noteId');
+    return NoteCardAiStateControl(
+      config: config,
+      aiIndicatorMode: aiIndicatorMode,
     );
   }
 }

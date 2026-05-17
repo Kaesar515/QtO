@@ -41,6 +41,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   String? _bottomBarInteraction;
   int _shellBuildCount = 0;
   int _inboxNavBuildCount = 0;
+  int _inboxBadgeBuildCount = 0;
   int _inboxBadgeVisibleBuildCount = 0;
   int _currentPendingCount = 0;
   int? _lastPendingCount;
@@ -169,6 +170,8 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
                   label: l10n.navStats,
                 ),
               ],
+              onInboxBadgeCountObserved: _observeInboxPendingCount,
+              onInboxBadgeBuildReported: _recordInboxBadgeBuild,
               onInboxBuildReported: _recordInboxNavBuild,
             ),
           ),
@@ -184,7 +187,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     _shellBuildCount += 1;
   }
 
-  void _recordInboxNavBuild({
+  void _observeInboxPendingCount({
     required bool badgeVisible,
     required int pendingCount,
   }) {
@@ -197,10 +200,22 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
       );
     }
     _lastPendingCount = pendingCount;
+  }
+
+  void _recordInboxNavBuild() {
     if (_bottomBarDiagnosticsStartedAt == null) {
       return;
     }
     _inboxNavBuildCount += 1;
+  }
+
+  void _recordInboxBadgeBuild({
+    required bool badgeVisible,
+  }) {
+    if (_bottomBarDiagnosticsStartedAt == null) {
+      return;
+    }
+    _inboxBadgeBuildCount += 1;
     if (badgeVisible) {
       _inboxBadgeVisibleBuildCount += 1;
     }
@@ -224,6 +239,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     _bottomBarInteraction = interaction;
     _shellBuildCount = 0;
     _inboxNavBuildCount = 0;
+    _inboxBadgeBuildCount = 0;
     _inboxBadgeVisibleBuildCount = 0;
     _bottomBarFrameStats.reset();
     _bottomBarDiagnosticsTimer?.cancel();
@@ -251,6 +267,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
           'pendingCount': _currentPendingCount,
           'shellBuilds': _shellBuildCount,
           'inboxNavBuilds': _inboxNavBuildCount,
+          'inboxBadgeBuilds': _inboxBadgeBuildCount,
           'inboxBadgeVisibleBuilds': _inboxBadgeVisibleBuildCount,
           'frameSampleCount': _bottomBarFrameStats.frameCount,
           'framesOver16ms': _bottomBarFrameStats.framesOver16ms,
@@ -271,6 +288,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     _bottomBarInteraction = null;
     _shellBuildCount = 0;
     _inboxNavBuildCount = 0;
+    _inboxBadgeBuildCount = 0;
     _inboxBadgeVisibleBuildCount = 0;
     _bottomBarFrameStats.reset();
   }
@@ -288,12 +306,14 @@ class _NavItemData {
   final String label;
 }
 
-class _StaticBottomNavBar extends ConsumerWidget {
+class _StaticBottomNavBar extends StatelessWidget {
   const _StaticBottomNavBar({
     super.key,
     required this.currentIndex,
     required this.onTap,
     required this.items,
+    this.onInboxBadgeCountObserved,
+    this.onInboxBadgeBuildReported,
     this.onInboxBuildReported,
   });
 
@@ -303,23 +323,14 @@ class _StaticBottomNavBar extends ConsumerWidget {
   final void Function({
     required bool badgeVisible,
     required int pendingCount,
-  })? onInboxBuildReported;
+  })? onInboxBadgeCountObserved;
+  final void Function({
+    required bool badgeVisible,
+  })? onInboxBadgeBuildReported;
+  final VoidCallback? onInboxBuildReported;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final pendingCount = ref.watch(
-      pendingSuggestionCountProvider.select(
-        (value) => value.maybeWhen(
-          data: (count) => count,
-          orElse: () => 0,
-        ),
-      ),
-    );
-    onInboxBuildReported?.call(
-      badgeVisible: pendingCount > 0,
-      pendingCount: pendingCount,
-    );
-
+  Widget build(BuildContext context) {
     return SizedBox(
       height: 74,
       child: Row(
@@ -332,7 +343,13 @@ class _StaticBottomNavBar extends ConsumerWidget {
                 icon: items[index].icon,
                 selectedIcon: items[index].selectedIcon,
                 label: items[index].label,
-                badgeCount: index == 0 ? pendingCount : 0,
+                onBuildReported: index == 0 ? onInboxBuildReported : null,
+                badge: index == 0
+                    ? _InboxBottomNavBadge(
+                        onCountObserved: onInboxBadgeCountObserved,
+                        onBuildReported: onInboxBadgeBuildReported,
+                      )
+                    : null,
                 onTap: () => onTap(index),
               ),
             ),
@@ -350,7 +367,8 @@ class _StaticBottomNavButton extends StatelessWidget {
     required this.selectedIcon,
     required this.label,
     required this.onTap,
-    this.badgeCount = 0,
+    this.onBuildReported,
+    this.badge,
   });
 
   final bool selected;
@@ -358,10 +376,12 @@ class _StaticBottomNavButton extends StatelessWidget {
   final IconData selectedIcon;
   final String label;
   final VoidCallback onTap;
-  final int badgeCount;
+  final VoidCallback? onBuildReported;
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
+    onBuildReported?.call();
     final theme = Theme.of(context);
     final color = selected
         ? AppTheme.primary
@@ -385,11 +405,11 @@ class _StaticBottomNavButton extends StatelessWidget {
                   clipBehavior: Clip.none,
                   children: [
                     Icon(selected ? selectedIcon : icon, size: 23, color: color),
-                    if (badgeCount > 0)
+                    if (badge != null)
                       Positioned(
                         right: -10,
                         top: -7,
-                        child: _BottomNavBadge(count: badgeCount),
+                        child: badge!,
                       ),
                   ],
                 ),
@@ -441,6 +461,45 @@ class _BottomNavBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _InboxBottomNavBadge extends ConsumerWidget {
+  const _InboxBottomNavBadge({
+    this.onCountObserved,
+    this.onBuildReported,
+  });
+
+  final void Function({
+    required bool badgeVisible,
+    required int pendingCount,
+  })? onCountObserved;
+  final void Function({
+    required bool badgeVisible,
+  })? onBuildReported;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pendingCount = ref.watch(
+      pendingSuggestionCountProvider.select(
+        (value) => value.maybeWhen(
+          data: (count) => count,
+          orElse: () => 0,
+        ),
+      ),
+    );
+    final badgeVisible = pendingCount > 0;
+    onCountObserved?.call(
+      badgeVisible: badgeVisible,
+      pendingCount: pendingCount,
+    );
+    onBuildReported?.call(
+      badgeVisible: badgeVisible,
+    );
+    if (!badgeVisible) {
+      return const SizedBox.shrink();
+    }
+    return _BottomNavBadge(count: pendingCount);
   }
 }
 
