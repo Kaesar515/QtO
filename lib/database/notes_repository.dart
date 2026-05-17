@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -204,7 +203,19 @@ class NotesRepository {
     return db
         .customSelect(
           '''
-          SELECT id, is_pinned, manual_order, created_at, updated_at
+          SELECT
+            id,
+            title,
+            original_text,
+            refined_text,
+            tags,
+            ai_status,
+            color_index,
+            is_checklist,
+            is_pinned,
+            manual_order,
+            created_at,
+            updated_at
           FROM notes
           WHERE ${whereParts.join(' AND ')}
           ORDER BY $orderBy
@@ -217,6 +228,13 @@ class NotesRepository {
         .map((rows) => rows
             .map((row) => VisibleNoteRow(
                   id: row.read<int>('id'),
+                  title: row.read<String>('title'),
+                  originalText: row.read<String>('original_text'),
+                  refinedText: row.read<String?>('refined_text'),
+                  tags: row.read<String?>('tags'),
+                  aiStatus: row.read<String>('ai_status'),
+                  colorIndex: row.read<int?>('color_index'),
+                  isChecklist: row.read<bool>('is_checklist'),
                   isPinned: row.read<bool>('is_pinned'),
                   manualOrder: row.read<int>('manual_order'),
                   createdAt: row.read<DateTime>('created_at'),

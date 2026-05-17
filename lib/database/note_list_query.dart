@@ -51,6 +51,13 @@ class NotesListQuery {
 class VisibleNoteRow {
   const VisibleNoteRow({
     required this.id,
+    required this.title,
+    required this.originalText,
+    required this.refinedText,
+    required this.tags,
+    required this.aiStatus,
+    required this.colorIndex,
+    required this.isChecklist,
     required this.isPinned,
     required this.manualOrder,
     required this.createdAt,
@@ -58,6 +65,13 @@ class VisibleNoteRow {
   });
 
   final int id;
+  final String title;
+  final String originalText;
+  final String? refinedText;
+  final String? tags;
+  final String aiStatus;
+  final int? colorIndex;
+  final bool isChecklist;
   final bool isPinned;
   final int manualOrder;
   final DateTime createdAt;
@@ -68,6 +82,13 @@ class VisibleNoteRow {
       identical(this, other) ||
       other is VisibleNoteRow &&
           other.id == id &&
+          other.title == title &&
+          other.originalText == originalText &&
+          other.refinedText == refinedText &&
+          other.tags == tags &&
+          other.aiStatus == aiStatus &&
+          other.colorIndex == colorIndex &&
+          other.isChecklist == isChecklist &&
           other.isPinned == isPinned &&
           other.manualOrder == manualOrder &&
           other.createdAt == createdAt &&
@@ -76,6 +97,13 @@ class VisibleNoteRow {
   @override
   int get hashCode => Object.hash(
         id,
+        title,
+        originalText,
+        refinedText,
+        tags,
+        aiStatus,
+        colorIndex,
+        isChecklist,
         isPinned,
         manualOrder,
         createdAt,

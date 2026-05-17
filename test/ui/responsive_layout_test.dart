@@ -137,6 +137,13 @@ List<VisibleNoteRow> _visibleRowsForQuery(
       .take(query.pageSize)
       .map((note) => VisibleNoteRow(
             id: note.id,
+            title: note.title,
+            originalText: note.originalText,
+            refinedText: note.refinedText,
+            tags: note.tags,
+            aiStatus: note.aiStatus,
+            colorIndex: note.colorIndex,
+            isChecklist: note.isChecklist,
             isPinned: note.isPinned,
             manualOrder: note.manualOrder,
             createdAt: note.createdAt,

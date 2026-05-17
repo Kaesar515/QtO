@@ -143,6 +143,11 @@ void main() {
       final alphaId = await repository.addNote(
         'Alpha',
         'body',
+        refinedText: 'Alpha refined',
+        tags: 'Work,Urgent',
+        aiStatus: AiNoteStatus.processing,
+        colorIndex: 3,
+        isChecklist: true,
         manualOrder: 5,
         updatedAt: DateTime.utc(2026, 5, 14, 10),
       );
@@ -182,6 +187,17 @@ void main() {
         rows.firstWhere((row) => row.id == alphaId).updatedAt.toUtc(),
         DateTime.utc(2026, 5, 14, 10),
       );
+      final alphaRow = rows.firstWhere((row) => row.id == alphaId);
+      expect(alphaRow.title, 'Alpha');
+      expect(alphaRow.originalText, 'body');
+      expect(alphaRow.refinedText, 'Alpha refined');
+      expect(
+        alphaRow.tags?.split(',').map((tag) => tag.trim()).toSet(),
+        <String>{'Work', 'Urgent'},
+      );
+      expect(alphaRow.aiStatus, AiNoteStatus.processing);
+      expect(alphaRow.colorIndex, 3);
+      expect(alphaRow.isChecklist, isTrue);
     });
 
     test('watchVisibleNoteRows filters search and label matches', () async {

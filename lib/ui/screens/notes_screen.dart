@@ -267,6 +267,23 @@ class _NoteCardViewData {
     );
   }
 
+  factory _NoteCardViewData.fromVisibleRow(VisibleNoteRow row) {
+    return _NoteCardViewData(
+      id: row.id,
+      title: row.title,
+      originalText: row.originalText,
+      refinedText: row.refinedText,
+      tagPreview: _buildNoteTagPreview(row.tags),
+      isPinned: row.isPinned,
+      aiStatus: row.aiStatus,
+      colorIndex: row.colorIndex,
+      isChecklist: row.isChecklist,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      manualOrder: row.manualOrder,
+    );
+  }
+
   final int id;
   final String title;
   final String originalText;
@@ -1144,6 +1161,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
                         final pinnedIds = <int>[];
                         final regularIds = <int>[];
+                        final visibleRowsById = <int, VisibleNoteRow>{
+                          for (final row in rows) row.id: row,
+                        };
                         for (final row in rows) {
                           if (row.isPinned) {
                             pinnedIds.add(row.id);
@@ -1171,6 +1191,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 ..._buildNoteSectionSlivers(
                                   context: context,
                                   screenPadding: screenPadding,
+                                  visibleRowsById: visibleRowsById,
                                   sectionNoteIds: pinnedIds,
                                   renderMode: renderMode,
                                 ),
@@ -1190,6 +1211,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                 ..._buildNoteSectionSlivers(
                                   context: context,
                                   screenPadding: screenPadding,
+                                  visibleRowsById: visibleRowsById,
                                   sectionNoteIds: regularIds,
                                   renderMode: renderMode,
                                 ),
@@ -1388,6 +1410,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   List<Widget> _buildNoteSectionSlivers({
     required BuildContext context,
     required EdgeInsets screenPadding,
+    required Map<int, VisibleNoteRow> visibleRowsById,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
   }) {
@@ -1420,6 +1443,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       child: _buildReorderableCard(
                         context: context,
                         noteId: noteId,
+                        visibleRowsById: visibleRowsById,
                         sectionNoteIds: sectionNoteIds,
                         renderMode: renderMode,
                         width: listItemWidth,
@@ -1471,6 +1495,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               return _buildReorderableCard(
                 context: context,
                 noteId: noteId,
+                visibleRowsById: visibleRowsById,
                 sectionNoteIds: sectionNoteIds,
                 renderMode: renderMode,
                 width: itemWidth,
@@ -1492,6 +1517,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Widget _buildReorderableCard({
     required BuildContext context,
     required int noteId,
+    required Map<int, VisibleNoteRow> visibleRowsById,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
     required double width,
@@ -1500,6 +1526,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       return _buildNoteCard(
         context: context,
         noteId: noteId,
+        initialSnapshot: _NoteCardViewData.fromVisibleRow(
+          visibleRowsById[noteId]!,
+        ),
         sectionNoteIds: sectionNoteIds,
         renderMode: renderMode,
         width: width,
@@ -1530,6 +1559,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             child: _buildNoteCard(
               context: context,
               noteId: noteId,
+              initialSnapshot: _NoteCardViewData.fromVisibleRow(
+                visibleRowsById[noteId]!,
+              ),
               sectionNoteIds: sectionNoteIds,
               renderMode: renderMode,
               width: width,
@@ -1544,6 +1576,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Widget _buildNoteCard({
     required BuildContext context,
     required int noteId,
+    required _NoteCardViewData initialSnapshot,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
     required double width,
@@ -1554,6 +1587,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       child: _ScopedNoteCard(
         key: ValueKey(noteId),
         noteId: noteId,
+        initialSnapshot: initialSnapshot,
         resolveShowOriginal: (note) => _isShowingOriginal(
           noteId: note.id,
           originalText: note.originalText,
@@ -1636,6 +1670,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             ? _buildDragHandle(
                 context: context,
                 noteId: noteId,
+                initialSnapshot: initialSnapshot,
                 sectionNoteIds: sectionNoteIds,
                 renderMode: renderMode,
                 width: width,
@@ -1648,6 +1683,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Widget _buildDragHandle({
     required BuildContext context,
     required int noteId,
+    required _NoteCardViewData initialSnapshot,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
     required double width,
@@ -1668,6 +1704,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           child: _buildNoteCard(
             context: context,
             noteId: noteId,
+            initialSnapshot: initialSnapshot,
             sectionNoteIds: sectionNoteIds,
             renderMode: renderMode,
             width: width,
@@ -2344,6 +2381,7 @@ class _ScopedNoteCard extends ConsumerWidget {
   const _ScopedNoteCard({
     super.key,
     required this.noteId,
+    required this.initialSnapshot,
     required this.resolveShowOriginal,
     required this.onVersionChanged,
     required this.viewMode,
@@ -2364,6 +2402,7 @@ class _ScopedNoteCard extends ConsumerWidget {
   });
 
   final int noteId;
+  final _NoteCardViewData initialSnapshot;
   final bool Function(_NoteCardViewData note) resolveShowOriginal;
   final void Function(_NoteCardViewData note, bool showOriginal)
       onVersionChanged;
@@ -2385,10 +2424,8 @@ class _ScopedNoteCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final note = ref.watch(noteCardViewDataProvider(noteId));
-    if (note == null) {
-      return const SizedBox.shrink();
-    }
+    final liveNote = ref.watch(noteCardViewDataProvider(noteId));
+    final note = liveNote ?? initialSnapshot;
     _reportNotesScreenBuild(ref, 'note:${note.id}');
     onBuildReported();
     final attachmentPaths = ref.watch(noteCardAttachmentPathsProvider(note.id));

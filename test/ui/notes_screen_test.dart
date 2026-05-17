@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -143,6 +142,13 @@ class _InMemoryNotesRepository extends NotesRepository {
         .take(normalized.pageSize)
         .map((note) => VisibleNoteRow(
               id: note.id,
+              title: note.title,
+              originalText: note.originalText,
+              refinedText: note.refinedText,
+              tags: note.tags,
+              aiStatus: note.aiStatus,
+              colorIndex: note.colorIndex,
+              isChecklist: note.isChecklist,
               isPinned: note.isPinned,
               manualOrder: note.manualOrder,
               createdAt: note.createdAt,
@@ -575,6 +581,13 @@ List<VisibleNoteRow> _visibleRowsForQuery(
       .take(normalized.pageSize)
       .map((note) => VisibleNoteRow(
             id: note.id,
+            title: note.title,
+            originalText: note.originalText,
+            refinedText: note.refinedText,
+            tags: note.tags,
+            aiStatus: note.aiStatus,
+            colorIndex: note.colorIndex,
+            isChecklist: note.isChecklist,
             isPinned: note.isPinned,
             manualOrder: note.manualOrder,
             createdAt: note.createdAt,
@@ -2502,6 +2515,187 @@ void main() {
       expect(buildCounts['note:$firstId'], greaterThan(0));
       expect(buildCounts['note:$secondId'] ?? 0, 0);
       expect(buildCounts['note:$thirdId'] ?? 0, 0);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('visible row snapshot renders before live note stream emits',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Snapshot title',
+        'Snapshot body',
+        refinedText: 'Snapshot refined',
+        tags: 'Work,Deep',
+        aiStatus: AiNoteStatus.processing,
+        colorIndex: 2,
+        isChecklist: true,
+      );
+      final initialNote = (await repository.getNoteById(noteId))!;
+      final noteUpdates = StreamController<Note?>.broadcast();
+
+      addTearDown(noteUpdates.close);
+
+      Stream<Note?> noteStream() async* {
+        yield null;
+        yield* noteUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            visibleNoteRowsProvider.overrideWith(
+              (ref, query) => Stream.value(
+                _visibleRowsForQuery(<Note>[initialNote], query),
+              ),
+            ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, id) => id == noteId ? noteStream() : Stream.value(null),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
+            ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 0,
+                  activeCount: 0,
+                  maxQueuedCount: 0,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.text('Snapshot title'), findsOneWidget);
+      expect(find.text('Snapshot refined'), findsOneWidget);
+      expect(find.byType(NoteCard), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('live note stream overrides the visible row snapshot',
+        (tester) async {
+      final noteId = await repository.addNote(
+        'Snapshot title',
+        'Snapshot body',
+        refinedText: 'Snapshot refined',
+        aiStatus: AiNoteStatus.processing,
+      );
+      final initialNote = (await repository.getNoteById(noteId))!;
+      final liveNote = initialNote.copyWith(
+        title: 'Live title',
+        refinedText: const Value('Live refined'),
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      final noteUpdates = StreamController<Note?>.broadcast();
+
+      addTearDown(noteUpdates.close);
+
+      Stream<Note?> noteStream() async* {
+        yield null;
+        yield* noteUpdates.stream;
+      }
+
+      if (!cleanupRegistered) {
+        cleanupRegistered = true;
+        addTearDown(() => cleanupNotesScreen(tester));
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            notesRepositoryProvider.overrideWithValue(repository),
+            visibleNoteRowsProvider.overrideWith(
+              (ref, query) => Stream.value(
+                _visibleRowsForQuery(<Note>[initialNote], query),
+              ),
+            ),
+            noteCardNoteStreamProvider.overrideWith(
+              (ref, id) => id == noteId ? noteStream() : Stream.value(null),
+            ),
+            noteAttachmentsProvider.overrideWith(
+              (ref, noteId) => Stream.value(const <NoteAttachment>[]),
+            ),
+            noteAttachmentsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, List<NoteAttachment>>{}),
+            ),
+            pendingSuggestionCountsByNoteProvider.overrideWith(
+              (ref) => Stream.value(const <int, int>{}),
+            ),
+            pendingSuggestionCountStreamProvider.overrideWith(
+              (ref, noteId) => ref
+                  .watch(pendingSuggestionCountsByNoteProvider.stream)
+                  .map((counts) => counts[noteId] ?? 0),
+            ),
+            labelColorDefaultsProvider.overrideWith(
+              (ref) => Stream.value(repository.labelColorDefaults),
+            ),
+            pinnedLabelsProvider.overrideWith(
+              (ref) => Stream.value(const <String>[]),
+            ),
+            aiNoteQueueStatusProvider.overrideWith(
+              (ref) => Stream.value(
+                const AiNoteQueueStatus(
+                  queuedCount: 0,
+                  activeCount: 0,
+                  maxQueuedCount: 0,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              endDrawer: Drawer(),
+              body: NotesScreen(),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.text('Snapshot title'), findsOneWidget);
+      expect(find.text('Snapshot refined'), findsOneWidget);
+
+      noteUpdates.add(liveNote);
+      await pumpTestFrames(tester);
+
+      expect(find.text('Live title'), findsOneWidget);
+      expect(find.text('Live refined'), findsOneWidget);
+      expect(find.text('Snapshot title'), findsNothing);
+      expect(find.text('Snapshot refined'), findsNothing);
 
       await cleanupNotesScreen(tester);
     });
