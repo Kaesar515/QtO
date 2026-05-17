@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/note_list_query.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
@@ -135,6 +136,140 @@ void main() {
       final notes = await repository.watchInboxActivityNotes().first;
 
       expect(notes.map((note) => note.title), <String>['Queued', 'Processing']);
+    });
+
+    test('watchVisibleNoteRows returns lightweight modified-order rows',
+        () async {
+      final alphaId = await repository.addNote(
+        'Alpha',
+        'body',
+        manualOrder: 5,
+        updatedAt: DateTime.utc(2026, 5, 14, 10),
+      );
+      final pinnedId = await repository.addNote(
+        'Pinned',
+        'body',
+        isPinned: true,
+        manualOrder: 99,
+        updatedAt: DateTime.utc(2026, 5, 14, 8),
+      );
+      final betaId = await repository.addNote(
+        'Beta',
+        'body',
+        manualOrder: 1,
+        updatedAt: DateTime.utc(2026, 5, 14, 12),
+      );
+
+      final rows = await repository
+          .watchVisibleNoteRows(
+            query: const NotesListQuery(
+              sortMode: NotesSortMode.modified,
+              pageSize: 10,
+            ),
+          )
+          .first;
+
+      expect(rows.map((row) => row.id), <int>[pinnedId, betaId, alphaId]);
+      expect(
+        rows.map((row) => row.isPinned),
+        <bool>[true, false, false],
+      );
+      expect(
+        rows.firstWhere((row) => row.id == betaId).manualOrder,
+        1,
+      );
+      expect(
+        rows.firstWhere((row) => row.id == alphaId).updatedAt.toUtc(),
+        DateTime.utc(2026, 5, 14, 10),
+      );
+    });
+
+    test('watchVisibleNoteRows filters search and label matches', () async {
+      await repository.addNote(
+        'Alpha entry',
+        'find me',
+        tags: 'Work,Deep',
+      );
+      await repository.addNote(
+        'Beta entry',
+        'do not show',
+        tags: 'Home',
+      );
+
+      final rows = await repository
+          .watchVisibleNoteRows(
+            query: const NotesListQuery(
+              sortMode: NotesSortMode.modified,
+              searchQuery: 'find',
+              selectedLabel: 'work',
+              pageSize: 10,
+            ),
+          )
+          .first;
+
+      expect(rows, hasLength(1));
+      expect(rows.single.isPinned, isFalse);
+    });
+
+    test('watchVisibleNoteRows escapes SQL like wildcards in search', () async {
+      final exactId = await repository.addNote(
+        'Budget 100% ready',
+        r'path_with_underscore',
+      );
+      await repository.addNote(
+        'Budget 1000 ready',
+        'pathXwithXunderscore',
+      );
+
+      final rows = await repository
+          .watchVisibleNoteRows(
+            query: const NotesListQuery(
+              sortMode: NotesSortMode.modified,
+              searchQuery: r'100% ready',
+              pageSize: 10,
+            ),
+          )
+          .first;
+
+      expect(rows.map((row) => row.id), <int>[exactId]);
+    });
+
+    test('getActiveSourceOrderIdsForReorder preserves source ordering',
+        () async {
+      final unpinnedOldId = await repository.addNote(
+        'Unpinned old',
+        'body',
+        tags: 'Work',
+        manualOrder: 2,
+        updatedAt: DateTime.utc(2026, 5, 14, 8),
+      );
+      final pinnedId = await repository.addNote(
+        'Pinned',
+        'body',
+        isPinned: true,
+        tags: 'Work',
+        manualOrder: 4,
+        updatedAt: DateTime.utc(2026, 5, 14, 7),
+      );
+      final unpinnedNewId = await repository.addNote(
+        'Unpinned new',
+        'body',
+        tags: 'Work',
+        manualOrder: 2,
+        updatedAt: DateTime.utc(2026, 5, 14, 11),
+      );
+      await repository.addNote(
+        'Filtered home',
+        'body',
+        tags: 'Home',
+        manualOrder: 0,
+      );
+
+      final ids = await repository.getActiveSourceOrderIdsForReorder(
+        selectedLabel: 'work',
+      );
+
+      expect(ids, <int>[pinnedId, unpinnedNewId, unpinnedOldId]);
     });
 
     test(

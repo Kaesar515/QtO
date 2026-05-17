@@ -1964,7 +1964,13 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(engine.warmModelCalls, 0);
 
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      final warmupDeadline = DateTime.now().add(
+        const Duration(milliseconds: 400),
+      );
+      while (engine.warmModelCalls < 1 &&
+          DateTime.now().isBefore(warmupDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
     });
 

@@ -138,34 +138,14 @@ class _NoteCardState extends State<NoteCard> {
     required Color defaultColor,
     required bool compact,
   }) {
-    final hasReviewSuggestions =
-        widget.pendingSuggestionCount > 0 && widget.onReviewAi != null;
     switch (widget.aiStatus) {
       case AiNoteStatus.queued:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         return _QueuedAiIndicator(
           compact: compact,
           color: _aiWorkingColor,
           onTap: widget.onAiStatusTap,
         );
       case AiNoteStatus.processing:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         return _ProcessingAiIndicator(
           compact: compact,
           color: _aiWorkingColor,
@@ -173,15 +153,6 @@ class _NoteCardState extends State<NoteCard> {
           onTap: widget.onAiStatusTap,
         );
       case AiNoteStatus.retrying:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         return widget.aiIndicatorMode == NoteCardAiIndicatorMode.active
             ? _ProcessingAiIndicator(
                 compact: compact,
@@ -196,15 +167,6 @@ class _NoteCardState extends State<NoteCard> {
                 onTap: widget.onAiStatusTap,
               );
       case AiNoteStatus.dismissed:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         return _ActionIcon(
           icon: Icons.auto_awesome_outlined,
           onPressed: widget.onAiStatusTap,
@@ -219,15 +181,6 @@ class _NoteCardState extends State<NoteCard> {
           compact: compact,
         );
       case AiNoteStatus.succeeded:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         if (_canToggleOriginal) {
           return _ActionIcon(
             icon: Icons.history_toggle_off_rounded,
@@ -243,15 +196,6 @@ class _NoteCardState extends State<NoteCard> {
           compact: compact,
         );
       default:
-        if (hasReviewSuggestions) {
-          return _ActionIcon(
-            icon: Icons.auto_awesome_rounded,
-            onPressed: widget.onReviewAi,
-            color: AppTheme.primary,
-            compact: compact,
-            tooltip: 'Review AI suggestions',
-          );
-        }
         return _ActionIcon(
           icon: Icons.history_toggle_off_rounded,
           onPressed: _canToggleOriginal
@@ -758,21 +702,18 @@ class _ActionIcon extends StatelessWidget {
   final VoidCallback? onPressed;
   final Color color;
   final bool compact;
-  final String? tooltip;
 
   const _ActionIcon({
     required this.icon,
     required this.onPressed,
     required this.color,
     this.compact = false,
-    this.tooltip,
   });
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       onPressed: onPressed,
-      tooltip: tooltip,
       icon: Icon(icon, size: compact ? 15 : 18, color: color),
       splashRadius: compact ? 16 : 20,
       constraints: BoxConstraints.tightFor(

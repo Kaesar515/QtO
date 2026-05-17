@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/note_list_query.dart';
 import 'package:mind_flow/database/note_editor_state.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -150,6 +152,120 @@ class NotesRepository {
     return (db.select(db.notes)
           ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
         .watch();
+  }
+
+  Stream<List<VisibleNoteRow>> watchVisibleNoteRows({
+    required NotesListQuery query,
+  }) {
+    final normalizedQuery = query.normalized();
+    final normalizedSearch = normalizedQuery.searchQuery.toLowerCase();
+    final normalizedLabel =
+        normalizeLabelName(normalizedQuery.selectedLabel)?.toLowerCase();
+
+    final whereParts = <String>[
+      'is_archived = 0',
+      'trashed_at IS NULL',
+    ];
+    final variables = <Variable<Object>>[];
+
+    if (normalizedSearch.isNotEmpty) {
+      whereParts.add('''
+        (
+          lower(title) LIKE ? ESCAPE '\\'
+          OR lower(original_text) LIKE ? ESCAPE '\\'
+          OR lower(coalesce(refined_text, '')) LIKE ? ESCAPE '\\'
+        )
+      ''');
+      final like = '%${_escapeSqlLike(normalizedSearch)}%';
+      variables.addAll(<Variable<Object>>[
+        Variable.withString(like),
+        Variable.withString(like),
+        Variable.withString(like),
+      ]);
+    }
+
+    if (normalizedLabel != null && normalizedLabel.isNotEmpty) {
+      whereParts.add('''
+        (',' || replace(lower(coalesce(tags, '')), ', ', ',') || ',')
+        LIKE ? ESCAPE '\\'
+      ''');
+      variables.add(
+        Variable.withString('%,${_escapeSqlLike(normalizedLabel)},%'),
+      );
+    }
+
+    final orderBy = switch (normalizedQuery.sortMode) {
+      NotesSortMode.modified => 'is_pinned DESC, updated_at DESC, id DESC',
+      NotesSortMode.created => 'is_pinned DESC, created_at DESC, id DESC',
+      NotesSortMode.manual => 'is_pinned DESC, manual_order ASC, id DESC',
+    };
+    variables.add(Variable.withInt(normalizedQuery.pageSize));
+
+    return db
+        .customSelect(
+          '''
+          SELECT id, is_pinned, manual_order, created_at, updated_at
+          FROM notes
+          WHERE ${whereParts.join(' AND ')}
+          ORDER BY $orderBy
+          LIMIT ?
+          ''',
+          variables: variables,
+          readsFrom: {db.notes},
+        )
+        .watch()
+        .map((rows) => rows
+            .map((row) => VisibleNoteRow(
+                  id: row.read<int>('id'),
+                  isPinned: row.read<bool>('is_pinned'),
+                  manualOrder: row.read<int>('manual_order'),
+                  createdAt: row.read<DateTime>('created_at'),
+                  updatedAt: row.read<DateTime>('updated_at'),
+                ))
+            .toList(growable: false))
+        .distinct(
+          (previous, next) => _visibleRowListsEqualForSortMode(
+            previous,
+            next,
+            normalizedQuery.sortMode,
+          ),
+        );
+  }
+
+  Future<List<int>> getActiveSourceOrderIdsForReorder({
+    String? selectedLabel,
+  }) async {
+    final normalizedLabel = normalizeLabelName(selectedLabel)?.toLowerCase();
+    final whereParts = <String>[
+      'is_archived = 0',
+      'trashed_at IS NULL',
+    ];
+    final variables = <Variable<Object>>[];
+
+    if (normalizedLabel != null && normalizedLabel.isNotEmpty) {
+      whereParts.add('''
+        (',' || replace(lower(coalesce(tags, '')), ', ', ',') || ',')
+        LIKE ? ESCAPE '\\'
+      ''');
+      variables.add(
+        Variable.withString('%,${_escapeSqlLike(normalizedLabel)},%'),
+      );
+    }
+
+    final rows = await db
+        .customSelect(
+          '''
+      SELECT id
+      FROM notes
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY is_pinned DESC, manual_order ASC, updated_at DESC, id DESC
+      ''',
+          variables: variables,
+          readsFrom: {db.notes},
+        )
+        .get();
+
+    return rows.map((row) => row.read<int>('id')).toList(growable: false);
   }
 
   Stream<List<String>> watchAllLabels() {
@@ -1058,6 +1174,42 @@ class NotesRepository {
 
   String _sanitizeAttachmentFileName(String fileName) {
     return fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
+  }
+
+  String _escapeSqlLike(String value) {
+    return value
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+  }
+
+  bool _visibleRowListsEqualForSortMode(
+    List<VisibleNoteRow> previous,
+    List<VisibleNoteRow> next,
+    NotesSortMode sortMode,
+  ) {
+    if (identical(previous, next)) {
+      return true;
+    }
+    if (previous.length != next.length) {
+      return false;
+    }
+    for (var index = 0; index < previous.length; index++) {
+      final a = previous[index];
+      final b = next[index];
+      if (a.id != b.id || a.isPinned != b.isPinned) {
+        return false;
+      }
+      final sortFieldMatches = switch (sortMode) {
+        NotesSortMode.modified => a.updatedAt == b.updatedAt,
+        NotesSortMode.created => a.createdAt == b.createdAt,
+        NotesSortMode.manual => a.manualOrder == b.manualOrder,
+      };
+      if (!sortFieldMatches) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 

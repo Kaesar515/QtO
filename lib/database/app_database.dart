@@ -282,12 +282,13 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+          await _ensureNotesSurfaceIndexes();
           await _ensureAiRuntimeIndexes();
           await _createCustomTablesIfNeeded();
         },
@@ -689,8 +690,32 @@ class AppDatabase extends _$AppDatabase {
             );
             await _ensureAiRuntimeIndexes();
           }
+          if (from < 27) {
+            await _ensureNotesSurfaceIndexes();
+          }
         },
       );
+
+  Future<void> _ensureNotesSurfaceIndexes() async {
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_notes_active_manual
+      ON notes (is_archived, trashed_at, is_pinned, manual_order, id DESC)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_notes_active_updated
+      ON notes (is_archived, trashed_at, is_pinned, updated_at DESC, id DESC)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_notes_active_created
+      ON notes (is_archived, trashed_at, is_pinned, created_at DESC, id DESC)
+      ''',
+    );
+  }
 
   Future<void> _ensureAiRuntimeIndexes() async {
     await customStatement(

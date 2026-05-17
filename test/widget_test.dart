@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/note_list_query.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -19,8 +20,8 @@ void main() {
       ProviderScope(
         overrides: [
           databaseProvider.overrideWithValue(db),
-          activeNotesProvider.overrideWith(
-            (ref) => Stream.value(const <Note>[]),
+          visibleNoteRowsProvider.overrideWith(
+            (ref, query) => Stream.value(const <VisibleNoteRow>[]),
           ),
           noteCardNoteStreamProvider.overrideWith(
             (ref, noteId) => Stream.value(null),

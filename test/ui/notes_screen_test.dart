@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/label_codec.dart';
+import 'package:mind_flow/database/note_list_query.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
@@ -37,6 +39,8 @@ class _InMemoryNotesRepository extends NotesRepository {
       : super(AppDatabase.forTesting(NativeDatabase.memory()));
 
   final Map<int, Note> _notes = <int, Note>{};
+  final StreamController<List<Note>> _notesController =
+      StreamController<List<Note>>.broadcast(sync: true);
   final Map<String, int> labelColorDefaults = <String, int>{};
   int _nextId = 1;
 
@@ -44,6 +48,107 @@ class _InMemoryNotesRepository extends NotesRepository {
     final sorted = _notes.values.toList(growable: false)
       ..sort((a, b) => a.manualOrder.compareTo(b.manualOrder));
     return sorted;
+  }
+
+  List<Note> get activeNotes {
+    final sorted = _notes.values
+        .where((note) => !note.isArchived && note.trashedAt == null)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final manualCompare = a.manualOrder.compareTo(b.manualOrder);
+        if (manualCompare != 0) {
+          return manualCompare;
+        }
+        final updatedCompare = b.updatedAt.compareTo(a.updatedAt);
+        if (updatedCompare != 0) {
+          return updatedCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+    return sorted;
+  }
+
+  void _emitNotes() {
+    if (_notesController.isClosed) {
+      return;
+    }
+    _notesController.add(notes);
+  }
+
+  List<VisibleNoteRow> _visibleRowsForQuery(NotesListQuery query) {
+    final normalized = query.normalized();
+    final search = normalized.searchQuery.toLowerCase();
+    final selectedLabel = normalizeLabelName(normalized.selectedLabel);
+    final filtered = activeNotes.where((note) {
+      if (selectedLabel != null &&
+          !storedLabelsContain(note.tags, selectedLabel)) {
+        return false;
+      }
+      if (search.isEmpty) {
+        return true;
+      }
+      return note.title.toLowerCase().contains(search) ||
+          note.originalText.toLowerCase().contains(search) ||
+          (note.refinedText?.toLowerCase().contains(search) ?? false);
+    }).toList(growable: false);
+
+    final sorted = List<Note>.from(filtered);
+    switch (normalized.sortMode) {
+      case NotesSortMode.modified:
+        sorted.sort((a, b) {
+          final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+          if (pinnedCompare != 0) {
+            return pinnedCompare;
+          }
+          final updatedCompare = b.updatedAt.compareTo(a.updatedAt);
+          if (updatedCompare != 0) {
+            return updatedCompare;
+          }
+          return b.id.compareTo(a.id);
+        });
+        break;
+      case NotesSortMode.created:
+        sorted.sort((a, b) {
+          final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+          if (pinnedCompare != 0) {
+            return pinnedCompare;
+          }
+          final createdCompare = b.createdAt.compareTo(a.createdAt);
+          if (createdCompare != 0) {
+            return createdCompare;
+          }
+          return b.id.compareTo(a.id);
+        });
+        break;
+      case NotesSortMode.manual:
+        sorted.sort((a, b) {
+          final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+          if (pinnedCompare != 0) {
+            return pinnedCompare;
+          }
+          final manualCompare = a.manualOrder.compareTo(b.manualOrder);
+          if (manualCompare != 0) {
+            return manualCompare;
+          }
+          return b.id.compareTo(a.id);
+        });
+        break;
+    }
+
+    return sorted
+        .take(normalized.pageSize)
+        .map((note) => VisibleNoteRow(
+              id: note.id,
+              isPinned: note.isPinned,
+              manualOrder: note.manualOrder,
+              createdAt: note.createdAt,
+              updatedAt: note.updatedAt,
+            ))
+        .toList(growable: false);
   }
 
   @override
@@ -99,6 +204,7 @@ class _InMemoryNotesRepository extends NotesRepository {
       colorIndex: colorIndex,
       isChecklist: isChecklist,
     );
+    _emitNotes();
     return id;
   }
 
@@ -106,10 +212,32 @@ class _InMemoryNotesRepository extends NotesRepository {
   Future<Note?> getNoteById(int id) async => _notes[id];
 
   @override
+  Stream<Note?> watchNoteByIdStream(int id) {
+    return _notesController.stream
+        .map((_) => _notes[id])
+        .startWith(_notes[id])
+        .distinct();
+  }
+
+  @override
+  Stream<List<VisibleNoteRow>> watchVisibleNoteRows({
+    required NotesListQuery query,
+  }) {
+    return _notesController.stream
+        .map((_) => _visibleRowsForQuery(query))
+        .startWith(_visibleRowsForQuery(query))
+        .distinct(
+          (previous, next) =>
+              _visibleRowListsEqualForSortMode(previous, next, query.sortMode),
+        );
+  }
+
+  @override
   Future<void> setLabelsOnNote(int noteId, Iterable<String> labels) async {
     final note = _notes[noteId];
     if (note == null) return;
     _notes[noteId] = note.copyWith(tags: Value(encodeStoredLabels(labels)));
+    _emitNotes();
   }
 
   @override
@@ -141,9 +269,33 @@ class _InMemoryNotesRepository extends NotesRepository {
         _notes[id] = note.copyWith(manualOrder: index);
       }
     }
+    _emitNotes();
   }
 
-  Future<void> close() => db.close();
+  @override
+  Future<List<int>> getActiveSourceOrderIdsForReorder({
+    String? selectedLabel,
+  }) async {
+    final normalizedLabel = normalizeLabelName(selectedLabel);
+    return activeNotes
+        .where((note) =>
+            normalizedLabel == null ||
+            storedLabelsContain(note.tags, normalizedLabel))
+        .map((note) => note.id)
+        .toList(growable: false);
+  }
+
+  Future<void> close() async {
+    await _notesController.close();
+    await db.close();
+  }
+}
+
+extension<T> on Stream<T> {
+  Stream<T> startWith(T initialValue) async* {
+    yield initialValue;
+    yield* this;
+  }
 }
 
 class _RecordingDiagnosticsService implements AppDiagnosticsService {
@@ -354,6 +506,124 @@ Note? _noteForId(Iterable<Note> notes, int noteId) {
   return null;
 }
 
+List<VisibleNoteRow> _visibleRowsForQuery(
+  Iterable<Note> notes,
+  NotesListQuery query,
+) {
+  final normalized = query.normalized();
+  final search = normalized.searchQuery.toLowerCase();
+  final selectedLabel = normalizeLabelName(normalized.selectedLabel);
+  final filtered = notes.where((note) {
+    if (note.isArchived || note.trashedAt != null) {
+      return false;
+    }
+    if (selectedLabel != null &&
+        !storedLabelsContain(note.tags, selectedLabel)) {
+      return false;
+    }
+    if (search.isEmpty) {
+      return true;
+    }
+    return note.title.toLowerCase().contains(search) ||
+        note.originalText.toLowerCase().contains(search) ||
+        (note.refinedText?.toLowerCase().contains(search) ?? false);
+  }).toList(growable: false);
+
+  switch (normalized.sortMode) {
+    case NotesSortMode.modified:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final updatedCompare = b.updatedAt.compareTo(a.updatedAt);
+        if (updatedCompare != 0) {
+          return updatedCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+    case NotesSortMode.created:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final createdCompare = b.createdAt.compareTo(a.createdAt);
+        if (createdCompare != 0) {
+          return createdCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+    case NotesSortMode.manual:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final manualCompare = a.manualOrder.compareTo(b.manualOrder);
+        if (manualCompare != 0) {
+          return manualCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+  }
+
+  return filtered
+      .take(normalized.pageSize)
+      .map((note) => VisibleNoteRow(
+            id: note.id,
+            isPinned: note.isPinned,
+            manualOrder: note.manualOrder,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+          ))
+      .toList(growable: false);
+}
+
+Stream<List<VisibleNoteRow>> _visibleRowsStream(
+  Stream<List<Note>> notesStream,
+  NotesListQuery query,
+) {
+  return notesStream
+      .map((notes) => _visibleRowsForQuery(notes, query))
+      .distinct(
+        (previous, next) =>
+            _visibleRowListsEqualForSortMode(previous, next, query.sortMode),
+      );
+}
+
+bool _visibleRowListsEqualForSortMode(
+  List<VisibleNoteRow> previous,
+  List<VisibleNoteRow> next,
+  NotesSortMode sortMode,
+) {
+  if (identical(previous, next)) {
+    return true;
+  }
+  if (previous.length != next.length) {
+    return false;
+  }
+  for (var index = 0; index < previous.length; index++) {
+    final a = previous[index];
+    final b = next[index];
+    if (a.id != b.id || a.isPinned != b.isPinned) {
+      return false;
+    }
+    final sortFieldMatches = switch (sortMode) {
+      NotesSortMode.modified => a.updatedAt == b.updatedAt,
+      NotesSortMode.created => a.createdAt == b.createdAt,
+      NotesSortMode.manual => a.manualOrder == b.manualOrder,
+    };
+    if (!sortFieldMatches) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void main() {
   group('NotesScreen gestures', () {
     late _InMemoryNotesRepository repository;
@@ -393,13 +663,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
-            noteCardNoteStreamProvider.overrideWith(
-              (ref, noteId) =>
-                  Stream.value(_noteForId(repository.notes, noteId)),
-            ),
             noteAttachmentsProvider.overrideWith(
               (ref, noteId) => Stream.value(const <NoteAttachment>[]),
             ),
@@ -734,6 +997,27 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('list mode keeps normal cache extent on the shared cache policy',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Normal list note $index',
+          'Body $index',
+        );
+      }
+
+      await pumpNotesScreen(tester);
+      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
+      await pumpTestFrames(tester);
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      expect(scrollView.cacheExtent, 1540);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets(
         'grid mode trims cache extent more aggressively under hot queue pressure',
         (tester) async {
@@ -767,7 +1051,26 @@ void main() {
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
       );
-      expect(scrollView.cacheExtent, 550);
+      expect(scrollView.cacheExtent, 120);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('grid mode keeps normal cache extent on a short viewport budget',
+        (tester) async {
+      for (var index = 0; index < 4; index++) {
+        await repository.addNote(
+          'Normal grid note $index',
+          'Body $index',
+        );
+      }
+
+      await pumpNotesScreen(tester);
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      expect(scrollView.cacheExtent, 320);
 
       await cleanupNotesScreen(tester);
     });
@@ -804,7 +1107,7 @@ void main() {
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
       );
-      expect(scrollView.cacheExtent, 800);
+      expect(scrollView.cacheExtent, 180);
 
       await cleanupNotesScreen(tester);
     });
@@ -848,18 +1151,38 @@ void main() {
       }
 
       await pumpNotesScreen(tester);
+      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
+      await pumpTestFrames(tester);
 
       final visibleCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(visibleCards.length, lessThan(40));
-      expect(find.text('Note 39'), findsNothing);
+      expect(find.text('Note 25'), findsNothing);
 
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('notes screen expands the watched row page near the bottom',
+        (tester) async {
+      for (var index = 0; index < 60; index++) {
+        await repository.addNote('Paged note $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(tester);
+
+      expect(find.text('Paged note 45'), findsNothing);
+
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(0, -12000),
+      );
+      await pumpTestFrames(tester);
       await tester.drag(
         find.byType(CustomScrollView),
         const Offset(0, -4000),
       );
       await pumpTestFrames(tester);
 
-      expect(find.text('Note 39'), findsOneWidget);
+      expect(find.text('Paged note 45'), findsOneWidget);
 
       await cleanupNotesScreen(tester);
     });
@@ -982,9 +1305,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1081,9 +1401,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, currentNoteId) =>
                   Stream.value(_noteForId(repository.notes, currentNoteId)),
@@ -1155,7 +1472,7 @@ void main() {
     });
 
     testWidgets(
-        'pending suggestion updates surface the direct review icon on the note card',
+        'pending suggestion updates keep the top-right suggestion badge without adding a bottom review icon',
         (tester) async {
       final noteId = await repository.addNote(
         'Review card note',
@@ -1181,9 +1498,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, currentNoteId) =>
                   Stream.value(_noteForId(repository.notes, currentNoteId)),
@@ -1239,12 +1553,14 @@ void main() {
       await pumpTestFrames(tester);
 
       expect(find.byTooltip('Review AI suggestions'), findsNothing);
+      expect(find.text('2'), findsNothing);
 
       pendingCountsUpdates.add(<int, int>{noteId: 2});
       await pumpTestFrames(tester);
       await pumpTestFrames(tester);
 
-      expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.byTooltip('Review AI suggestions'), findsNothing);
 
       await cleanupNotesScreen(tester);
     });
@@ -1291,9 +1607,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1393,9 +1706,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1478,9 +1788,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1554,9 +1861,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1703,9 +2007,6 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith(
-              (ref) => Stream.value(repository.notes),
-            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) =>
                   Stream.value(_noteForId(repository.notes, noteId)),
@@ -1971,7 +2272,7 @@ void main() {
     });
 
     testWidgets(
-        'rebuild diagnostics distinguish full note changes from unchanged card projections',
+        'rebuild diagnostics ignore note-only metadata changes when visible rows are unchanged',
         (tester) async {
       final diagnostics = _RecordingDiagnosticsService();
       final noteId = await repository.addNote(
@@ -2009,7 +2310,9 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith((ref) => notesStream()),
+            visibleNoteRowsProvider.overrideWith(
+              (ref, query) => _visibleRowsStream(notesStream(), query),
+            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) => notesStream().map(
                 (notes) => _noteForId(notes, noteId),
@@ -2082,13 +2385,7 @@ void main() {
         scope: 'ui.notes',
         event: 'rebuild_pressure_window',
       );
-      expect(events, isNotEmpty);
-
-      final data = events.last.data;
-      expect(data['changedNoteCount'], 1);
-      expect(data['changedProjectionNoteCount'], 0);
-      expect(data['changedNoteIds'], <int>[noteId]);
-      expect(data['changedProjectionNoteIds'], isEmpty);
+      expect(events, isEmpty);
 
       await cleanupNotesScreen(tester);
     });
@@ -2134,7 +2431,9 @@ void main() {
         ProviderScope(
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
-            activeNotesProvider.overrideWith((ref) => notesStream()),
+            visibleNoteRowsProvider.overrideWith(
+              (ref, query) => _visibleRowsStream(notesStream(), query),
+            ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) => notesStream().map(
                 (notes) => _noteForId(notes, noteId),
@@ -2228,10 +2527,22 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           notesRepositoryProvider.overrideWithValue(repository),
-          activeNotesProvider.overrideWith((ref) async* {
-            yield <Note>[visibleNote, hiddenNote];
-            yield* notesUpdates.stream;
-          }),
+          visibleNoteRowsProvider.overrideWith(
+            (ref, query) => (() async* {
+              yield _visibleRowsForQuery(
+                  <Note>[visibleNote, hiddenNote], query);
+              await for (final notes in notesUpdates.stream) {
+                yield _visibleRowsForQuery(notes, query);
+              }
+            })()
+                .distinct(
+              (previous, next) => _visibleRowListsEqualForSortMode(
+                previous,
+                next,
+                query.sortMode,
+              ),
+            ),
+          ),
           noteCardNoteStreamProvider.overrideWith(
             (ref, noteId) => (() async* {
               yield _noteForId(<Note>[visibleNote, hiddenNote], noteId);
@@ -2366,6 +2677,42 @@ void main() {
         ),
         isTrue,
       );
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets(
+        'pure scrolling with stable visible rows does not rebuild NotesScreen',
+        (tester) async {
+      for (var index = 0; index < 12; index++) {
+        await repository.addNote('Stable scroll $index', 'Body $index');
+      }
+
+      final buildCounts = <String, int>{};
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(360, 640),
+        overrides: [
+          notesScreenBuildObserverProvider.overrideWith(
+            (ref) => (target) {
+              buildCounts[target] = (buildCounts[target] ?? 0) + 1;
+            },
+          ),
+        ],
+      );
+
+      buildCounts.clear();
+      final scrollable = find.byType(CustomScrollView);
+      expect(scrollable, findsOneWidget);
+
+      final gesture = await tester.startGesture(tester.getCenter(scrollable));
+      await gesture.moveBy(const Offset(0, -220));
+      await tester.pump();
+      await gesture.up();
+      await pumpTestFrames(tester);
+
+      expect(buildCounts['screen'] ?? 0, 0);
 
       await cleanupNotesScreen(tester);
     });

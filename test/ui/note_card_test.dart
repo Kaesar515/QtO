@@ -76,10 +76,8 @@ void main() {
   });
 
   testWidgets(
-      'NoteCard keeps a direct suggestion review control visible on compact grid cards when suggestions are pending',
+      'NoteCard keeps the top-right suggestion badge visible on compact grid cards when suggestions are pending',
       (tester) async {
-    var reviewTapCount = 0;
-
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -97,9 +95,7 @@ void main() {
                 onDelete: () {},
                 onSend: () {},
                 onPin: () {},
-                onReviewAi: () {
-                  reviewTapCount++;
-                },
+                onReviewAi: () {},
               ),
             ),
           ),
@@ -109,12 +105,8 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Review AI suggestions'));
-    await tester.pump();
-
-    expect(reviewTapCount, 1);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsNothing);
   });
 
   testWidgets('NoteCard uses a calm pulse indicator while AI is processing',
@@ -151,10 +143,8 @@ void main() {
   });
 
   testWidgets(
-      'NoteCard keeps the direct suggestion review control visible while processing when suggestions already exist',
+      'NoteCard keeps the top-right suggestion badge while processing and preserves the bottom processing indicator',
       (tester) async {
-    var reviewTapCount = 0;
-
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -173,9 +163,7 @@ void main() {
                 onDelete: () {},
                 onSend: () {},
                 onPin: () {},
-                onReviewAi: () {
-                  reviewTapCount++;
-                },
+                onReviewAi: () {},
                 onAiStatusTap: () {},
               ),
             ),
@@ -186,13 +174,9 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
-    expect(find.byType(SlowPulseIndicator), findsNothing);
-
-    await tester.tap(find.byTooltip('Review AI suggestions'));
-    await tester.pump();
-
-    expect(reviewTapCount, 1);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsNothing);
+    expect(find.byType(SlowPulseIndicator), findsOneWidget);
   });
 
   testWidgets('NoteCard keeps refining state visible while in scrolling mode',
@@ -228,10 +212,10 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
-    expect(find.byType(SlowPulseIndicator), findsNothing);
-    expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsNothing);
+    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.text('Refined summary'), findsOneWidget);
   });
 
@@ -403,10 +387,10 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byTooltip('Review AI suggestions'), findsOneWidget);
-    expect(find.byType(SlowPulseIndicator), findsNothing);
-    expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
+    expect(find.byTooltip('Review AI suggestions'), findsNothing);
+    expect(find.byType(SlowPulseIndicator), findsOneWidget);
+    expect(find.text('Running model | CPU'), findsOneWidget);
     expect(find.byType(FittedBox), findsNothing);
     expect(find.byType(LayoutBuilder), findsNothing);
     expect(tester.takeException(), isNull);

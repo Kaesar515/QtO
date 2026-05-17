@@ -210,6 +210,16 @@ class ThermalSafetySettingsSection extends ConsumerWidget {
               ru: 'Разрешить рискованный обход термозащиты?',
             ),
             icon: Icons.warning_amber_rounded,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(appL10n(dialogContext).commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(appL10n(dialogContext).commonContinue),
+              ),
+            ],
             maxWidth: 420,
             maxHeight: 320,
             child: Text(

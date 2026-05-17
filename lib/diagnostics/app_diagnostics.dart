@@ -440,7 +440,22 @@ class AppDiagnosticsService {
     }
   }
 
-  Future<File> _ensureLogFile() {
+  Future<File> _ensureLogFile() async {
+    final existingFuture = _logFileFuture;
+    if (existingFuture != null) {
+      final existingFile = await existingFuture;
+      if (await _ensureWritableLogFile(existingFile)) {
+        return existingFile;
+      }
+      _resetLogFileState();
+    }
+
+    final createdFile = await (_logFileFuture ??= _createLogFile());
+    if (await _ensureWritableLogFile(createdFile)) {
+      return createdFile;
+    }
+
+    _resetLogFileState();
     return _logFileFuture ??= _createLogFile();
   }
 
@@ -470,6 +485,21 @@ class AppDiagnosticsService {
       _headerWritten = true;
     }
     return logFile;
+  }
+
+  Future<bool> _ensureWritableLogFile(File file) async {
+    try {
+      if (!await file.parent.exists()) {
+        return false;
+      }
+      if (!await file.exists()) {
+        await file.create(recursive: true);
+        _headerWritten = false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<Directory> _resolveSupportDirectory() async {
@@ -508,14 +538,24 @@ class AppDiagnosticsService {
 
   Future<void> _append(String content) async {
     _writeQueue = _writeQueue.then((_) async {
-      final file = await _ensureLogFile();
+      var file = await _ensureLogFile();
       _pendingUnflushedWrites += 1;
       final shouldFlush = _pendingUnflushedWrites >= _forceFlushEveryEntries;
-      await file.writeAsString(
-        content,
-        mode: FileMode.append,
-        flush: shouldFlush,
-      );
+      try {
+        await file.writeAsString(
+          content,
+          mode: FileMode.append,
+          flush: shouldFlush,
+        );
+      } on FileSystemException {
+        _resetLogFileState();
+        file = await _ensureLogFile();
+        await file.writeAsString(
+          content,
+          mode: FileMode.append,
+          flush: shouldFlush,
+        );
+      }
       if (shouldFlush) {
         _pendingUnflushedWrites = 0;
       }
@@ -524,6 +564,12 @@ class AppDiagnosticsService {
       debugPrint('$stackTrace');
     });
     return _writeQueue;
+  }
+
+  void _resetLogFileState() {
+    _logFileFuture = null;
+    _headerWritten = false;
+    _pendingUnflushedWrites = 0;
   }
 
   void _storeRecentEvent(AppDiagnosticEventRecord record) {

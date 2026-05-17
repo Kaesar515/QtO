@@ -208,6 +208,45 @@ void main() {
       111,
     );
   });
+
+  test('diagnostics recreates the log file after a previous temp support directory disappears',
+      () async {
+    final firstTempDir = Directory.systemTemp.createTempSync(
+      'mindflow_runtime_marker_test_a_',
+    );
+    final secondTempDir = Directory.systemTemp.createTempSync(
+      'mindflow_runtime_marker_test_b_',
+    );
+    _mockPathProvider(firstTempDir.path);
+    addTearDown(() async {
+      _clearMockPathProvider();
+      if (firstTempDir.existsSync()) {
+        await firstTempDir.delete(recursive: true);
+      }
+      if (secondTempDir.existsSync()) {
+        await secondTempDir.delete(recursive: true);
+      }
+    });
+
+    final diagnostics = AppDiagnosticsService.instance;
+    _resetDiagnosticsContext(diagnostics);
+
+    final firstPath = await diagnostics.getCurrentLogPath();
+    expect(firstPath, contains(firstTempDir.path));
+
+    await firstTempDir.delete(recursive: true);
+    _mockPathProvider(secondTempDir.path);
+
+    final secondPath = await diagnostics.getCurrentLogPath();
+    expect(secondPath, contains(secondTempDir.path));
+
+    await diagnostics.logEvent(
+      scope: 'diagnostics',
+      event: 'recreated_after_deleted_temp_dir',
+    );
+
+    expect(File(secondPath).existsSync(), isTrue);
+  });
 }
 
 void _mockPathProvider(String path) {

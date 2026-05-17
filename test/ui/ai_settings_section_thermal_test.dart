@@ -25,6 +25,7 @@ import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/widgets/ai_settings_section.dart';
+import 'package:mind_flow/ui/widgets/thermal_safety_settings_section.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -145,14 +146,16 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           theme: AppTheme.darkTheme,
           home: const Scaffold(
-            body: SingleChildScrollView(child: AiSettingsSection()),
+            body: SingleChildScrollView(
+              child: ThermalSafetySettingsSection(),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Thermal Safety'), findsOneWidget);
+    expect(find.text('Thermal & Safety'), findsOneWidget);
     expect(find.textContaining('43.6'), findsOneWidget);
     expect(
       find.textContaining(
@@ -160,7 +163,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('Cooling down:'), findsOneWidget);
+    expect(find.textContaining('Cooling active until'), findsOneWidget);
     expect(find.text('Allow risky thermal override'), findsOneWidget);
     expect(find.text('Show thermal messages'), findsOneWidget);
 
@@ -304,29 +307,16 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           theme: AppTheme.darkTheme,
           home: const Scaffold(
-            body: SingleChildScrollView(child: AiSettingsSection()),
+            body: SingleChildScrollView(
+              child: ThermalSafetySettingsSection(),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    final switchFinder = find.descendant(
-      of: find.ancestor(
-        of: find.text('Show thermal messages'),
-        matching: find.byType(Row),
-      ),
-      matching: find.byType(Switch),
-    );
-    expect(switchFinder, findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Show thermal messages'),
-      180,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(switchFinder);
+    await tester.tap(find.text('Show thermal messages'));
     await tester.pumpAndSettle();
 
     expect(persistedValue, isFalse);
@@ -443,14 +433,16 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           theme: AppTheme.darkTheme,
           home: const Scaffold(
-            body: SingleChildScrollView(child: AiSettingsSection()),
+            body: SingleChildScrollView(
+              child: ThermalSafetySettingsSection(),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Thermalschutz'), findsOneWidget);
+    expect(find.text('Thermal & Sicherheit'), findsOneWidget);
     expect(find.text('Riskante Wärme-Übersteuerung erlauben'), findsOneWidget);
     expect(find.text('Thermomeldungen anzeigen'), findsOneWidget);
     expect(find.text('Thermal Safety'), findsNothing);
@@ -595,15 +587,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final loadButton = find.widgetWithText(OutlinedButton, 'Load AI runtime');
-    await tester.scrollUntilVisible(
-      loadButton,
-      180,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
+    final loadButton = find.text('Load AI runtime');
     expect(loadButton, findsOneWidget);
+    await tester.ensureVisible(loadButton);
+    await tester.pumpAndSettle();
 
     await tester.tap(loadButton);
     await tester.pumpAndSettle();

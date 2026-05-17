@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/note_list_query.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/stats_repository.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
@@ -84,6 +85,66 @@ Note? _noteForId(Iterable<Note> notes, int noteId) {
   return null;
 }
 
+List<VisibleNoteRow> _visibleRowsForQuery(
+  Iterable<Note> notes,
+  NotesListQuery query,
+) {
+  final filtered = notes
+      .where((note) => !note.isArchived && note.trashedAt == null)
+      .toList(growable: false);
+  switch (query.sortMode) {
+    case NotesSortMode.modified:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final updatedCompare = b.updatedAt.compareTo(a.updatedAt);
+        if (updatedCompare != 0) {
+          return updatedCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+    case NotesSortMode.created:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final createdCompare = b.createdAt.compareTo(a.createdAt);
+        if (createdCompare != 0) {
+          return createdCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+    case NotesSortMode.manual:
+      filtered.sort((a, b) {
+        final pinnedCompare = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinnedCompare != 0) {
+          return pinnedCompare;
+        }
+        final manualCompare = a.manualOrder.compareTo(b.manualOrder);
+        if (manualCompare != 0) {
+          return manualCompare;
+        }
+        return b.id.compareTo(a.id);
+      });
+      break;
+  }
+  return filtered
+      .take(query.pageSize)
+      .map((note) => VisibleNoteRow(
+            id: note.id,
+            isPinned: note.isPinned,
+            manualOrder: note.manualOrder,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+          ))
+      .toList(growable: false);
+}
+
 void main() {
   Future<void> pumpAtSize(
     WidgetTester tester, {
@@ -130,7 +191,9 @@ void main() {
     addTearDown(() => repository.db.close());
     return <Override>[
       notesRepositoryProvider.overrideWithValue(repository),
-      activeNotesProvider.overrideWith((ref) => Stream.value(notes)),
+      visibleNoteRowsProvider.overrideWith(
+        (ref, query) => Stream.value(_visibleRowsForQuery(notes, query)),
+      ),
       noteCardNoteStreamProvider.overrideWith(
         (ref, noteId) => Stream.value(_noteForId(notes, noteId)),
       ),
