@@ -123,7 +123,14 @@ class AiChatService {
       return;
     }
 
-    if (await repository.hasPendingAssistantMessage(conversationId)) {
+    int assistantMessageId;
+    try {
+      assistantMessageId = await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: trimmedText,
+        attachmentPath: normalizedAttachmentPath,
+      );
+    } on AiChatTurnConflictException {
       unawaited(
         diagnostics.logEvent(
           scope: 'ai.chat',
@@ -137,20 +144,6 @@ class AiChatService {
       );
       throw const AiChatBusyException();
     }
-
-    await repository.addMessage(
-      conversationId: conversationId,
-      role: AiChatMessageRole.user,
-      text: trimmedText,
-      attachmentPath: normalizedAttachmentPath,
-    );
-
-    final assistantMessageId = await repository.addMessage(
-      conversationId: conversationId,
-      role: AiChatMessageRole.assistant,
-      text: '',
-      status: AiChatMessageStatus.pending,
-    );
     unawaited(
       diagnostics.logEvent(
         scope: 'ai.chat',

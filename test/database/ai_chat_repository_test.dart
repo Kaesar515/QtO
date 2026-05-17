@@ -151,5 +151,43 @@ void main() {
         isFalse,
       );
     });
+
+    test('startUserTurn inserts the user message and pending assistant together',
+        () async {
+      final conversationId = await repository.createConversation();
+
+      final assistantMessageId = await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: 'hello there',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+
+      expect(messages, hasLength(2));
+      expect(messages.first.role, AiChatMessageRole.user.value);
+      expect(messages.first.content, 'hello there');
+      expect(messages.last.id, assistantMessageId);
+      expect(messages.last.role, AiChatMessageRole.assistant.value);
+      expect(messages.last.status, AiChatMessageStatus.pending.value);
+      expect(messages.last.content, isEmpty);
+    });
+
+    test('startUserTurn rejects when a pending assistant already exists',
+        () async {
+      final conversationId = await repository.createConversation();
+
+      await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: 'first',
+      );
+
+      await expectLater(
+        repository.startUserTurn(
+          conversationId: conversationId,
+          userText: 'second',
+        ),
+        throwsA(isA<AiChatTurnConflictException>()),
+      );
+    });
   });
 }

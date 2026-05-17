@@ -49,6 +49,7 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
   late final NotesFrameSampler _frameSampler;
   late final bool _diagnosticsEnabled;
   Timer? _bottomBarDiagnosticsTimer;
+  bool _endDrawerOpen = false;
 
   void _openDrawer() {
     final state = _scaffoldKey.currentState;
@@ -114,65 +115,82 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     final width = MediaQuery.sizeOf(context).width;
     final l10n = appL10n(context);
 
-    return Scaffold(
-      key: _scaffoldKey,
-      endDrawer: _SettingsPanel(
-        drawerWidth: responsiveDrawerWidth(width),
-      ),
-      body: SizedBox.expand(
-        child: widget.navigationShell,
-      ),
-      bottomNavigationBar: Container(
-        key: const ValueKey<String>('app-bottom-nav-container'),
-        decoration: BoxDecoration(
-          color: theme.bottomNavigationBarTheme.backgroundColor,
-          border: Border(
-            top: BorderSide(
-              color: AppTheme.borderColorFor(context, opacity: 0.92),
+    return PopScope<void>(
+      canPop: !_endDrawerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !_endDrawerOpen) {
+          return;
+        }
+        _scaffoldKey.currentState?.closeEndDrawer();
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        onEndDrawerChanged: (isOpen) {
+          if (_endDrawerOpen == isOpen || !mounted) {
+            return;
+          }
+          setState(() {
+            _endDrawerOpen = isOpen;
+          });
+        },
+        endDrawer: _SettingsPanel(
+          drawerWidth: responsiveDrawerWidth(width),
+        ),
+        body: SizedBox.expand(
+          child: widget.navigationShell,
+        ),
+        bottomNavigationBar: Container(
+          key: const ValueKey<String>('app-bottom-nav-container'),
+          decoration: BoxDecoration(
+            color: theme.bottomNavigationBarTheme.backgroundColor,
+            border: Border(
+              top: BorderSide(
+                color: AppTheme.borderColorFor(context, opacity: 0.92),
+              ),
             ),
           ),
-        ),
-        child: Align(
-          alignment: Alignment.center,
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: largeScreenNavMaxWidth,
-            ),
-            child: _StaticBottomNavBar(
-              key: const ValueKey<String>('app-bottom-nav-bar'),
-              currentIndex: widget.navigationShell.currentIndex,
-              onTap: (index) => _onTap(context, ref, index),
-              items: [
-                _NavItemData(
-                  icon: Icons.auto_awesome_outlined,
-                  selectedIcon: Icons.auto_awesome,
-                  label: l10n.navInbox,
-                ),
-                _NavItemData(
-                  icon: Icons.check_circle_outline,
-                  selectedIcon: Icons.check_circle,
-                  label: l10n.navTasks,
-                ),
-                _NavItemData(
-                  icon: Icons.note_alt_outlined,
-                  selectedIcon: Icons.note_alt,
-                  label: l10n.navNotes,
-                ),
-                _NavItemData(
-                  icon: Icons.schedule_outlined,
-                  selectedIcon: Icons.schedule,
-                  label: l10n.navRoutine,
-                ),
-                _NavItemData(
-                  icon: Icons.insights_outlined,
-                  selectedIcon: Icons.insights,
-                  label: l10n.navStats,
-                ),
-              ],
-              onInboxBadgeCountObserved: _observeInboxPendingCount,
-              onInboxBadgeBuildReported: _recordInboxBadgeBuild,
-              onInboxBuildReported: _recordInboxNavBuild,
+          child: Align(
+            alignment: Alignment.center,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: largeScreenNavMaxWidth,
+              ),
+              child: _StaticBottomNavBar(
+                key: const ValueKey<String>('app-bottom-nav-bar'),
+                currentIndex: widget.navigationShell.currentIndex,
+                onTap: (index) => _onTap(context, ref, index),
+                items: [
+                  _NavItemData(
+                    icon: Icons.auto_awesome_outlined,
+                    selectedIcon: Icons.auto_awesome,
+                    label: l10n.navInbox,
+                  ),
+                  _NavItemData(
+                    icon: Icons.check_circle_outline,
+                    selectedIcon: Icons.check_circle,
+                    label: l10n.navTasks,
+                  ),
+                  _NavItemData(
+                    icon: Icons.note_alt_outlined,
+                    selectedIcon: Icons.note_alt,
+                    label: l10n.navNotes,
+                  ),
+                  _NavItemData(
+                    icon: Icons.schedule_outlined,
+                    selectedIcon: Icons.schedule,
+                    label: l10n.navRoutine,
+                  ),
+                  _NavItemData(
+                    icon: Icons.insights_outlined,
+                    selectedIcon: Icons.insights,
+                    label: l10n.navStats,
+                  ),
+                ],
+                onInboxBadgeCountObserved: _observeInboxPendingCount,
+                onInboxBadgeBuildReported: _recordInboxBadgeBuild,
+                onInboxBuildReported: _recordInboxNavBuild,
+              ),
             ),
           ),
         ),

@@ -17,6 +17,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
@@ -52,8 +53,10 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   String? _selectedAttachmentPath;
   bool _speechReady = false;
   bool _isListening = false;
+  bool _sendInFlight = false;
   bool _speechAttempted = false;
   int _lastMessageCount = 0;
+  int _sendSequence = 0;
   AiBackgroundPauseHandle? _backgroundPauseHandle;
 
   @override
@@ -163,6 +166,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
               controller: _composerController,
               focusNode: _focusNode,
               isListening: _isListening,
+              isSending: _sendInFlight,
               selectedAttachmentPath: _selectedAttachmentPath,
               onGalleryTap: _pickPhotoFromGallery,
               onCameraTap: _takePhoto,
@@ -208,12 +212,32 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _sendCurrentText() async {
+    _logComposerEvent('send_tap');
+    if (_sendInFlight) {
+      _logComposerEvent('send_ignored_in_flight');
+      return;
+    }
     final draftText = _composerController.text;
     final text = draftText.trim();
     final attachmentPath = _selectedAttachmentPath?.trim();
     if (text.isEmpty && (attachmentPath == null || attachmentPath.isEmpty)) {
       return;
     }
+    final sendId = ++_sendSequence;
+
+    setState(() {
+      _sendInFlight = true;
+      _selectedAttachmentPath = null;
+    });
+    _composerController.clear();
+    _logComposerEvent(
+      'send_accepted',
+      data: <String, Object?>{
+        'textChars': text.length,
+        'hasAttachment': attachmentPath != null && attachmentPath.isNotEmpty,
+      },
+    );
+    _logComposerEvent('composer_cleared');
 
     try {
       await ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
@@ -224,15 +248,23 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
             text: text,
             attachmentPath: attachmentPath,
           );
-      _composerController.clear();
-      _clearAttachment();
     } on AiChatBusyException {
-      if (!mounted) {
+      if (!mounted || sendId != _sendSequence) {
         return;
       }
       _composerController.value = TextEditingValue(
         text: draftText,
         selection: TextSelection.collapsed(offset: draftText.length),
+      );
+      setState(() {
+        _selectedAttachmentPath = attachmentPath;
+      });
+      _logComposerEvent(
+        'busy_restore',
+        data: <String, Object?>{
+          'textChars': draftText.length,
+          'hasAttachment': attachmentPath != null && attachmentPath.isNotEmpty,
+        },
       );
       AppTopNotification.show(
         context,
@@ -240,6 +272,13 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
         tone: AppTopNotificationTone.warning,
       );
       _focusNode.requestFocus();
+    } finally {
+      if (mounted && sendId == _sendSequence) {
+        setState(() {
+          _sendInFlight = false;
+        });
+        _logComposerEvent('send_done');
+      }
     }
   }
 
@@ -264,7 +303,6 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _focusNode.requestFocus();
-        unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
         _scrollToBottom(animated: false);
       });
     } catch (_) {
@@ -279,16 +317,39 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     }
   }
 
-  void _clearAttachment() {
+  void _clearAttachment({bool refocusComposer = true}) {
     if (!mounted) return;
     setState(() {
       _selectedAttachmentPath = null;
     });
+    if (!refocusComposer) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _focusNode.requestFocus();
-      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
     });
+  }
+
+  void _logComposerEvent(
+    String event, {
+    Map<String, Object?>? data,
+  }) {
+    final keyboardInset =
+        mounted ? MediaQuery.viewInsetsOf(context).bottom : 0.0;
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+            scope: 'ai.chat_composer',
+            event: event,
+            data: <String, Object?>{
+              'conversationId': _conversationId,
+              'textChars': _composerController.text.trim().length,
+              'hasAttachment':
+                  _selectedAttachmentPath?.trim().isNotEmpty == true,
+              'sendInFlight': _sendInFlight,
+              'keyboardInset': keyboardInset,
+              ...?data,
+            },
+          ),
+    );
   }
 
   Future<void> _previewSelectedAttachment() async {
@@ -1215,6 +1276,7 @@ class _ChatComposer extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.isListening,
+    required this.isSending,
     required this.selectedAttachmentPath,
     required this.onGalleryTap,
     required this.onCameraTap,
@@ -1227,6 +1289,7 @@ class _ChatComposer extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool isListening;
+  final bool isSending;
   final String? selectedAttachmentPath;
   final VoidCallback onGalleryTap;
   final VoidCallback onCameraTap;
@@ -1296,12 +1359,21 @@ class _ChatComposer extends StatelessWidget {
                 tooltip: appL10n(context).aiChatVoiceInput,
               ),
               FilledButton(
-                onPressed: onSend,
+                onPressed: isSending ? null : onSend,
                 style: FilledButton.styleFrom(
                   backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.black,
                 ),
-                child: const Icon(Icons.arrow_upward_rounded),
+                child: isSending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.black,
+                        ),
+                      )
+                    : const Icon(Icons.arrow_upward_rounded),
               ),
             ],
           ),

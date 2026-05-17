@@ -10,6 +10,10 @@ final aiChatRepositoryProvider = Provider<AiChatRepository>((ref) {
   return AiChatRepository(db);
 });
 
+class AiChatTurnConflictException implements Exception {
+  const AiChatTurnConflictException();
+}
+
 class AiChatRepository {
   AiChatRepository(this.db);
 
@@ -57,6 +61,32 @@ class AiChatRepository {
             updatedAt: Value(now),
           ),
         );
+  }
+
+  Future<int> startUserTurn({
+    required int conversationId,
+    required String userText,
+    String? attachmentPath,
+  }) {
+    return db.transaction<int>(() async {
+      if (await hasPendingAssistantMessage(conversationId)) {
+        throw const AiChatTurnConflictException();
+      }
+
+      await addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: userText,
+        attachmentPath: attachmentPath,
+      );
+
+      return addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      );
+    });
   }
 
   Future<int> addMessage({

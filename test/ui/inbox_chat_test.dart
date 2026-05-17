@@ -81,6 +81,36 @@ class _BusyChatService extends AiChatService {
   }
 }
 
+class _ControllableChatService extends AiChatService {
+  _ControllableChatService({
+    required AiChatRepository repository,
+    required this.completer,
+  }) : super(
+          repository: repository,
+          orchestrator: _NoopChatInference(),
+          actionHandler: _NoopChatActionHandlerForInboxTest(),
+          promptLoader: () async => 'You are a chat assistant.',
+          diagnostics: _NoopDiagnosticsService(),
+        );
+
+  final Completer<void> completer;
+  int sendCalls = 0;
+  String? lastText;
+  String? lastAttachmentPath;
+
+  @override
+  Future<void> sendMessage({
+    required int conversationId,
+    required String text,
+    String? attachmentPath,
+  }) async {
+    sendCalls += 1;
+    lastText = text;
+    lastAttachmentPath = attachmentPath;
+    await completer.future;
+  }
+}
+
 class _NoopChatActionHandlerForInboxTest implements ChatActionHandler {
   @override
   Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
@@ -1934,6 +1964,67 @@ void main() {
       find.text('AI is still replying. Wait for it to finish first.'),
       findsOneWidget,
     );
+
+    await cleanup();
+  });
+
+  testWidgets('chat clears an accepted draft immediately and ignores a second send while in flight',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 82;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Sending chat',
+    );
+    final sendCompleter = Completer<void>();
+    final chatService = _ControllableChatService(
+      repository: AiChatRepository(db),
+      completer: sendCompleter,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiChatServiceProvider.overrideWithValue(chatService),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(const <AiChatMessage>[]),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.enterText(find.byType(TextField).last, 'send me once');
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pump();
+
+    expect(chatService.sendCalls, 1);
+    expect(chatService.lastText, 'send me once');
+    expect(find.text('send me once'), findsNothing);
+
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump();
+
+    expect(chatService.sendCalls, 1);
+
+    sendCompleter.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     await cleanup();
   });

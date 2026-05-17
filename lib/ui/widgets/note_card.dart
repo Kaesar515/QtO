@@ -185,6 +185,9 @@ class _NoteCardState extends State<NoteCard> {
   List<BoxShadow> _panelShadow(BuildContext context) {
     switch (widget.performanceMode) {
       case NoteCardPerformanceMode.normal:
+        if (widget.viewMode == NoteCardViewMode.grid) {
+          return const <BoxShadow>[];
+        }
         if (AppTheme.isDark(context)) {
           return const <BoxShadow>[
             BoxShadow(
@@ -229,6 +232,9 @@ class _NoteCardState extends State<NoteCard> {
   }
 
   int _attachmentPreviewLimit() {
+    if (widget.viewMode == NoteCardViewMode.grid) {
+      return 1;
+    }
     return switch (widget.performanceMode) {
       NoteCardPerformanceMode.normal => 3,
       NoteCardPerformanceMode.scrolling => 1,

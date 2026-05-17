@@ -196,6 +196,7 @@ class _RecordingAiChatRepository extends AiChatRepository {
   _RecordingAiChatRepository(super.db);
 
   final List<String> progressWrites = <String>[];
+  int startUserTurnCalls = 0;
 
   @override
   Future<void> updateAssistantMessageProgress({
@@ -204,9 +205,36 @@ class _RecordingAiChatRepository extends AiChatRepository {
   }) async {
     progressWrites.add(text);
     await super.updateAssistantMessageProgress(
-      messageId: messageId,
-      text: text,
+        messageId: messageId,
+        text: text,
+      );
+  }
+
+  @override
+  Future<int> startUserTurn({
+    required int conversationId,
+    required String userText,
+    String? attachmentPath,
+  }) async {
+    startUserTurnCalls += 1;
+    return super.startUserTurn(
+      conversationId: conversationId,
+      userText: userText,
+      attachmentPath: attachmentPath,
     );
+  }
+}
+
+class _ConflictingTurnStartRepository extends AiChatRepository {
+  _ConflictingTurnStartRepository(super.db);
+
+  @override
+  Future<int> startUserTurn({
+    required int conversationId,
+    required String userText,
+    String? attachmentPath,
+  }) {
+    throw const AiChatTurnConflictException();
   }
 }
 
@@ -741,6 +769,52 @@ void main() {
       expect(messages[1].status, AiChatMessageStatus.sent.value);
       expect(messages[1].error, isNull);
       expect(inference.callCount, 1);
+    });
+
+    test('uses the repository atomic turn-start path', () async {
+      repository = _RecordingAiChatRepository(db);
+      final inference = _FakeChatInference(response: 'Atomic reply');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hello',
+      );
+
+      expect(
+        (repository as _RecordingAiChatRepository).startUserTurnCalls,
+        1,
+      );
+    });
+
+    test('maps repository turn conflict to AiChatBusyException', () async {
+      repository = _ConflictingTurnStartRepository(db);
+      final inference = _FakeChatInference(response: 'Should not run');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await expectLater(
+        service.sendMessage(
+          conversationId: conversationId,
+          text: 'hello',
+        ),
+        throwsA(isA<AiChatBusyException>()),
+      );
+
+      expect(inference.callCount, 0);
     });
   });
 }

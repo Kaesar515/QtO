@@ -445,6 +445,29 @@ void main() {
   );
 
   testWidgets(
+    'android back closes the open settings drawer before the app shell pops',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+      );
+
+      openAppShellSettingsPanel();
+      await pumpTestFrames(tester);
+      expect(find.text('Theme'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await pumpTestFrames(tester);
+
+      expect(find.text('Theme'), findsNothing);
+      expect(find.byKey(const ValueKey<String>('branch-Notes branch')),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'bottom bar logs performance diagnostics for tab switches',
     (tester) async {
       final diagnostics = _RecordingDiagnosticsService();

@@ -434,6 +434,90 @@ void main() {
     expect(decoration.boxShadow, isEmpty);
   });
 
+  testWidgets('NoteCard normal grid mode uses no card shadow',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Normal grid note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.grid,
+                performanceMode: NoteCardPerformanceMode.normal,
+                aiStatus: AiNoteStatus.succeeded,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    final decoratedBox = tester.widget<DecoratedBox>(
+      find.byType(DecoratedBox).first,
+    );
+    final decoration = decoratedBox.decoration as BoxDecoration;
+
+    expect(decoration.boxShadow, isEmpty);
+  });
+
+  testWidgets('NoteCard grid mode shows only one attachment preview',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Grid attachments',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                attachmentPaths: const [
+                  'C:/missing/one.jpg',
+                  'C:/missing/two.jpg',
+                  'C:/missing/three.jpg',
+                ],
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.succeeded,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      find.byKey(const ValueKey<String>('note-attachment-thumb-C:/missing/one.jpg')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('note-attachment-thumb-C:/missing/two.jpg')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('note-attachment-thumb-C:/missing/three.jpg')),
+      findsNothing,
+    );
+  });
+
   testWidgets('NoteCard grid mode uses static actions without fitted scaling',
       (tester) async {
     await tester.pumpWidget(
