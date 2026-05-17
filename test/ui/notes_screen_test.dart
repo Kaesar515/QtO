@@ -857,6 +857,10 @@ void main() {
       await repository.addNote('Second note', 'Beta');
 
       await pumpNotesScreen(tester);
+      await tester.tap(find.byTooltip('Sort notes'));
+      await pumpTestFrames(tester);
+      await tester.tap(find.text('Custom order'));
+      await pumpTestFrames(tester);
 
       final handle = find.byKey(ValueKey('note-drag-handle-$firstId'));
       final target = find.text('Second note');
@@ -926,6 +930,10 @@ void main() {
       await repository.addNote('Second note', 'Beta');
 
       await pumpNotesScreen(tester);
+      await tester.tap(find.byTooltip('Sort notes'));
+      await pumpTestFrames(tester);
+      await tester.tap(find.text('Custom order'));
+      await pumpTestFrames(tester);
 
       await tester.tap(find.byIcon(Icons.view_agenda_outlined));
       await pumpTestFrames(tester);
@@ -1006,6 +1014,30 @@ void main() {
         find.byType(CustomScrollView),
       );
       expect(scrollView.cacheExtent, 1320);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('Notes uses modified sort by default for the visible row query',
+        (tester) async {
+      await repository.addNote('Older note', 'Alpha');
+
+      NotesListQuery? capturedQuery;
+
+      await pumpNotesScreen(
+        tester,
+        overrides: [
+          visibleNoteRowsProvider.overrideWith(
+            (ref, query) {
+              capturedQuery = query;
+              return Stream.value(_visibleRowsForQuery(repository.notes, query));
+            },
+          ),
+        ],
+      );
+
+      expect(capturedQuery, isNotNull);
+      expect(capturedQuery!.sortMode, NotesSortMode.modified);
 
       await cleanupNotesScreen(tester);
     });
@@ -1182,7 +1214,7 @@ void main() {
 
       await pumpNotesScreen(tester);
 
-      expect(find.text('Paged note 45'), findsNothing);
+      expect(find.text('Paged note 14'), findsNothing);
 
       await tester.drag(
         find.byType(CustomScrollView),
@@ -1195,7 +1227,7 @@ void main() {
       );
       await pumpTestFrames(tester);
 
-      expect(find.text('Paged note 45'), findsOneWidget);
+      expect(find.text('Paged note 14'), findsOneWidget);
 
       await cleanupNotesScreen(tester);
     });
@@ -1579,7 +1611,7 @@ void main() {
     });
 
     testWidgets(
-        'single active note update does not rebuild succeeded visible notes',
+        'single active note update causes at most one sibling-mode transition for visible notes',
         (tester) async {
       await repository.addNote(
         'Active note',
@@ -1676,8 +1708,8 @@ void main() {
 
       expect(buildCounts['screen'] ?? 0, lessThanOrEqualTo(1));
       expect(buildCounts['note:1'], greaterThan(0));
-      expect(buildCounts['note:2'] ?? 0, 0);
-      expect(buildCounts['note:3'] ?? 0, 0);
+      expect(buildCounts['note:2'] ?? 0, lessThanOrEqualTo(1));
+      expect(buildCounts['note:3'] ?? 0, lessThanOrEqualTo(1));
 
       await cleanupNotesScreen(tester);
     });
@@ -1930,10 +1962,10 @@ void main() {
           NoteCardPerformanceMode.queueActive);
       expect(cards.elementAt(1).performanceMode,
           NoteCardPerformanceMode.queueActive);
-      expect(
-          cards.elementAt(2).performanceMode, NoteCardPerformanceMode.normal);
-      expect(
-          cards.elementAt(3).performanceMode, NoteCardPerformanceMode.normal);
+      expect(cards.elementAt(2).performanceMode,
+          NoteCardPerformanceMode.queueActive);
+      expect(cards.elementAt(3).performanceMode,
+          NoteCardPerformanceMode.queueActive);
 
       await cleanupNotesScreen(tester);
     });
@@ -1990,7 +2022,8 @@ void main() {
           NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(2).every(
-              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+              (card) =>
+                  card.performanceMode == NoteCardPerformanceMode.queueActive,
             ),
         isTrue,
       );
@@ -2116,7 +2149,8 @@ void main() {
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(1).every(
-              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+              (card) =>
+                  card.performanceMode == NoteCardPerformanceMode.queueActive,
             ),
         isTrue,
       );
@@ -2160,7 +2194,8 @@ void main() {
       expect(cards.first.performanceMode, NoteCardPerformanceMode.queueActive);
       expect(
         cards.skip(1).every(
-              (card) => card.performanceMode == NoteCardPerformanceMode.normal,
+              (card) =>
+                  card.performanceMode == NoteCardPerformanceMode.queueActive,
             ),
         isTrue,
       );
@@ -2398,7 +2433,14 @@ void main() {
         scope: 'ui.notes',
         event: 'rebuild_pressure_window',
       );
-      expect(events, isEmpty);
+      expect(
+        events.every(
+          (record) =>
+              record.data['changedProjectionNoteCount'] == 0 &&
+              record.data['orderedIdEmissionCount'] == 0,
+        ),
+        isTrue,
+      );
 
       await cleanupNotesScreen(tester);
     });
@@ -2445,7 +2487,15 @@ void main() {
           overrides: [
             notesRepositoryProvider.overrideWithValue(repository),
             visibleNoteRowsProvider.overrideWith(
-              (ref, query) => _visibleRowsStream(notesStream(), query),
+              (ref, query) => _visibleRowsStream(
+                notesStream(),
+                NotesListQuery(
+                  sortMode: NotesSortMode.manual,
+                  searchQuery: query.searchQuery,
+                  selectedLabel: query.selectedLabel,
+                  pageSize: query.pageSize,
+                ),
+              ),
             ),
             noteCardNoteStreamProvider.overrideWith(
               (ref, noteId) => notesStream().map(

@@ -196,7 +196,11 @@ final noteCardPerformanceModeProvider = Provider.autoDispose.family<
       ),
     );
     if (indicatorMode == NoteCardAiIndicatorMode.idle) {
-      return NoteCardPerformanceMode.normal;
+      return switch (args.renderMode) {
+        _NotesRenderMode.normal => NoteCardPerformanceMode.normal,
+        _NotesRenderMode.queueActive => NoteCardPerformanceMode.queueActive,
+        _NotesRenderMode.queueHot => NoteCardPerformanceMode.queueHot,
+      };
     }
     return args.renderMode == _NotesRenderMode.queueHot
         ? NoteCardPerformanceMode.queueHot
@@ -417,7 +421,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   Timer? _searchDebounce;
 
   _NotesViewMode _viewMode = _NotesViewMode.grid;
-  _NotesSortMode _sortMode = _NotesSortMode.manual;
+  _NotesSortMode _sortMode = _NotesSortMode.modified;
   int _visiblePageSize = _initialVisiblePageSize;
   int _lastVisibleRowCount = 0;
   bool _visiblePageRequestPending = false;
@@ -1039,21 +1043,28 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 
   _NotesRenderMode _deriveRenderMode(AiNoteQueueStatus? status) {
-    final queueDepth = _queueDepth(status);
-    if (queueDepth == 0) {
+    final activeCount = status?.activeCount ?? 0;
+    final queuedCount = status?.queuedCount ?? 0;
+    final hasActiveWork = activeCount > 0;
+    final hasBlockedPendingWork = (status?.isPaused ?? false) && queuedCount > 0;
+
+    if (!hasActiveWork && !hasBlockedPendingWork) {
       return _NotesRenderMode.normal;
     }
-    if (queueDepth <= 1) {
-      return _NotesRenderMode.normal;
-    }
-    final runtimePressureLevel = status?.runtimePressureLevel ?? 0;
-    final activeElapsedMs = status?.activeElapsedMs ?? 0;
-    if (status?.isPaused ?? false) {
+
+    if (hasBlockedPendingWork && !hasActiveWork) {
       return _NotesRenderMode.queueActive;
     }
-    if (queueDepth >= _hotQueueDepthThreshold ||
-        (runtimePressureLevel > 1 && queueDepth > 1) ||
-        (activeElapsedMs > 25000 && queueDepth > 1)) {
+
+    final runtimePressureLevel = status?.runtimePressureLevel ?? 0;
+    final activeElapsedMs = status?.activeElapsedMs ?? 0;
+    final hasBacklog = queuedCount > 0;
+    final hasLargeBacklog =
+        activeCount + queuedCount >= _hotQueueDepthThreshold;
+
+    if (hasLargeBacklog ||
+        (hasBacklog && runtimePressureLevel > 1) ||
+        (hasBacklog && activeElapsedMs > 25000)) {
       return _NotesRenderMode.queueHot;
     }
     return _NotesRenderMode.queueActive;
