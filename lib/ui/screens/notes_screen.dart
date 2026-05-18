@@ -42,7 +42,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 const _notesHeaderLogoAsset = 'assets/logo/qto_logo_icon_square.png';
-const _notesGridCardExtent = 250.0;
 const _notesListCardHeight = 208.0;
 const _notesListGap = 12.0;
 const _notesListItemExtent = _notesListCardHeight + _notesListGap;
@@ -1473,11 +1472,21 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final textScaleFactor = MediaQuery.textScalerOf(context).scale(1.0);
     final gridWidth = viewportWidth - screenPadding.horizontal;
-    final maxCrossAxisExtent = isCompactLayout(viewportWidth) ? 220.0 : 240.0;
-    final estimatedColumnCount =
-        ((gridWidth + 12) / (maxCrossAxisExtent + 12)).ceil();
-    var columnCount = estimatedColumnCount < 1 ? 1 : estimatedColumnCount;
-    var itemWidth = (gridWidth - ((columnCount - 1) * 12)) / columnCount;
+    final maxColumns = viewportWidth >= 1200
+        ? 4
+        : viewportWidth >= 700
+            ? 3
+            : 2;
+    final spacing = viewportWidth >= 700 ? 18.0 : 16.0;
+    final targetCardWidth = viewportWidth >= 700 ? 300.0 : 150.0;
+    var columnCount = viewportWidth >= 700
+        ? ((gridWidth + spacing) / (targetCardWidth + spacing)).floor()
+        : maxColumns;
+    if (columnCount < 1) {
+      columnCount = 1;
+    }
+    columnCount = columnCount.clamp(1, maxColumns);
+    var itemWidth = (gridWidth - ((columnCount - 1) * spacing)) / columnCount;
     if (columnCount > 1 && itemWidth < 150) {
       columnCount = 1;
       itemWidth = gridWidth;
@@ -1485,11 +1494,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final gridHeightBoost = textScaleFactor > 1
         ? ((textScaleFactor - 1) * 60).clamp(0, 36).toDouble()
         : 0.0;
-    final mainAxisExtent = columnCount == 1
-        ? 310.0 + gridHeightBoost
-        : itemWidth < 170
-            ? _notesGridCardExtent + 12 + gridHeightBoost
-            : _notesGridCardExtent + gridHeightBoost;
+    final mainAxisExtent =
+        (viewportWidth >= 700 ? 310.0 : 300.0) + gridHeightBoost;
 
     return <Widget>[
       SliverPadding(
@@ -1514,11 +1520,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             },
             childCount: sectionNoteIds.length,
           ),
-          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: maxCrossAxisExtent,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columnCount,
             mainAxisExtent: mainAxisExtent,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
+            mainAxisSpacing: spacing,
+            crossAxisSpacing: spacing,
           ),
         ),
       ),

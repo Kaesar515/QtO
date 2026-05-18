@@ -1157,6 +1157,73 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('compact phone grid uses two columns with taller spacing',
+        (tester) async {
+      for (var index = 0; index < 6; index++) {
+        await repository.addNote('Phone grid note $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(360, 800),
+      );
+
+      final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
+      final delegate = sliverGrid.gridDelegate
+          as SliverGridDelegateWithFixedCrossAxisCount;
+
+      expect(delegate.crossAxisCount, 2);
+      expect(delegate.mainAxisSpacing, 16);
+      expect(delegate.crossAxisSpacing, 16);
+      expect(delegate.mainAxisExtent, 300);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('tablet grid caps at three columns before desktop widths',
+        (tester) async {
+      for (var index = 0; index < 9; index++) {
+        await repository.addNote('Tablet grid note $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(1024, 900),
+      );
+
+      final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
+      final delegate = sliverGrid.gridDelegate
+          as SliverGridDelegateWithFixedCrossAxisCount;
+
+      expect(delegate.crossAxisCount, 3);
+      expect(delegate.mainAxisSpacing, 18);
+      expect(delegate.crossAxisSpacing, 18);
+      expect(delegate.mainAxisExtent, 310);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('large desktop-width grid caps at four columns', (tester) async {
+      for (var index = 0; index < 12; index++) {
+        await repository.addNote('Desktop grid note $index', 'Body $index');
+      }
+
+      await pumpNotesScreen(
+        tester,
+        size: const Size(1366, 1024),
+      );
+
+      final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
+      final delegate = sliverGrid.gridDelegate
+          as SliverGridDelegateWithFixedCrossAxisCount;
+
+      expect(delegate.crossAxisCount, 4);
+      expect(delegate.mainAxisSpacing, 18);
+      expect(delegate.crossAxisSpacing, 18);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('label default color applies when note has no manual color',
         (tester) async {
       final noteId = await repository.addNote('Work note', 'Alpha');
@@ -1214,20 +1281,19 @@ void main() {
 
       await pumpNotesScreen(tester);
 
-      expect(find.text('Paged note 14'), findsNothing);
+      expect(find.text('Paged note 45'), findsNothing);
 
-      await tester.drag(
-        find.byType(CustomScrollView),
-        const Offset(0, -12000),
-      );
-      await pumpTestFrames(tester);
-      await tester.drag(
-        find.byType(CustomScrollView),
-        const Offset(0, -4000),
-      );
-      await pumpTestFrames(tester);
+      for (var attempt = 0;
+          attempt < 6 && find.text('Paged note 45').evaluate().isEmpty;
+          attempt++) {
+        await tester.drag(
+          find.byType(CustomScrollView),
+          const Offset(0, -600),
+        );
+        await pumpTestFrames(tester);
+      }
 
-      expect(find.text('Paged note 14'), findsOneWidget);
+      expect(find.text('Paged note 45'), findsOneWidget);
 
       await cleanupNotesScreen(tester);
     });
@@ -1323,8 +1389,9 @@ void main() {
 
     testWidgets('queue activity does not cause repeated visible-note churn',
         (tester) async {
+      final noteIds = <int>[];
       for (var index = 0; index < 8; index++) {
-        await repository.addNote('Queue note $index', 'Body $index');
+        noteIds.add(await repository.addNote('Queue note $index', 'Body $index'));
       }
 
       final buildCounts = <String, int>{};
@@ -1393,14 +1460,17 @@ void main() {
       await pumpTestFrames(tester);
 
       buildCounts.clear();
+      final activeNoteId = noteIds.last;
+      final queuedNoteId = noteIds[noteIds.length - 2];
+
       queueUpdates.add(
-        const AiNoteQueueStatus(
+        AiNoteQueueStatus(
           queuedCount: 1,
           activeCount: 1,
           maxQueuedCount: 6,
-          activeNoteId: 1,
+          activeNoteId: activeNoteId,
           activeStage: 'inference',
-          queuedNoteIds: <int>[2],
+          queuedNoteIds: <int>[queuedNoteId],
         ),
       );
       await pumpTestFrames(tester);
@@ -1410,8 +1480,8 @@ void main() {
       );
 
       expect(buildCounts['screen'] ?? 0, lessThanOrEqualTo(1));
-      expect(buildCounts['note:1'], greaterThan(0));
-      expect(buildCounts['note:2'], greaterThan(0));
+      expect(buildCounts['note:$activeNoteId'], greaterThan(0));
+      expect(buildCounts['note:$queuedNoteId'], greaterThan(0));
       expect(noteBuilds.keys.length, lessThanOrEqualTo(8));
       expect(noteBuilds.values.every((count) => count == 1), isTrue);
 

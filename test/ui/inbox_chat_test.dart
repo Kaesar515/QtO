@@ -2029,6 +2029,47 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('chat sheet uses the shorter keyboard inset animation',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 83;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Keyboard animation chat',
+    );
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(const <AiChatMessage>[]),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final padding = tester.widget<AnimatedPadding>(find.byType(AnimatedPadding));
+    expect(padding.duration, const Duration(milliseconds: 70));
+
+    await cleanup();
+  });
+
   testWidgets('chat status strip is compact and does not show view flow',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());

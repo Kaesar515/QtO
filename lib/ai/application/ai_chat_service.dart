@@ -117,6 +117,7 @@ class AiChatService {
     final totalWatch = Stopwatch()..start();
     final trimmedText = text.trim();
     final normalizedAttachmentPath = attachmentPath?.trim();
+    final hasAttachment = normalizedAttachmentPath?.isNotEmpty == true;
     if (trimmedText.isEmpty &&
         (normalizedAttachmentPath == null ||
             normalizedAttachmentPath.isEmpty)) {
@@ -138,7 +139,7 @@ class AiChatService {
           data: <String, Object?>{
             'conversationId': conversationId,
             'userTextChars': trimmedText.length,
-            'hasAttachment': normalizedAttachmentPath?.isNotEmpty == true,
+            'hasAttachment': hasAttachment,
           },
         ),
       );
@@ -152,7 +153,7 @@ class AiChatService {
           'conversationId': conversationId,
           'assistantMessageId': assistantMessageId,
           'userTextChars': trimmedText.length,
-          'hasAttachment': normalizedAttachmentPath?.isNotEmpty == true,
+          'hasAttachment': hasAttachment,
         },
       ),
     );
@@ -180,36 +181,57 @@ class AiChatService {
         return;
       }
 
-      final actionResult =
-          await actionHandler.tryHandleActionRequest(trimmedText);
-      if (actionResult != null) {
-        await repository.updateAssistantMessage(
-          messageId: assistantMessageId,
-          text: actionResult.message,
-        );
-        unawaited(
-          diagnostics.logEvent(
-            scope: 'ai.chat',
-            event: 'message_done',
-            data: <String, Object?>{
-              'conversationId': conversationId,
-              'assistantMessageId': assistantMessageId,
-              'elapsedMs': totalWatch.elapsedMilliseconds,
-              'handledByActionService': true,
-              'chatOutcome': _chatOutcomeForActionStatus(actionResult.status),
-              'actionKind': actionResult.actionKind,
-              'actionStatus': actionResult.status.name,
-              'appliedCount': actionResult.appliedCount,
-              'visibleResponseChars': actionResult.message.length,
-            },
-          ),
-        );
-        return;
+      if (!hasAttachment) {
+        final actionResult =
+            await actionHandler.tryHandleActionRequest(trimmedText);
+        if (actionResult != null) {
+          await repository.updateAssistantMessage(
+            messageId: assistantMessageId,
+            text: actionResult.message,
+          );
+          unawaited(
+            diagnostics.logEvent(
+              scope: 'ai.chat',
+              event: 'message_done',
+              data: <String, Object?>{
+                'conversationId': conversationId,
+                'assistantMessageId': assistantMessageId,
+                'elapsedMs': totalWatch.elapsedMilliseconds,
+                'handledByActionService': true,
+                'chatOutcome': _chatOutcomeForActionStatus(actionResult.status),
+                'actionKind': actionResult.actionKind,
+                'actionStatus': actionResult.status.name,
+                'appliedCount': actionResult.appliedCount,
+                'visibleResponseChars': actionResult.message.length,
+              },
+            ),
+          );
+          return;
+        }
       }
 
+      final attachmentText =
+          hasAttachment ? await _loadAttachmentText(normalizedAttachmentPath) : null;
       final prompt = await _buildPrompt(
         conversationId: conversationId,
       );
+      if (hasAttachment) {
+        unawaited(
+          diagnostics.logEvent(
+            scope: 'ai.chat',
+            event: 'attachment_context_built',
+            data: <String, Object?>{
+              'conversationId': conversationId,
+              'assistantMessageId': assistantMessageId,
+              'hasAttachment': true,
+              'attachmentPathPresent': true,
+              'ocrChars': attachmentText?.length ?? 0,
+              'ocrAvailable': attachmentText != null,
+              'promptChars': prompt.length,
+            },
+          ),
+        );
+      }
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
         responseStream: orchestrator.processChatStream(prompt),
@@ -217,8 +239,6 @@ class AiChatService {
       var response = streamResult.rawText;
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
-        final attachmentText =
-            await _loadAttachmentText(normalizedAttachmentPath);
         await repository.updateAssistantMessageProgress(
           messageId: assistantMessageId,
           text: '',

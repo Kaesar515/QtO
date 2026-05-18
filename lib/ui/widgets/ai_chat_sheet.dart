@@ -111,7 +111,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
+      duration: const Duration(milliseconds: 70),
       curve: Curves.easeOut,
       padding: EdgeInsets.only(bottom: keyboardInset),
       child: SafeArea(
@@ -292,6 +292,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
 
   Future<void> _pickPhoto(ImageSource source) async {
     try {
+      final restoreFocus = _focusNode.hasFocus;
       final pickedFile = await _imagePicker.pickImage(
         source: source,
         imageQuality: 88,
@@ -302,7 +303,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _focusNode.requestFocus();
+        if (restoreFocus) {
+          _focusNode.requestFocus();
+        }
         _scrollToBottom(animated: false);
       });
     } catch (_) {

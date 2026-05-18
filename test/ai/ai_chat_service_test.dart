@@ -94,9 +94,11 @@ class _FakeChatActionHandler implements ChatActionHandler {
 
   final AiChatActionResult? result;
   String? lastUserMessage;
+  int callCount = 0;
 
   @override
   Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
+    callCount += 1;
     lastUserMessage = userMessage;
     return result;
   }
@@ -612,6 +614,51 @@ void main() {
           .single;
       expect(doneEvent.data?['chatOutcome'], 'action_executed');
       expect(doneEvent.data?['actionStatus'], 'executed');
+    });
+
+    test('attachment messages skip the text-only action handler and log attachment context',
+        () async {
+      final inference = _FakeChatInference(response: 'OCR-aware reply');
+      final actionHandler = _FakeChatActionHandler(
+        const AiChatActionResult(
+          message: 'Action path should be skipped',
+          status: AiChatActionStatus.executed,
+          actionKind: 'task',
+          appliedCount: 1,
+        ),
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: actionHandler,
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        attachmentTextLoader: (attachmentPath) async => 'milk eggs bread',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'Create a task from this image',
+        attachmentPath: '/tmp/note-photo.jpg',
+      );
+
+      expect(actionHandler.callCount, 0);
+      expect(inference.callCount, 1);
+      expect(inference.lastPrompt, contains('[Image attached: note-photo.jpg]'));
+      expect(inference.lastPrompt, contains('[Image text OCR]'));
+      expect(inference.lastPrompt, contains('milk eggs bread'));
+
+      final attachmentEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'attachment_context_built')
+          .single;
+      expect(attachmentEvent.data?['hasAttachment'], true);
+      expect(attachmentEvent.data?['attachmentPathPresent'], true);
+      expect(attachmentEvent.data?['ocrAvailable'], true);
+      expect(attachmentEvent.data?['ocrChars'], 15);
+      expect(attachmentEvent.data?['promptChars'], isA<int>());
     });
 
     test('streams assistant reply chunks into the pending message', () async {
