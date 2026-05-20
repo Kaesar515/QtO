@@ -235,14 +235,19 @@ class AiChatService {
           ? await imageInputPreprocessor?.prepare(normalizedAttachmentPath!)
           : null;
       final usedVision = imageInput != null;
+      final systemPrompt = (await promptLoader()).trim();
       final prompt = await _buildPrompt(
         conversationId: conversationId,
+        systemPrompt: systemPrompt,
       );
       final multimodalTextPayload = imageInput == null
           ? null
           : _buildMultimodalChatTextPayload(
+              systemPrompt: systemPrompt,
               userText: trimmedText,
               attachmentText: attachmentText,
+              attachmentPath: normalizedAttachmentPath,
+              attachmentMimeType: imageInput.mimeType,
             );
       final effectivePrompt = multimodalTextPayload ?? prompt;
       if (hasAttachment) {
@@ -309,6 +314,7 @@ class AiChatService {
                   .processMultimodalChatStream(
                   AiMultimodalRequest(
                     textPayload: _buildMultimodalChatTextPayload(
+                      systemPrompt: systemPrompt,
                       userText: trimmedText,
                       attachmentText: attachmentText,
                       directReplyOnly: true,
@@ -480,8 +486,8 @@ class AiChatService {
 
   Future<String> _buildPrompt({
     required int conversationId,
+    required String systemPrompt,
   }) async {
-    final systemPrompt = await promptLoader();
     final messages = await repository.getMessages(
       conversationId,
       limit: _chatContextWindow,
@@ -504,7 +510,7 @@ class AiChatService {
     }
 
     return _buildChatRequestPayload(
-      systemPrompt: systemPrompt.trim(),
+      systemPrompt: systemPrompt,
       conversation: conversation,
     );
   }
@@ -551,33 +557,31 @@ class AiChatService {
   }
 
   String _buildMultimodalChatTextPayload({
+    required String systemPrompt,
     required String userText,
     String? attachmentText,
+    String? attachmentPath,
+    String? attachmentMimeType,
     bool directReplyOnly = false,
   }) {
-    final buffer = StringBuffer();
-    if (directReplyOnly) {
-      buffer.writeln(
-        'Answer with only the final reply in plain text. One or two short sentences.',
-      );
-      buffer.writeln();
-    }
-
     final trimmedText = userText.trim();
-    if (trimmedText.isNotEmpty) {
-      buffer.writeln(trimmedText);
-    } else {
-      buffer.writeln('Describe the attached image briefly.');
-    }
-
     final normalizedAttachmentText = _normalizeAttachmentText(attachmentText);
-    if (normalizedAttachmentText != null) {
-      buffer.writeln();
-      buffer.writeln('OCR text from image:');
-      buffer.writeln(normalizedAttachmentText);
-    }
-
-    return buffer.toString().trim();
+    final normalizedAttachmentPath = attachmentPath?.trim();
+    final normalizedAttachmentMimeType = attachmentMimeType?.trim();
+    return jsonEncode(<String, Object?>{
+      'system_prompt': systemPrompt,
+      'prompt_version': aiChatPromptVersion,
+      'operation_mode': 'multimodal_chat',
+      'user_text':
+          trimmedText.isNotEmpty ? trimmedText : 'Describe the attached image briefly.',
+      if (normalizedAttachmentText != null) 'ocr_text': normalizedAttachmentText,
+      if (normalizedAttachmentPath != null && normalizedAttachmentPath.isNotEmpty)
+        'attachment_path': normalizedAttachmentPath,
+      if (normalizedAttachmentMimeType != null &&
+          normalizedAttachmentMimeType.isNotEmpty)
+        'attachment_mime_type': normalizedAttachmentMimeType,
+      if (directReplyOnly) 'direct_reply_only': true,
+    });
   }
 
   String _buildChatRequestPayload({

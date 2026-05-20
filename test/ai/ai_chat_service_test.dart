@@ -761,18 +761,15 @@ void main() {
       expect(attachmentEvent.data?['fallbackReason'], isNull);
       expect(attachmentEvent.data?['imageInputCount'], 1);
       expect(attachmentEvent.data?['imageBytes'], 4);
-      expect(
-        () => jsonDecode(inference.lastMultimodalRequest!.textPayload),
-        throwsFormatException,
-      );
-      expect(
-        inference.lastMultimodalRequest!.textPayload,
-        contains('What is in this image?'),
-      );
-      expect(
-        inference.lastMultimodalRequest!.textPayload,
-        contains('OCR text from image'),
-      );
+      final payload = jsonDecode(inference.lastMultimodalRequest!.textPayload)
+          as Map<String, dynamic>;
+      expect(payload['system_prompt'], 'You are a chat assistant.');
+      expect(payload['prompt_version'], aiChatPromptVersion);
+      expect(payload['operation_mode'], 'multimodal_chat');
+      expect(payload['user_text'], 'What is in this image?');
+      expect(payload['ocr_text'], 'receipt total 4.50');
+      expect(payload['attachment_path'], '/tmp/receipt.jpg');
+      expect(payload['attachment_mime_type'], 'image/jpeg');
     });
 
     test('marks assistant message as failed when multimodal runtime returns error json',

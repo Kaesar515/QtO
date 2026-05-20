@@ -82,6 +82,7 @@ using json = nlohmann::json;
 
 std::mutex g_active_session_mutex;
 LiteRtLmSession* g_active_session = nullptr;
+LiteRtLmConversation* g_active_conversation = nullptr;
 
 struct LiteRtLmApi {
     std::mutex mutex;
@@ -103,6 +104,17 @@ struct LiteRtLmApi {
     using SessionConfigSetApplyPromptTemplateFn = void (*)(LiteRtLmSessionConfig*, bool);
     using SessionConfigSetMaxOutputTokensFn = void (*)(LiteRtLmSessionConfig*, int);
     using SessionConfigSetSamplerParamsFn = void (*)(LiteRtLmSessionConfig*, const LiteRtLmSamplerParams*);
+    using ConversationConfigCreateFn = LiteRtLmConversationConfig* (*)();
+    using ConversationConfigDeleteFn = void (*)(LiteRtLmConversationConfig*);
+    using ConversationConfigSetSessionConfigFn = void (*)(LiteRtLmConversationConfig*, const LiteRtLmSessionConfig*);
+    using ConversationConfigSetSystemMessageFn = void (*)(LiteRtLmConversationConfig*, const char*);
+    using ConversationCreateFn = LiteRtLmConversation* (*)(LiteRtLmEngine*, LiteRtLmConversationConfig*);
+    using ConversationDeleteFn = void (*)(LiteRtLmConversation*);
+    using ConversationSendMessageFn = LiteRtLmJsonResponse* (*)(LiteRtLmConversation*, const char*, const char*);
+    using ConversationSendMessageStreamFn = int (*)(LiteRtLmConversation*, const char*, const char*, LiteRtLmStreamCallback, void*);
+    using ConversationRenderMessageToStringFn = const char* (*)(LiteRtLmConversation*, const char*);
+    using ConversationCancelProcessFn = void (*)(LiteRtLmConversation*);
+    using ConversationGetBenchmarkInfoFn = LiteRtLmBenchmarkInfo* (*)(LiteRtLmConversation*);
     using SessionDeleteFn = void (*)(LiteRtLmSession*);
     using SessionGenerateContentFn = LiteRtLmResponses* (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t);
     using SessionGenerateContentStreamFn = int (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t, LiteRtLmStreamCallback, void*);
@@ -113,6 +125,8 @@ struct LiteRtLmApi {
     using ResponsesDeleteFn = void (*)(LiteRtLmResponses*);
     using ResponsesGetNumCandidatesFn = int (*)(const LiteRtLmResponses*);
     using ResponsesGetResponseTextAtFn = const char* (*)(const LiteRtLmResponses*, int);
+    using JsonResponseDeleteFn = void (*)(LiteRtLmJsonResponse*);
+    using JsonResponseGetStringFn = const char* (*)(const LiteRtLmJsonResponse*);
     using BenchmarkInfoDeleteFn = void (*)(LiteRtLmBenchmarkInfo*);
     using BenchmarkInfoGetTimeToFirstTokenFn = double (*)(const LiteRtLmBenchmarkInfo*);
     using BenchmarkInfoGetTotalInitTimeInSecondFn = double (*)(const LiteRtLmBenchmarkInfo*);
@@ -136,6 +150,17 @@ struct LiteRtLmApi {
     SessionConfigSetApplyPromptTemplateFn session_config_set_apply_prompt_template = nullptr;
     SessionConfigSetMaxOutputTokensFn session_config_set_max_output_tokens = nullptr;
     SessionConfigSetSamplerParamsFn session_config_set_sampler_params = nullptr;
+    ConversationConfigCreateFn conversation_config_create = nullptr;
+    ConversationConfigDeleteFn conversation_config_delete = nullptr;
+    ConversationConfigSetSessionConfigFn conversation_config_set_session_config = nullptr;
+    ConversationConfigSetSystemMessageFn conversation_config_set_system_message = nullptr;
+    ConversationCreateFn conversation_create = nullptr;
+    ConversationDeleteFn conversation_delete = nullptr;
+    ConversationSendMessageFn conversation_send_message = nullptr;
+    ConversationSendMessageStreamFn conversation_send_message_stream = nullptr;
+    ConversationRenderMessageToStringFn conversation_render_message_to_string = nullptr;
+    ConversationCancelProcessFn conversation_cancel_process = nullptr;
+    ConversationGetBenchmarkInfoFn conversation_get_benchmark_info = nullptr;
     SessionDeleteFn session_delete = nullptr;
     SessionGenerateContentFn session_generate_content = nullptr;
     SessionGenerateContentStreamFn session_generate_content_stream = nullptr;
@@ -146,6 +171,8 @@ struct LiteRtLmApi {
     ResponsesDeleteFn responses_delete = nullptr;
     ResponsesGetNumCandidatesFn responses_get_num_candidates = nullptr;
     ResponsesGetResponseTextAtFn responses_get_response_text_at = nullptr;
+    JsonResponseDeleteFn json_response_delete = nullptr;
+    JsonResponseGetStringFn json_response_get_string = nullptr;
     BenchmarkInfoDeleteFn benchmark_info_delete = nullptr;
     BenchmarkInfoGetTimeToFirstTokenFn benchmark_info_get_time_to_first_token = nullptr;
     BenchmarkInfoGetTotalInitTimeInSecondFn benchmark_info_get_total_init_time_in_second = nullptr;
@@ -228,6 +255,17 @@ bool ensure_litert_api_loaded(std::string* error) {
         {"litert_lm_session_config_set_apply_prompt_template", reinterpret_cast<void**>(&api.session_config_set_apply_prompt_template)},
         {"litert_lm_session_config_set_max_output_tokens", reinterpret_cast<void**>(&api.session_config_set_max_output_tokens)},
         {"litert_lm_session_config_set_sampler_params", reinterpret_cast<void**>(&api.session_config_set_sampler_params)},
+        {"litert_lm_conversation_config_create", reinterpret_cast<void**>(&api.conversation_config_create)},
+        {"litert_lm_conversation_config_delete", reinterpret_cast<void**>(&api.conversation_config_delete)},
+        {"litert_lm_conversation_config_set_session_config", reinterpret_cast<void**>(&api.conversation_config_set_session_config)},
+        {"litert_lm_conversation_config_set_system_message", reinterpret_cast<void**>(&api.conversation_config_set_system_message)},
+        {"litert_lm_conversation_create", reinterpret_cast<void**>(&api.conversation_create)},
+        {"litert_lm_conversation_delete", reinterpret_cast<void**>(&api.conversation_delete)},
+        {"litert_lm_conversation_send_message", reinterpret_cast<void**>(&api.conversation_send_message)},
+        {"litert_lm_conversation_send_message_stream", reinterpret_cast<void**>(&api.conversation_send_message_stream)},
+        {"litert_lm_conversation_render_message_to_string", reinterpret_cast<void**>(&api.conversation_render_message_to_string)},
+        {"litert_lm_conversation_cancel_process", reinterpret_cast<void**>(&api.conversation_cancel_process)},
+        {"litert_lm_conversation_get_benchmark_info", reinterpret_cast<void**>(&api.conversation_get_benchmark_info)},
         {"litert_lm_session_delete", reinterpret_cast<void**>(&api.session_delete)},
         {"litert_lm_session_generate_content", reinterpret_cast<void**>(&api.session_generate_content)},
         {"litert_lm_session_generate_content_stream", reinterpret_cast<void**>(&api.session_generate_content_stream)},
@@ -238,6 +276,8 @@ bool ensure_litert_api_loaded(std::string* error) {
         {"litert_lm_responses_delete", reinterpret_cast<void**>(&api.responses_delete)},
         {"litert_lm_responses_get_num_candidates", reinterpret_cast<void**>(&api.responses_get_num_candidates)},
         {"litert_lm_responses_get_response_text_at", reinterpret_cast<void**>(&api.responses_get_response_text_at)},
+        {"litert_lm_json_response_delete", reinterpret_cast<void**>(&api.json_response_delete)},
+        {"litert_lm_json_response_get_string", reinterpret_cast<void**>(&api.json_response_get_string)},
         {"litert_lm_benchmark_info_delete", reinterpret_cast<void**>(&api.benchmark_info_delete)},
         {"litert_lm_benchmark_info_get_time_to_first_token", reinterpret_cast<void**>(&api.benchmark_info_get_time_to_first_token)},
         {"litert_lm_benchmark_info_get_total_init_time_in_second", reinterpret_cast<void**>(&api.benchmark_info_get_total_init_time_in_second)},
@@ -281,6 +321,17 @@ bool ensure_litert_api_loaded(std::string* error) {
 #define litert_lm_session_config_set_apply_prompt_template litert_api().session_config_set_apply_prompt_template
 #define litert_lm_session_config_set_max_output_tokens litert_api().session_config_set_max_output_tokens
 #define litert_lm_session_config_set_sampler_params litert_api().session_config_set_sampler_params
+#define litert_lm_conversation_config_create litert_api().conversation_config_create
+#define litert_lm_conversation_config_delete litert_api().conversation_config_delete
+#define litert_lm_conversation_config_set_session_config litert_api().conversation_config_set_session_config
+#define litert_lm_conversation_config_set_system_message litert_api().conversation_config_set_system_message
+#define litert_lm_conversation_create litert_api().conversation_create
+#define litert_lm_conversation_delete litert_api().conversation_delete
+#define litert_lm_conversation_send_message litert_api().conversation_send_message
+#define litert_lm_conversation_send_message_stream litert_api().conversation_send_message_stream
+#define litert_lm_conversation_render_message_to_string litert_api().conversation_render_message_to_string
+#define litert_lm_conversation_cancel_process litert_api().conversation_cancel_process
+#define litert_lm_conversation_get_benchmark_info litert_api().conversation_get_benchmark_info
 #define litert_lm_session_delete litert_api().session_delete
 #define litert_lm_session_generate_content litert_api().session_generate_content
 #define litert_lm_session_generate_content_stream litert_api().session_generate_content_stream
@@ -291,6 +342,8 @@ bool ensure_litert_api_loaded(std::string* error) {
 #define litert_lm_responses_delete litert_api().responses_delete
 #define litert_lm_responses_get_num_candidates litert_api().responses_get_num_candidates
 #define litert_lm_responses_get_response_text_at litert_api().responses_get_response_text_at
+#define litert_lm_json_response_delete litert_api().json_response_delete
+#define litert_lm_json_response_get_string litert_api().json_response_get_string
 #define litert_lm_benchmark_info_delete litert_api().benchmark_info_delete
 #define litert_lm_benchmark_info_get_time_to_first_token litert_api().benchmark_info_get_time_to_first_token
 #define litert_lm_benchmark_info_get_total_init_time_in_second litert_api().benchmark_info_get_total_init_time_in_second
@@ -492,6 +545,15 @@ struct ParsedChatPayload {
     std::vector<ParsedChatMessage> conversation;
 };
 
+struct ParsedMultimodalChatPayload {
+    std::string system_prompt;
+    std::string user_text;
+    std::string ocr_text;
+    std::string attachment_path;
+    std::string attachment_mime_type;
+    bool direct_reply_only = false;
+};
+
 bool parse_chat_payload(const std::string& input, ParsedChatPayload& payload) {
     try {
         const json decoded = json::parse(input);
@@ -537,6 +599,52 @@ bool parse_chat_payload(const std::string& input, ParsedChatPayload& payload) {
     }
 }
 
+bool parse_multimodal_chat_payload(
+    const std::string& input,
+    ParsedMultimodalChatPayload& payload
+) {
+    try {
+        const json decoded = json::parse(input);
+        if (!decoded.is_object()) {
+            return false;
+        }
+
+        if (decoded.contains("system_prompt") &&
+            decoded.at("system_prompt").is_string()) {
+            payload.system_prompt =
+                decoded.at("system_prompt").get<std::string>();
+        }
+        if (decoded.contains("user_text") &&
+            decoded.at("user_text").is_string()) {
+            payload.user_text = decoded.at("user_text").get<std::string>();
+        }
+        if (decoded.contains("ocr_text") &&
+            decoded.at("ocr_text").is_string()) {
+            payload.ocr_text = decoded.at("ocr_text").get<std::string>();
+        }
+        if (decoded.contains("attachment_path") &&
+            decoded.at("attachment_path").is_string()) {
+            payload.attachment_path =
+                decoded.at("attachment_path").get<std::string>();
+        }
+        if (decoded.contains("attachment_mime_type") &&
+            decoded.at("attachment_mime_type").is_string()) {
+            payload.attachment_mime_type =
+                decoded.at("attachment_mime_type").get<std::string>();
+        }
+        if (decoded.contains("direct_reply_only") &&
+            decoded.at("direct_reply_only").is_boolean()) {
+            payload.direct_reply_only =
+                decoded.at("direct_reply_only").get<bool>();
+        }
+
+        return !payload.system_prompt.empty() || !payload.user_text.empty() ||
+            !payload.ocr_text.empty();
+    } catch (...) {
+        return false;
+    }
+}
+
 std::string default_chat_system_prompt_for_model(const std::string& model_name) {
     if (is_gemma3_model_name(model_name)) {
         return "You are QtO, an offline productivity assistant. "
@@ -574,6 +682,42 @@ std::string flatten_chat_payload(
     }
     buffer << "Assistant:\n";
     return buffer.str();
+}
+
+std::string base64_encode(const std::string& bytes) {
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    std::string output;
+    output.reserve(((bytes.size() + 2) / 3) * 4);
+
+    size_t index = 0;
+    while (index + 3 <= bytes.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(bytes[index++]);
+        const unsigned char b1 = static_cast<unsigned char>(bytes[index++]);
+        const unsigned char b2 = static_cast<unsigned char>(bytes[index++]);
+        output.push_back(table[b0 >> 2]);
+        output.push_back(table[((b0 & 0x03) << 4) | (b1 >> 4)]);
+        output.push_back(table[((b1 & 0x0f) << 2) | (b2 >> 6)]);
+        output.push_back(table[b2 & 0x3f]);
+    }
+
+    if (index < bytes.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(bytes[index++]);
+        output.push_back(table[b0 >> 2]);
+        if (index < bytes.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(bytes[index++]);
+            output.push_back(table[((b0 & 0x03) << 4) | (b1 >> 4)]);
+            output.push_back(table[(b1 & 0x0f) << 2]);
+            output.push_back('=');
+        } else {
+            output.push_back(table[(b0 & 0x03) << 4]);
+            output.push_back('=');
+            output.push_back('=');
+        }
+    }
+
+    return output;
 }
 
 std::string build_note_prompt(
@@ -964,6 +1108,15 @@ using ResponsesPtr =
 using BenchmarkInfoPtr = std::unique_ptr<
     LiteRtLmBenchmarkInfo,
     LiteRtLmApi::BenchmarkInfoDeleteFn>;
+using ConversationConfigPtr = std::unique_ptr<
+    LiteRtLmConversationConfig,
+    LiteRtLmApi::ConversationConfigDeleteFn>;
+using ConversationPtr = std::unique_ptr<
+    LiteRtLmConversation,
+    LiteRtLmApi::ConversationDeleteFn>;
+using JsonResponsePtr = std::unique_ptr<
+    LiteRtLmJsonResponse,
+    LiteRtLmApi::JsonResponseDeleteFn>;
 
 EngineSettingsPtr create_engine_settings(
     const char* model_path,
@@ -1058,6 +1211,25 @@ private:
     LiteRtLmSession* session_;
 };
 
+class ActiveConversationScope {
+public:
+    explicit ActiveConversationScope(LiteRtLmConversation* conversation)
+        : conversation_(conversation) {
+        std::lock_guard<std::mutex> lock(g_active_session_mutex);
+        g_active_conversation = conversation_;
+    }
+
+    ~ActiveConversationScope() {
+        std::lock_guard<std::mutex> lock(g_active_session_mutex);
+        if (g_active_conversation == conversation_) {
+            g_active_conversation = nullptr;
+        }
+    }
+
+private:
+    LiteRtLmConversation* conversation_;
+};
+
 struct BenchmarkMetrics {
     int prompt_ms = 0;
     int first_token_ms = 0;
@@ -1075,6 +1247,86 @@ BenchmarkMetrics benchmark_metrics_from_session(
 
     BenchmarkInfoPtr benchmark_info(
         litert_lm_session_get_benchmark_info(session),
+        litert_lm_benchmark_info_delete
+    );
+    if (!benchmark_info) {
+        return metrics;
+    }
+
+    metrics.first_token_ms = static_cast<int>(std::llround(
+        litert_lm_benchmark_info_get_time_to_first_token(benchmark_info.get()) *
+        1000.0
+    ));
+
+    double prompt_ms = 0.0;
+    const int prefill_turns =
+        litert_lm_benchmark_info_get_num_prefill_turns(benchmark_info.get());
+    for (int i = 0; i < prefill_turns; ++i) {
+        const int token_count =
+            litert_lm_benchmark_info_get_prefill_token_count_at(
+                benchmark_info.get(),
+                i
+            );
+        const double tokens_per_sec =
+            litert_lm_benchmark_info_get_prefill_tokens_per_sec_at(
+                benchmark_info.get(),
+                i
+            );
+        if (token_count > 0 && tokens_per_sec > 0.0) {
+            prompt_ms +=
+                (static_cast<double>(token_count) / tokens_per_sec) * 1000.0;
+        }
+    }
+    metrics.prompt_ms = static_cast<int>(std::llround(prompt_ms));
+
+    double decode_total_ms = 0.0;
+    const int decode_turns =
+        litert_lm_benchmark_info_get_num_decode_turns(benchmark_info.get());
+    for (int i = 0; i < decode_turns; ++i) {
+        const int token_count =
+            litert_lm_benchmark_info_get_decode_token_count_at(
+                benchmark_info.get(),
+                i
+            );
+        const double tokens_per_sec =
+            litert_lm_benchmark_info_get_decode_tokens_per_sec_at(
+                benchmark_info.get(),
+                i
+            );
+        metrics.generated_tokens += token_count > 0 ? token_count : 0;
+        if (token_count > 0 && tokens_per_sec > 0.0) {
+            decode_total_ms +=
+                (static_cast<double>(token_count) / tokens_per_sec) * 1000.0;
+        }
+    }
+
+    if (metrics.generated_tokens > 0 && decode_total_ms > 0.0) {
+        metrics.decode_ms_per_token =
+            decode_total_ms / static_cast<double>(metrics.generated_tokens);
+    }
+
+    if (metrics.total_ms <= 0) {
+        const double init_ms = std::llround(
+            litert_lm_benchmark_info_get_total_init_time_in_second(
+                benchmark_info.get()
+            ) * 1000.0
+        );
+        metrics.total_ms = static_cast<int>(init_ms) + metrics.prompt_ms +
+            static_cast<int>(std::llround(decode_total_ms));
+    }
+
+    return metrics;
+}
+
+BenchmarkMetrics benchmark_metrics_from_conversation(
+    LiteRtLmConversation* conversation,
+    int fallback_total_ms
+) {
+    BenchmarkMetrics metrics;
+    metrics.total_ms = fallback_total_ms;
+
+    BenchmarkInfoPtr benchmark_info(
+        litert_lm_conversation_get_benchmark_info(conversation),
         litert_lm_benchmark_info_delete
     );
     if (!benchmark_info) {
@@ -1219,6 +1471,383 @@ std::vector<LiteRtLmInputData> build_input_data_entries(
         prompt_text.size(),
     });
     return input_data_entries;
+}
+
+ParsedMultimodalChatPayload parse_multimodal_chat_payload_or_fallback(
+    const std::string& prompt_text,
+    const std::string& model_name
+) {
+    ParsedMultimodalChatPayload payload;
+    if (parse_multimodal_chat_payload(prompt_text, payload)) {
+        if (payload.system_prompt.empty()) {
+            payload.system_prompt = default_chat_system_prompt_for_model(
+                model_name
+            );
+        }
+        return payload;
+    }
+
+    payload.system_prompt = default_chat_system_prompt_for_model(model_name);
+    payload.user_text = trim_copy(prompt_text);
+    return payload;
+}
+
+std::string build_multimodal_user_text(
+    const ParsedMultimodalChatPayload& payload
+) {
+    std::ostringstream buffer;
+    if (payload.direct_reply_only) {
+        buffer << "Answer with only the final reply in plain text. "
+               << "One or two short sentences.\n\n";
+    }
+
+    const std::string trimmed_user_text = trim_copy(payload.user_text);
+    if (!trimmed_user_text.empty()) {
+        buffer << trimmed_user_text;
+    } else {
+        buffer << "Describe the attached image briefly.";
+    }
+
+    const std::string trimmed_ocr_text = trim_copy(payload.ocr_text);
+    if (!trimmed_ocr_text.empty()) {
+        buffer << "\n\nOCR text from image:\n" << trimmed_ocr_text;
+    }
+
+    return trim_copy(buffer.str());
+}
+
+std::string build_conversation_system_message_json(
+    const std::string& system_prompt
+) {
+    return json{
+        {"role", "system"},
+        {"content", json::array({
+            {
+                {"type", "text"},
+                {"text", system_prompt}
+            }
+        })}
+    }.dump();
+}
+
+std::vector<std::pair<std::string, std::string>>
+build_conversation_user_message_json_candidates(
+    const ParsedMultimodalChatPayload& payload,
+    const std::vector<std::string>& image_bytes
+) {
+    const std::string user_text = trim_copy(payload.user_text).empty()
+        ? "Describe the attached image briefly."
+        : trim_copy(payload.user_text);
+    const std::string attachment_path = trim_copy(payload.attachment_path);
+    const std::string attachment_mime_type =
+        trim_copy(payload.attachment_mime_type).empty()
+        ? "image/jpeg"
+        : trim_copy(payload.attachment_mime_type);
+
+    json array_content = json::array();
+    json array_parts = json::array();
+    json camel_content = json::array();
+    json camel_parts = json::array();
+    std::vector<std::pair<std::string, std::string>> candidates;
+
+    if (!attachment_path.empty() && file_exists(attachment_path)) {
+        json file_array_content = json::array({
+            {
+                {"type", "image_file"},
+                {"file_path", attachment_path}
+            },
+            {
+                {"type", "text"},
+                {"text", user_text}
+            }
+        });
+        json file_camel_content = json::array({
+            {
+                {"imageFile", {
+                    {"filePath", attachment_path}
+                }}
+            },
+            {
+                {"text", user_text}
+            }
+        });
+        json file_camel_content_alt = json::array({
+            {
+                {"imageFile", {
+                    {"file_path", attachment_path}
+                }}
+            },
+            {
+                {"text", user_text}
+            }
+        });
+        candidates.push_back({
+            "role_content_array_image_file_path",
+            json{
+                {"role", "user"},
+                {"content", file_array_content}
+            }.dump()
+        });
+        candidates.push_back({
+            "role_content_array_image_filePath",
+            json{
+                {"role", "user"},
+                {"content", json::array({
+                    {
+                        {"type", "image_file"},
+                        {"filePath", attachment_path}
+                    },
+                    {
+                        {"type", "text"},
+                        {"text", user_text}
+                    }
+                })}
+            }.dump()
+        });
+        candidates.push_back({
+            "role_content_imageFile_camel_filePath",
+            json{
+                {"role", "user"},
+                {"content", file_camel_content}
+            }.dump()
+        });
+        candidates.push_back({
+            "role_content_imageFile_camel_file_path",
+            json{
+                {"role", "user"},
+                {"content", file_camel_content_alt}
+            }.dump()
+        });
+    }
+
+    for (const auto& image : image_bytes) {
+        if (image.empty()) {
+            continue;
+        }
+        const std::string encoded = base64_encode(image);
+        array_content.push_back({
+            {"type", "image_bytes"},
+            {"mime_type", attachment_mime_type},
+            {"data", encoded}
+        });
+        array_parts.push_back({
+            {"inline_data", {
+                {"mime_type", attachment_mime_type},
+                {"data", encoded}
+            }}
+        });
+        camel_content.push_back({
+            {"imageBytes", {
+                {"mimeType", attachment_mime_type},
+                {"data", encoded}
+            }}
+        });
+        camel_parts.push_back({
+            {"inlineData", {
+                {"mimeType", attachment_mime_type},
+                {"data", encoded}
+            }}
+        });
+    }
+    array_content.push_back({
+        {"type", "text"},
+        {"text", user_text}
+    });
+    array_parts.push_back({
+        {"text", user_text}
+    });
+    camel_content.push_back({
+        {"text", user_text}
+    });
+    camel_parts.push_back({
+        {"text", user_text}
+    });
+
+    candidates.push_back({
+        "role_content_array",
+        json{
+            {"role", "user"},
+            {"content", array_content}
+        }.dump()
+    });
+    candidates.push_back({
+        "role_parts_inline_data",
+        json{
+            {"role", "user"},
+            {"parts", array_parts}
+        }.dump()
+    });
+    candidates.push_back({
+        "role_content_parts_object",
+        json{
+            {"role", "user"},
+            {"content", {
+                {"parts", array_parts}
+            }}
+        }.dump()
+    });
+    candidates.push_back({
+        "role_content_imageBytes_camel",
+        json{
+            {"role", "user"},
+            {"content", camel_content}
+        }.dump()
+    });
+    candidates.push_back({
+        "role_parts_inlineData_camel",
+        json{
+            {"role", "user"},
+            {"parts", camel_parts}
+        }.dump()
+    });
+    candidates.push_back({
+        "role_content_parts_inlineData_camel",
+        json{
+            {"role", "user"},
+            {"content", {
+                {"parts", camel_parts}
+            }}
+        }.dump()
+    });
+    return candidates;
+}
+
+std::string try_extract_text_from_conversation_json(
+    const json& value
+) {
+    if (value.is_string()) {
+        return trim_copy(value.get<std::string>());
+    }
+    if (value.is_array()) {
+        std::ostringstream buffer;
+        for (const auto& entry : value) {
+            const std::string text = try_extract_text_from_conversation_json(entry);
+            if (text.empty()) {
+                continue;
+            }
+            if (buffer.tellp() > 0) {
+                buffer << "\n";
+            }
+            buffer << text;
+        }
+        return trim_copy(buffer.str());
+    }
+    if (!value.is_object()) {
+        return {};
+    }
+
+    static const std::array<const char*, 6> direct_string_keys = {
+        "text",
+        "response",
+        "content",
+        "output_text",
+        "message",
+        "result",
+    };
+    for (const char* key : direct_string_keys) {
+        if (value.contains(key) && value.at(key).is_string()) {
+            return trim_copy(value.at(key).get<std::string>());
+        }
+    }
+
+    static const std::array<const char*, 7> nested_keys = {
+        "message",
+        "content",
+        "parts",
+        "candidates",
+        "response",
+        "result",
+        "output",
+    };
+    for (const char* key : nested_keys) {
+        if (!value.contains(key)) {
+            continue;
+        }
+        const std::string text =
+            try_extract_text_from_conversation_json(value.at(key));
+        if (!text.empty()) {
+            return text;
+        }
+    }
+
+    return {};
+}
+
+bool try_extract_text_from_conversation_response_string(
+    const std::string& raw_response,
+    std::string* out_text,
+    std::string* out_error
+) {
+    const std::string trimmed = trim_copy(raw_response);
+    if (trimmed.empty()) {
+        if (out_error != nullptr) {
+            *out_error = "LiteRT-LM conversation response was empty.";
+        }
+        return false;
+    }
+
+    try {
+        const json decoded = json::parse(trimmed);
+        if (decoded.is_object() &&
+            decoded.contains("error") &&
+            decoded.at("error").is_string()) {
+            if (out_error != nullptr) {
+                *out_error = decoded.at("error").get<std::string>();
+            }
+            return false;
+        }
+
+        const std::string extracted =
+            try_extract_text_from_conversation_json(decoded);
+        if (!extracted.empty()) {
+            if (out_text != nullptr) {
+                *out_text = extracted;
+            }
+            return true;
+        }
+    } catch (...) {
+        if (out_text != nullptr) {
+            *out_text = trimmed;
+        }
+        return true;
+    }
+
+    if (out_error != nullptr) {
+        *out_error =
+            "LiteRT-LM conversation response JSON had no extractable text.";
+    }
+    return false;
+}
+
+bool validate_conversation_message_render(
+    LiteRtLmConversation* conversation,
+    const std::string& message_json,
+    std::string* rendered_or_error
+) {
+    if (litert_lm_conversation_render_message_to_string == nullptr) {
+        if (rendered_or_error != nullptr) {
+            *rendered_or_error =
+                "Conversation render symbol is unavailable.";
+        }
+        return false;
+    }
+
+    const char* rendered = litert_lm_conversation_render_message_to_string(
+        conversation,
+        message_json.c_str()
+    );
+    if (rendered == nullptr) {
+        if (rendered_or_error != nullptr) {
+            *rendered_or_error =
+                "conversation_render_message_to_string returned null";
+        }
+        return false;
+    }
+
+    if (rendered_or_error != nullptr) {
+        *rendered_or_error = rendered;
+    }
+    return true;
 }
 
 GenerationResult run_generation_stream_collect(
@@ -1390,6 +2019,207 @@ GenerationResult run_generation_stream_collect(
             "LiteRT-LM stream fallback completed with trailing error: " +
             state.error
         );
+    }
+
+    result.success = true;
+    result.text = state.text;
+    return result;
+}
+
+GenerationResult run_conversation_multimodal_chat_stream_collect(
+    LiteRtLmEngine* engine,
+    const ParsedMultimodalChatPayload& payload,
+    const std::vector<std::string>& image_bytes,
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile
+) {
+    GenerationResult result;
+    if (engine == nullptr) {
+        result.error = "LiteRT-LM engine is not initialized.";
+        return result;
+    }
+
+    SessionConfigPtr session_config =
+        create_multimodal_session_config(max_output_tokens, sampler_params);
+    if (!session_config) {
+        result.error =
+            "Failed to create LiteRT-LM multimodal session config.";
+        return result;
+    }
+
+    ConversationConfigPtr conversation_config(
+        litert_lm_conversation_config_create(),
+        litert_lm_conversation_config_delete
+    );
+    if (!conversation_config) {
+        result.error = "Failed to create LiteRT-LM conversation config.";
+        return result;
+    }
+
+    litert_lm_conversation_config_set_session_config(
+        conversation_config.get(),
+        session_config.get()
+    );
+    const std::string system_prompt = payload.system_prompt.empty()
+        ? default_chat_system_prompt_for_model("")
+        : payload.system_prompt;
+    const std::string system_message_json =
+        build_conversation_system_message_json(system_prompt);
+    litert_lm_conversation_config_set_system_message(
+        conversation_config.get(),
+        system_message_json.c_str()
+    );
+
+    ConversationPtr conversation(
+        litert_lm_conversation_create(engine, conversation_config.get()),
+        litert_lm_conversation_delete
+    );
+    if (!conversation) {
+        result.error = "Failed to create LiteRT-LM conversation.";
+        return result;
+    }
+
+    const auto candidates = build_conversation_user_message_json_candidates(
+        payload,
+        image_bytes
+    );
+    std::string message_json;
+    std::string selected_schema;
+    std::string rendered;
+    std::string render_error;
+    for (const auto& candidate : candidates) {
+        std::string candidate_rendered;
+        if (!validate_conversation_message_render(
+                conversation.get(),
+                candidate.second,
+                &candidate_rendered)) {
+            ai_core_warn(
+                "LiteRT-LM conversation render failed schema=" +
+                candidate.first + " reason=" + candidate_rendered
+            );
+            render_error = candidate_rendered;
+            continue;
+        }
+        message_json = candidate.second;
+        selected_schema = candidate.first;
+        rendered = candidate_rendered;
+        break;
+    }
+
+    if (message_json.empty()) {
+        result.error = render_error.empty()
+            ? "LiteRT-LM conversation message render failed."
+            : render_error;
+        return result;
+    }
+
+    ai_core_info(
+        "LiteRT-LM conversation render ok schema=" + selected_schema +
+        " rendered_chars=" + std::to_string(rendered.size())
+    );
+
+    const auto blocking_started_at = std::chrono::steady_clock::now();
+    JsonResponsePtr blocking_response(
+        litert_lm_conversation_send_message(
+            conversation.get(),
+            message_json.c_str(),
+            nullptr
+        ),
+        litert_lm_json_response_delete
+    );
+    if (blocking_response) {
+        const char* raw_response_ptr =
+            litert_lm_json_response_get_string(blocking_response.get());
+        const std::string raw_response =
+            raw_response_ptr == nullptr ? std::string() : raw_response_ptr;
+        std::string extracted_text;
+        std::string extraction_error;
+        if (try_extract_text_from_conversation_response_string(
+                raw_response,
+                &extracted_text,
+                &extraction_error)) {
+            const auto blocking_finished_at = std::chrono::steady_clock::now();
+            const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                    blocking_finished_at - blocking_started_at
+                ).count());
+            result.metrics = benchmark_metrics_from_conversation(
+                conversation.get(),
+                elapsed_ms
+            );
+            result.success = true;
+            result.text = extracted_text;
+            ai_core_info(
+                "LiteRT-LM conversation blocking probe ok schema=" +
+                selected_schema +
+                " response_chars=" + std::to_string(extracted_text.size())
+            );
+            return result;
+        }
+        ai_core_warn(
+            "LiteRT-LM conversation blocking probe unusable schema=" +
+            selected_schema + " reason=" + extraction_error +
+            " raw_chars=" + std::to_string(raw_response.size())
+        );
+    } else {
+        ai_core_warn(
+            "LiteRT-LM conversation blocking probe returned null schema=" +
+            selected_schema
+        );
+    }
+
+    StreamCollectState state;
+    const auto started_at = std::chrono::steady_clock::now();
+    ActiveConversationScope active_scope(conversation.get());
+    ai_core_info(
+        "LiteRT-LM conversation multimodal chat start image_count=" +
+        std::to_string(image_bytes.size()) +
+        " message_json_chars=" + std::to_string(message_json.size()) +
+        " rendered_chars=" + std::to_string(rendered.size())
+    );
+    const int start_result = litert_lm_conversation_send_message_stream(
+        conversation.get(),
+        message_json.c_str(),
+        nullptr,
+        &stream_collect_callback,
+        &state
+    );
+    if (start_result != 0) {
+        result.error =
+            "LiteRT-LM conversation stream failed to start with code " +
+            std::to_string(start_result) + ".";
+        return result;
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(state.mutex);
+        const bool completed = state.condition.wait_for(
+            lock,
+            std::chrono::milliseconds(
+                stream_timeout_ms_for_runtime_profile(runtime_profile, 90000)
+            ),
+            [&state]() { return state.done; }
+        );
+        if (!completed) {
+            result.error = "LiteRT-LM conversation stream timed out.";
+            return result;
+        }
+    }
+
+    const auto finished_at = std::chrono::steady_clock::now();
+    const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+        std::chrono::milliseconds>(finished_at - started_at).count());
+    result.metrics = benchmark_metrics_from_conversation(
+        conversation.get(),
+        elapsed_ms
+    );
+
+    if (state.text.empty()) {
+        result.error = state.error.empty()
+            ? "LiteRT-LM conversation stream produced no response."
+            : state.error;
+        return result;
     }
 
     result.success = true;
@@ -2082,20 +2912,26 @@ public:
             return "{\"error\":\"Engine not initialized\"}";
         }
 
-        const std::string built_prompt =
-            build_chat_prompt(prompt_text, loaded_model_basename_);
+        const ParsedMultimodalChatPayload payload =
+            parse_multimodal_chat_payload_or_fallback(
+                prompt_text,
+                loaded_model_basename_
+            );
+        const std::string user_text = build_multimodal_user_text(payload);
         ai_core_info(
             "LiteRT-LM multimodal chat request start file=" +
             loaded_model_basename_ +
             " text_backend=" + loaded_executor_backend_ +
             " vision_backend=" + loaded_vision_executor_backend_ +
-            " prompt_template=enabled"
+            " route=conversation_api prompt_template=enabled" +
             " image_count=" + std::to_string(image_bytes.size()) +
-            " prompt_chars=" + std::to_string(built_prompt.size())
+            " prompt_chars=" + std::to_string(prompt_text.size()) +
+            " user_text_chars=" + std::to_string(user_text.size())
         );
-        GenerationResult result = run_generation(
+        GenerationResult result =
+            run_conversation_multimodal_chat_stream_collect(
             engine_,
-            built_prompt,
+            payload,
             image_bytes,
             chat_max_output_tokens_for_model(loaded_model_basename_),
             sampler_for_chat_model(loaded_model_basename_),
@@ -2364,6 +3200,9 @@ public:
         std::lock_guard<std::mutex> lock(g_active_session_mutex);
         if (g_active_session != nullptr) {
             litert_lm_session_cancel_process(g_active_session);
+        }
+        if (g_active_conversation != nullptr) {
+            litert_lm_conversation_cancel_process(g_active_conversation);
         }
 #endif
     }
