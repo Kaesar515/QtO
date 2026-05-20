@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <mutex>
+#include <vector>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include "../include/ai_api.h"
@@ -74,6 +75,28 @@ std::string escape_json_text(const std::string& input) {
         }
     }
     return output;
+}
+
+std::vector<std::string> copy_image_inputs(
+    const ai_image_input_t* images,
+    size_t image_count
+) {
+    std::vector<std::string> copied;
+    if (images == nullptr || image_count == 0) {
+        return copied;
+    }
+    copied.reserve(image_count);
+    for (size_t index = 0; index < image_count; ++index) {
+        const auto& image = images[index];
+        if (image.bytes == nullptr || image.byte_count == 0) {
+            continue;
+        }
+        copied.emplace_back(
+            reinterpret_cast<const char*>(image.bytes),
+            image.byte_count
+        );
+    }
+    return copied;
 }
 
 }  // namespace
@@ -165,6 +188,8 @@ AI_API const char* ai_runtime_info(void) {
         + "\"supportsLiteRtLmRuntime\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
         + "\"liteRtLmRuntimeUnavailableReason\":\"" + escape_json_text(litert_unavailable_reason) + "\","
         + "\"supportsBackendProfile\":true,"
+        + "\"supportsImageChat\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
+        + "\"supportsImageNoteRefine\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
         + "\"supportsStreamingChat\":true,"
         + "\"supportsBackendProbe\":true,"
         + "\"supportsBackendBenchmark\":true,"
@@ -247,6 +272,22 @@ AI_API int ai_process_note(
     return 0;
 }
 
+AI_API int ai_process_note_with_images(
+    ai_handle_t handle,
+    const char* input_text,
+    const ai_image_input_t* images,
+    size_t image_count,
+    char** output_json
+) {
+    if (!handle || !input_text || !output_json) return -1;
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::vector<std::string> image_bytes =
+        copy_image_inputs(images, image_count);
+    std::string result = engine->infer_note_with_images(input_text, image_bytes);
+    *output_json = strdup(result.c_str());
+    return 0;
+}
+
 AI_API int ai_process_chat(
     ai_handle_t handle,
     const char* prompt_text,
@@ -255,6 +296,22 @@ AI_API int ai_process_chat(
     if (!handle || !prompt_text) return -1;
     auto engine = static_cast<MindFlowAiEngine*>(handle);
     std::string result = engine->infer_chat(prompt_text);
+    *output_text = strdup(result.c_str());
+    return 0;
+}
+
+AI_API int ai_process_chat_with_images(
+    ai_handle_t handle,
+    const char* prompt_text,
+    const ai_image_input_t* images,
+    size_t image_count,
+    char** output_text
+) {
+    if (!handle || !prompt_text || !output_text) return -1;
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::vector<std::string> image_bytes =
+        copy_image_inputs(images, image_count);
+    std::string result = engine->infer_chat_with_images(prompt_text, image_bytes);
     *output_text = strdup(result.c_str());
     return 0;
 }
@@ -270,6 +327,32 @@ AI_API int ai_process_chat_stream(
     auto engine = static_cast<MindFlowAiEngine*>(handle);
     std::string result = engine->infer_chat_stream(
         prompt_text,
+        [callback, user_data](const std::string& piece) {
+            if (callback) {
+                callback(piece.c_str(), user_data);
+            }
+        }
+    );
+    *output_text = strdup(result.c_str());
+    return 0;
+}
+
+AI_API int ai_process_chat_stream_with_images(
+    ai_handle_t handle,
+    const char* prompt_text,
+    const ai_image_input_t* images,
+    size_t image_count,
+    ai_stream_callback_t callback,
+    void* user_data,
+    char** output_text
+) {
+    if (!handle || !prompt_text || !output_text) return -1;
+    auto engine = static_cast<MindFlowAiEngine*>(handle);
+    std::vector<std::string> image_bytes =
+        copy_image_inputs(images, image_count);
+    std::string result = engine->infer_chat_stream_with_images(
+        prompt_text,
+        image_bytes,
         [callback, user_data](const std::string& piece) {
             if (callback) {
                 callback(piece.c_str(), user_data);

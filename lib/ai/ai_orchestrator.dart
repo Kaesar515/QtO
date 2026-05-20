@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'ai_process_result.dart';
 import 'ffi_bridge.dart';
 
@@ -49,8 +50,33 @@ abstract interface class ChatInference {
   });
 }
 
+abstract interface class MultimodalChatInference {
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  });
+}
+
+abstract interface class MultimodalNoteInference {
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  });
+}
+
 abstract interface class AiRuntimeEngine
-    implements NoteInference, ChatInference {
+    implements
+        NoteInference,
+        ChatInference,
+        MultimodalChatInference,
+        MultimodalNoteInference {
   Future<String> ensureModelIsLocal(String modelFileName);
 
   Future<bool> removeLocalModelCopy(String modelFileName);
@@ -83,14 +109,71 @@ abstract interface class AiRuntimeEngine
 
 enum _AiRequestKind {
   note,
+  noteMultimodal,
   chat,
   chatStream,
+  chatStreamMultimodal,
   warm,
   probe,
   benchmark,
   setRuntimeProfile,
   unload,
 }
+
+List<Map<String, Object?>> _encodeImagesForIsolate(
+  List<AiImageInput> images,
+) {
+  return images
+      .map(
+        (image) => <String, Object?>{
+          'path': image.path,
+          'bytes': image.bytes,
+          'mimeType': image.mimeType,
+          'width': image.width,
+          'height': image.height,
+        },
+      )
+      .toList(growable: false);
+}
+
+List<AiImageInput> _decodeImagesFromIsolate(Object? rawImages) {
+  if (rawImages is! Iterable) {
+    return const <AiImageInput>[];
+  }
+  final decoded = <AiImageInput>[];
+  for (final rawImage in rawImages) {
+    if (rawImage is! Map) {
+      continue;
+    }
+    final path = rawImage['path']?.toString() ?? '';
+    final bytes = rawImage['bytes'];
+    final mimeType = rawImage['mimeType']?.toString() ?? 'image/jpeg';
+    final width = rawImage['width'];
+    final height = rawImage['height'];
+    if (path.isEmpty || bytes is! Uint8List) {
+      continue;
+    }
+    decoded.add(
+      AiImageInput(
+        path: path,
+        bytes: bytes,
+        mimeType: mimeType,
+        width: width is int ? width : 0,
+        height: height is int ? height : 0,
+      ),
+    );
+  }
+  return decoded;
+}
+
+@visibleForTesting
+List<Map<String, Object?>> encodeImagesForIsolateForTesting(
+  List<AiImageInput> images,
+) => _encodeImagesForIsolate(images);
+
+@visibleForTesting
+List<AiImageInput> decodeImagesFromIsolateForTesting(Object? rawImages) =>
+    _decodeImagesFromIsolate(rawImages);
 
 String _encodeFailurePayload({
   required String stage,
@@ -344,6 +427,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         final runtimeProfile =
             (message['runtimeProfile'] as String?) ?? 'standard';
         final maxGenTokens = (message['maxGenTokens'] as int?) ?? 0;
+        final images = _decodeImagesFromIsolate(message['images']);
         final replyPort = message['replyPort'] as SendPort;
 
         try {
@@ -393,9 +477,24 @@ class AiOrchestrator implements AiRuntimeEngine {
 
           final result = switch (requestKind) {
             _AiRequestKind.note => bridge!.processNote(text),
+            _AiRequestKind.noteMultimodal => bridge!.processMultimodalNote(
+                text,
+                images,
+              ),
             _AiRequestKind.chat => bridge!.processChat(text),
             _AiRequestKind.chatStream => bridge!.processChatStream(
                 text,
+                onChunk: (chunk) {
+                  replyPort.send(<String, Object?>{
+                    'type': 'chunk',
+                    'text': chunk,
+                  });
+                },
+              ),
+            _AiRequestKind.chatStreamMultimodal =>
+              bridge!.processMultimodalChatStream(
+                text,
+                images,
                 onChunk: (chunk) {
                   replyPort.send(<String, Object?>{
                     'type': 'chunk',
@@ -429,7 +528,8 @@ class AiOrchestrator implements AiRuntimeEngine {
                 'success': bridge!.unloadModel(),
               }),
           };
-          if (requestKind == _AiRequestKind.chatStream) {
+          if (requestKind == _AiRequestKind.chatStream ||
+              requestKind == _AiRequestKind.chatStreamMultimodal) {
             replyPort.send(<String, Object?>{
               'type': 'done',
               'response': result,
@@ -656,6 +756,328 @@ class AiOrchestrator implements AiRuntimeEngine {
     }
     await localFile.delete();
     return true;
+  }
+
+  @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) {
+    if (!request.hasImages) {
+      return processChatStream(
+        request.textPayload,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        runtimeProfileOverride: runtimeProfileOverride,
+      );
+    }
+    return _processMultimodalChatStream(
+      request,
+      modelFileName: modelFileName,
+      backendType: backendType,
+      runtimeProfileOverride: runtimeProfileOverride,
+    );
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) {
+    if (!request.hasImages) {
+      return processNote(
+        request.textPayload,
+        fallbackCommandIntent: fallbackCommandIntent,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        runtimeProfileOverride: runtimeProfileOverride,
+        requestTimeout: requestTimeout,
+        cancelDrainTimeout: cancelDrainTimeout,
+      );
+    }
+
+    return _processMultimodalNote(
+      request,
+      fallbackCommandIntent: fallbackCommandIntent,
+      modelFileName: modelFileName,
+      backendType: backendType,
+      runtimeProfileOverride: runtimeProfileOverride,
+      requestTimeout: requestTimeout,
+      cancelDrainTimeout: cancelDrainTimeout,
+    );
+  }
+
+  Future<AiProcessResult> _processMultimodalNote(
+    AiMultimodalRequest request, {
+    required AiCommandIntent fallbackCommandIntent,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    _resetIdleTimer();
+    _isBusy = true;
+    final watch = Stopwatch()..start();
+
+    try {
+      if (_sendPort == null) await initialize();
+
+      final resolvedModelFileName = modelFileName ?? aiActiveModelName;
+      final requestedBackendType =
+          backendType ?? defaultBackendForModelFileName(resolvedModelFileName);
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: resolvedModelFileName,
+        currentBackend: requestedBackendType,
+      );
+      final modelPath = await ensureModelIsLocal(resolvedModelFileName);
+      final effectiveRequestTimeout =
+          requestTimeout ?? await _timeoutForModelPath(
+            modelPath,
+            _AiRequestKind.noteMultimodal,
+          );
+      final effectiveCancelDrainTimeout =
+          cancelDrainTimeout ?? const Duration(seconds: 30);
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: effectiveRequestTimeout,
+      );
+      final modelLogContext = await _buildModelLogContext(
+        modelFileName: resolvedModelFileName,
+        modelPath: modelPath,
+        backendType: resolvedBackendType,
+        runtimeProfileOverride: effectiveRuntimeProfile,
+        requestTimeout: effectiveRequestTimeout,
+      );
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.orchestrator',
+          event: 'process_note_multimodal_start',
+          data: <String, Object?>{
+            'label': _debugLabel,
+            ...modelLogContext,
+            'inputChars': request.textPayload.length,
+            'imageCount': request.images.length,
+          },
+        ),
+      );
+      final replyPort = ReceivePort();
+
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.noteMultimodal.name,
+        'text': request.textPayload,
+        'images': _encodeImagesForIsolate(request.images),
+        'modelPath': modelPath,
+        'backendType': resolvedBackendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': effectiveRuntimeProfile,
+      });
+
+      final replyFuture = replyPort.first;
+      Object? result;
+      try {
+        result = await replyFuture.timeout(effectiveRequestTimeout);
+      } on TimeoutException {
+        final cancelRequested = FfiBridge.requestActiveInferenceCancel();
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'process_note_multimodal_timeout_cancel_requested',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              ...modelLogContext,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'cancelRequested': cancelRequested,
+            },
+          ),
+        );
+        try {
+          result = await replyFuture.timeout(effectiveCancelDrainTimeout);
+        } on TimeoutException {
+          _resetIsolateState(killIsolate: true);
+          replyPort.close();
+          return AiProcessResult.failure(
+            stage: 'timeout',
+            error:
+                'AI note processing timed out and cancellation did not finish.',
+          );
+        }
+      }
+      replyPort.close();
+
+      if (result is String) {
+        final requestOperationMode = _extractOperationModeFromPayload(
+          request.textPayload,
+        );
+        final aiResult = requestOperationMode == 'extract_actions'
+            ? AiProcessResult.fromActionExtractionResponse(
+                result,
+                fallbackCommandIntent: fallbackCommandIntent,
+              )
+            : AiProcessResult.fromRawResponse(
+                result,
+                fallbackCommandIntent: fallbackCommandIntent,
+              );
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.orchestrator',
+            event: 'process_note_multimodal_done',
+            data: <String, Object?>{
+              'label': _debugLabel,
+              ...modelLogContext,
+              'elapsedMs': watch.elapsedMilliseconds,
+              'stage': aiResult.stage,
+              'success': aiResult.isSuccess,
+              'error': aiResult.error,
+              'refinedTextChars': aiResult.refinedText?.length,
+              'suggestionCount': aiResult.suggestions.length,
+            },
+          ),
+        );
+        return aiResult;
+      }
+
+      return AiProcessResult.failure(
+        stage: 'isolate',
+        error: 'AI isolate returned an unexpected payload.',
+      );
+    } catch (e) {
+      debugPrint(
+        "[ORCHESTRATOR][$_debugLabel] Error processing multimodal note: $e",
+      );
+      FfiBridge.requestActiveInferenceCancel();
+      _resetIsolateState(killIsolate: true);
+      return AiProcessResult.failure(
+        stage: 'orchestrator',
+        error: 'AI refinement failed: $e',
+      );
+    } finally {
+      _isBusy = false;
+      _resetIdleTimer();
+    }
+  }
+
+  Stream<String> _processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    _resetIdleTimer();
+    _isBusy = true;
+    final watch = Stopwatch()..start();
+
+    ReceivePort? replyPort;
+    try {
+      if (_sendPort == null) await initialize();
+
+      final resolvedModelFileName = modelFileName ?? aiActiveModelName;
+      final requestedBackendType =
+          backendType ?? defaultBackendForModelFileName(resolvedModelFileName);
+      final resolvedBackendType = repairBackendForModelFileName(
+        modelFileName: resolvedModelFileName,
+        currentBackend: requestedBackendType,
+      );
+      final modelPath = await ensureModelIsLocal(resolvedModelFileName);
+      final requestTimeout = await _timeoutForModelPath(
+        modelPath,
+        _AiRequestKind.chatStreamMultimodal,
+      );
+      final effectiveRuntimeProfile = _buildRequestRuntimeProfile(
+        baseRuntimeProfile: runtimeProfileOverride ?? _runtimeProfile,
+        requestTimeout: requestTimeout,
+      );
+      final modelLogContext = await _buildModelLogContext(
+        modelFileName: resolvedModelFileName,
+        modelPath: modelPath,
+        backendType: resolvedBackendType,
+        runtimeProfileOverride: effectiveRuntimeProfile,
+        requestTimeout: requestTimeout,
+      );
+      replyPort = ReceivePort();
+
+      _sendPort!.send(<String, Object?>{
+        'kind': _AiRequestKind.chatStreamMultimodal.name,
+        'text': request.textPayload,
+        'images': _encodeImagesForIsolate(request.images),
+        'modelPath': modelPath,
+        'backendType': resolvedBackendType.value,
+        'replyPort': replyPort.sendPort,
+        'runtimeProfile': effectiveRuntimeProfile,
+      });
+
+      var yieldedAnyChunk = false;
+      await for (final message
+          in replyPort.cast<Object?>().timeout(requestTimeout)) {
+        if (message is Map<String, Object?>) {
+          final type = message['type'] as String?;
+          if (type == 'chunk') {
+            final chunk = (message['text'] as String?) ?? '';
+            if (chunk.isEmpty) {
+              continue;
+            }
+            yieldedAnyChunk = true;
+            yield chunk;
+            continue;
+          }
+          if (type == 'done') {
+            final response = (message['response'] as String?) ?? '';
+            final failurePayload = _decodeFailurePayload(response);
+            if (failurePayload != null) {
+              throw StateError(
+                failurePayload['error']?.toString() ?? 'AI chat failed.',
+              );
+            }
+            if (!yieldedAnyChunk && response.isNotEmpty) {
+              yield response;
+            }
+            unawaited(
+              AppDiagnosticsService.instance.logEvent(
+                scope: 'ai.orchestrator',
+                event: 'process_chat_stream_multimodal_done',
+                data: <String, Object?>{
+                  'label': _debugLabel,
+                  ...modelLogContext,
+                  'elapsedMs': watch.elapsedMilliseconds,
+                  'yieldedAnyChunk': yieldedAnyChunk,
+                  'responseChars': response.length,
+                  'imageCount': request.images.length,
+                },
+              ),
+            );
+            break;
+          }
+        } else if (message is String) {
+          final failurePayload = _decodeFailurePayload(message);
+          if (failurePayload != null) {
+            throw StateError(
+              failurePayload['error']?.toString() ?? 'AI chat failed.',
+            );
+          }
+          if (!yieldedAnyChunk && message.isNotEmpty) {
+            yield message;
+          }
+          break;
+        }
+      }
+    } catch (e) {
+      debugPrint(
+        "[ORCHESTRATOR][$_debugLabel] Error streaming multimodal chat: $e",
+      );
+      await _cancelActiveWorkAndKillIsolateIfNeeded();
+      rethrow;
+    } finally {
+      replyPort?.close();
+      _isBusy = false;
+      _resetIdleTimer();
+    }
   }
 
   @override

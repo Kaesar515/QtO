@@ -14,6 +14,7 @@ import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
@@ -1665,6 +1666,14 @@ class _StatusCard extends StatelessWidget {
                 Text('App runtime contract: $currentRuntimeVersion'),
                 const SizedBox(height: 4),
                 const Text('Prompt contract: $aiPromptVersion'),
+                const SizedBox(height: 4),
+                Text(
+                  'Chat image understanding: ${deriveAiRuntimeCapabilities(nativeRuntimeInfo).supportsImageChat ? 'Vision enabled' : 'OCR only'}',
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Note image understanding: ${deriveAiRuntimeCapabilities(nativeRuntimeInfo).supportsImageNoteRefine ? 'Vision enabled' : 'OCR only'}',
+                ),
                 if (activeModel != null) ...[
                   const SizedBox(height: 4),
                   Text('Model: ${activeModel!.displayName}'),

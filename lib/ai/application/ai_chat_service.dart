@@ -6,7 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
+import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
@@ -57,12 +60,16 @@ final aiChatServiceProvider = Provider<AiChatService>((ref) {
   final orchestrator = ref.watch(chatInferenceProvider);
   final actionHandler = ref.watch(aiChatActionHandlerProvider);
   final photoTextExtractor = ref.watch(notePhotoTextExtractorProvider);
+  final runtimeCapabilities = ref.watch(aiRuntimeCapabilitiesProvider);
+  final imageInputPreprocessor = ref.watch(aiImageInputPreprocessorProvider);
   return AiChatService(
     repository: repository,
     orchestrator: orchestrator,
     actionHandler: actionHandler,
     promptLoader: () => rootBundle.loadString(_chatPromptAsset),
     diagnostics: AppDiagnosticsService.instance,
+    runtimeCapabilities: runtimeCapabilities,
+    imageInputPreprocessor: imageInputPreprocessor,
     attachmentTextLoader: (attachmentPath) async {
       final extracted = await photoTextExtractor.extractTextFromImages(
         <String>[attachmentPath],
@@ -94,14 +101,25 @@ class AiChatService {
     required this.actionHandler,
     required this.promptLoader,
     required this.diagnostics,
+    AiRuntimeCapabilities? runtimeCapabilities,
+    this.imageInputPreprocessor,
     this.attachmentTextLoader,
-  }) : _attachmentTextCache = <String, Future<String?>>{};
+  })  : runtimeCapabilities = runtimeCapabilities ??
+            const AiRuntimeCapabilities(
+              supportsTextChat: true,
+              supportsTextNoteRefine: true,
+              supportsImageChat: false,
+              supportsImageNoteRefine: false,
+            ),
+        _attachmentTextCache = <String, Future<String?>>{};
 
   final AiChatRepository repository;
   final ChatInference orchestrator;
   final ChatActionHandler actionHandler;
   final ChatPromptLoader promptLoader;
   final AppDiagnosticsService diagnostics;
+  final AiRuntimeCapabilities runtimeCapabilities;
+  final AiImageInputPreprocessor? imageInputPreprocessor;
   final ChatAttachmentTextLoader? attachmentTextLoader;
   final Map<String, Future<String?>> _attachmentTextCache;
 
@@ -210,12 +228,22 @@ class AiChatService {
         }
       }
 
-      final attachmentText =
-          hasAttachment ? await _loadAttachmentText(normalizedAttachmentPath) : null;
+      final attachmentText = hasAttachment
+          ? await _loadAttachmentText(normalizedAttachmentPath)
+          : null;
+      final imageInput = hasAttachment && runtimeCapabilities.supportsImageChat
+          ? await imageInputPreprocessor?.prepare(normalizedAttachmentPath!)
+          : null;
+      final usedVision = imageInput != null;
       final prompt = await _buildPrompt(
         conversationId: conversationId,
       );
       if (hasAttachment) {
+        final fallbackReason = usedVision
+            ? null
+            : runtimeCapabilities.supportsImageChat
+                ? 'image_prepare_failed_or_empty'
+                : 'runtime_ocr_only';
         unawaited(
           diagnostics.logEvent(
             scope: 'ai.chat',
@@ -227,14 +255,28 @@ class AiChatService {
               'attachmentPathPresent': true,
               'ocrChars': attachmentText?.length ?? 0,
               'ocrAvailable': attachmentText != null,
+              'usedVision': usedVision,
+              'fallbackReason': fallbackReason,
+              'imageInputCount': usedVision ? 1 : 0,
+              'imageBytes': imageInput?.bytes.length ?? 0,
               'promptChars': prompt.length,
             },
           ),
         );
       }
+      final multimodalRequest = imageInput == null
+          ? null
+          : AiMultimodalRequest(
+              textPayload: prompt,
+              images: <AiImageInput>[imageInput],
+            );
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
-        responseStream: orchestrator.processChatStream(prompt),
+        responseStream: multimodalRequest != null &&
+                orchestrator is MultimodalChatInference
+            ? (orchestrator as MultimodalChatInference)
+                .processMultimodalChatStream(multimodalRequest)
+            : orchestrator.processChatStream(prompt),
       );
       var response = streamResult.rawText;
       var normalized = _normalizeAssistantReply(response);
@@ -243,15 +285,23 @@ class AiChatService {
           messageId: assistantMessageId,
           text: '',
         );
+        final retryPrompt = _buildDirectRetryPrompt(
+          userText: trimmedText,
+          attachmentPath: normalizedAttachmentPath,
+          attachmentText: attachmentText,
+        );
         final retryStreamResult = await _streamAssistantReply(
           assistantMessageId: assistantMessageId,
-          responseStream: orchestrator.processChatStream(
-            _buildDirectRetryPrompt(
-              userText: trimmedText,
-              attachmentPath: normalizedAttachmentPath,
-              attachmentText: attachmentText,
-            ),
-          ),
+          responseStream: imageInput != null &&
+                  orchestrator is MultimodalChatInference
+              ? (orchestrator as MultimodalChatInference)
+                  .processMultimodalChatStream(
+                  AiMultimodalRequest(
+                    textPayload: retryPrompt,
+                    images: <AiImageInput>[imageInput],
+                  ),
+                )
+              : orchestrator.processChatStream(retryPrompt),
         );
         response = retryStreamResult.rawText;
         normalized = _normalizeAssistantReply(response);

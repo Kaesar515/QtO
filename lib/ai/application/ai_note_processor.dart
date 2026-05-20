@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/ai_background_drain_policy.dart';
 import 'package:mind_flow/ai/application/ai_background_drain_session.dart';
@@ -14,6 +15,8 @@ import 'package:mind_flow/ai/application/event_handoff_payload_builder.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/ai/domain/entities/ai_category.dart';
@@ -126,6 +129,8 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     commandDetector: CommandDetector(),
     hybridSafePolicy: const HybridSafePolicy(),
     photoTextExtractor: ref.watch(notePhotoTextExtractorProvider),
+    imageInputPreprocessor: ref.watch(aiImageInputPreprocessorProvider),
+    runtimeCapabilities: ref.watch(aiRuntimeCapabilitiesProvider),
     activeModelFileNameResolver: runtimeManager.getActiveModelFileName,
     requestActiveInferenceCancel:
         runtimeManager.requestBackgroundRefinementYield,
@@ -268,6 +273,8 @@ class AiNoteProcessor {
   final CommandDetector commandDetector;
   final HybridSafePolicy hybridSafePolicy;
   final NotePhotoTextExtractor photoTextExtractor;
+  final AiImageInputPreprocessor? imageInputPreprocessor;
+  final AiRuntimeCapabilities runtimeCapabilities;
   final Future<String> Function() activeModelFileNameResolver;
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
   final AiBackgroundPauseHandle Function(String reason)?
@@ -323,6 +330,8 @@ class AiNoteProcessor {
     required this.commandDetector,
     required this.hybridSafePolicy,
     NotePhotoTextExtractor? photoTextExtractor,
+    this.imageInputPreprocessor,
+    AiRuntimeCapabilities? runtimeCapabilities,
     Future<String> Function()? activeModelFileNameResolver,
     this.requestActiveInferenceCancel,
     this.pauseBackgroundRefinement,
@@ -332,6 +341,13 @@ class AiNoteProcessor {
     this.runtimePressureConfig = const AiNoteRuntimePressureConfig(),
   })  : photoTextExtractor =
             photoTextExtractor ?? const NotePhotoTextExtractor(),
+        runtimeCapabilities = runtimeCapabilities ??
+            const AiRuntimeCapabilities(
+              supportsTextChat: true,
+              supportsTextNoteRefine: true,
+              supportsImageChat: false,
+              supportsImageNoteRefine: false,
+            ),
         activeModelFileNameResolver =
             activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver;
 
@@ -1612,17 +1628,15 @@ class AiNoteProcessor {
   }
 
   Future<List<ExtractedNotePhotoText>> _extractImageTextContext(
-    int noteId,
+    Iterable<String> attachmentPaths,
   ) async {
-    final attachmentPaths = await aiRepository.getAttachmentPathsForNote(
-      noteId,
-    );
-    if (attachmentPaths.isEmpty) {
+    final normalizedPaths = attachmentPaths.toList(growable: false);
+    if (normalizedPaths.isEmpty) {
       return const <ExtractedNotePhotoText>[];
     }
 
     final extracted = await photoTextExtractor.extractTextFromImages(
-      attachmentPaths,
+      normalizedPaths,
     );
     if (extracted.isEmpty) {
       return const <ExtractedNotePhotoText>[];
@@ -1655,6 +1669,17 @@ class AiNoteProcessor {
     return limited;
   }
 
+  Future<List<AiImageInput>> _prepareImageInputs(
+    Iterable<String> attachmentPaths,
+  ) async {
+    if (!runtimeCapabilities.supportsImageNoteRefine ||
+        imageInputPreprocessor == null) {
+      return const <AiImageInput>[];
+    }
+    final limitedPaths = attachmentPaths.take(_maxPromptImageAttachments);
+    return imageInputPreprocessor!.prepareMany(limitedPaths);
+  }
+
   Future<void> _processQueuedNote(
     _QueuedNoteWork work, {
     required int attempt,
@@ -1677,7 +1702,11 @@ class AiNoteProcessor {
     final commandIntent = detection['intent'] is AiCommandIntent
         ? detection['intent'] as AiCommandIntent
         : AiCommandIntent.none;
-    final rawImageTextContext = await _extractImageTextContext(queued.note.id);
+    final attachmentPaths = await aiRepository.getAttachmentPathsForNote(
+      queued.note.id,
+    );
+    final rawImageTextContext = await _extractImageTextContext(attachmentPaths);
+    final preparedImageInputs = await _prepareImageInputs(attachmentPaths);
     final imageTextContext = _distinctImageTextContext(
       primaryContent: primaryContent,
       extractedImages: rawImageTextContext,
@@ -1710,6 +1739,8 @@ class AiNoteProcessor {
           'rawImageTextAttachmentCount': rawImageTextContext.length,
           'imageTextAttachmentCount': imageTextContext.length,
           'dedupedImageTextAttachmentCount': imageTextContext.length,
+          'preparedImageInputCount': preparedImageInputs.length,
+          'usedVision': preparedImageInputs.isNotEmpty,
           'commandIntent': commandIntent.value,
           'allowedKinds': analysis.allowedKinds
               .map((item) => item.value)
@@ -1739,6 +1770,10 @@ class AiNoteProcessor {
         queued: queued,
         attempt: attempt,
         requestPayload: preparedPayload.payload,
+        multimodalRequest: _buildMultimodalRequest(
+          preparedPayload.payload,
+          preparedImageInputs,
+        ),
         fallbackCommandIntent: commandIntent,
         operationMode: _operationModeExplicitCommand,
         timeout: watchdogTimeout,
@@ -1758,6 +1793,10 @@ class AiNoteProcessor {
           queued: queued,
           attempt: attempt,
           requestPayload: preparedPayload.payload,
+          multimodalRequest: _buildMultimodalRequest(
+            preparedPayload.payload,
+            preparedImageInputs,
+          ),
           fallbackCommandIntent: commandIntent,
           operationMode: _operationModeExplicitCommand,
           timeout: watchdogTimeout,
@@ -1863,6 +1902,10 @@ class AiNoteProcessor {
       queued: queued,
       attempt: attempt,
       requestPayload: preparedRefinePayload.payload,
+      multimodalRequest: _buildMultimodalRequest(
+        preparedRefinePayload.payload,
+        preparedImageInputs,
+      ),
       fallbackCommandIntent: commandIntent,
       operationMode: _operationModeRefineOnly,
       timeout: refineWatchdogTimeout,
@@ -1883,6 +1926,10 @@ class AiNoteProcessor {
         queued: queued,
         attempt: attempt,
         requestPayload: preparedRefinePayload.payload,
+        multimodalRequest: _buildMultimodalRequest(
+          preparedRefinePayload.payload,
+          preparedImageInputs,
+        ),
         fallbackCommandIntent: commandIntent,
         operationMode: _operationModeRefineOnly,
         timeout: refineWatchdogTimeout,
@@ -2078,6 +2125,10 @@ class AiNoteProcessor {
       queued: queued,
       attempt: attempt,
       requestPayload: preparedExtractPayload.payload,
+      multimodalRequest: _buildMultimodalRequest(
+        preparedExtractPayload.payload,
+        preparedImageInputs,
+      ),
       fallbackCommandIntent: commandIntent,
       operationMode: _operationModeActionExtract,
       timeout: actionExtractWatchdogTimeout,
@@ -2098,6 +2149,10 @@ class AiNoteProcessor {
         queued: queued,
         attempt: attempt,
         requestPayload: preparedExtractPayload.payload,
+        multimodalRequest: _buildMultimodalRequest(
+          preparedExtractPayload.payload,
+          preparedImageInputs,
+        ),
         fallbackCommandIntent: commandIntent,
         operationMode: _operationModeActionExtract,
         timeout: actionExtractWatchdogTimeout,
@@ -2963,10 +3018,21 @@ class AiNoteProcessor {
 
   Future<AiProcessResult> _runNoteInference({
     required String requestPayload,
+    AiMultimodalRequest? multimodalRequest,
     required AiCommandIntent fallbackCommandIntent,
     required Duration requestTimeout,
     required Duration cancelDrainTimeout,
   }) {
+    if (multimodalRequest != null &&
+        multimodalRequest.hasImages &&
+        orchestrator is MultimodalNoteInference) {
+      return (orchestrator as MultimodalNoteInference).processMultimodalNote(
+        multimodalRequest,
+        fallbackCommandIntent: fallbackCommandIntent,
+        requestTimeout: requestTimeout,
+        cancelDrainTimeout: cancelDrainTimeout,
+      );
+    }
     return orchestrator.processNote(
       requestPayload,
       fallbackCommandIntent: fallbackCommandIntent,
@@ -2980,6 +3046,7 @@ class AiNoteProcessor {
     required QueuedAiNote queued,
     required int attempt,
     required String requestPayload,
+    AiMultimodalRequest? multimodalRequest,
     required AiCommandIntent fallbackCommandIntent,
     required String operationMode,
     required Duration timeout,
@@ -3007,6 +3074,7 @@ class AiNoteProcessor {
     });
     final inferenceFuture = _runNoteInference(
       requestPayload: requestPayload,
+      multimodalRequest: multimodalRequest,
       fallbackCommandIntent: fallbackCommandIntent,
       requestTimeout: timeout,
       cancelDrainTimeout: _cancelDrainGrace,
@@ -3105,6 +3173,19 @@ class AiNoteProcessor {
       );
     }
     return result;
+  }
+
+  AiMultimodalRequest? _buildMultimodalRequest(
+    String textPayload,
+    List<AiImageInput> imageInputs,
+  ) {
+    if (imageInputs.isEmpty) {
+      return null;
+    }
+    return AiMultimodalRequest(
+      textPayload: textPayload,
+      images: imageInputs,
+    );
   }
 
   String _watchdogTimeoutMessage(String operationMode) {
@@ -3241,7 +3322,7 @@ class AiNoteProcessor {
 
     if (result.stage == 'runtime_resting' && attempt == 0) {
       final retryDelay = runtimePressureConfig.runtimeFailureCooldown;
-      final retryMessage =
+      const retryMessage =
           'AI runtime is resetting after the last note problem. QtO will retry this note in a moment.';
       work.markStage('runtime_rest_wait', attempt: attempt + 1);
       _emitQueueStatus();

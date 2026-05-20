@@ -24,6 +24,9 @@ typedef NoteCardAiStateControlBuilder = Widget Function(
 
 const _aiSuccessColor = Color(0xFF34D27A);
 const _aiWorkingColor = Color(0xFFFFC247);
+const _noteCardBorderRadius = BorderRadius.all(Radius.circular(24));
+const _noteCardContentPadding = EdgeInsets.fromLTRB(13, 13, 13, 8);
+final RegExp _checklistPrefixPattern = RegExp(r'\[[ x]\]\s+');
 
 class NoteCard extends StatefulWidget {
   final String title;
@@ -57,7 +60,6 @@ class NoteCard extends StatefulWidget {
   final NoteCardPerformanceMode performanceMode;
   final NoteCardAiIndicatorMode aiIndicatorMode;
   final bool? gridCompactHeader;
-  final bool? gridCompactActions;
   final NoteCardStatusBadgeBuilder? statusBadgeBuilder;
   final NoteCardAiStateControlBuilder? aiStateControlBuilder;
 
@@ -94,7 +96,6 @@ class NoteCard extends StatefulWidget {
     this.performanceMode = NoteCardPerformanceMode.normal,
     this.aiIndicatorMode = NoteCardAiIndicatorMode.idle,
     this.gridCompactHeader,
-    this.gridCompactActions,
     this.statusBadgeBuilder,
     this.aiStateControlBuilder,
   });
@@ -243,51 +244,90 @@ class _NoteCardState extends State<NoteCard> {
     };
   }
 
-  Widget _buildChecklistPreview(BuildContext context) {
+  bool get _isGrid => widget.viewMode == NoteCardViewMode.grid;
+
+  bool get _isGridBusy =>
+      _isGrid &&
+      (widget.performanceMode == NoteCardPerformanceMode.queueActive ||
+          widget.performanceMode == NoteCardPerformanceMode.queueHot);
+
+  bool get _showBottomActions => true;
+
+  bool get _showDivider => !_isGrid;
+
+  int get _gridContentMaxLines {
+    if (!_isGrid) {
+      return 3;
+    }
+    if (_isGridBusy) {
+      return 1;
+    }
+
+    final hasAttachments = widget.attachmentPaths.isNotEmpty;
+    final hasTags = widget.tagPreview.isNotEmpty;
+    if (hasAttachments) {
+      return 1;
+    }
+    if (hasTags) {
+      return 2;
+    }
+    return 2;
+  }
+
+  Widget _buildChecklistPreview(
+    BuildContext context, {
+    required String displayContent,
+    int maxLines = 3,
+  }) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    final lines = _displayContent
+    final lines = displayContent
         .split('\n')
         .where((l) => l.trim().isNotEmpty)
-        .take(3)
+        .take(maxLines)
         .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final line in lines)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Row(
-              children: [
-                Icon(
-                  line.trim().startsWith('[x]')
-                      ? Icons.check_box
-                      : Icons.check_box_outline_blank,
-                  size: 14,
-                  color: line.trim().startsWith('[x]')
-                      ? AppTheme.primary
-                      : onSurface.withValues(alpha: 0.42),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    line.replaceFirst(RegExp(r'\[[ x]\] '), ''),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      decoration: line.trim().startsWith('[x]')
-                          ? TextDecoration.lineThrough
-                          : null,
-                      color: line.trim().startsWith('[x]')
-                          ? onSurface.withValues(alpha: 0.42)
-                          : onSurface.withValues(alpha: 0.72),
+          Builder(
+            builder: (context) {
+              final trimmedLine = line.trim();
+              final checked = trimmedLine.startsWith('[x]');
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      checked
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank,
+                      size: 14,
+                      color: checked
+                          ? AppTheme.primary
+                          : onSurface.withValues(alpha: 0.42),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        line.replaceFirst(_checklistPrefixPattern, ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          decoration:
+                              checked ? TextDecoration.lineThrough : null,
+                          color: checked
+                              ? onSurface.withValues(alpha: 0.42)
+                              : onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
       ],
     );
@@ -463,70 +503,28 @@ class _NoteCardState extends State<NoteCard> {
   }
 
   Widget _buildGridActions(BuildContext context, {required Color onSurface}) {
-    final compactActions = widget.gridCompactActions;
-    if (compactActions != null) {
-      return _buildGridActionsContent(
-        context,
-        onSurface: onSurface,
-        compactActions: compactActions,
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) => _buildGridActionsContent(
-        context,
-        onSurface: onSurface,
-        compactActions: constraints.maxWidth < 210,
-      ),
-    );
-  }
-
-  Widget _buildGridActionsContent(
-    BuildContext context, {
-    required Color onSurface,
-    required bool compactActions,
-  }) {
-    return Row(
+    final iconColor = onSurface.withValues(alpha: 0.62);
+    return Wrap(
+      spacing: 2,
+      runSpacing: 2,
       children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: compactActions ? 0 : 2,
-              children: [
-                _ActionIcon(
-                  icon: Icons.content_copy_outlined,
-                  onPressed: widget.onCopy,
-                  color: onSurface.withValues(
-                    alpha: 0.62,
-                  ),
-                  compact: compactActions,
-                ),
-                _ActionIcon(
-                  icon: Icons.send_outlined,
-                  onPressed: widget.onSend,
-                  color: onSurface.withValues(
-                    alpha: 0.62,
-                  ),
-                  compact: compactActions,
-                ),
-                _ActionIcon(
-                  icon: Icons.delete_outline_rounded,
-                  onPressed: widget.onDelete,
-                  color: onSurface.withValues(
-                    alpha: 0.62,
-                  ),
-                  compact: compactActions,
-                ),
-              ],
-            ),
-          ),
+        _ActionIcon(
+          icon: Icons.content_copy_outlined,
+          onPressed: widget.onCopy,
+          color: iconColor,
+          compact: true,
         ),
-        _buildAiStateControl(
-          context: context,
-          defaultColor: onSurface.withValues(
-            alpha: 0.52,
-          ),
-          compact: compactActions,
+        _ActionIcon(
+          icon: Icons.send_outlined,
+          onPressed: widget.onSend,
+          color: iconColor,
+          compact: true,
+        ),
+        _ActionIcon(
+          icon: Icons.delete_outline_rounded,
+          onPressed: widget.onDelete,
+          color: iconColor,
+          compact: true,
         ),
       ],
     );
@@ -551,116 +549,137 @@ class _NoteCardState extends State<NoteCard> {
     final gridHeightBoost = textScaleFactor > 1
         ? ((textScaleFactor - 1) * 60).clamp(0, 36).toDouble()
         : 0.0;
+    final displayContent = _displayContent;
     final cardHeight = widget.viewMode == NoteCardViewMode.grid
-        ? ((hasAttachments || hasTags) ? 244.0 : 222.0) + gridHeightBoost
+        ? ((hasAttachments || hasTags) ? 282.0 : 260.0) + gridHeightBoost
         : 208.0;
     final contentMaxLines = widget.viewMode == NoteCardViewMode.grid
-        ? (hasAttachments ? 1 : (hasTags ? 2 : 3))
+        ? _gridContentMaxLines
         : (hasAttachments ? 2 : 3);
 
-    final cardContent = DecoratedBox(
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: borderColor),
-        boxShadow: _panelShadow(context),
-      ),
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onLongPress: widget.onLongPress,
-        onLongPressStart: widget.onLongPressStart,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(24),
-                onTap: widget.onTap,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(13, 13, 13, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      widget.viewMode == NoteCardViewMode.list
-                          ? _buildListHeader(
+    final materialChild = Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: _noteCardBorderRadius,
+        onTap: widget.onTap,
+        child: Padding(
+          padding: _noteCardContentPadding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              widget.viewMode == NoteCardViewMode.list
+                  ? _buildListHeader(
+                      context,
+                      iconColor: iconColor,
+                      onSurface: onSurface,
+                    )
+                  : _buildGridHeader(
+                      context: context,
+                      iconColor: iconColor,
+                      onSurface: onSurface,
+                    ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: widget.isChecklist
+                          ? _buildChecklistPreview(
                               context,
-                              iconColor: iconColor,
-                              onSurface: onSurface,
+                              displayContent: displayContent,
+                              maxLines:
+                                  widget.viewMode == NoteCardViewMode.grid
+                                      ? (_isGridBusy ? 1 : 2)
+                                      : 3,
                             )
-                          : _buildGridHeader(
-                              context: context,
-                              iconColor: iconColor,
-                              onSurface: onSurface,
-                            ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: widget.isChecklist
-                                  ? _buildChecklistPreview(context)
-                                  : Text(
-                                      _displayContent,
-                                      maxLines: contentMaxLines,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        height: 1.5,
-                                        color: onSurface.withValues(
-                                          alpha: 0.78,
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                            if (hasAttachments) ...[
-                              const SizedBox(height: 6),
-                              _NoteAttachmentStrip(
-                                attachmentPaths: widget.attachmentPaths,
-                                maxVisibleAttachments:
-                                    _attachmentPreviewLimit(),
+                          : Text(
+                              displayContent,
+                              maxLines: contentMaxLines,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                height: 1.5,
+                                color: onSurface.withValues(
+                                  alpha: 0.78,
+                                ),
                               ),
-                            ],
-                            if (hasTags) ...[
-                              const SizedBox(height: 6),
-                              _NoteTagStrip(tags: widget.tagPreview),
-                            ],
-                            if (aiFlowChipSlot != null)
-                              aiFlowChipSlot
-                            else if (aiFlowLabel != null &&
-                                aiFlowLabel.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              NoteCardAiFlowChip(
-                                label: aiFlowLabel,
-                                compact:
-                                    widget.viewMode == NoteCardViewMode.grid,
-                              ),
-                            ],
-                          ],
+                            ),
+                    ),
+                    if (hasAttachments) ...[
+                      const SizedBox(height: 6),
+                      if (_isGridBusy)
+                        _NoteAttachmentCountIndicator(
+                          count: widget.attachmentPaths.length,
+                        )
+                      else
+                        _NoteAttachmentStrip(
+                          attachmentPaths: widget.attachmentPaths,
+                          maxVisibleAttachments: _attachmentPreviewLimit(),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Container(
-                        height: 1,
-                        color: borderColor.withValues(alpha: 0.7),
-                      ),
-                      const SizedBox(height: 4),
-                      widget.viewMode == NoteCardViewMode.list
-                          ? _buildListActions(
-                              context,
-                              onSurface: onSurface,
-                            )
-                          : _buildGridActions(
-                              context,
-                              onSurface: onSurface,
-                            ),
                     ],
-                  ),
+                    if (hasTags && (!_isGrid || !_isGridBusy)) ...[
+                      const SizedBox(height: 6),
+                      if (_isGrid)
+                        _GridCompactTagIndicator(
+                          tags: widget.tagPreview,
+                        )
+                      else
+                        _NoteTagStrip(tags: widget.tagPreview),
+                    ],
+                    if (aiFlowChipSlot != null)
+                      aiFlowChipSlot
+                    else if (aiFlowLabel != null && aiFlowLabel.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      NoteCardAiFlowChip(
+                        label: aiFlowLabel,
+                        compact: widget.viewMode == NoteCardViewMode.grid,
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ),
-            if (widget.dragHandle != null)
+              if (_isGrid) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: _buildAiStateControl(
+                    context: context,
+                    defaultColor: onSurface.withValues(alpha: 0.52),
+                    compact: widget.gridCompactHeader ?? false,
+                  ),
+                ),
+              ],
+              if (_showDivider) ...[
+                const SizedBox(height: 8),
+                Container(
+                  height: 1,
+                  color: borderColor.withValues(alpha: 0.7),
+                ),
+                const SizedBox(height: 4),
+              ],
+              if (_showBottomActions)
+                widget.viewMode == NoteCardViewMode.list
+                    ? _buildListActions(
+                        context,
+                        onSurface: onSurface,
+                      )
+                    : _buildGridActions(
+                        context,
+                        onSurface: onSurface,
+                      ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Widget surfaceChild = widget.dragHandle == null
+        ? materialChild
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              materialChild,
               Positioned(
                 top: 3,
                 left: 0,
@@ -670,9 +689,26 @@ class _NoteCardState extends State<NoteCard> {
                   child: widget.dragHandle!,
                 ),
               ),
-          ],
-        ),
+            ],
+          );
+
+    if (widget.onLongPress != null || widget.onLongPressStart != null) {
+      surfaceChild = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: widget.onLongPress,
+        onLongPressStart: widget.onLongPressStart,
+        child: surfaceChild,
+      );
+    }
+
+    final cardContent = DecoratedBox(
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: _noteCardBorderRadius,
+        border: Border.all(color: borderColor),
+        boxShadow: _panelShadow(context),
       ),
+      child: surfaceChild,
     );
 
     return SizedBox(
@@ -994,22 +1030,69 @@ class _NoteAttachmentStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visiblePaths =
-        attachmentPaths.take(maxVisibleAttachments).toList(growable: false);
+    final visibleCount = attachmentPaths.length < maxVisibleAttachments
+        ? attachmentPaths.length
+        : maxVisibleAttachments;
 
     return Row(
       children: [
-        for (var index = 0; index < visiblePaths.length; index++) ...[
+        for (var index = 0; index < visibleCount; index++) ...[
           _NoteAttachmentThumb(
-            imagePath: visiblePaths[index],
-            extraCount: index == visiblePaths.length - 1 &&
-                    attachmentPaths.length > visiblePaths.length
-                ? attachmentPaths.length - visiblePaths.length
+            imagePath: attachmentPaths[index],
+            extraCount: index == visibleCount - 1 &&
+                    attachmentPaths.length > visibleCount
+                ? attachmentPaths.length - visibleCount
                 : null,
           ),
-          if (index != visiblePaths.length - 1) const SizedBox(width: 8),
+          if (index != visibleCount - 1) const SizedBox(width: 8),
         ],
       ],
+    );
+  }
+}
+
+class _NoteAttachmentCountIndicator extends StatelessWidget {
+  const _NoteAttachmentCountIndicator({
+    required this.count,
+  });
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+
+    return Container(
+      key: const ValueKey<String>('note-attachment-count-indicator'),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppTheme.softSurfaceColor(context),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: onSurface.withValues(alpha: 0.08),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.image_outlined,
+            size: 13,
+            color: onSurface.withValues(alpha: 0.58),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            count == 1 ? '1 photo' : '$count photos',
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.1,
+              fontWeight: FontWeight.w700,
+              color: onSurface.withValues(alpha: 0.62),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1073,6 +1156,39 @@ class _NoteAttachmentThumb extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _GridCompactTagIndicator extends StatelessWidget {
+  const _GridCompactTagIndicator({
+    required this.tags,
+  });
+
+  final List<String> tags;
+
+  @override
+  Widget build(BuildContext context) {
+    if (tags.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final first = tags.first;
+    final normalizedFirst = first.startsWith('#') ? first : '#$first';
+    final extra = tags.length - 1;
+    final label = extra > 0 ? '$normalizedFirst +$extra' : normalizedFirst;
+
+    return Text(
+      label,
+      key: const ValueKey<String>('note-grid-compact-tag-indicator'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: AppTheme.primary,
+        fontSize: 10,
+        height: 1.1,
+        fontWeight: FontWeight.w700,
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 
@@ -79,6 +80,28 @@ typedef AiStreamCallbackNative = Void Function(
   Pointer<Void> userData,
 );
 
+final class AiImageInputNative extends Struct {
+  external Pointer<Uint8> bytes;
+
+  @IntPtr()
+  external int byteCount;
+}
+
+typedef AiProcessNoteWithImagesNative = Int32 Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> inputText,
+  Pointer<AiImageInputNative> images,
+  IntPtr imageCount,
+  Pointer<Pointer<Utf8>> outputJson,
+);
+typedef AiProcessNoteWithImages = int Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> inputText,
+  Pointer<AiImageInputNative> images,
+  int imageCount,
+  Pointer<Pointer<Utf8>> outputJson,
+);
+
 typedef AiProcessChatStreamNative = Int32 Function(
   Pointer<Void> handle,
   Pointer<Utf8> promptText,
@@ -89,6 +112,25 @@ typedef AiProcessChatStreamNative = Int32 Function(
 typedef AiProcessChatStream = int Function(
   Pointer<Void> handle,
   Pointer<Utf8> promptText,
+  Pointer<NativeFunction<AiStreamCallbackNative>> callback,
+  Pointer<Void> userData,
+  Pointer<Pointer<Utf8>> outputText,
+);
+
+typedef AiProcessChatStreamWithImagesNative = Int32 Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> promptText,
+  Pointer<AiImageInputNative> images,
+  IntPtr imageCount,
+  Pointer<NativeFunction<AiStreamCallbackNative>> callback,
+  Pointer<Void> userData,
+  Pointer<Pointer<Utf8>> outputText,
+);
+typedef AiProcessChatStreamWithImages = int Function(
+  Pointer<Void> handle,
+  Pointer<Utf8> promptText,
+  Pointer<AiImageInputNative> images,
+  int imageCount,
   Pointer<NativeFunction<AiStreamCallbackNative>> callback,
   Pointer<Void> userData,
   Pointer<Pointer<Utf8>> outputText,
@@ -226,8 +268,10 @@ class FfiBridge {
   AiUnloadModel? _aiUnloadModel;
   AiSetRuntimeProfile? _aiSetRuntimeProfile;
   late AiProcessNote _aiProcessNote;
+  AiProcessNoteWithImages? _aiProcessNoteWithImages;
   late AiProcessChat _aiProcessChat;
   AiProcessChatStream? _aiProcessChatStream;
+  AiProcessChatStreamWithImages? _aiProcessChatStreamWithImages;
   AiProbeBackend? _aiProbeBackend;
   AiBenchmarkBackend? _aiBenchmarkBackend;
   late AiLastError _aiLastError;
@@ -363,6 +407,15 @@ class FfiBridge {
           _aiProcessNote = _dylib
               .lookup<NativeFunction<AiProcessNoteNative>>('ai_process_note')
               .asFunction();
+          try {
+            _aiProcessNoteWithImages = _dylib
+                .lookup<NativeFunction<AiProcessNoteWithImagesNative>>(
+                  'ai_process_note_with_images',
+                )
+                .asFunction();
+          } catch (_) {
+            _aiProcessNoteWithImages = null;
+          }
           _aiProcessChat = _dylib
               .lookup<NativeFunction<AiProcessChatNative>>('ai_process_chat')
               .asFunction();
@@ -374,6 +427,15 @@ class FfiBridge {
                 .asFunction();
           } catch (_) {
             _aiProcessChatStream = null;
+          }
+          try {
+            _aiProcessChatStreamWithImages = _dylib
+                .lookup<NativeFunction<AiProcessChatStreamWithImagesNative>>(
+                  'ai_process_chat_stream_with_images',
+                )
+                .asFunction();
+          } catch (_) {
+            _aiProcessChatStreamWithImages = null;
           }
           _aiLastError = _dylib
               .lookup<NativeFunction<AiLastErrorNative>>('ai_last_error')
@@ -463,7 +525,9 @@ class FfiBridge {
       'runtimeInfoSymbol': _aiRuntimeInfo != null,
       'loadModelWithBackendProfileSymbol':
           _aiLoadModelWithBackendProfile != null,
+      'noteWithImagesSymbol': _aiProcessNoteWithImages != null,
       'chatStreamSymbol': _aiProcessChatStream != null,
+      'chatStreamWithImagesSymbol': _aiProcessChatStreamWithImages != null,
       'probeBackendSymbol': _aiProbeBackend != null,
       'benchmarkBackendSymbol': _aiBenchmarkBackend != null,
       'cancelActiveInferenceSymbol': _aiCancelActiveInference != null,
@@ -980,12 +1044,83 @@ class FfiBridge {
         .length;
   }
 
+  T _withNativeImageInputs<T>(
+    List<AiImageInput> images,
+    T Function(Pointer<AiImageInputNative> imagePtr, int imageCount) run,
+  ) {
+    if (images.isEmpty) {
+      return run(nullptr.cast<AiImageInputNative>(), 0);
+    }
+
+    final nativeImages = calloc<AiImageInputNative>(images.length);
+    final allocatedBytes = <Pointer<Uint8>>[];
+    try {
+      for (var index = 0; index < images.length; index++) {
+        final image = images[index];
+        final bytesPtr = calloc<Uint8>(image.bytes.length);
+        allocatedBytes.add(bytesPtr);
+        bytesPtr.asTypedList(image.bytes.length).setAll(0, image.bytes);
+        nativeImages[index].bytes = bytesPtr;
+        nativeImages[index].byteCount = image.bytes.length;
+      }
+      return run(nativeImages, images.length);
+    } finally {
+      for (final bytesPtr in allocatedBytes) {
+        calloc.free(bytesPtr);
+      }
+      calloc.free(nativeImages);
+    }
+  }
+
   String processNote(String input) {
     return _processText(
       stage: 'process_note',
       input: input,
       processor: _aiProcessNote,
     );
+  }
+
+  String processMultimodalNote(
+    String input,
+    List<AiImageInput> images,
+  ) {
+    if (_aiProcessNoteWithImages == null || images.isEmpty) {
+      return processNote(input);
+    }
+    if (_handle == null) {
+      final error = _lastError ?? 'Handle not initialized';
+      return _encodeFailure('bridge_init', error);
+    }
+
+    final inputPtr = input.toNativeUtf8();
+    final outputPtr = calloc<Pointer<Utf8>>();
+    try {
+      return _withNativeImageInputs(images, (nativeImages, imageCount) {
+        final res = _aiProcessNoteWithImages!(
+          _handle!,
+          inputPtr,
+          nativeImages,
+          imageCount,
+          outputPtr,
+        );
+        if (res == 0 && outputPtr.value != nullptr) {
+          _lastError = null;
+          final result = outputPtr.value.toDartString();
+          _aiFreeString(outputPtr.value);
+          return result;
+        }
+
+        final nativeError = _resolveNativeError();
+        _setLastError(nativeError ?? 'Inference failed with code $res');
+        return _encodeFailure(
+          'process_note_multimodal',
+          _lastError ?? 'Inference failed',
+        );
+      });
+    } finally {
+      calloc.free(inputPtr);
+      calloc.free(outputPtr);
+    }
   }
 
   String processChat(String prompt) {
@@ -1047,6 +1182,66 @@ class FfiBridge {
       final nativeError = _resolveNativeError();
       _setLastError(nativeError ?? 'Inference failed with code $res');
       return _encodeFailure('process_chat', _lastError ?? 'Inference failed');
+    } finally {
+      callback.close();
+      calloc.free(promptPtr);
+      calloc.free(outputPtr);
+    }
+  }
+
+  String processMultimodalChatStream(
+    String prompt,
+    List<AiImageInput> images, {
+    required void Function(String chunk) onChunk,
+  }) {
+    if (_aiProcessChatStreamWithImages == null || images.isEmpty) {
+      return processChatStream(prompt, onChunk: onChunk);
+    }
+    if (_handle == null) {
+      final error = _lastError ?? 'Handle not initialized';
+      return _encodeFailure('bridge_init', error);
+    }
+
+    final promptPtr = prompt.toNativeUtf8();
+    final outputPtr = calloc<Pointer<Utf8>>();
+    final callback = NativeCallable<AiStreamCallbackNative>.isolateLocal(
+      (Pointer<Utf8> chunkPtr, Pointer<Void> _) {
+        if (chunkPtr == nullptr) {
+          return;
+        }
+        final chunk = chunkPtr.toDartString();
+        if (chunk.isEmpty) {
+          return;
+        }
+        onChunk(chunk);
+      },
+    );
+
+    try {
+      return _withNativeImageInputs(images, (nativeImages, imageCount) {
+        final res = _aiProcessChatStreamWithImages!(
+          _handle!,
+          promptPtr,
+          nativeImages,
+          imageCount,
+          callback.nativeFunction,
+          nullptr,
+          outputPtr,
+        );
+        if (res == 0 && outputPtr.value != nullptr) {
+          _lastError = null;
+          final result = outputPtr.value.toDartString();
+          _aiFreeString(outputPtr.value);
+          return result;
+        }
+
+        final nativeError = _resolveNativeError();
+        _setLastError(nativeError ?? 'Inference failed with code $res');
+        return _encodeFailure(
+          'process_chat_multimodal',
+          _lastError ?? 'Inference failed',
+        );
+      });
     } finally {
       callback.close();
       calloc.free(promptPtr);

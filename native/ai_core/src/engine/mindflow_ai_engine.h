@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace ai_core {
 
@@ -23,9 +24,22 @@ public:
     void unload_model();
 
     std::string infer_note(const std::string& input_text);
+    std::string infer_note_with_images(
+        const std::string& input_text,
+        const std::vector<std::string>& image_bytes
+    );
     std::string infer_chat(const std::string& prompt_text);
+    std::string infer_chat_with_images(
+        const std::string& prompt_text,
+        const std::vector<std::string>& image_bytes
+    );
     std::string infer_chat_stream(
         const std::string& prompt_text,
+        const std::function<void(const std::string&)>& on_chunk
+    );
+    std::string infer_chat_stream_with_images(
+        const std::string& prompt_text,
+        const std::vector<std::string>& image_bytes,
         const std::function<void(const std::string&)>& on_chunk
     );
 

@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
+import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
@@ -12,7 +16,7 @@ import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 
-class _FakeChatInference implements ChatInference {
+class _FakeChatInference implements ChatInference, MultimodalChatInference {
   _FakeChatInference({
     this.response = 'Test reply',
     this.responses,
@@ -27,7 +31,9 @@ class _FakeChatInference implements ChatInference {
   final List<Duration> streamDelays;
   final bool throwError;
   String? lastPrompt;
+  AiMultimodalRequest? lastMultimodalRequest;
   int callCount = 0;
+  int multimodalCallCount = 0;
   int _responseIndex = 0;
   int _streamResponseIndex = 0;
 
@@ -79,6 +85,23 @@ class _FakeChatInference implements ChatInference {
       return;
     }
     yield response;
+  }
+
+  @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) {
+    multimodalCallCount++;
+    lastMultimodalRequest = request;
+    return processChatStream(
+      request.textPayload,
+      modelFileName: modelFileName,
+      backendType: backendType,
+      runtimeProfileOverride: runtimeProfileOverride,
+    );
   }
 }
 
@@ -237,6 +260,33 @@ class _ConflictingTurnStartRepository extends AiChatRepository {
     String? attachmentPath,
   }) {
     throw const AiChatTurnConflictException();
+  }
+}
+
+class _FakeImageInputPreprocessor implements AiImageInputPreprocessor {
+  _FakeImageInputPreprocessor(this.image);
+
+  final AiImageInput? image;
+  String? lastPath;
+  int callCount = 0;
+
+  @override
+  Future<AiImageInput?> prepare(String path) async {
+    callCount++;
+    lastPath = path;
+    return image;
+  }
+
+  @override
+  Future<List<AiImageInput>> prepareMany(Iterable<String> paths) async {
+    final prepared = <AiImageInput>[];
+    for (final path in paths) {
+      final image = await prepare(path);
+      if (image != null) {
+        prepared.add(image);
+      }
+    }
+    return prepared;
   }
 }
 
@@ -658,7 +708,59 @@ void main() {
       expect(attachmentEvent.data?['attachmentPathPresent'], true);
       expect(attachmentEvent.data?['ocrAvailable'], true);
       expect(attachmentEvent.data?['ocrChars'], 15);
+      expect(attachmentEvent.data?['usedVision'], false);
+      expect(attachmentEvent.data?['fallbackReason'], 'runtime_ocr_only');
       expect(attachmentEvent.data?['promptChars'], isA<int>());
+    });
+
+    test('logs vision usage when runtime capabilities say image chat is supported',
+        () async {
+      final inference = _FakeChatInference(response: 'Vision-aware reply');
+      final imagePreprocessor = _FakeImageInputPreprocessor(
+        AiImageInput(
+          path: '/tmp/receipt.jpg',
+          bytes: Uint8List.fromList(const <int>[1, 2, 3, 4]),
+          mimeType: 'image/jpeg',
+          width: 0,
+          height: 0,
+        ),
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: true,
+          supportsImageNoteRefine: false,
+        ),
+        imageInputPreprocessor: imagePreprocessor,
+        attachmentTextLoader: (attachmentPath) async => 'receipt total 4.50',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'What is in this image?',
+        attachmentPath: '/tmp/receipt.jpg',
+      );
+
+      final attachmentEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'attachment_context_built')
+          .single;
+      expect(imagePreprocessor.callCount, 1);
+      expect(inference.multimodalCallCount, 1);
+      expect(inference.lastMultimodalRequest, isNotNull);
+      expect(inference.lastMultimodalRequest!.images, hasLength(1));
+      expect(attachmentEvent.data?['usedVision'], true);
+      expect(attachmentEvent.data?['fallbackReason'], isNull);
+      expect(attachmentEvent.data?['imageInputCount'], 1);
+      expect(attachmentEvent.data?['imageBytes'], 4);
     });
 
     test('streams assistant reply chunks into the pending message', () async {

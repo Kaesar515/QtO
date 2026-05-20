@@ -22,6 +22,7 @@ import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
+import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
@@ -37,6 +38,7 @@ class SettingsScreen extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final locale = ref.watch(appLocaleProvider);
     final showPersonalScore = ref.watch(showPersonalScoreProvider);
+    final betaFeaturesEnabled = ref.watch(betaFeaturesEnabledProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
     final runtimeSelection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
     final aiQualityReviewEligibility =
@@ -97,6 +99,51 @@ class SettingsScreen extends ConsumerWidget {
                       onChanged: (value) {
                         ref
                             .read(showPersonalScoreProvider.notifier)
+                            .setValue(value);
+                      },
+                      activeThumbColor: AppTheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              _SettingsSectionCard(
+                title: localizedText(
+                  context,
+                  en: 'Experimental',
+                  ar: 'تجريبي',
+                  de: 'Experimentell',
+                  ru: 'Экспериментально',
+                ),
+                subtitle: localizedText(
+                  context,
+                  en: 'Try features before they are fully stable.',
+                  ar: 'جرّب الميزات قبل أن تصبح مستقرة بالكامل.',
+                  de: 'Funktionen testen, bevor sie vollständig stabil sind.',
+                  ru: 'Пробуйте функции до их полной стабилизации.',
+                ),
+                children: [
+                  _SettingsTile(
+                    icon: Icons.science_outlined,
+                    title: localizedText(
+                      context,
+                      en: 'Beta features',
+                      ar: 'ميزات تجريبية',
+                      de: 'Beta-Funktionen',
+                      ru: 'Бета-функции',
+                    ),
+                    subtitle: localizedText(
+                      context,
+                      en: 'Try experimental features before they are fully stable.',
+                      ar: 'جرّب الميزات التجريبية قبل أن تصبح مستقرة بالكامل.',
+                      de: 'Experimentelle Funktionen vor ihrer finalen Stabilität testen.',
+                      ru: 'Пробуйте экспериментальные функции до их полной стабилизации.',
+                    ),
+                    theme: theme,
+                    trailing: Switch(
+                      value: betaFeaturesEnabled,
+                      onChanged: (value) {
+                        ref
+                            .read(betaFeaturesEnabledProvider.notifier)
                             .setValue(value);
                       },
                       activeThumbColor: AppTheme.primary,

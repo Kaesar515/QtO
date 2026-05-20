@@ -46,6 +46,24 @@ function Get-LibraryManifest {
     return @($libraries)
 }
 
+function Get-ExistingNativeRuntimeManifest {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ManifestPath
+    )
+
+    if (-not (Test-Path $ManifestPath)) {
+        return $null
+    }
+
+    try {
+        return Get-Content $ManifestPath -Raw | ConvertFrom-Json
+    } catch {
+        Write-Host "Warning: failed to parse existing native runtime manifest; rebuilding it from current jniLibs directories."
+        return $null
+    }
+}
+
 $contract = Get-NativeRuntimeContract -ContractPath $ContractPath
 
 Write-Host "Rebuilding packaged Android native libraries from one runtime contract source..."
@@ -79,12 +97,30 @@ foreach ($abiName in $Abi) {
     }
 }
 
+$existingManifest = Get-ExistingNativeRuntimeManifest -ManifestPath $ManifestPath
+$jniLibsRoot = Join-Path $ProjectRoot "android\app\src\main\jniLibs"
+$allAbiNames = Get-ChildItem -Path $jniLibsRoot -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName "*.so") } |
+    Sort-Object Name |
+    Select-Object -ExpandProperty Name
+
 $abiEntries = [ordered]@{}
-foreach ($abiName in $Abi) {
+foreach ($abiName in $allAbiNames) {
     $jniLibsDir = Join-Path $ProjectRoot "android\app\src\main\jniLibs\$abiName"
+    $existingAbiEntry = $null
+    if ($null -ne $existingManifest -and $null -ne $existingManifest.abis) {
+        $existingAbiEntry = $existingManifest.abis.PSObject.Properties[$abiName].Value
+    }
+    $litertLmEnabled = if ($Abi -contains $abiName) {
+        $EnableLiteRtLm.IsPresent -and $abiName -eq "arm64-v8a"
+    } elseif ($null -ne $existingAbiEntry) {
+        [bool]$existingAbiEntry.litertLmEnabled
+    } else {
+        Test-Path (Join-Path $jniLibsDir "liblitert_lm_c_api.so")
+    }
     $abiEntries[$abiName] = @{
         libraries = Get-LibraryManifest -DirectoryPath $jniLibsDir
-        litertLmEnabled = ($EnableLiteRtLm.IsPresent -and $abiName -eq "arm64-v8a")
+        litertLmEnabled = $litertLmEnabled
     }
 }
 

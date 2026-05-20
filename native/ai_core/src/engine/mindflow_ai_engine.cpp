@@ -186,6 +186,38 @@ std::string MindFlowAiEngine::infer_note(const std::string& input_text) {
     return "{\"error\": \"Engine not initialized\"}";
 }
 
+std::string MindFlowAiEngine::infer_note_with_images(
+    const std::string& input_text,
+    const std::vector<std::string>& image_bytes
+) {
+    switch (active_runtime_) {
+        case ActiveRuntime::llama:
+            last_error_ = "Image inputs are not supported by the active llama runtime.";
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        case ActiveRuntime::litert_lm: {
+            if (litert_lm_ == nullptr) {
+                last_error_ = "LiteRT-LM runtime is not initialized.";
+                return "{\"error\": \"Engine not initialized\"}";
+            }
+            const std::string result = litert_lm_adapter_infer_note_with_images(
+                litert_lm_,
+                input_text,
+                image_bytes
+            );
+            const char* error = litert_lm_adapter_last_error(litert_lm_);
+            last_error_ = error != nullptr ? error : "";
+            return result;
+        }
+        case ActiveRuntime::none:
+            last_error_ = "Engine not initialized.";
+            return "{\"error\": \"Engine not initialized\"}";
+    }
+    last_error_ = "Engine not initialized.";
+    return "{\"error\": \"Engine not initialized\"}";
+}
+
 std::string MindFlowAiEngine::infer_chat(const std::string& prompt_text) {
     switch (active_runtime_) {
         case ActiveRuntime::llama: {
@@ -204,6 +236,38 @@ std::string MindFlowAiEngine::infer_chat(const std::string& prompt_text) {
                 return "{\"error\": \"Engine not initialized\"}";
             }
             const std::string result = litert_lm_adapter_infer_chat(litert_lm_, prompt_text);
+            const char* error = litert_lm_adapter_last_error(litert_lm_);
+            last_error_ = error != nullptr ? error : "";
+            return result;
+        }
+        case ActiveRuntime::none:
+            last_error_ = "Engine not initialized.";
+            return "{\"error\": \"Engine not initialized\"}";
+    }
+    last_error_ = "Engine not initialized.";
+    return "{\"error\": \"Engine not initialized\"}";
+}
+
+std::string MindFlowAiEngine::infer_chat_with_images(
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes
+) {
+    switch (active_runtime_) {
+        case ActiveRuntime::llama:
+            last_error_ = "Image inputs are not supported by the active llama runtime.";
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        case ActiveRuntime::litert_lm: {
+            if (litert_lm_ == nullptr) {
+                last_error_ = "LiteRT-LM runtime is not initialized.";
+                return "{\"error\": \"Engine not initialized\"}";
+            }
+            const std::string result = litert_lm_adapter_infer_chat_with_images(
+                litert_lm_,
+                prompt_text,
+                image_bytes
+            );
             const char* error = litert_lm_adapter_last_error(litert_lm_);
             last_error_ = error != nullptr ? error : "";
             return result;
@@ -245,6 +309,41 @@ std::string MindFlowAiEngine::infer_chat_stream(
                 prompt_text,
                 on_chunk
             );
+            const char* error = litert_lm_adapter_last_error(litert_lm_);
+            last_error_ = error != nullptr ? error : "";
+            return result;
+        }
+        case ActiveRuntime::none:
+            last_error_ = "Engine not initialized.";
+            return "{\"error\": \"Engine not initialized\"}";
+    }
+    last_error_ = "Engine not initialized.";
+    return "{\"error\": \"Engine not initialized\"}";
+}
+
+std::string MindFlowAiEngine::infer_chat_stream_with_images(
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes,
+    const std::function<void(const std::string&)>& on_chunk
+) {
+    switch (active_runtime_) {
+        case ActiveRuntime::llama:
+            last_error_ = "Image inputs are not supported by the active llama runtime.";
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        case ActiveRuntime::litert_lm: {
+            if (litert_lm_ == nullptr) {
+                last_error_ = "LiteRT-LM runtime is not initialized.";
+                return "{\"error\": \"Engine not initialized\"}";
+            }
+            const std::string result =
+                litert_lm_adapter_infer_chat_stream_with_images(
+                    litert_lm_,
+                    prompt_text,
+                    image_bytes,
+                    on_chunk
+                );
             const char* error = litert_lm_adapter_last_error(litert_lm_);
             last_error_ = error != nullptr ? error : "";
             return result;

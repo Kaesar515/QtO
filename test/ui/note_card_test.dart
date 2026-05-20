@@ -518,7 +518,7 @@ void main() {
     );
   });
 
-  testWidgets('NoteCard grid mode uses static actions without fitted scaling',
+  testWidgets('NoteCard grid mode shows the bottom action row',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -531,7 +531,6 @@ void main() {
                 content: 'Refined summary',
                 originalContent: 'messy raw text',
                 viewMode: NoteCardViewMode.grid,
-                gridCompactActions: true,
                 aiStatus: AiNoteStatus.processing,
                 aiIndicatorMode: NoteCardAiIndicatorMode.active,
                 onCopy: () {},
@@ -549,7 +548,161 @@ void main() {
 
     await tester.pump();
 
-    expect(find.byType(FittedBox), findsNothing);
+    expect(find.byIcon(Icons.content_copy_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.send_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('NoteCard list mode still shows the bottom action row',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 320,
+              child: NoteCard(
+                title: 'List note',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                viewMode: NoteCardViewMode.list,
+                aiStatus: AiNoteStatus.succeeded,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(find.byIcon(Icons.content_copy_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.send_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+  });
+
+  testWidgets(
+      'NoteCard busy grid mode replaces image thumbnails with an attachment count indicator',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Busy grid attachments',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                attachmentPaths: const [
+                  'C:/missing/one.jpg',
+                  'C:/missing/two.jpg',
+                ],
+                viewMode: NoteCardViewMode.grid,
+                performanceMode: NoteCardPerformanceMode.queueActive,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      find.byKey(const ValueKey<String>('note-attachment-count-indicator')),
+      findsOneWidget,
+    );
+    expect(find.text('2 photos'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('note-attachment-thumb-C:/missing/one.jpg')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('NoteCard normal grid mode renders a compact tag indicator',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Grid tags',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                tagPreview: const ['work', 'urgent', 'today'],
+                viewMode: NoteCardViewMode.grid,
+                aiStatus: AiNoteStatus.succeeded,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('note-grid-compact-tag-indicator')),
+      findsOneWidget,
+    );
+    expect(find.text('#work +2'), findsOneWidget);
+  });
+
+  testWidgets('NoteCard busy grid mode hides tags', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 220,
+              child: NoteCard(
+                title: 'Busy grid tags',
+                content: 'Refined summary',
+                originalContent: 'messy raw text',
+                tagPreview: const ['work', 'urgent'],
+                viewMode: NoteCardViewMode.grid,
+                performanceMode: NoteCardPerformanceMode.queueActive,
+                aiStatus: AiNoteStatus.processing,
+                aiIndicatorMode: NoteCardAiIndicatorMode.active,
+                onCopy: () {},
+                onDelete: () {},
+                onSend: () {},
+                onPin: () {},
+                onReviewAi: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('note-grid-compact-tag-indicator')),
+      findsNothing,
+    );
+    expect(find.text('#work'), findsNothing);
   });
 }

@@ -14,6 +14,8 @@ import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_thermal_policy.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
@@ -1759,6 +1761,10 @@ final aiRuntimeAndroidBackendPlanProvider =
   return ref.watch(aiRuntimeManagerProvider).describeActiveAndroidBackendPlan();
 });
 
+final aiRuntimeCapabilitiesProvider = Provider<AiRuntimeCapabilities>((ref) {
+  return ref.watch(aiRuntimeManagerProvider).runtimeCapabilities();
+});
+
 final aiRuntimeWorkStatusProvider =
     StreamProvider.autoDispose<AiWorkSchedulerStatus>((ref) {
   return ref.watch(aiRuntimeManagerProvider).watchWorkStatus();
@@ -1786,7 +1792,12 @@ final setAiRuntimeQueuePausedControlProvider =
   return ref.watch(aiRuntimeManagerProvider).setBackgroundQueuePaused;
 });
 
-class AiRuntimeManager implements NoteInference, ChatInference {
+class AiRuntimeManager
+    implements
+        NoteInference,
+        ChatInference,
+        MultimodalChatInference,
+        MultimodalNoteInference {
   AiRuntimeManager({
     required this.repository,
     required this.orchestrator,
@@ -1938,6 +1949,10 @@ class AiRuntimeManager implements NoteInference, ChatInference {
 
   Map<String, Object?> nativeRuntimeInfo() {
     return _nativeRuntimeInfo;
+  }
+
+  AiRuntimeCapabilities runtimeCapabilities() {
+    return deriveAiRuntimeCapabilities(_nativeRuntimeInfo);
   }
 
   Map<String, Object?> currentPerformanceDiagnostics() {
@@ -3545,6 +3560,181 @@ class AiRuntimeManager implements NoteInference, ChatInference {
   }
 
   @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    if (!request.hasImages) {
+      return processNote(
+        request.textPayload,
+        fallbackCommandIntent: fallbackCommandIntent,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        runtimeProfileOverride: runtimeProfileOverride,
+        requestTimeout: requestTimeout,
+        cancelDrainTimeout: cancelDrainTimeout,
+      );
+    }
+
+    final permit = await _workScheduler.acquire(AiWorkType.noteRefine);
+    AiBackgroundPauseHandle? thermalPauseHandle;
+    try {
+      _cancelNoteIdleReleaseTimer();
+      await initialize();
+      final runtimeRestingFailure = _runtimeRestingNoteFailure();
+      if (runtimeRestingFailure != null) {
+        return runtimeRestingFailure;
+      }
+      final selectedRoute = await _resolveRoute(
+        requestedModelFileName: modelFileName,
+        requestedBackendType: backendType,
+      );
+      final baseRoute = _routeForWork(AiWorkType.noteRefine, selectedRoute);
+      var route = await _applyNoteRoutingPolicies(baseRoute);
+      route = _forceCpuRouteForHiddenBackgroundDrain(route);
+      final selection = route.modelId == 'manual'
+          ? null
+          : await _getOrCreateSelection(route.modelId);
+      var standardRuntimeProfile = runtimeProfileOverride ??
+          _buildRuntimeProfileForRequest(
+            baseProfile: _standardRuntimeProfile,
+            modelFileName: route.modelFileName,
+            selection: selection,
+          );
+      var backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+        baseProfile: _backgroundLowImpactRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
+      final thermalDecision = await _ensureThermalAllowed(
+        workKind: AiThermalWorkKind.noteRefine,
+        wantsGpu: _wantsGpuForRoute(route, standardRuntimeProfile),
+      );
+      if (thermalDecision.pauseBackground) {
+        thermalPauseHandle = pauseBackgroundRefinement(
+          'Thermal guard: ${thermalDecision.reason}',
+        );
+      }
+      if (thermalDecision.forceCpu) {
+        route = _forceCpuRouteForThermal(route);
+        standardRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          standardRuntimeProfile,
+          route,
+        );
+        backgroundRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          backgroundRuntimeProfile,
+          route,
+        );
+      }
+      final engine = _engineForWork(AiWorkType.noteRefine, route);
+      final usingBackgroundEngine = identical(engine, _backgroundOrchestrator);
+      final noteRuntimeProfile =
+          _shouldUseLowImpactNoteRuntimeProfile(
+            usingBackgroundEngine: usingBackgroundEngine,
+          )
+          ? backgroundRuntimeProfile
+          : standardRuntimeProfile;
+      if (usingBackgroundEngine) {
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
+      }
+
+      _activeInferenceCount++;
+      _activeBackgroundInferenceCount++;
+      _activeNoteInferenceCount++;
+      if (usingBackgroundEngine) {
+        _activeDetachedBackgroundEngineCount++;
+      }
+      try {
+        final result = await _withDangerousOperationMarker(
+          operation: _runtimeNoteOperation,
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'backend': route.backendType.value,
+            'inputChars': request.textPayload.length,
+            'requestTimeoutMs': requestTimeout?.inMilliseconds,
+            'imageCount': request.images.length,
+          },
+          run: () => _runWithExperimentalGpuGuard(
+            modelId: route.modelId,
+            backendType: route.backendType,
+            operation: () => engine.processMultimodalNote(
+              request,
+              fallbackCommandIntent: fallbackCommandIntent,
+              modelFileName: route.modelFileName,
+              backendType: route.backendType,
+              runtimeProfileOverride: noteRuntimeProfile,
+              requestTimeout: requestTimeout,
+              cancelDrainTimeout: cancelDrainTimeout,
+            ),
+          ),
+        );
+        final routedResult = _annotateRoutedNoteFailure(route, result);
+        if (routedResult.isSuccess ||
+            _isRecoverableCompactActionExtractResult(routedResult)) {
+          _setRuntimeResidency(AiRuntimeResidency.loaded);
+          _clearNoteFailureCounts(route.sessionKey);
+          _clearRuntimeInstabilityCounts();
+          return routedResult;
+        }
+
+        await _handleNoteFailure(route: route, result: routedResult);
+        final instabilityKind = _runtimeInstabilityKindForFailure(
+          stage: routedResult.stage,
+          error: routedResult.error,
+          result: routedResult,
+        );
+        if (instabilityKind != null) {
+          await _recordRuntimeInstability(
+            kind: instabilityKind,
+            reason: routedResult.error ?? 'AI note processing failed.',
+            source: 'process_multimodal_note',
+            modelId: route.modelId,
+            backendType: route.backendType,
+            result: routedResult,
+          );
+        }
+        return routedResult;
+      } catch (error) {
+        final failure = AiProcessResult.failure(
+          stage: 'runtime_manager',
+          error: '$error',
+        );
+        await _recordNoteRuntimeFailure(
+          route: route,
+          reason: '$error',
+          stage: failure.stage,
+        );
+        return failure;
+      } finally {
+        _activeInferenceCount--;
+        if (_activeBackgroundInferenceCount > 0) {
+          _activeBackgroundInferenceCount--;
+        }
+        if (_activeNoteInferenceCount > 0) {
+          _activeNoteInferenceCount--;
+        }
+        if (usingBackgroundEngine &&
+            _activeDetachedBackgroundEngineCount > 0) {
+          _activeDetachedBackgroundEngineCount--;
+        }
+        if (usingBackgroundEngine) {
+          await _setBackgroundRuntimeProfile(standardRuntimeProfile);
+        }
+        await _flushDeferredMemoryPressureReleaseIfIdle();
+        _armNoteIdleReleaseIfNeeded(reason: 'note_runtime_idle');
+      }
+    } finally {
+      thermalPauseHandle?.release();
+      permit.release();
+    }
+  }
+
+  @override
   Future<String> processChat(
     String prompt, {
     String? modelFileName,
@@ -3888,6 +4078,145 @@ class AiRuntimeManager implements NoteInference, ChatInference {
             backendType: route.backendType,
           );
         }
+        rethrow;
+      } finally {
+        _activeInferenceCount--;
+        if (_activeInteractiveInferenceCount > 0) {
+          _activeInteractiveInferenceCount--;
+        }
+        if (_workScheduler.isParallelSupported) {
+          await _setBackgroundRuntimeProfile(standardRuntimeProfile);
+        }
+        await _flushDeferredMemoryPressureReleaseIfIdle();
+      }
+    } finally {
+      thermalPauseHandle?.release();
+      permit.release();
+    }
+  }
+
+  @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    if (!request.hasImages) {
+      yield* processChatStream(
+        request.textPayload,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        runtimeProfileOverride: runtimeProfileOverride,
+      );
+      return;
+    }
+
+    final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
+    AiBackgroundPauseHandle? thermalPauseHandle;
+    try {
+      _cancelNoteIdleReleaseTimer();
+      await initialize();
+      _throwIfRuntimeResting('chat');
+      var route = await _resolveRoute(
+        requestedModelFileName: modelFileName,
+        requestedBackendType: backendType,
+      );
+      final selection = route.modelId == 'manual'
+          ? null
+          : await _getOrCreateSelection(route.modelId);
+      var standardRuntimeProfile = runtimeProfileOverride ??
+          _buildRuntimeProfileForRequest(
+            baseProfile: _standardRuntimeProfile,
+            modelFileName: route.modelFileName,
+            selection: selection,
+          );
+      var backgroundRuntimeProfile = _buildRuntimeProfileForRequest(
+        baseProfile: _backgroundLowImpactRuntimeProfile,
+        modelFileName: route.modelFileName,
+        selection: selection,
+      );
+      final thermalDecision = await _ensureThermalAllowed(
+        workKind: AiThermalWorkKind.chat,
+        wantsGpu: _wantsGpuForRoute(route, standardRuntimeProfile),
+      );
+      if (thermalDecision.pauseBackground) {
+        thermalPauseHandle = pauseBackgroundRefinement(
+          'Thermal guard: ${thermalDecision.reason}',
+        );
+      }
+      if (thermalDecision.forceCpu) {
+        route = _forceCpuRouteForThermal(route);
+        standardRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          standardRuntimeProfile,
+          route,
+        );
+        backgroundRuntimeProfile = _forceCpuRuntimeProfileForThermal(
+          backgroundRuntimeProfile,
+          route,
+        );
+      }
+      final engine = _engineForWork(AiWorkType.chatInteractive, route);
+      if (_workScheduler.isParallelSupported) {
+        await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
+      }
+
+      _activeInferenceCount++;
+      _activeInteractiveInferenceCount++;
+      final rawBuffer = StringBuffer();
+      final shouldGuardExperimentalGpu = _shouldGuardRiskyGemmaBackend(
+        modelId: route.modelId,
+        backendType: route.backendType,
+      );
+      try {
+        if (shouldGuardExperimentalGpu) {
+          await _armExperimentalGpuRiskMarker(route.modelId, route.backendType);
+        }
+        await _diagnostics.beginDangerousOperation(
+          operation: _runtimeChatStreamOperation,
+          scope: 'ai.runtime',
+          data: <String, Object?>{
+            'modelId': route.modelId,
+            'backend': route.backendType.value,
+            'promptChars': request.textPayload.length,
+            'imageCount': request.images.length,
+          },
+        );
+        try {
+          await for (final chunk in engine.processMultimodalChatStream(
+            request,
+            modelFileName: route.modelFileName,
+            backendType: route.backendType,
+            runtimeProfileOverride: standardRuntimeProfile,
+          )) {
+            rawBuffer.write(chunk);
+            yield chunk;
+          }
+        } finally {
+          await _diagnostics.endDangerousOperation();
+        }
+        if (rawBuffer.toString().trim().isEmpty) {
+          await _recordBackendFailure(
+            route: route,
+            reason: 'The backend returned an empty streamed reply.',
+            invalidOutput: true,
+          );
+          throw StateError('AI returned an empty reply.');
+        }
+        _clearFailureCounts(route.sessionKey);
+        _clearRuntimeInstabilityCounts();
+        if (shouldGuardExperimentalGpu) {
+          await _clearExperimentalGpuRiskMarker(route.modelId);
+        }
+      } catch (error) {
+        if (shouldGuardExperimentalGpu) {
+          await _clearExperimentalGpuRiskMarker(route.modelId);
+        }
+        await _recordBackendFailure(
+          route: route,
+          reason: '$error',
+          invalidOutput: rawBuffer.toString().trim().isEmpty,
+        );
         rethrow;
       } finally {
         _activeInferenceCount--;

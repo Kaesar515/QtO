@@ -26,6 +26,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/screens/notes_screen.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
+import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_card.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
@@ -660,6 +661,8 @@ void main() {
       Locale? locale,
       double textScale = 1,
       Size size = const Size(800, 1280),
+      bool enableBetaFeatures = true,
+      bool startInGrid = false,
       List<Override> overrides = const <Override>[],
     }) async {
       if (!cleanupRegistered) {
@@ -705,6 +708,12 @@ void main() {
                 ),
               ),
             ),
+            initialBetaFeaturesEnabledProvider.overrideWithValue(
+              enableBetaFeatures,
+            ),
+            persistBetaFeaturesEnabledProvider.overrideWithValue(
+              (_) async {},
+            ),
             ...overrides,
           ],
           child: MaterialApp(
@@ -730,6 +739,11 @@ void main() {
       );
 
       await pumpTestFrames(tester);
+
+      if (startInGrid) {
+        await tester.tap(find.byIcon(Icons.grid_view_rounded));
+        await pumpTestFrames(tester);
+      }
     }
 
     testWidgets('long press on a note opens the actions menu', (tester) async {
@@ -852,11 +866,46 @@ void main() {
       await cleanupNotesScreen(tester);
     });
 
+    testWidgets('beta disabled hides the view toggle and forces list mode',
+        (tester) async {
+      await repository.addNote('First note', 'Alpha');
+      await repository.addNote('Second note', 'Beta');
+
+      await pumpNotesScreen(
+        tester,
+        enableBetaFeatures: false,
+      );
+
+      expect(find.byIcon(Icons.grid_view_rounded), findsNothing);
+      expect(find.byIcon(Icons.view_agenda_outlined), findsNothing);
+      expect(find.byType(SliverFixedExtentList), findsOneWidget);
+      expect(find.byType(SliverGrid), findsNothing);
+
+      await cleanupNotesScreen(tester);
+    });
+
+    testWidgets('beta enabled shows the grid toggle again', (tester) async {
+      await repository.addNote('First note', 'Alpha');
+
+      await pumpNotesScreen(
+        tester,
+        startInGrid: true,
+      );
+
+      expect(find.byType(SliverGrid), findsOneWidget);
+      expect(find.byIcon(Icons.view_agenda_outlined), findsOneWidget);
+
+      await cleanupNotesScreen(tester);
+    });
+
     testWidgets('drag handle still reorders notes', (tester) async {
       final firstId = await repository.addNote('First note', 'Alpha');
       await repository.addNote('Second note', 'Beta');
 
-      await pumpNotesScreen(tester);
+      await pumpNotesScreen(
+        tester,
+        startInGrid: true,
+      );
       await tester.tap(find.byTooltip('Sort notes'));
       await pumpTestFrames(tester);
       await tester.tap(find.text('Custom order'));
@@ -935,9 +984,6 @@ void main() {
       await tester.tap(find.text('Custom order'));
       await pumpTestFrames(tester);
 
-      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
-      await pumpTestFrames(tester);
-
       final handle = find.byKey(ValueKey('note-drag-handle-$firstId'));
       final target = find.text('Second note');
 
@@ -965,9 +1011,6 @@ void main() {
       await repository.addNote('Second note', 'Beta');
 
       await pumpNotesScreen(tester);
-
-      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
-      await pumpTestFrames(tester);
 
       final fixedExtentList = find.byType(SliverFixedExtentList);
       expect(fixedExtentList, findsOneWidget);
@@ -1007,9 +1050,6 @@ void main() {
         ],
       );
 
-      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
-      await pumpTestFrames(tester);
-
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
       );
@@ -1034,6 +1074,7 @@ void main() {
             },
           ),
         ],
+        startInGrid: true,
       );
 
       expect(capturedQuery, isNotNull);
@@ -1052,8 +1093,6 @@ void main() {
       }
 
       await pumpNotesScreen(tester);
-      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
-      await pumpTestFrames(tester);
 
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
@@ -1091,6 +1130,7 @@ void main() {
             ),
           ),
         ],
+        startInGrid: true,
       );
 
       final scrollView = tester.widget<CustomScrollView>(
@@ -1110,7 +1150,10 @@ void main() {
         );
       }
 
-      await pumpNotesScreen(tester);
+      await pumpNotesScreen(
+        tester,
+        startInGrid: true,
+      );
 
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
@@ -1147,6 +1190,7 @@ void main() {
             ),
           ),
         ],
+        startInGrid: true,
       );
 
       final scrollView = tester.widget<CustomScrollView>(
@@ -1166,6 +1210,7 @@ void main() {
       await pumpNotesScreen(
         tester,
         size: const Size(360, 800),
+        startInGrid: true,
       );
 
       final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
@@ -1189,6 +1234,7 @@ void main() {
       await pumpNotesScreen(
         tester,
         size: const Size(1024, 900),
+        startInGrid: true,
       );
 
       final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
@@ -1211,6 +1257,7 @@ void main() {
       await pumpNotesScreen(
         tester,
         size: const Size(1366, 1024),
+        startInGrid: true,
       );
 
       final sliverGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
@@ -1263,8 +1310,6 @@ void main() {
       }
 
       await pumpNotesScreen(tester);
-      await tester.tap(find.byIcon(Icons.view_agenda_outlined));
-      await pumpTestFrames(tester);
 
       final visibleCards = tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(visibleCards.length, lessThan(40));
@@ -2140,14 +2185,9 @@ void main() {
 
       final cards = tester.widgetList<NoteCard>(find.byType(NoteCard));
       expect(cards, isNotEmpty);
-      expect(cards.elementAt(0).performanceMode,
-          NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(1).performanceMode,
-          NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(2).performanceMode,
-          NoteCardPerformanceMode.queueActive);
-      expect(cards.elementAt(3).performanceMode,
-          NoteCardPerformanceMode.queueActive);
+      for (final card in cards) {
+        expect(card.performanceMode, NoteCardPerformanceMode.queueActive);
+      }
 
       await cleanupNotesScreen(tester);
     });
@@ -3126,6 +3166,7 @@ void main() {
             },
           ),
         ],
+        startInGrid: true,
       );
 
       buildCounts.clear();

@@ -24,6 +24,7 @@ import 'package:mind_flow/services/task_day_rollover_service.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
+import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
@@ -66,6 +67,8 @@ void main() async {
   );
   final initialShowPersonalScore =
       prefs.getBool(showPersonalScorePreferenceKey) ?? false;
+  final initialBetaFeaturesEnabled =
+      prefs.getBool(betaFeaturesEnabledPreferenceKey) ?? false;
   final initialAiThermalOverrideEnabled =
       prefs.getBool(aiThermalOverrideEnabledPreferenceKey) ?? false;
   final initialAiThermalMessagesEnabled =
@@ -92,6 +95,12 @@ void main() async {
       ),
       persistShowPersonalScoreProvider.overrideWithValue(
         (value) => prefs.setBool(showPersonalScorePreferenceKey, value),
+      ),
+      initialBetaFeaturesEnabledProvider.overrideWithValue(
+        initialBetaFeaturesEnabled,
+      ),
+      persistBetaFeaturesEnabledProvider.overrideWithValue(
+        (value) => prefs.setBool(betaFeaturesEnabledPreferenceKey, value),
       ),
       initialAiThermalOverrideEnabledProvider.overrideWithValue(
         initialAiThermalOverrideEnabled,

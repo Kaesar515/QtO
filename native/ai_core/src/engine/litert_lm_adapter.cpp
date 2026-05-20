@@ -104,6 +104,7 @@ struct LiteRtLmApi {
     using SessionConfigSetMaxOutputTokensFn = void (*)(LiteRtLmSessionConfig*, int);
     using SessionConfigSetSamplerParamsFn = void (*)(LiteRtLmSessionConfig*, const LiteRtLmSamplerParams*);
     using SessionDeleteFn = void (*)(LiteRtLmSession*);
+    using SessionGenerateContentFn = LiteRtLmResponses* (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t);
     using SessionGenerateContentStreamFn = int (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t, LiteRtLmStreamCallback, void*);
     using SessionRunPrefillFn = int (*)(LiteRtLmSession*, const LiteRtLmInputData*, size_t);
     using SessionRunDecodeFn = LiteRtLmResponses* (*)(LiteRtLmSession*);
@@ -136,6 +137,7 @@ struct LiteRtLmApi {
     SessionConfigSetMaxOutputTokensFn session_config_set_max_output_tokens = nullptr;
     SessionConfigSetSamplerParamsFn session_config_set_sampler_params = nullptr;
     SessionDeleteFn session_delete = nullptr;
+    SessionGenerateContentFn session_generate_content = nullptr;
     SessionGenerateContentStreamFn session_generate_content_stream = nullptr;
     SessionRunPrefillFn session_run_prefill = nullptr;
     SessionRunDecodeFn session_run_decode = nullptr;
@@ -227,6 +229,7 @@ bool ensure_litert_api_loaded(std::string* error) {
         {"litert_lm_session_config_set_max_output_tokens", reinterpret_cast<void**>(&api.session_config_set_max_output_tokens)},
         {"litert_lm_session_config_set_sampler_params", reinterpret_cast<void**>(&api.session_config_set_sampler_params)},
         {"litert_lm_session_delete", reinterpret_cast<void**>(&api.session_delete)},
+        {"litert_lm_session_generate_content", reinterpret_cast<void**>(&api.session_generate_content)},
         {"litert_lm_session_generate_content_stream", reinterpret_cast<void**>(&api.session_generate_content_stream)},
         {"litert_lm_session_run_prefill", reinterpret_cast<void**>(&api.session_run_prefill)},
         {"litert_lm_session_run_decode", reinterpret_cast<void**>(&api.session_run_decode)},
@@ -279,6 +282,7 @@ bool ensure_litert_api_loaded(std::string* error) {
 #define litert_lm_session_config_set_max_output_tokens litert_api().session_config_set_max_output_tokens
 #define litert_lm_session_config_set_sampler_params litert_api().session_config_set_sampler_params
 #define litert_lm_session_delete litert_api().session_delete
+#define litert_lm_session_generate_content litert_api().session_generate_content
 #define litert_lm_session_generate_content_stream litert_api().session_generate_content_stream
 #define litert_lm_session_run_prefill litert_api().session_run_prefill
 #define litert_lm_session_run_decode litert_api().session_run_decode
@@ -945,7 +949,7 @@ EngineSettingsPtr create_engine_settings(
         litert_lm_engine_settings_create(
             model_path,
             executor_backend,
-            nullptr,
+            executor_backend,
             nullptr
         ),
         litert_lm_engine_settings_delete
@@ -1138,6 +1142,35 @@ void stream_collect_callback(
     }
 }
 
+std::vector<LiteRtLmInputData> build_input_data_entries(
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes
+) {
+    std::vector<LiteRtLmInputData> input_data_entries;
+    input_data_entries.reserve((image_bytes.size() * 2) + 1);
+    for (const auto& image : image_bytes) {
+        if (image.empty()) {
+            continue;
+        }
+        input_data_entries.push_back(LiteRtLmInputData{
+            kLiteRtLmInputDataTypeImage,
+            image.data(),
+            image.size(),
+        });
+        input_data_entries.push_back(LiteRtLmInputData{
+            kLiteRtLmInputDataTypeImageEnd,
+            nullptr,
+            0,
+        });
+    }
+    input_data_entries.push_back(LiteRtLmInputData{
+        kLiteRtLmInputDataTypeText,
+        prompt_text.c_str(),
+        prompt_text.size(),
+    });
+    return input_data_entries;
+}
+
 GenerationResult run_generation_stream_collect(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
@@ -1167,19 +1200,105 @@ GenerationResult run_generation_stream_collect(
         return result;
     }
 
-    const LiteRtLmInputData input_data{
-        kLiteRtLmInputDataTypeText,
-        prompt_text.c_str(),
-        prompt_text.size(),
-    };
+    const std::vector<std::string> no_images;
+    const std::vector<LiteRtLmInputData> input_data_entries =
+        build_input_data_entries(prompt_text, no_images);
 
     StreamCollectState state;
     const auto started_at = std::chrono::steady_clock::now();
     ActiveSessionScope active_scope(session.get());
     const int start_result = litert_lm_session_generate_content_stream(
         session.get(),
-        &input_data,
-        1,
+        input_data_entries.data(),
+        input_data_entries.size(),
+        &stream_collect_callback,
+        &state
+    );
+    if (start_result != 0) {
+        result.error = "LiteRT-LM stream generation failed to start with code " +
+            std::to_string(start_result) + ".";
+        return result;
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(state.mutex);
+        const bool completed = state.condition.wait_for(
+            lock,
+            std::chrono::milliseconds(
+                stream_timeout_ms_for_runtime_profile(runtime_profile, 90000)
+            ),
+            [&state]() { return state.done; }
+        );
+        if (!completed) {
+            result.error = "LiteRT-LM stream generation timed out.";
+            return result;
+        }
+    }
+
+    const auto finished_at = std::chrono::steady_clock::now();
+    const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+        std::chrono::milliseconds>(finished_at - started_at).count());
+    result.metrics = benchmark_metrics_from_session(session.get(), elapsed_ms);
+
+    if (state.text.empty()) {
+        result.error = state.error.empty()
+            ? "LiteRT-LM stream generation produced no response."
+            : state.error;
+        return result;
+    }
+
+    if (!state.error.empty()) {
+        ai_core_warn(
+            "LiteRT-LM stream fallback completed with trailing error: " +
+            state.error
+        );
+    }
+
+    result.success = true;
+    result.text = state.text;
+    return result;
+}
+
+GenerationResult run_generation_stream_collect(
+    LiteRtLmEngine* engine,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes,
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile
+) {
+    GenerationResult result;
+    if (engine == nullptr) {
+        result.error = "LiteRT-LM engine is not initialized.";
+        return result;
+    }
+
+    SessionConfigPtr config =
+        create_session_config(max_output_tokens, sampler_params);
+    if (!config) {
+        result.error = "Failed to create LiteRT-LM session config.";
+        return result;
+    }
+
+    SessionPtr session(
+        litert_lm_engine_create_session(engine, config.get()),
+        litert_lm_session_delete
+    );
+    if (!session) {
+        result.error = "Failed to create LiteRT-LM session.";
+        return result;
+    }
+
+    const std::vector<LiteRtLmInputData> input_data_entries =
+        build_input_data_entries(prompt_text, image_bytes);
+
+    StreamCollectState state;
+    const auto started_at = std::chrono::steady_clock::now();
+    ActiveSessionScope active_scope(session.get());
+    const int start_result = litert_lm_session_generate_content_stream(
+        session.get(),
+        input_data_entries.data(),
+        input_data_entries.size(),
         &stream_collect_callback,
         &state
     );
@@ -1248,11 +1367,9 @@ GenerationResult run_generation(
         return result;
     }
 
-    const LiteRtLmInputData input_data{
-        kLiteRtLmInputDataTypeText,
-        prompt_text.c_str(),
-        prompt_text.size(),
-    };
+    const std::vector<std::string> no_images;
+    const std::vector<LiteRtLmInputData> input_data_entries =
+        build_input_data_entries(prompt_text, no_images);
 
     bool use_stream_fallback = false;
     std::string fallback_reason;
@@ -1271,8 +1388,8 @@ GenerationResult run_generation(
         ActiveSessionScope active_scope(session.get());
         const int prefill_result = litert_lm_session_run_prefill(
             session.get(),
-            &input_data,
-            1
+            input_data_entries.data(),
+            input_data_entries.size()
         );
         if (prefill_result != 0) {
             result.error = "LiteRT-LM prefill failed with code " +
@@ -1338,6 +1455,107 @@ GenerationResult run_generation(
         return run_generation_stream_collect(
             engine,
             prompt_text,
+            max_output_tokens,
+            sampler_params,
+            runtime_profile
+        );
+    }
+
+    return result;
+}
+
+GenerationResult run_generation(
+    LiteRtLmEngine* engine,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes,
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile
+) {
+    GenerationResult result;
+    if (engine == nullptr) {
+        result.error = "LiteRT-LM engine is not initialized.";
+        return result;
+    }
+
+    SessionConfigPtr config =
+        create_session_config(max_output_tokens, sampler_params);
+    if (!config) {
+        result.error = "Failed to create LiteRT-LM session config.";
+        return result;
+    }
+
+    const std::vector<LiteRtLmInputData> input_data_entries =
+        build_input_data_entries(prompt_text, image_bytes);
+
+    bool use_stream_fallback = false;
+
+    {
+        SessionPtr session(
+            litert_lm_engine_create_session(engine, config.get()),
+            litert_lm_session_delete
+        );
+        if (!session) {
+            result.error = "Failed to create LiteRT-LM session.";
+            return result;
+        }
+
+        const auto started_at = std::chrono::steady_clock::now();
+        ActiveSessionScope active_scope(session.get());
+        ResponsesPtr responses(
+            litert_lm_session_generate_content(
+                session.get(),
+                input_data_entries.data(),
+                input_data_entries.size()
+            ),
+            litert_lm_responses_delete
+        );
+        const auto finished_at = std::chrono::steady_clock::now();
+
+        const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+            std::chrono::milliseconds>(finished_at - started_at).count());
+
+        if (!responses) {
+            result.error =
+                "LiteRT-LM multimodal generation returned no response.";
+            result.metrics.total_ms = elapsed_ms;
+            use_stream_fallback = true;
+        } else if (litert_lm_responses_get_num_candidates(responses.get()) <= 0) {
+            result.error =
+                "LiteRT-LM multimodal generation returned zero candidates.";
+            result.metrics.total_ms = elapsed_ms;
+            return result;
+        } else {
+            const char* response_text =
+                litert_lm_responses_get_response_text_at(responses.get(), 0);
+            if (response_text == nullptr) {
+                result.error =
+                    "LiteRT-LM multimodal generation returned an empty candidate.";
+                result.metrics.total_ms = elapsed_ms;
+                return result;
+            }
+
+            result.success = true;
+            result.text = response_text;
+            result.metrics =
+                benchmark_metrics_from_session(session.get(), elapsed_ms);
+            return result;
+        }
+    }
+
+    if (use_stream_fallback) {
+        ai_core_warn(
+            "LiteRT-LM multimodal generate_content returned no response. "
+            "Retrying with stream fallback after releasing primary session "
+            "prompt_chars=" +
+            std::to_string(prompt_text.size()) +
+            " image_count=" + std::to_string(image_bytes.size()) +
+            " max_output_tokens=" + std::to_string(max_output_tokens)
+        );
+        return run_generation_stream_collect(
+            engine,
+            prompt_text,
+            image_bytes,
             max_output_tokens,
             sampler_params,
             runtime_profile
@@ -1675,6 +1893,52 @@ public:
 #endif
     }
 
+    std::string infer_note_with_images(
+        const std::string& input_text,
+        const std::vector<std::string>& image_bytes
+    ) {
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (engine_ == nullptr) {
+            last_error_ = "LiteRT-LM engine is not initialized.";
+            return "{\"error\":\"Engine not initialized\"}";
+        }
+
+        const std::string operation_mode =
+            note_operation_mode_from_payload(input_text);
+        const std::string prompt =
+            build_note_prompt(input_text, operation_mode);
+        const int max_output_tokens =
+            note_max_gen_for_operation(operation_mode);
+        const LiteRtLmSamplerParams primary_sampler =
+            sampler_for_note_operation(
+                operation_mode,
+                loaded_executor_backend_
+            );
+        GenerationResult result = run_generation(
+            engine_,
+            prompt,
+            image_bytes,
+            max_output_tokens,
+            primary_sampler,
+            loaded_runtime_profile_
+        );
+        if (!result.success) {
+            last_error_ = result.error;
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
+
+        last_error_.clear();
+        return ensure_note_json_prefix(result.text);
+#else
+        (void)input_text;
+        (void)image_bytes;
+        last_error_ = kLiteRtLmUnavailableReason;
+        return unavailable_error_json();
+#endif
+    }
+
     std::string infer_chat(const std::string& prompt_text) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         if (engine_ == nullptr) {
@@ -1721,6 +1985,53 @@ public:
 #endif
     }
 
+    std::string infer_chat_with_images(
+        const std::string& prompt_text,
+        const std::vector<std::string>& image_bytes
+    ) {
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (engine_ == nullptr) {
+            last_error_ = "LiteRT-LM engine is not initialized.";
+            return "{\"error\":\"Engine not initialized\"}";
+        }
+
+        const std::string built_prompt =
+            build_chat_prompt(prompt_text, loaded_model_basename_);
+        GenerationResult result = run_generation(
+            engine_,
+            built_prompt,
+            image_bytes,
+            chat_max_output_tokens_for_model(loaded_model_basename_),
+            sampler_for_chat_model(loaded_model_basename_),
+            loaded_runtime_profile_
+        );
+        if (!result.success) {
+            last_error_ = result.error;
+            ai_core_warn(
+                "LiteRT-LM infer_chat_with_images failed file=" +
+                loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " error=" + last_error_
+            );
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
+
+        last_error_.clear();
+        return sanitize_chat_response(
+            loaded_model_basename_,
+            prompt_text,
+            result.text
+        );
+#else
+        (void)prompt_text;
+        (void)image_bytes;
+        last_error_ = kLiteRtLmUnavailableReason;
+        return unavailable_error_json();
+#endif
+    }
+
     std::string infer_chat_stream(
         const std::string& prompt_text,
         const std::function<void(const std::string&)>& on_chunk
@@ -1733,6 +2044,27 @@ public:
         return result;
 #else
         (void)prompt_text;
+        (void)on_chunk;
+        last_error_ = kLiteRtLmUnavailableReason;
+        return unavailable_error_json();
+#endif
+    }
+
+    std::string infer_chat_stream_with_images(
+        const std::string& prompt_text,
+        const std::vector<std::string>& image_bytes,
+        const std::function<void(const std::string&)>& on_chunk
+    ) {
+#if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        const std::string result =
+            infer_chat_with_images(prompt_text, image_bytes);
+        if (last_error_.empty() && on_chunk) {
+            on_chunk(result);
+        }
+        return result;
+#else
+        (void)prompt_text;
+        (void)image_bytes;
         (void)on_chunk;
         last_error_ = kLiteRtLmUnavailableReason;
         return unavailable_error_json();
@@ -2046,6 +2378,16 @@ std::string litert_lm_adapter_infer_note(
         : adapter->infer_note(input_text);
 }
 
+std::string litert_lm_adapter_infer_note_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& input_text,
+    const std::vector<std::string>& image_bytes
+) {
+    return adapter == nullptr
+        ? unavailable_error_json()
+        : adapter->infer_note_with_images(input_text, image_bytes);
+}
+
 std::string litert_lm_adapter_infer_chat(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text
@@ -2053,6 +2395,16 @@ std::string litert_lm_adapter_infer_chat(
     return adapter == nullptr
         ? unavailable_error_json()
         : adapter->infer_chat(prompt_text);
+}
+
+std::string litert_lm_adapter_infer_chat_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes
+) {
+    return adapter == nullptr
+        ? unavailable_error_json()
+        : adapter->infer_chat_with_images(prompt_text, image_bytes);
 }
 
 std::string litert_lm_adapter_infer_chat_stream(
@@ -2063,6 +2415,21 @@ std::string litert_lm_adapter_infer_chat_stream(
     return adapter == nullptr
         ? unavailable_error_json()
         : adapter->infer_chat_stream(prompt_text, on_chunk);
+}
+
+std::string litert_lm_adapter_infer_chat_stream_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes,
+    const std::function<void(const std::string&)>& on_chunk
+) {
+    return adapter == nullptr
+        ? unavailable_error_json()
+        : adapter->infer_chat_stream_with_images(
+              prompt_text,
+              image_bytes,
+              on_chunk
+          );
 }
 
 std::string litert_lm_adapter_probe_backend(

@@ -23,6 +23,7 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
+import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/widgets/ai_settings_section.dart';
 
 import '../helpers/overflow_test_guard.dart';

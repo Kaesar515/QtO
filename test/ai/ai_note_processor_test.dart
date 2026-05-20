@@ -1,12 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
@@ -21,13 +25,15 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:path/path.dart' as p;
 
-class _CapturingNoteInference implements NoteInference {
+class _CapturingNoteInference implements NoteInference, MultimodalNoteInference {
   _CapturingNoteInference(this.result);
 
   final AiProcessResult result;
   String? lastRequestPayload;
+  AiMultimodalRequest? lastMultimodalRequest;
   AiCommandIntent? lastFallbackCommandIntent;
   final List<String> requestPayloads = <String>[];
+  int multimodalCallCount = 0;
 
   @override
   Future<AiProcessResult> processNote(
@@ -43,6 +49,29 @@ class _CapturingNoteInference implements NoteInference {
     requestPayloads.add(text);
     lastFallbackCommandIntent = fallbackCommandIntent;
     return result;
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    multimodalCallCount++;
+    lastMultimodalRequest = request;
+    return processNote(
+      request.textPayload,
+      fallbackCommandIntent: fallbackCommandIntent,
+      modelFileName: modelFileName,
+      backendType: backendType,
+      runtimeProfileOverride: runtimeProfileOverride,
+      requestTimeout: requestTimeout,
+      cancelDrainTimeout: cancelDrainTimeout,
+    );
   }
 }
 
@@ -127,6 +156,29 @@ class _FakeNotePhotoTextExtractor extends NotePhotoTextExtractor {
           ),
         )
         .toList(growable: false);
+  }
+}
+
+class _FakeAiImageInputPreprocessor implements AiImageInputPreprocessor {
+  _FakeAiImageInputPreprocessor({
+    required this.image,
+  });
+
+  final AiImageInput? image;
+
+  @override
+  Future<AiImageInput?> prepare(String path) async => image;
+
+  @override
+  Future<List<AiImageInput>> prepareMany(Iterable<String> paths) async {
+    final prepared = <AiImageInput>[];
+    for (final path in paths) {
+      final image = await prepare(path);
+      if (image != null) {
+        prepared.add(image);
+      }
+    }
+    return prepared;
   }
 }
 
@@ -375,6 +427,60 @@ void main() {
       expect(note, isNotNull);
       expect(note!.refinedText, 'Conference Friday 14:00');
       expect(note.aiStatus, 'succeeded');
+    });
+
+    test('uses multimodal note inference when image note capability is enabled',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mindflow_multimodal_note',
+      );
+      addTearDown(() async {
+        if (await tempDirectory.exists()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final sourceImage = File(p.join(tempDirectory.path, 'object.jpg'));
+      await sourceImage.writeAsBytes(const <int>[9, 8, 7, 6]);
+
+      final noteId = await notesRepository.addNote(
+        'Object note',
+        'describe this image',
+        attachmentSourcePaths: <String>[sourceImage.path],
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Describe this image'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        photoTextExtractor: const _FakeNotePhotoTextExtractor(text: ''),
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: false,
+          supportsImageNoteRefine: true,
+        ),
+        imageInputPreprocessor: _FakeAiImageInputPreprocessor(
+          image: AiImageInput(
+            path: '/tmp/object.jpg',
+            bytes: Uint8List.fromList(const <int>[9, 8, 7, 6]),
+            mimeType: 'image/jpeg',
+            width: 0,
+            height: 0,
+          ),
+        ),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      expect(inference.multimodalCallCount, greaterThanOrEqualTo(1));
+      expect(inference.lastMultimodalRequest, isNotNull);
+      expect(inference.lastMultimodalRequest!.images, hasLength(1));
+      final payload = jsonDecode(inference.lastMultimodalRequest!.textPayload)
+          as Map<String, dynamic>;
+      expect(payload['input_text'], 'describe this image');
     });
 
     test('uses refine-only prompt mode for passive notes', () async {

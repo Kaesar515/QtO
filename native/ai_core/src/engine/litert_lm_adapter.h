@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace ai_core {
 
@@ -31,15 +32,31 @@ std::string litert_lm_adapter_infer_note(
     LiteRtLmAdapter* adapter,
     const std::string& input_text
 );
+std::string litert_lm_adapter_infer_note_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& input_text,
+    const std::vector<std::string>& image_bytes
+);
 
 std::string litert_lm_adapter_infer_chat(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text
 );
+std::string litert_lm_adapter_infer_chat_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes
+);
 
 std::string litert_lm_adapter_infer_chat_stream(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text,
+    const std::function<void(const std::string&)>& on_chunk
+);
+std::string litert_lm_adapter_infer_chat_stream_with_images(
+    LiteRtLmAdapter* adapter,
+    const std::string& prompt_text,
+    const std::vector<std::string>& image_bytes,
     const std::function<void(const std::string&)>& on_chunk
 );
 

@@ -32,6 +32,7 @@ import 'package:mind_flow/ui/components/app_search_bar.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
+import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/widgets/ai_note_review_sheet.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
@@ -419,7 +420,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   final FocusNode _searchFocusNode = FocusNode();
   Timer? _searchDebounce;
 
-  _NotesViewMode _viewMode = _NotesViewMode.grid;
+  _NotesViewMode _viewMode = _NotesViewMode.list;
   _NotesSortMode _sortMode = _NotesSortMode.modified;
   int _visiblePageSize = _initialVisiblePageSize;
   int _lastVisibleRowCount = 0;
@@ -622,7 +623,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           scope: 'ui.notes',
           event: 'note_route_policy_cleared_visible',
           data: <String, Object?>{
-            'viewMode': _viewMode.name,
+            'viewMode': _effectiveViewMode().name,
             'renderMode': _renderMode.name,
             'queueDepth': queueDepth,
             'activeStage': status?.activeStage,
@@ -638,7 +639,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         scope: 'ui.notes',
         event: 'note_route_policy_visible',
         data: <String, Object?>{
-          'viewMode': _viewMode.name,
+          'viewMode': _effectiveViewMode().name,
           'renderMode': _renderMode.name,
           'queueDepth': queueDepth,
           'activeStage': status?.activeStage,
@@ -799,7 +800,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         data: <String, Object?>{
           'reason': reason,
           'windowMs': elapsed.inMilliseconds,
-          'viewMode': _viewMode.name,
+          'viewMode': _effectiveViewMode().name,
           'renderMode': _renderMode.name,
           'scrollUpdateCount': _scrollUpdateCount,
           'scrollDistancePx': _scrollDistancePx.round(),
@@ -918,7 +919,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         data: <String, Object?>{
           'reason': reason,
           'windowMs': elapsed.inMilliseconds,
-          'viewMode': _viewMode.name,
+          'viewMode': _effectiveViewMode().name,
           'renderMode': _renderMode.name,
           'screenBuilds': _screenBuildCount,
           'noteCardBuilds': _noteCardBuildCount,
@@ -1086,9 +1087,14 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     };
   }
 
-  double _cacheExtentForRenderMode() {
+  _NotesViewMode _effectiveViewMode() {
+    final betaFeaturesEnabled = ref.read(betaFeaturesEnabledProvider);
+    return betaFeaturesEnabled ? _viewMode : _NotesViewMode.list;
+  }
+
+  double _cacheExtentForRenderMode(_NotesViewMode effectiveViewMode) {
     final budget = _cacheBudgetForRenderMode();
-    if (_viewMode == _NotesViewMode.list) {
+    if (effectiveViewMode == _NotesViewMode.list) {
       return _notesListItemExtent * budget.listExtentMultiplier;
     }
     return budget.gridExtentPx;
@@ -1129,6 +1135,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     _reportNotesScreenBuild(ref, 'screen');
     final searchQuery = ref.watch(searchQueryProvider);
     final selectedLabel = ref.watch(selectedLabelProvider);
+    final betaFeaturesEnabled = ref.watch(betaFeaturesEnabledProvider);
+    final effectiveViewMode =
+        betaFeaturesEnabled ? _viewMode : _NotesViewMode.list;
     final visibleRowsAsync = ref.watch(
       visibleNoteRowsProvider(
         NotesListQuery(
@@ -1160,7 +1169,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       screenPadding.right,
                       6,
                     ),
-                    child: _buildTopBar(context),
+                    child: _buildTopBar(
+                      context,
+                      betaFeaturesEnabled: betaFeaturesEnabled,
+                      effectiveViewMode: effectiveViewMode,
+                    ),
                   ),
                   _buildPinnedLabelsBar(context),
                   Expanded(
@@ -1195,7 +1208,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         return NotificationListener<ScrollNotification>(
                           onNotification: _handleScrollNotification,
                           child: CustomScrollView(
-                            cacheExtent: _cacheExtentForRenderMode(),
+                            cacheExtent:
+                                _cacheExtentForRenderMode(effectiveViewMode),
                             slivers: [
                               if (pinnedIds.isNotEmpty)
                                 ..._buildNoteSectionSlivers(
@@ -1204,6 +1218,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   visibleRowsById: visibleRowsById,
                                   sectionNoteIds: pinnedIds,
                                   renderMode: renderMode,
+                                  effectiveViewMode: effectiveViewMode,
                                 ),
                               if (pinnedIds.isNotEmpty && regularIds.isNotEmpty)
                                 SliverPadding(
@@ -1224,6 +1239,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                                   visibleRowsById: visibleRowsById,
                                   sectionNoteIds: regularIds,
                                   renderMode: renderMode,
+                                  effectiveViewMode: effectiveViewMode,
                                 ),
                               const SliverToBoxAdapter(
                                 child: SizedBox(height: 110),
@@ -1261,7 +1277,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context) {
+  Widget _buildTopBar(
+    BuildContext context, {
+    required bool betaFeaturesEnabled,
+    required _NotesViewMode effectiveViewMode,
+  }) {
     final l10n = appL10n(context);
     return Row(
       children: [
@@ -1289,23 +1309,24 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             onTapOutside: (_) => _unfocusSearch(),
             textInputAction: TextInputAction.search,
             trailing: [
-              AppIconActionButton(
-                icon: _viewMode == _NotesViewMode.grid
-                    ? Icons.view_agenda_outlined
-                    : Icons.grid_view_rounded,
-                active: false,
-                onTap: () {
-                  setState(() {
-                    _viewMode = _viewMode == _NotesViewMode.grid
-                        ? _NotesViewMode.list
-                        : _NotesViewMode.grid;
-                  });
-                },
-                surface: false,
-                size: 36,
-                iconSize: 19,
-                borderRadius: 14,
-              ),
+              if (betaFeaturesEnabled)
+                AppIconActionButton(
+                  icon: effectiveViewMode == _NotesViewMode.grid
+                      ? Icons.view_agenda_outlined
+                      : Icons.grid_view_rounded,
+                  active: false,
+                  onTap: () {
+                    setState(() {
+                      _viewMode = effectiveViewMode == _NotesViewMode.grid
+                          ? _NotesViewMode.list
+                          : _NotesViewMode.grid;
+                    });
+                  },
+                  surface: false,
+                  size: 36,
+                  iconSize: 19,
+                  borderRadius: 14,
+                ),
               PopupMenuButton<_NotesSortMode>(
                 tooltip: localizedText(
                   context,
@@ -1423,12 +1444,13 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<int, VisibleNoteRow> visibleRowsById,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
+    required _NotesViewMode effectiveViewMode,
   }) {
     if (sectionNoteIds.isEmpty) {
       return const <Widget>[];
     }
 
-    if (_viewMode == _NotesViewMode.list) {
+    if (effectiveViewMode == _NotesViewMode.list) {
       final listItemWidth =
           MediaQuery.sizeOf(context).width - screenPadding.horizontal;
       return <Widget>[
@@ -1456,6 +1478,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                         visibleRowsById: visibleRowsById,
                         sectionNoteIds: sectionNoteIds,
                         renderMode: renderMode,
+                        effectiveViewMode: effectiveViewMode,
                         width: listItemWidth,
                       ),
                     ),
@@ -1515,6 +1538,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 visibleRowsById: visibleRowsById,
                 sectionNoteIds: sectionNoteIds,
                 renderMode: renderMode,
+                effectiveViewMode: effectiveViewMode,
                 width: itemWidth,
               );
             },
@@ -1537,6 +1561,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required Map<int, VisibleNoteRow> visibleRowsById,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
+    required _NotesViewMode effectiveViewMode,
     required double width,
   }) {
     if (_draggingNoteId == null) {
@@ -1548,6 +1573,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         ),
         sectionNoteIds: sectionNoteIds,
         renderMode: renderMode,
+        effectiveViewMode: effectiveViewMode,
         width: width,
         dragging: false,
       );
@@ -1581,6 +1607,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
               ),
               sectionNoteIds: sectionNoteIds,
               renderMode: renderMode,
+              effectiveViewMode: effectiveViewMode,
               width: width,
               dragging: _draggingNoteId == noteId,
             ),
@@ -1596,6 +1623,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required _NoteCardViewData initialSnapshot,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
+    required _NotesViewMode effectiveViewMode,
     required double width,
     bool dragging = false,
     bool includeDragHandle = true,
@@ -1616,13 +1644,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           originalText: note.originalText,
           refinedText: note.refinedText,
         ),
-        viewMode: _viewMode == _NotesViewMode.grid
+        viewMode: effectiveViewMode == _NotesViewMode.grid
             ? NoteCardViewMode.grid
             : NoteCardViewMode.list,
         gridCompactHeader:
-            _viewMode == _NotesViewMode.grid ? width < 170 : null,
-        gridCompactActions:
-            _viewMode == _NotesViewMode.grid ? width < 210 : null,
+            effectiveViewMode == _NotesViewMode.grid ? width < 170 : null,
         renderMode: renderMode,
         dragging: dragging,
         onBuildReported: () => _recordNoteCardBuild(noteId),
@@ -1690,6 +1716,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                 initialSnapshot: initialSnapshot,
                 sectionNoteIds: sectionNoteIds,
                 renderMode: renderMode,
+                effectiveViewMode: effectiveViewMode,
                 width: width,
               )
             : null,
@@ -1703,6 +1730,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     required _NoteCardViewData initialSnapshot,
     required List<int> sectionNoteIds,
     required _NotesRenderMode renderMode,
+    required _NotesViewMode effectiveViewMode,
     required double width,
   }) {
     return LongPressDraggable<int>(
@@ -1724,6 +1752,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             initialSnapshot: initialSnapshot,
             sectionNoteIds: sectionNoteIds,
             renderMode: renderMode,
+            effectiveViewMode: effectiveViewMode,
             width: width,
             dragging: true,
             includeDragHandle: false,
@@ -2414,7 +2443,6 @@ class _ScopedNoteCard extends ConsumerWidget {
     required this.onReviewAi,
     required this.onAiStatusTap,
     required this.gridCompactHeader,
-    required this.gridCompactActions,
     this.dragHandle,
   });
 
@@ -2436,7 +2464,6 @@ class _ScopedNoteCard extends ConsumerWidget {
   final VoidCallback onReviewAi;
   final VoidCallback onAiStatusTap;
   final bool? gridCompactHeader;
-  final bool? gridCompactActions;
   final Widget? dragHandle;
 
   @override
@@ -2497,7 +2524,6 @@ class _ScopedNoteCard extends ConsumerWidget {
       ),
       performanceMode: performanceMode,
       gridCompactHeader: gridCompactHeader,
-      gridCompactActions: gridCompactActions,
       attachmentPaths: attachmentPaths.paths,
       colorIndex: colorIndex,
       isChecklist: note.isChecklist,

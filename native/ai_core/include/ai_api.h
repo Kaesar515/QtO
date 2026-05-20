@@ -14,6 +14,11 @@ extern "C" {
 typedef void* ai_handle_t;
 typedef void (*ai_stream_callback_t)(const char* chunk_text, void* user_data);
 
+typedef struct ai_image_input_t {
+    const unsigned char* bytes;
+    size_t byte_count;
+} ai_image_input_t;
+
 AI_API int ai_init(ai_handle_t* out_handle);
 AI_API int ai_shutdown(ai_handle_t handle);
 
@@ -39,14 +44,37 @@ AI_API int ai_process_note(
     const char* input_text,
     char** output_json
 );
+AI_API int ai_process_note_with_images(
+    ai_handle_t handle,
+    const char* input_text,
+    const ai_image_input_t* images,
+    size_t image_count,
+    char** output_json
+);
 AI_API int ai_process_chat(
     ai_handle_t handle,
     const char* prompt_text,
     char** output_text
 );
+AI_API int ai_process_chat_with_images(
+    ai_handle_t handle,
+    const char* prompt_text,
+    const ai_image_input_t* images,
+    size_t image_count,
+    char** output_text
+);
 AI_API int ai_process_chat_stream(
     ai_handle_t handle,
     const char* prompt_text,
+    ai_stream_callback_t callback,
+    void* user_data,
+    char** output_text
+);
+AI_API int ai_process_chat_stream_with_images(
+    ai_handle_t handle,
+    const char* prompt_text,
+    const ai_image_input_t* images,
+    size_t image_count,
     ai_stream_callback_t callback,
     void* user_data,
     char** output_text
