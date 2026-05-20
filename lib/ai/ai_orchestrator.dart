@@ -1847,9 +1847,7 @@ class AiOrchestrator implements AiRuntimeEngine {
   Map<String, dynamic>? _decodeFailurePayload(String raw) {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic> &&
-          decoded['stage'] is String &&
-          decoded['error'] is String) {
+      if (decoded is Map<String, dynamic> && decoded['error'] is String) {
         return decoded;
       }
     } catch (_) {

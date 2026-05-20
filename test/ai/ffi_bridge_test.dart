@@ -14,8 +14,7 @@ void main() {
       final timeoutChanged = modelResidencyKeyForTesting(
         modelPath: '/tmp/gemma-4-E2B-it-Q4_K_M.litertlm',
         backendType: AiBackendType.androidLiteRtLm,
-        runtimeProfile:
-            'background_low_impact;litert_executor=cpu;litert_timeout_ms=45000',
+        runtimeProfile: 'standard;litert_executor=cpu;litert_timeout_ms=45000',
       );
 
       expect(timeoutChanged, baseline);
@@ -34,6 +33,23 @@ void main() {
       );
 
       expect(gpu, isNot(cpu));
+    });
+
+    test('changes when LiteRT vision executor changes', () {
+      final cpuVision = modelResidencyKeyForTesting(
+        modelPath: '/tmp/gemma-4-E2B-it-Q4_K_M.litertlm',
+        backendType: AiBackendType.androidLiteRtLm,
+        runtimeProfile:
+            'standard;litert_executor=cpu;litert_vision_executor=cpu',
+      );
+      final gpuVision = modelResidencyKeyForTesting(
+        modelPath: '/tmp/gemma-4-E2B-it-Q4_K_M.litertlm',
+        backendType: AiBackendType.androidLiteRtLm,
+        runtimeProfile:
+            'standard;litert_executor=cpu;litert_vision_executor=gpu',
+      );
+
+      expect(gpuVision, isNot(cpuVision));
     });
 
     test('changes when litert_context changes', () {
@@ -95,7 +111,7 @@ void main() {
           '/tmp/gemma-4-E2B-it-Q4_K_M.litertlm',
           AiBackendType.androidLiteRtLm,
           runtimeProfile:
-              'background_low_impact;litert_executor=cpu;litert_timeout_ms=45000',
+              'standard;litert_executor=cpu;litert_timeout_ms=45000',
         ),
         isTrue,
       );
@@ -104,7 +120,7 @@ void main() {
       expect(
         appliedProfiles,
         contains(
-          'background_low_impact;litert_executor=cpu;litert_timeout_ms=45000',
+          'standard;litert_executor=cpu;litert_timeout_ms=45000',
         ),
       );
     });

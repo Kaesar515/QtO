@@ -212,6 +212,20 @@ String _canonicalLiteRtExecutor(String runtimeProfile) {
   return 'auto';
 }
 
+String _canonicalLiteRtVisionExecutor(String runtimeProfile) {
+  final explicit = _runtimeProfileValue(
+    runtimeProfile,
+    'litert_vision_executor',
+  );
+  if (explicit == 'cpu' || explicit == 'gpu' || explicit == 'auto') {
+    return explicit!;
+  }
+  if (runtimeProfile.contains('background_low_impact')) {
+    return 'cpu';
+  }
+  return 'gpu';
+}
+
 String _canonicalLiteRtEngineProfile(String runtimeProfile) {
   final context = _runtimeProfileValue(runtimeProfile, 'litert_context');
   if (context == null) {
@@ -230,8 +244,9 @@ String _modelResidencyKey({
   }
 
   final executor = _canonicalLiteRtExecutor(runtimeProfile);
+  final visionExecutor = _canonicalLiteRtVisionExecutor(runtimeProfile);
   final engineProfile = _canonicalLiteRtEngineProfile(runtimeProfile);
-  return '$modelPath|${backendType.value}|executor=$executor|engine=$engineProfile';
+  return '$modelPath|${backendType.value}|executor=$executor|vision=$visionExecutor|engine=$engineProfile';
 }
 
 @visibleForTesting
@@ -241,6 +256,10 @@ String? runtimeProfileValueForTesting(String runtimeProfile, String key) =>
 @visibleForTesting
 String canonicalLiteRtExecutorForTesting(String runtimeProfile) =>
     _canonicalLiteRtExecutor(runtimeProfile);
+
+@visibleForTesting
+String canonicalLiteRtVisionExecutorForTesting(String runtimeProfile) =>
+    _canonicalLiteRtVisionExecutor(runtimeProfile);
 
 @visibleForTesting
 String canonicalLiteRtEngineProfileForTesting(String runtimeProfile) =>
@@ -1024,8 +1043,10 @@ class FfiBridge {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic> &&
-          (decoded.containsKey('stage') || decoded['success'] == false) &&
-          decoded.containsKey('error')) {
+          decoded['error'] is String &&
+          (decoded.containsKey('stage') ||
+              decoded['success'] == false ||
+              decoded.length == 1)) {
         return decoded;
       }
     } catch (_) {

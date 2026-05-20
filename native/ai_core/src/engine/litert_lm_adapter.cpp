@@ -628,6 +628,31 @@ std::vector<const char*> ordered_executor_backends_for_profile(
     return {"gpu", "cpu"};
 }
 
+std::vector<std::string> ordered_vision_backends_for_profile(
+    const std::string& runtime_profile,
+    const std::string& text_executor_backend
+) {
+    const std::string explicit_vision =
+        runtime_profile_value(runtime_profile, "litert_vision_executor");
+
+    if (explicit_vision == "cpu") {
+        return {"cpu"};
+    }
+    if (explicit_vision == "gpu") {
+        return {"gpu", "cpu"};
+    }
+
+    if (runtime_profile.find("background_low_impact") != std::string::npos) {
+        return {"cpu"};
+    }
+
+    if (text_executor_backend == "gpu") {
+        return {"gpu", "cpu"};
+    }
+
+    return {"gpu", "cpu"};
+}
+
 bool runtime_profile_requests_low_impact_thread(
     const std::string& runtime_profile
 ) {
@@ -943,13 +968,14 @@ using BenchmarkInfoPtr = std::unique_ptr<
 EngineSettingsPtr create_engine_settings(
     const char* model_path,
     const char* executor_backend,
+    const char* vision_executor_backend,
     int max_num_tokens
 ) {
     EngineSettingsPtr settings(
         litert_lm_engine_settings_create(
             model_path,
             executor_backend,
-            executor_backend,
+            vision_executor_backend,
             nullptr
         ),
         litert_lm_engine_settings_delete
@@ -966,7 +992,7 @@ EngineSettingsPtr create_engine_settings(
     return settings;
 }
 
-SessionConfigPtr create_session_config(
+SessionConfigPtr create_text_session_config(
     int max_output_tokens,
     const LiteRtLmSamplerParams& sampler_params
 ) {
@@ -979,6 +1005,30 @@ SessionConfigPtr create_session_config(
     }
 
     litert_lm_session_config_set_apply_prompt_template(config.get(), false);
+    litert_lm_session_config_set_max_output_tokens(
+        config.get(),
+        max_output_tokens
+    );
+    litert_lm_session_config_set_sampler_params(
+        config.get(),
+        &sampler_params
+    );
+    return config;
+}
+
+SessionConfigPtr create_multimodal_session_config(
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params
+) {
+    SessionConfigPtr config(
+        litert_lm_session_config_create(),
+        litert_lm_session_config_delete
+    );
+    if (!config) {
+        return config;
+    }
+
+    litert_lm_session_config_set_apply_prompt_template(config.get(), true);
     litert_lm_session_config_set_max_output_tokens(
         config.get(),
         max_output_tokens
@@ -1185,7 +1235,7 @@ GenerationResult run_generation_stream_collect(
     }
 
     SessionConfigPtr config =
-        create_session_config(max_output_tokens, sampler_params);
+        create_text_session_config(max_output_tokens, sampler_params);
     if (!config) {
         result.error = "Failed to create LiteRT-LM session config.";
         return result;
@@ -1215,7 +1265,7 @@ GenerationResult run_generation_stream_collect(
         &state
     );
     if (start_result != 0) {
-        result.error = "LiteRT-LM stream generation failed to start with code " +
+        result.error = "LiteRT-LM multimodal stream generation failed to start with code " +
             std::to_string(start_result) + ".";
         return result;
     }
@@ -1274,7 +1324,7 @@ GenerationResult run_generation_stream_collect(
     }
 
     SessionConfigPtr config =
-        create_session_config(max_output_tokens, sampler_params);
+        create_multimodal_session_config(max_output_tokens, sampler_params);
     if (!config) {
         result.error = "Failed to create LiteRT-LM session config.";
         return result;
@@ -1361,7 +1411,7 @@ GenerationResult run_generation(
     }
 
     SessionConfigPtr config =
-        create_session_config(max_output_tokens, sampler_params);
+        create_text_session_config(max_output_tokens, sampler_params);
     if (!config) {
         result.error = "Failed to create LiteRT-LM session config.";
         return result;
@@ -1479,7 +1529,7 @@ GenerationResult run_generation(
     }
 
     SessionConfigPtr config =
-        create_session_config(max_output_tokens, sampler_params);
+        create_multimodal_session_config(max_output_tokens, sampler_params);
     if (!config) {
         result.error = "Failed to create LiteRT-LM session config.";
         return result;
@@ -1568,6 +1618,7 @@ GenerationResult run_generation(
 struct EngineSelection {
     EnginePtr engine;
     std::string executor_backend;
+    std::string vision_executor_backend;
     std::string failure_reason;
 };
 
@@ -1582,38 +1633,60 @@ EngineSelection create_engine_for_runtime_profile(
     std::string combined_failure_reason;
     for (const char* executor_backend :
          ordered_executor_backends_for_profile(runtime_profile)) {
-        EngineSettingsPtr settings =
-            create_engine_settings(model_path, executor_backend, max_num_tokens);
-        if (!settings) {
+        for (const auto& vision_executor_backend :
+             ordered_vision_backends_for_profile(
+                 runtime_profile,
+                 executor_backend
+             )) {
+            EngineSettingsPtr settings = create_engine_settings(
+                model_path,
+                executor_backend,
+                vision_executor_backend.c_str(),
+                max_num_tokens
+            );
+            if (!settings) {
+                if (!combined_failure_reason.empty()) {
+                    combined_failure_reason += " ";
+                }
+                combined_failure_reason +=
+                    std::string("Settings creation failed for text=") +
+                    executor_backend + " vision=" + vision_executor_backend +
+                    ".";
+                continue;
+            }
+
+            EnginePtr engine(
+                litert_lm_engine_create(settings.get()),
+                litert_lm_engine_delete
+            );
+            if (engine) {
+                ai_core_info(
+                    "LiteRT-LM engine config file=" +
+                    basename_from_path(model_path) +
+                    " text_backend=" + std::string(executor_backend) +
+                    " vision_backend=" + vision_executor_backend +
+                    " runtime_profile=" + runtime_profile
+                );
+                return EngineSelection{
+                    std::move(engine),
+                    executor_backend,
+                    vision_executor_backend,
+                    std::string(),
+                };
+            }
+
             if (!combined_failure_reason.empty()) {
                 combined_failure_reason += " ";
             }
-            combined_failure_reason += std::string("Settings creation failed for ") +
-                executor_backend + ".";
-            continue;
+            combined_failure_reason +=
+                std::string("Engine creation failed for text=") +
+                executor_backend + " vision=" + vision_executor_backend + ".";
         }
-
-        EnginePtr engine(
-            litert_lm_engine_create(settings.get()),
-            litert_lm_engine_delete
-        );
-        if (engine) {
-            return EngineSelection{
-                std::move(engine),
-                executor_backend,
-                std::string(),
-            };
-        }
-
-        if (!combined_failure_reason.empty()) {
-            combined_failure_reason += " ";
-        }
-        combined_failure_reason += std::string("Engine creation failed for ") +
-            executor_backend + ".";
     }
 
     return EngineSelection{
         EnginePtr(nullptr, litert_lm_engine_delete),
+        std::string(),
         std::string(),
         combined_failure_reason.empty()
             ? "LiteRT-LM could not initialize CPU or GPU runtime."
@@ -1669,12 +1742,14 @@ public:
         loaded_backend_type_ = backend_type != nullptr ? backend_type : "";
         loaded_runtime_profile_ = profile;
         loaded_executor_backend_ = selection.executor_backend;
+        loaded_vision_executor_backend_ = selection.vision_executor_backend;
         loaded_context_tokens_ = context_tokens;
         loaded_model_size_mb_ = model_size_mb(model_path);
         last_error_.clear();
         ai_core_info(
             "LiteRT-LM load_model ok file=" + loaded_model_basename_ +
             " executor=" + loaded_executor_backend_ +
+            " vision_executor=" + loaded_vision_executor_backend_ +
             " profile=" + loaded_runtime_profile_ +
             " context_tokens=" + std::to_string(loaded_context_tokens_)
         );
@@ -1728,6 +1803,7 @@ public:
         }
         engine_ = selection.engine.release();
         loaded_executor_backend_ = selection.executor_backend;
+        loaded_vision_executor_backend_ = selection.vision_executor_backend;
         loaded_context_tokens_ = context_tokens;
         last_error_.clear();
         return true;
@@ -1749,6 +1825,7 @@ public:
         loaded_backend_type_.clear();
         loaded_runtime_profile_.clear();
         loaded_executor_backend_.clear();
+        loaded_vision_executor_backend_.clear();
         loaded_context_tokens_ = 0;
         loaded_model_size_mb_ = 0.0;
 #endif
@@ -1914,6 +1991,16 @@ public:
                 operation_mode,
                 loaded_executor_backend_
             );
+        ai_core_info(
+            "LiteRT-LM multimodal note request start file=" +
+            loaded_model_basename_ +
+            " text_backend=" + loaded_executor_backend_ +
+            " vision_backend=" + loaded_vision_executor_backend_ +
+            " prompt_template=enabled" 
+            " operation=" + operation_mode +
+            " image_count=" + std::to_string(image_bytes.size()) +
+            " prompt_chars=" + std::to_string(prompt.size())
+        );
         GenerationResult result = run_generation(
             engine_,
             prompt,
@@ -1997,6 +2084,15 @@ public:
 
         const std::string built_prompt =
             build_chat_prompt(prompt_text, loaded_model_basename_);
+        ai_core_info(
+            "LiteRT-LM multimodal chat request start file=" +
+            loaded_model_basename_ +
+            " text_backend=" + loaded_executor_backend_ +
+            " vision_backend=" + loaded_vision_executor_backend_ +
+            " prompt_template=enabled"
+            " image_count=" + std::to_string(image_bytes.size()) +
+            " prompt_chars=" + std::to_string(built_prompt.size())
+        );
         GenerationResult result = run_generation(
             engine_,
             built_prompt,
@@ -2306,6 +2402,7 @@ private:
     std::string loaded_backend_type_;
     std::string loaded_runtime_profile_;
     std::string loaded_executor_backend_;
+    std::string loaded_vision_executor_backend_;
     int loaded_context_tokens_ = 0;
     double loaded_model_size_mb_ = 0.0;
 #endif

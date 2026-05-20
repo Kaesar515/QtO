@@ -238,6 +238,13 @@ class AiChatService {
       final prompt = await _buildPrompt(
         conversationId: conversationId,
       );
+      final multimodalTextPayload = imageInput == null
+          ? null
+          : _buildMultimodalChatTextPayload(
+              userText: trimmedText,
+              attachmentText: attachmentText,
+            );
+      final effectivePrompt = multimodalTextPayload ?? prompt;
       if (hasAttachment) {
         final fallbackReason = usedVision
             ? null
@@ -259,7 +266,7 @@ class AiChatService {
               'fallbackReason': fallbackReason,
               'imageInputCount': usedVision ? 1 : 0,
               'imageBytes': imageInput?.bytes.length ?? 0,
-              'promptChars': prompt.length,
+              'promptChars': effectivePrompt.length,
             },
           ),
         );
@@ -267,7 +274,7 @@ class AiChatService {
       final multimodalRequest = imageInput == null
           ? null
           : AiMultimodalRequest(
-              textPayload: prompt,
+              textPayload: multimodalTextPayload!,
               images: <AiImageInput>[imageInput],
             );
       final streamResult = await _streamAssistantReply(
@@ -279,6 +286,10 @@ class AiChatService {
             : orchestrator.processChatStream(prompt),
       );
       var response = streamResult.rawText;
+      final responseError = _extractErrorFromJsonReply(response);
+      if (responseError != null) {
+        throw Exception(responseError);
+      }
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
         await repository.updateAssistantMessageProgress(
@@ -297,13 +308,21 @@ class AiChatService {
               ? (orchestrator as MultimodalChatInference)
                   .processMultimodalChatStream(
                   AiMultimodalRequest(
-                    textPayload: retryPrompt,
+                    textPayload: _buildMultimodalChatTextPayload(
+                      userText: trimmedText,
+                      attachmentText: attachmentText,
+                      directReplyOnly: true,
+                    ),
                     images: <AiImageInput>[imageInput],
                   ),
                 )
               : orchestrator.processChatStream(retryPrompt),
         );
         response = retryStreamResult.rawText;
+        final retryResponseError = _extractErrorFromJsonReply(response);
+        if (retryResponseError != null) {
+          throw Exception(retryResponseError);
+        }
         normalized = _normalizeAssistantReply(response);
       }
       if (normalized.text.isEmpty) {
@@ -322,7 +341,7 @@ class AiChatService {
             'assistantMessageId': assistantMessageId,
             'elapsedMs': totalWatch.elapsedMilliseconds,
             'chatOutcome': 'assistant_reply',
-            'promptChars': prompt.length,
+            'promptChars': effectivePrompt.length,
             'rawResponseChars': response.length,
             'visibleResponseChars': normalized.text.length,
             'firstChunkMs': streamResult.firstChunkMs,
@@ -531,6 +550,36 @@ class AiChatService {
     );
   }
 
+  String _buildMultimodalChatTextPayload({
+    required String userText,
+    String? attachmentText,
+    bool directReplyOnly = false,
+  }) {
+    final buffer = StringBuffer();
+    if (directReplyOnly) {
+      buffer.writeln(
+        'Answer with only the final reply in plain text. One or two short sentences.',
+      );
+      buffer.writeln();
+    }
+
+    final trimmedText = userText.trim();
+    if (trimmedText.isNotEmpty) {
+      buffer.writeln(trimmedText);
+    } else {
+      buffer.writeln('Describe the attached image briefly.');
+    }
+
+    final normalizedAttachmentText = _normalizeAttachmentText(attachmentText);
+    if (normalizedAttachmentText != null) {
+      buffer.writeln();
+      buffer.writeln('OCR text from image:');
+      buffer.writeln(normalizedAttachmentText);
+    }
+
+    return buffer.toString().trim();
+  }
+
   String _buildChatRequestPayload({
     required String systemPrompt,
     required List<Map<String, String>> conversation,
@@ -702,6 +751,20 @@ class AiChatService {
         if (value is String && value.trim().isNotEmpty) {
           return value.trim();
         }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _extractErrorFromJsonReply(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final error = decoded['error'];
+      if (error is String && error.trim().isNotEmpty) {
+        return error.trim();
       }
       return null;
     } catch (_) {

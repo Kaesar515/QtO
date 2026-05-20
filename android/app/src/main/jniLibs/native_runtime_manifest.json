@@ -1,5 +1,5 @@
 ﻿{
-    "generatedAtUtc":  "2026-05-19T22:13:15.5505025Z",
+    "generatedAtUtc":  "2026-05-20T10:44:11.5989066Z",
     "nativeBuildStamp":  "phase8-gemma4-turn-v4-native-log-sink",
     "runtimeCompatibilityVersion":  "phase8-gemma-v4",
     "abis":  {
@@ -113,8 +113,8 @@
                                                      },
                                                      {
                                                          "name":  "libmindflow_ai.so",
-                                                         "size":  543624,
-                                                         "sha256":  "40466fc20d42ed256f16764b52d0ada5cb07bfbb20c38900bfe95bd87f9731a0"
+                                                         "size":  553776,
+                                                         "sha256":  "21add9001b5aed4e54dd908834bc8fecb020fa7e04af49fec8e3b495c4835325"
                                                      }
                                                  ]
                                },

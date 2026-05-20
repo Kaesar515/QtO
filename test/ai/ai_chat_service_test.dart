@@ -761,6 +761,70 @@ void main() {
       expect(attachmentEvent.data?['fallbackReason'], isNull);
       expect(attachmentEvent.data?['imageInputCount'], 1);
       expect(attachmentEvent.data?['imageBytes'], 4);
+      expect(
+        () => jsonDecode(inference.lastMultimodalRequest!.textPayload),
+        throwsFormatException,
+      );
+      expect(
+        inference.lastMultimodalRequest!.textPayload,
+        contains('What is in this image?'),
+      );
+      expect(
+        inference.lastMultimodalRequest!.textPayload,
+        contains('OCR text from image'),
+      );
+    });
+
+    test('marks assistant message as failed when multimodal runtime returns error json',
+        () async {
+      final inference = _FakeChatInference(
+        response: '{"error":"LiteRT-LM stream generation failed to start with code 13."}',
+      );
+      final imagePreprocessor = _FakeImageInputPreprocessor(
+        AiImageInput(
+          path: '/tmp/photo.jpg',
+          bytes: Uint8List.fromList(const <int>[1, 2, 3]),
+          mimeType: 'image/jpeg',
+          width: 0,
+          height: 0,
+        ),
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: true,
+          supportsImageNoteRefine: false,
+        ),
+        imageInputPreprocessor: imagePreprocessor,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'What do you see?',
+        attachmentPath: '/tmp/photo.jpg',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(messages.last.status, AiChatMessageStatus.failed.value);
+      expect(
+        messages.last.error,
+        contains('LiteRT-LM stream generation failed to start with code 13.'),
+      );
+      final failedEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_failed')
+          .single;
+      expect(
+        failedEvent.data?['error'],
+        contains('LiteRT-LM stream generation failed to start with code 13.'),
+      );
     });
 
     test('streams assistant reply chunks into the pending message', () async {
