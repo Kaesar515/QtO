@@ -65,6 +65,7 @@ flutter:
     - assets/icons/
     - assets/logo/
     - assets/dev/
+    - assets/models/Qwen3.5-0.8B-Q4_K_M.gguf
     - assets/fonts/Inter-OFL.txt
     - assets/fonts/SpaceGrotesk-OFL.txt
 

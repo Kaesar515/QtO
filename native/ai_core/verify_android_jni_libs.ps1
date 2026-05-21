@@ -236,6 +236,38 @@ function Test-IsKnownSystemSoname {
     return $knownSystemLibraries -contains $Entry
 }
 
+function Assert-IsElfLibrary {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    if (-not (Test-Path $LibraryPath)) {
+        throw "Missing native library: $LibraryPath"
+    }
+
+    $file = Get-Item $LibraryPath
+    if ($file.Length -lt 1024) {
+        throw "Native library is suspiciously small: $LibraryPath ($($file.Length) bytes). Did git lfs pull run?"
+    }
+
+    $stream = [System.IO.File]::OpenRead($LibraryPath)
+    try {
+        $bytes = New-Object byte[] 4
+        $read = $stream.Read($bytes, 0, 4)
+        if ($read -ne 4 -or
+            $bytes[0] -ne 0x7F -or
+            $bytes[1] -ne 0x45 -or
+            $bytes[2] -ne 0x4C -or
+            $bytes[3] -ne 0x46) {
+            throw "Native library is not an ELF binary: $LibraryPath. It may be a Git LFS pointer."
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
 $contract = Get-NativeRuntimeContract -ContractPath $ContractPath
 $manifest = Get-NativeRuntimeManifest -ManifestPath $ManifestPath
 
@@ -308,6 +340,7 @@ foreach ($abiName in $Abi) {
     }
 
     foreach ($library in $packagedManifest.Values) {
+        Assert-IsElfLibrary -LibraryPath $library.FullName
         foreach ($neededEntry in Get-DynamicNeededEntries -LibraryPath $library.FullName) {
             if (-not (Test-IsPlainSoname -Entry $neededEntry)) {
                 $overallFailures += [pscustomobject]@{

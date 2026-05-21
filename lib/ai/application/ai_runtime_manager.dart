@@ -1511,6 +1511,12 @@ bool _looksLikeNativeSessionFailure(String lowerError) {
       lowerError.contains('failed to open session');
 }
 
+bool _looksLikeLiteRtEngineCreateFailureText(String lowerError) {
+  return lowerError.contains('engine creation failed') ||
+      lowerError.contains('failed to create litert-lm engine') ||
+      lowerError.contains('litert-lm could not initialize');
+}
+
 bool _looksLikeSevereTimeoutFailure({
   required String lowerStage,
   required String lowerError,
@@ -1883,6 +1889,8 @@ class AiRuntimeManager
   final Map<String, int> _loadFailureCounts = <String, int>{};
   final Map<String, int> _invalidOutputCounts = <String, int>{};
   final Map<String, int> _noteRuntimeFailureCounts = <String, int>{};
+  final Map<String, _TemporaryBackendBlock> _temporaryBackendBlocks =
+      <String, _TemporaryBackendBlock>{};
   final Map<String, bool> _experimentalGemmaVulkanEnabledCache =
       <String, bool>{};
   final Map<String, Set<AiBackendType>> _autoDisabledRiskyBackendsCache =
@@ -1922,6 +1930,7 @@ class AiRuntimeManager
   static const int _runtimeTimeoutRestThreshold = 2;
   static const int _runtimeHardCancelRestThreshold = 2;
   static const Duration _runtimeRestDuration = Duration(seconds: 10);
+  static const Duration _temporaryBackendBlockDuration = Duration(minutes: 30);
 
   AppDiagnosticsService get _diagnostics => AppDiagnosticsService.instance;
 
@@ -3885,6 +3894,10 @@ class AiRuntimeManager
             invalidOutput: false,
           );
         }
+        await _handleLiteRtEngineCreateFailure(
+          route: route,
+          reason: '$error',
+        );
         final instabilityKind = _runtimeInstabilityKindForFailure(
           error: '$error',
         );
@@ -4066,6 +4079,10 @@ class AiRuntimeManager
             invalidOutput: false,
           );
         }
+        await _handleLiteRtEngineCreateFailure(
+          route: route,
+          reason: '$error',
+        );
         final instabilityKind = _runtimeInstabilityKindForFailure(
           error: '$error',
         );
@@ -4822,6 +4839,21 @@ class AiRuntimeManager
     }
     if (activeModel == null) {
       throw StateError('No supported AI model is available.');
+    }
+    final blockedDefaultBackendReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: _defaultBackendForModelId(activeModel.modelId),
+    );
+    if (blockedDefaultBackendReason != null &&
+        await _switchActiveModelAfterLiteRtFailure(
+          failedModelId: activeModel.modelId,
+          reason: blockedDefaultBackendReason,
+          source: 'active_model_recovery',
+        )) {
+      activeModel = await repository.getActiveModel();
+    }
+    if (activeModel == null) {
+      throw StateError('No fallback AI model is available.');
     }
     if (!await _hasPreparedLocalCopy(activeModel)) {
       if (!allowAutoInstall) {
@@ -5641,6 +5673,9 @@ class AiRuntimeManager
     final activeModel = targetModelId == null
         ? await _ensureActiveModelInstalled()
         : await _ensureInstalledModelById(targetModelId);
+    if (trigger == AiCalibrationTrigger.manualRerun) {
+      _clearTemporaryBackendBlocksForModel(activeModel.modelId);
+    }
     if (_isRuntimeJobStale(calibrationGeneration)) {
       return;
     }
@@ -5805,8 +5840,29 @@ class AiRuntimeManager
       final actualRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
         probe['selectedRuntimeBackend'],
       );
+      final lowerFailureReason = failureReason.toLowerCase();
+      final probeSucceeded = probe['successful'] == true;
+      final hardLiteRtEngineCreateFailure =
+          backend == AiBackendType.androidLiteRtLm &&
+          !probeSucceeded &&
+          _looksLikeLiteRtEngineCreateFailureText(lowerFailureReason);
 
       if (!available || !compatible) {
+        if (hardLiteRtEngineCreateFailure) {
+          await _temporarilyBlockBackend(
+            modelId: activeModel.modelId,
+            backendType: backend,
+            reason: failureReason,
+          );
+        }
+        final effectiveFailureReason =
+            hardLiteRtEngineCreateFailure
+                ? _blockedBackendReason(
+                      modelId: activeModel.modelId,
+                      backendType: backend,
+                    ) ??
+                    failureReason
+                : failureReason;
         final profile = _ProfileSnapshot(
           backendType: backend,
           runtimeExecutor: requestedRuntimeExecutor,
@@ -5825,7 +5881,44 @@ class AiRuntimeManager
           stabilityPenalty: 0,
           thermalPenalty: 0,
           score: _unusableBackendScore,
-          failureReason: failureReason,
+          failureReason: effectiveFailureReason,
+        );
+        profiles.add(profile);
+        await _persistProfile(activeModel.modelId, profile);
+        continue;
+      }
+
+      if (hardLiteRtEngineCreateFailure) {
+        await _temporarilyBlockBackend(
+          modelId: activeModel.modelId,
+          backendType: backend,
+          reason: failureReason,
+        );
+        final blockedReason =
+            _blockedBackendReason(
+              modelId: activeModel.modelId,
+              backendType: backend,
+            ) ??
+            failureReason;
+        final profile = _ProfileSnapshot(
+          backendType: backend,
+          runtimeExecutor: requestedRuntimeExecutor,
+          runtimeProfile: profileRuntimeProfile,
+          requestedRuntimeExecutor: requestedRuntimeExecutor,
+          actualRuntimeExecutor: actualRuntimeExecutor,
+          available: true,
+          compatible: false,
+          successful: false,
+          loadMs: 0,
+          promptMs: 0,
+          firstTokenMs: 0,
+          decodeMsPerToken: 0,
+          realisticCaseMs: 0,
+          memoryMb: _asDouble(probe['memoryMb']),
+          stabilityPenalty: 0,
+          thermalPenalty: 0,
+          score: _unusableBackendScore,
+          failureReason: blockedReason,
         );
         profiles.add(profile);
         await _persistProfile(activeModel.modelId, profile);
@@ -5965,22 +6058,46 @@ class AiRuntimeManager
       return;
     }
 
+    final allProfilesUnusable =
+        profiles.isNotEmpty &&
+        profiles.every(
+          (profile) => !profile.available || !profile.compatible,
+        );
+    final blockedDefaultBackendReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: _defaultBackendForModelId(activeModel.modelId),
+    );
+    if (allProfilesUnusable &&
+        blockedDefaultBackendReason != null &&
+        await _switchActiveModelAfterLiteRtFailure(
+          failedModelId: activeModel.modelId,
+          reason: blockedDefaultBackendReason,
+          source: 'calibration',
+        )) {
+      return;
+    }
+
     final decision = _chooseBackend(
       modelId: activeModel.modelId,
       profiles: profiles,
       performanceMode: performanceMode,
       manualOverride: manualOverride,
     );
+    final decisionBlockedReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: decision.selectedBackend,
+    );
     final benchAt = DateTime.now();
     await _persistSelection(
       modelId: activeModel.modelId,
       selectedBackend: decision.selectedBackend,
       rankedBackends: decision.rankedBackends,
-      selectionReason: decision.reason,
+      selectionReason: decisionBlockedReason ?? decision.reason,
       calibrationState: AiCalibrationState.ready,
       performanceMode: performanceMode,
       manualOverrideBackend: decision.manualOverrideBackend,
       selectedRuntimeExecutor: decision.selectedRuntimeExecutor,
+      lastFallbackReason: decisionBlockedReason,
       lastBenchAt: benchAt,
       lastWarmAt: selection.lastWarmAt,
     );
@@ -6021,7 +6138,8 @@ class AiRuntimeManager
       ),
     );
 
-    if (_activeInferenceCount == 0 &&
+    if (decisionBlockedReason == null &&
+        _activeInferenceCount == 0 &&
         !_isRuntimeJobStale(calibrationGeneration)) {
       await _warmBackend(
         modelFileName: activeModel.modelFileName,
@@ -7067,6 +7185,13 @@ class AiRuntimeManager
               )
           ? compatibleBackend
           : defaultBackend;
+      final blockedReason = _blockedBackendReason(
+        modelId: resolvedModelId,
+        backendType: resolvedBackend,
+      );
+      if (blockedReason != null) {
+        throw StateError(blockedReason);
+      }
       return _AiRuntimeRoute(
         modelId: resolvedModelId,
         modelDisplayName: resolvedDefinition?.displayName ??
@@ -7117,6 +7242,13 @@ class AiRuntimeManager
       );
     }
     await _updateParallelSupport(activeModel, backendType);
+    final reroutedBlockedReason = _blockedBackendReason(
+      modelId: activeModel.modelId,
+      backendType: backendType,
+    );
+    if (reroutedBlockedReason != null) {
+      throw StateError(reroutedBlockedReason);
+    }
     return _AiRuntimeRoute(
       modelId: activeModel.modelId,
       modelDisplayName: activeModel.displayName,
@@ -8206,6 +8338,13 @@ class AiRuntimeManager
     required String modelId,
     required AiBackendType backendType,
   }) {
+    final temporaryBlockedReason = _temporaryBlockedBackendReason(
+      modelId: modelId,
+      backendType: backendType,
+    );
+    if (temporaryBlockedReason != null) {
+      return temporaryBlockedReason;
+    }
     if (!Platform.isAndroid || modelId != _gemma4ModelId) {
       return null;
     }
@@ -8276,6 +8415,208 @@ class AiRuntimeManager
     return Platform.isAndroid && modelId == _gemma4ModelId;
   }
 
+  String _temporaryBackendBlockKey({
+    required String modelId,
+    required AiBackendType backendType,
+  }) {
+    return '$modelId:${backendType.value}';
+  }
+
+  String? _temporaryBlockedBackendReason({
+    required String modelId,
+    required AiBackendType backendType,
+  }) {
+    final key = _temporaryBackendBlockKey(
+      modelId: modelId,
+      backendType: backendType,
+    );
+    final block = _temporaryBackendBlocks[key];
+    if (block == null) {
+      return null;
+    }
+    if (DateTime.now().isAfter(block.until)) {
+      _temporaryBackendBlocks.remove(key);
+      return null;
+    }
+    return block.reason;
+  }
+
+  void _clearTemporaryBackendBlocksForModel(String modelId) {
+    _temporaryBackendBlocks.removeWhere(
+      (key, _) => key.startsWith('$modelId:'),
+    );
+  }
+
+  Future<void> _temporarilyBlockBackend({
+    required String modelId,
+    required AiBackendType backendType,
+    required String reason,
+  }) async {
+    final normalizedReason = reason.trim().isEmpty
+        ? '${backendType.label} is temporarily blocked after a failed engine creation attempt.'
+        : '${backendType.label} is temporarily blocked after a failed engine creation attempt. $reason';
+    final until = DateTime.now().add(_temporaryBackendBlockDuration);
+    final key = _temporaryBackendBlockKey(
+      modelId: modelId,
+      backendType: backendType,
+    );
+    _temporaryBackendBlocks[key] = _TemporaryBackendBlock(
+      until: until,
+      reason: normalizedReason,
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'backend_temporarily_blocked',
+        data: <String, Object?>{
+          'modelId': modelId,
+          'backend': backendType.value,
+          'until': until.toIso8601String(),
+          'reason': normalizedReason,
+        },
+      ),
+    );
+  }
+
+  int _fallbackModelPriority(AiManagedModel model) {
+    final runtimeFamily = runtimeFamilyForModelId(model.modelId);
+    final installSource = model.installSource;
+    if (runtimeFamily == aiRuntimeFamilyLlamaCppGguf &&
+        installSource == AiModelInstallSource.bundledAsset) {
+      return 0;
+    }
+    if (runtimeFamily == aiRuntimeFamilyLlamaCppGguf &&
+        AiModelInstallState.isReady(model.installState)) {
+      return 1;
+    }
+    if (installSource == AiModelInstallSource.bundledAsset) {
+      return 2;
+    }
+    if (AiModelInstallState.isReady(model.installState)) {
+      return 3;
+    }
+    return 4;
+  }
+
+  bool _canAttemptImmediateFallbackModel(AiManagedModel model) {
+    if (model.installSource == AiModelInstallSource.bundledAsset) {
+      return true;
+    }
+    return AiModelInstallState.isReady(model.installState);
+  }
+
+  Future<AiManagedModel?> _prepareFallbackModelAfterLiteRtFailure(
+    String failedModelId,
+  ) async {
+    final models = await repository.getModels();
+    final candidates = <AiManagedModel>[
+      for (final model in models)
+        if (model.modelId != failedModelId &&
+            unsupportedReasonForModelIdInCurrentRuntime(
+                  modelId: model.modelId,
+                  nativeRuntimeInfo: _nativeRuntimeInfo,
+                ) ==
+                null &&
+            _canAttemptImmediateFallbackModel(model))
+          model,
+    ]..sort((left, right) {
+        final byPriority =
+            _fallbackModelPriority(left).compareTo(_fallbackModelPriority(right));
+        if (byPriority != 0) {
+          return byPriority;
+        }
+        return left.displayName.compareTo(right.displayName);
+      });
+    for (final candidate in candidates) {
+      try {
+        return await _ensureInstalledModelById(candidate.modelId);
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  Future<bool> _switchActiveModelAfterLiteRtFailure({
+    required String failedModelId,
+    required String reason,
+    required String source,
+  }) async {
+    final activeModel = await repository.getActiveModel();
+    if (activeModel == null || activeModel.modelId != failedModelId) {
+      return false;
+    }
+    final fallbackModel = await _prepareFallbackModelAfterLiteRtFailure(
+      failedModelId,
+    );
+    if (fallbackModel == null) {
+      return false;
+    }
+    await repository.setActiveModel(fallbackModel.modelId);
+    final fallbackBackend = _defaultBackendForModelId(fallbackModel.modelId);
+    final recoveryReason =
+        'Switched to ${fallbackModel.displayName} because ${activeModel.displayName} failed to initialize on this phone. $reason';
+    await _persistSelection(
+      modelId: fallbackModel.modelId,
+      selectedBackend: fallbackBackend,
+      rankedBackends: <AiBackendType>[fallbackBackend],
+      selectionReason: recoveryReason,
+      calibrationState: AiCalibrationState.ready,
+      performanceMode: AiPerformanceMode.balanced,
+      manualOverrideBackend: null,
+      lastFallbackReason: recoveryReason,
+    );
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: fallbackModel.modelId,
+      backendType: fallbackBackend,
+      eventType: 'model_auto_switched_after_runtime_failure',
+      details:
+          'Activated ${fallbackModel.displayName} after ${activeModel.displayName} failed during $source.',
+      failureReason: reason,
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'model_auto_switched_after_runtime_failure',
+        data: <String, Object?>{
+          'source': source,
+          'failedModelId': activeModel.modelId,
+          'failedModelDisplayName': activeModel.displayName,
+          'fallbackModelId': fallbackModel.modelId,
+          'fallbackModelDisplayName': fallbackModel.displayName,
+          'fallbackBackend': fallbackBackend.value,
+          'reason': reason,
+        },
+      ),
+    );
+    return true;
+  }
+  Future<void> _handleLiteRtEngineCreateFailure({
+    required _AiRuntimeRoute route,
+    required String reason,
+  }) async {
+    if (route.backendType != AiBackendType.androidLiteRtLm) {
+      return;
+    }
+    final lowerReason = reason.toLowerCase();
+    if (!_looksLikeLiteRtEngineCreateFailureText(lowerReason)) {
+      return;
+    }
+    await _temporarilyBlockBackend(
+      modelId: route.modelId,
+      backendType: route.backendType,
+      reason: reason,
+    );
+    _clearFailureCounts(route.sessionKey);
+    await _unloadAllRuntimeModels();
+    await _switchActiveModelAfterLiteRtFailure(
+      failedModelId: route.modelId,
+      reason: reason,
+      source: 'runtime_request',
+    );
+  }
+
   String _missingBackendReason(AiBackendType backend) {
     return switch (backend) {
       AiBackendType.llamaVulkan =>
@@ -8327,6 +8668,16 @@ class _AiRuntimeRoute {
   final String modelFileName;
   final AiBackendType backendType;
   final String sessionKey;
+}
+
+class _TemporaryBackendBlock {
+  const _TemporaryBackendBlock({
+    required this.until,
+    required this.reason,
+  });
+
+  final DateTime until;
+  final String reason;
 }
 
 class _DefaultAiThermalGuardService extends ThermalGuardService {

@@ -54,7 +54,30 @@ class AiManagedModelDefinition {
   }
 }
 
-const aiBundledModelDefinitions = <AiManagedModelDefinition>[];
+const aiBundledModelDefinitions = <AiManagedModelDefinition>[
+  AiManagedModelDefinition(
+    modelId: 'qwen-3-5-0-8b-q4_k_m',
+    displayName: aiQwen35FallbackModelLabel,
+    fileName: aiQwen35FallbackModelName,
+    quantization: 'Q4_K_M',
+    runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+    runtimeFamily: aiRuntimeFamilyLlamaCppGguf,
+    preinstalled: true,
+    defaultActive: false,
+    installSource: AiModelInstallSource.bundledAsset,
+    expectedSizeBytes: 532517120,
+    artifactAssetByBackend: <AiBackendType, String?>{
+      AiBackendType.llamaCpu: null,
+      AiBackendType.llamaVulkan: null,
+      AiBackendType.androidLiteRtLm: null,
+      AiBackendType.androidQnnNpu: null,
+      AiBackendType.iosCoreMlCpuOnly: null,
+      AiBackendType.iosCoreMlCpuGpu: null,
+      AiBackendType.iosCoreMlCpuNe: null,
+      AiBackendType.iosCoreMlAll: null,
+    },
+  ),
+];
 
 const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
   AiManagedModelDefinition(

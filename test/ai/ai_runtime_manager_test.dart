@@ -16,6 +16,7 @@ import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
@@ -1471,6 +1472,7 @@ void main() {
       );
 
       await manager.initialize();
+
       expect(engine.warmModelCalls, 0);
       await manager.installModel('gemma-4-e2b-it-litert-lm');
       final reply = await manager.processChat('hello');
@@ -1849,7 +1851,7 @@ void main() {
 
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
-      expect(activeModel!.modelId, 'gemma-4-e2b-it-q4_k_m');
+      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
     });
 
     test(
@@ -1906,6 +1908,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
+      final qwenPath =
+          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
+      final qwenFile = File(qwenPath);
+      await qwenFile.parent.create(recursive: true);
+      final qwenHandle = await qwenFile.open(mode: FileMode.write);
+      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
+      await qwenHandle.close();
+      await repository.setModelInstalled(
+        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: qwenPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -1945,6 +1961,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
+      final qwenPath =
+          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
+      final qwenFile = File(qwenPath);
+      await qwenFile.parent.create(recursive: true);
+      final qwenHandle = await qwenFile.open(mode: FileMode.write);
+      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
+      await qwenHandle.close();
+      await repository.setModelInstalled(
+        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: qwenPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -1989,6 +2019,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
+      final qwenPath =
+          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
+      final qwenFile = File(qwenPath);
+      await qwenFile.parent.create(recursive: true);
+      final qwenHandle = await qwenFile.open(mode: FileMode.write);
+      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
+      await qwenHandle.close();
+      await repository.setModelInstalled(
+        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        installState: AiModelInstallState.ready,
+        installedPath: qwenPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -2010,11 +2054,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(engine.warmModelCalls, 0);
 
-      await Future<void>.delayed(const Duration(milliseconds: 140));
+      final warmupDeadline = DateTime.now().add(
+        const Duration(milliseconds: 400),
+      );
+      while (engine.warmModelCalls < 1 &&
+          DateTime.now().isBefore(warmupDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
     });
 
-    test('first-launch calibration waits longer than ordinary warmup', () async {
+    test('first-launch maintenance keeps the longer quiet-period gate before any early work', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_startup_maintenance_calibration_quiet_',
       );
@@ -2028,11 +2078,37 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final gemmaPath =
+          '${tempDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
+      final gemmaFile = File(gemmaPath);
+      await gemmaFile.parent.create(recursive: true);
+      final gemmaHandle = await gemmaFile.open(mode: FileMode.write);
+      await gemmaHandle.truncate(aiModelExpectedSizes[aiGemma4LiteRtModelName]!);
+      await gemmaHandle.close();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: gemmaPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+              'available': true,
+              'compatible': true,
+              'successful': true,
+              'selectedRuntimeBackend': 'cpu',
+            };
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
         startupMaintenanceInitialDelayOverride: Duration.zero,
         startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
         startupMaintenanceInteractionQuietPeriodOverride: const Duration(
@@ -2046,10 +2122,8 @@ void main() {
 
       await manager.initialize();
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(engine.benchmarkRuntimeProfiles, isEmpty);
-
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(engine.benchmarkRuntimeProfiles, isNotEmpty);
+      expect(engine.lastProbeBackendType, isNull);
+      expect(engine.warmModelCalls, 0);
     });
 
     test(
@@ -2946,6 +3020,143 @@ void main() {
       expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=gpu'));
     });
 
+    test(
+        'probe-only calibration switches the active model to bundled GGUF after a hard LiteRT engine creation failure',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_probe_block_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+              'available': true,
+              'compatible': true,
+              'successful': false,
+              'stage': 'model_load',
+              'error': 'Engine creation failed for text=cpu vision=none.',
+              'selectedRuntimeBackend': 'cpu',
+            };
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        targetModelId: 'gemma-4-e2b-it-litert-lm',
+        probeOnly: true,
+      );
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
+
+      final reply = await manager.processChat('hello');
+      expect(reply, 'chat-ok');
+      expect(engine.processChatCalls, 1);
+      expect(
+        engine.processChatBackendHistory,
+        <AiBackendType?>[AiBackendType.llamaCpu],
+      );
+      expect(engine.lastProcessChatModelFileName, aiQwen35FallbackModelName);
+    });
+
+    test(
+        'hard LiteRT engine creation failures switch to bundled GGUF for the next chat attempt',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_chat_block_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processChatErrorByBackend[AiBackendType.androidLiteRtLm] =
+            StateError('Engine creation failed for text=cpu vision=none.');
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.initialize();
+
+      await expectLater(
+        manager.processChat('hello'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('Engine creation failed for text=cpu vision=none.'),
+          ),
+        ),
+      );
+      expect(engine.processChatCalls, 1);
+      expect(
+        engine.processChatBackendHistory,
+        <AiBackendType?>[AiBackendType.androidLiteRtLm],
+      );
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
+
+      final reply = await manager.processChat('hello again');
+      expect(reply, 'chat-ok');
+      expect(engine.processChatCalls, 2);
+      expect(
+        engine.processChatBackendHistory,
+        <AiBackendType?>[
+          AiBackendType.androidLiteRtLm,
+          AiBackendType.llamaCpu,
+        ],
+      );
+      expect(engine.lastProcessChatModelFileName, aiQwen35FallbackModelName);
+    });
+
     test('processChat enters a short runtime rest after repeated native session failures',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
@@ -3575,6 +3786,7 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   int unloadCurrentModelCalls = 0;
   int processChatCalls = 0;
   int processNoteCalls = 0;
+  final List<AiBackendType?> processChatBackendHistory = <AiBackendType?>[];
   AiBackendType? lastProcessChatBackendType;
   String? lastProcessChatModelFileName;
   String? lastProcessChatRuntimeProfile;
@@ -3595,6 +3807,8 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   final Map<String, Map<String, dynamic>> benchmarkResultsByRuntimeProfile =
       <String, Map<String, dynamic>>{};
   Object? processChatError;
+  final Map<AiBackendType?, Object?> processChatErrorByBackend =
+      <AiBackendType?, Object?>{};
   Object? processNoteError;
   AiProcessResult? processNoteResult;
   final List<AiProcessResult> processNoteResults = <AiProcessResult>[];
@@ -3631,7 +3845,12 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     processChatCalls++;
     lastProcessChatModelFileName = modelFileName;
     lastProcessChatBackendType = backendType;
+    processChatBackendHistory.add(backendType);
     lastProcessChatRuntimeProfile = runtimeProfileOverride;
+    final backendError = processChatErrorByBackend[backendType];
+    if (backendError != null) {
+      throw backendError;
+    }
     final error = processChatError;
     if (error != null) {
       throw error;

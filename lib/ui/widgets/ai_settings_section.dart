@@ -294,7 +294,7 @@ class AiSettingsSection extends ConsumerWidget {
                   Text(
                     localizedText(
                       context,
-                      en: 'Gemma 4 E2B is the active local model. Faster backends appear only after this phone verifies them.',
+                      en: 'The active local model depends on what this phone can verify. Faster backends stay active only after runtime checks pass.',
                       ar: 'Gemma 4 E2B هو النموذج المحلي النشط. تظهر المسارات الأسرع فقط بعد أن يتحقق هذا الهاتف منها.',
                       de: 'Gemma 4 E2B ist das aktive lokale Modell. Schnellere Backends erscheinen erst, wenn dieses Gerät sie bestätigt.',
                       ru: 'Gemma 4 E2B — активная локальная модель. Более быстрые пути появятся только после проверки на этом устройстве.',

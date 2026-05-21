@@ -1118,11 +1118,30 @@ using JsonResponsePtr = std::unique_ptr<
     LiteRtLmJsonResponse,
     LiteRtLmApi::JsonResponseDeleteFn>;
 
+struct EngineCreateAttempt {
+    bool force_max_num_tokens;
+    bool parallel_file_section_loading;
+    const char* label;
+};
+
+std::vector<EngineCreateAttempt> engine_create_attempts_for_text_profile(
+    const std::string& runtime_profile
+) {
+    (void)runtime_profile;
+    return {
+        EngineCreateAttempt{false, true, "model_defaults_parallel"},
+        EngineCreateAttempt{false, false, "model_defaults_serial"},
+        EngineCreateAttempt{true, true, "forced_tokens_parallel"},
+    };
+}
+
 EngineSettingsPtr create_engine_settings(
     const char* model_path,
     const char* executor_backend,
     const char* vision_executor_backend,
-    int max_num_tokens
+    int max_num_tokens,
+    bool force_max_num_tokens,
+    bool parallel_file_section_loading
 ) {
     EngineSettingsPtr settings(
         litert_lm_engine_settings_create(
@@ -1137,10 +1156,15 @@ EngineSettingsPtr create_engine_settings(
         return settings;
     }
 
-    litert_lm_engine_settings_set_max_num_tokens(settings.get(), max_num_tokens);
+    if (force_max_num_tokens && max_num_tokens > 0) {
+        litert_lm_engine_settings_set_max_num_tokens(
+            settings.get(),
+            max_num_tokens
+        );
+    }
     litert_lm_engine_settings_set_parallel_file_section_loading(
         settings.get(),
-        true
+        parallel_file_section_loading
     );
     return settings;
 }
@@ -2466,49 +2490,84 @@ EngineSelection create_engine_for_runtime_profile(
     for (const char* executor_backend :
          ordered_executor_backends_for_profile(runtime_profile)) {
         if (!enable_vision) {
-            EngineSettingsPtr settings = create_engine_settings(
-                model_path,
-                executor_backend,
-                nullptr,
-                max_num_tokens
-            );
-            if (!settings) {
+            for (const auto& attempt :
+                 engine_create_attempts_for_text_profile(runtime_profile)) {
+                EngineSettingsPtr settings = create_engine_settings(
+                    model_path,
+                    executor_backend,
+                    nullptr,
+                    max_num_tokens,
+                    attempt.force_max_num_tokens,
+                    attempt.parallel_file_section_loading
+                );
+                if (!settings) {
+                    if (!combined_failure_reason.empty()) {
+                        combined_failure_reason += " ";
+                    }
+                    combined_failure_reason +=
+                        std::string("Settings creation failed file=") +
+                        basename_from_path(model_path) +
+                        " text=" + executor_backend +
+                        " vision=none" +
+                        " runtime_profile=" + runtime_profile +
+                        " attempt=" + attempt.label +
+                        " force_max_tokens=" +
+                        (attempt.force_max_num_tokens ? "true" : "false") +
+                        " parallel=" +
+                        (attempt.parallel_file_section_loading ? "true"
+                                                               : "false") +
+                        " max_tokens=" + std::to_string(max_num_tokens) + ".";
+                    continue;
+                }
+
+                EnginePtr engine(
+                    litert_lm_engine_create(settings.get()),
+                    litert_lm_engine_delete
+                );
+                if (engine) {
+                    ai_core_info(
+                        "LiteRT-LM engine config file=" +
+                        basename_from_path(model_path) +
+                        " text_backend=" + std::string(executor_backend) +
+                        " vision_backend=none" +
+                        " runtime_profile=" + runtime_profile +
+                        " engine_attempt=" + attempt.label +
+                        " force_max_tokens=" +
+                        std::string(
+                            attempt.force_max_num_tokens ? "true" : "false"
+                        ) +
+                        " parallel_file_section_loading=" +
+                        std::string(
+                            attempt.parallel_file_section_loading ? "true"
+                                                                  : "false"
+                        ) +
+                        " max_tokens=" + std::to_string(max_num_tokens)
+                    );
+                    return EngineSelection{
+                        std::move(engine),
+                        executor_backend,
+                        std::string(),
+                        false,
+                        std::string(),
+                    };
+                }
+
                 if (!combined_failure_reason.empty()) {
                     combined_failure_reason += " ";
                 }
                 combined_failure_reason +=
-                    std::string("Settings creation failed for text=") +
-                    executor_backend + " vision=none.";
-                continue;
-            }
-
-            EnginePtr engine(
-                litert_lm_engine_create(settings.get()),
-                litert_lm_engine_delete
-            );
-            if (engine) {
-                ai_core_info(
-                    "LiteRT-LM engine config file=" +
+                    std::string("Engine creation failed file=") +
                     basename_from_path(model_path) +
-                    " text_backend=" + std::string(executor_backend) +
-                    " vision_backend=none" +
-                    " runtime_profile=" + runtime_profile
-                );
-                return EngineSelection{
-                    std::move(engine),
-                    executor_backend,
-                    std::string(),
-                    false,
-                    std::string(),
-                };
+                    " text=" + executor_backend +
+                    " vision=none" +
+                    " runtime_profile=" + runtime_profile +
+                    " attempt=" + attempt.label +
+                    " force_max_tokens=" +
+                    (attempt.force_max_num_tokens ? "true" : "false") +
+                    " parallel=" +
+                    (attempt.parallel_file_section_loading ? "true" : "false") +
+                    " max_tokens=" + std::to_string(max_num_tokens) + ".";
             }
-
-            if (!combined_failure_reason.empty()) {
-                combined_failure_reason += " ";
-            }
-            combined_failure_reason +=
-                std::string("Engine creation failed for text=") +
-                executor_backend + " vision=none.";
             continue;
         }
 
@@ -2521,7 +2580,9 @@ EngineSelection create_engine_for_runtime_profile(
                 model_path,
                 executor_backend,
                 vision_executor_backend.c_str(),
-                max_num_tokens
+                max_num_tokens,
+                true,
+                true
             );
             if (!settings) {
                 if (!combined_failure_reason.empty()) {
