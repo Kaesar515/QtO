@@ -162,6 +162,10 @@ using namespace ai_core;
 #define MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "phase8-gemma-v4"
 #endif
 
+#ifndef MINDFLOW_VENDORED_LITERT_LM_TAG
+#define MINDFLOW_VENDORED_LITERT_LM_TAG "unknown"
+#endif
+
 extern "C" {
 
 AI_API const char* ai_runtime_info(void) {
@@ -178,6 +182,7 @@ AI_API const char* ai_runtime_info(void) {
         std::string("{")
         + "\"nativeBuildStamp\":\"" MINDFLOW_NATIVE_BUILD_STAMP "\","
         + "\"runtimeCompatibilityVersion\":\"" MINDFLOW_RUNTIME_COMPATIBILITY_VERSION "\","
+        + "\"vendoredLiteRtLmTag\":\"" MINDFLOW_VENDORED_LITERT_LM_TAG "\","
         + "\"compiledDate\":\"" + __DATE__ + "\","
         + "\"compiledTime\":\"" + __TIME__ + "\","
         + "\"nativeAbiVersion\":1,"

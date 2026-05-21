@@ -10,6 +10,7 @@ import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
@@ -278,6 +279,29 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
   @override
   Future<AiProcessResult> processNote(
     String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
@@ -1414,16 +1438,21 @@ void main() {
 
     final appearance = tester.getTopLeft(find.text('APPEARANCE'));
     final behavior = tester.getTopLeft(find.text('APP BEHAVIOR'));
+    final experimental = tester.getTopLeft(find.text('Experimental'));
     final ai = tester.getTopLeft(find.text('AI'));
+    final safety = tester.getTopLeft(find.text('Safety'));
     final dataManagement = tester.getTopLeft(find.text('DATA MANAGEMENT'));
     final about = tester.getTopLeft(find.text('ABOUT'));
 
     expect((appearance.dy - behavior.dy).abs(), lessThan(24));
-    expect((behavior.dy - ai.dy).abs(), lessThan(24));
+    expect((behavior.dy - experimental.dy).abs(), lessThan(24));
     expect(behavior.dx, greaterThan(appearance.dx + 220));
-    expect(ai.dx, greaterThan(behavior.dx + 220));
-    expect(dataManagement.dy, greaterThan(appearance.dy + 220));
-    expect((dataManagement.dy - about.dy).abs(), lessThan(24));
+    expect(experimental.dx, greaterThan(behavior.dx + 220));
+    expect((ai.dy - safety.dy).abs(), lessThan(24));
+    expect((safety.dy - dataManagement.dy).abs(), lessThan(24));
+    expect(safety.dx, greaterThan(ai.dx + 220));
+    expect(dataManagement.dx, greaterThan(safety.dx + 220));
+    expect(about.dy, greaterThan(ai.dy + 220));
   });
 
   testWidgets('arabic locale localizes about dialog and maintenance banner', (

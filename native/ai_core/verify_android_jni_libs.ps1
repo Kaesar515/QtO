@@ -206,6 +206,36 @@ function Test-IsPlainSoname {
     return $true
 }
 
+function Test-IsKnownSystemSoname {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Entry
+    )
+
+    $knownSystemLibraries = @(
+        "ld-android.so",
+        "libaaudio.so",
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libEGL.so",
+        "libgcc.so",
+        "libGLESv2.so",
+        "libGLESv3.so",
+        "libjnigraphics.so",
+        "liblog.so",
+        "libm.so",
+        "libmediandk.so",
+        "libnativewindow.so",
+        "libneuralnetworks.so",
+        "libOpenCL.so",
+        "libvulkan.so",
+        "libz.so"
+    )
+
+    return $knownSystemLibraries -contains $Entry
+}
+
 $contract = Get-NativeRuntimeContract -ContractPath $ContractPath
 $manifest = Get-NativeRuntimeManifest -ManifestPath $ManifestPath
 
@@ -279,15 +309,29 @@ foreach ($abiName in $Abi) {
 
     foreach ($library in $packagedManifest.Values) {
         foreach ($neededEntry in Get-DynamicNeededEntries -LibraryPath $library.FullName) {
-            if (Test-IsPlainSoname -Entry $neededEntry) {
+            if (-not (Test-IsPlainSoname -Entry $neededEntry)) {
+                $overallFailures += [pscustomobject]@{
+                    Abi = $abiName
+                    Library = $library.Name
+                    Status = "invalid_needed_entry"
+                    BuildPath = $neededEntry
+                    PackagedPath = $library.FullName
+                }
                 continue
             }
-            $overallFailures += [pscustomobject]@{
-                Abi = $abiName
-                Library = $library.Name
-                Status = "invalid_needed_entry"
-                BuildPath = $neededEntry
-                PackagedPath = $library.FullName
+
+            if (Test-IsKnownSystemSoname -Entry $neededEntry) {
+                continue
+            }
+
+            if (-not $packagedManifest.ContainsKey($neededEntry)) {
+                $overallFailures += [pscustomobject]@{
+                    Abi = $abiName
+                    Library = $library.Name
+                    Status = "missing_needed_dependency"
+                    BuildPath = $neededEntry
+                    PackagedPath = $library.FullName
+                }
             }
         }
     }

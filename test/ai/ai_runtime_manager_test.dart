@@ -2883,6 +2883,69 @@ void main() {
       expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=cpu'));
     });
 
+    test(
+        'probe-only calibration persists the actual LiteRT executor when runtime falls back from cpu to gpu',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_actual_executor_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 4, 19),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+              'available': true,
+              'compatible': true,
+              'successful': false,
+              'selectedRuntimeBackend': 'gpu',
+            };
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.runCalibration(
+        trigger: AiCalibrationTrigger.manualRerun,
+        targetModelId: 'gemma-4-e2b-it-litert-lm',
+        probeOnly: true,
+      );
+
+      final selection = await repository.getSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+      );
+
+      expect(selection, isNotNull);
+      expect(selection!.selectedBackend, AiBackendType.androidLiteRtLm.value);
+      expect(selection.selectedRuntimeExecutor, 'gpu');
+
+      final reply = await manager.processChat('hello');
+      expect(reply, 'chat-ok');
+      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=gpu'));
+    });
+
     test('processChat enters a short runtime rest after repeated native session failures',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
@@ -3527,6 +3590,10 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   String? lastBenchmarkModelFileName;
   final List<String?> warmRuntimeProfiles = <String?>[];
   final List<String?> benchmarkRuntimeProfiles = <String?>[];
+  final Map<String, Map<String, dynamic>> probeResultsByRuntimeProfile =
+      <String, Map<String, dynamic>>{};
+  final Map<String, Map<String, dynamic>> benchmarkResultsByRuntimeProfile =
+      <String, Map<String, dynamic>>{};
   Object? processChatError;
   Object? processNoteError;
   AiProcessResult? processNoteResult;
@@ -3652,6 +3719,10 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   }) async {
     lastProbeModelFileName = modelFileName;
     lastProbeBackendType = backendType;
+    final configured = probeResultsByRuntimeProfile[runtimeProfileOverride];
+    if (configured != null) {
+      return Map<String, dynamic>.from(configured);
+    }
     return <String, dynamic>{
       'available': true,
       'compatible': true,
@@ -3675,6 +3746,10 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     lastBenchmarkModelFileName = modelFileName;
     lastBenchmarkBackendType = backendType;
     benchmarkRuntimeProfiles.add(runtimeProfileOverride);
+    final configured = benchmarkResultsByRuntimeProfile[runtimeProfileOverride];
+    if (configured != null) {
+      return Map<String, dynamic>.from(configured);
+    }
     final executor =
         runtimeProfileOverride?.contains('litert_executor=cpu') == true
             ? 'cpu'

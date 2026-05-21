@@ -1,5 +1,5 @@
 ﻿{
-    "generatedAtUtc":  "2026-05-20T15:38:47.2121407Z",
+    "generatedAtUtc":  "2026-05-21T13:57:39.9215508Z",
     "nativeBuildStamp":  "phase8-gemma4-turn-v4-native-log-sink",
     "runtimeCompatibilityVersion":  "phase8-gemma-v4",
     "abis":  {
@@ -72,14 +72,14 @@
                                                          "sha256":  "23358ec23d29088050ccb2f3d1a433059849cddf406c0bf46c855a4227508560"
                                                      },
                                                      {
-                                                         "name":  "liblitert_lm_c_api.before_api29_backup.so",
-                                                         "size":  55240544,
-                                                         "sha256":  "e3b0a29ca89d0cdae59ae7e7dc10d632d78ce4e9713e7b1f14e04a348bf01a9a"
+                                                         "name":  "libkissfft-float.so",
+                                                         "size":  59080,
+                                                         "sha256":  "464740b0add83866f9c6b5f9c3fde888a6cf9623336c427f2de84372c26b8119"
                                                      },
                                                      {
                                                          "name":  "liblitert_lm_c_api.so",
-                                                         "size":  55268352,
-                                                         "sha256":  "0cf18b8fe87847876b9f6f8324f66a06909a43e479f820a88567c6eca465a0fb"
+                                                         "size":  212018504,
+                                                         "sha256":  "39cec0004c6b7e64aa04c131bead10ed2e71fed8875d24b96a632d10fafd7bfb"
                                                      },
                                                      {
                                                          "name":  "libLiteRtGpuAccelerator.so",
@@ -113,8 +113,8 @@
                                                      },
                                                      {
                                                          "name":  "libmindflow_ai.so",
-                                                         "size":  626432,
-                                                         "sha256":  "d868cb5b9d5a9e42703166209bd4a9a39b0b64c83e0c0d900c0cf8def60069f1"
+                                                         "size":  630272,
+                                                         "sha256":  "491bda1e63f4167e668c30e4a79fb0e2608ea6d8a59548607846401ff361de3c"
                                                      }
                                                  ]
                                },

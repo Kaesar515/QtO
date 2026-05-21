@@ -14,6 +14,9 @@ $OriginalPath = $env:PATH
 $OriginalInclude = $env:INCLUDE
 $OriginalLib = $env:LIB
 $OriginalLibPath = $env:LIBPATH
+$OriginalAndroidNdkRoot = $env:ANDROID_NDK_ROOT
+$OriginalAndroidNdkHome = $env:ANDROID_NDK_HOME
+$OriginalAndroidNdk = $env:ANDROID_NDK
 
 $NDK_PATH = "C:\NoteAppProject\tools\android-sdk\ndk\28.2.13676358"
 $CMAKE_PATH = "C:\Users\Ali\AppData\Local\Android\Sdk\cmake\4.1.2\bin\cmake.exe"
@@ -45,6 +48,7 @@ $SCAN_DEPS_PATH = Join-Path $TOOLCHAIN_BIN "clang-scan-deps.exe"
 $LLVM_AR_PATH = Join-Path $TOOLCHAIN_BIN "llvm-ar.exe"
 $LLVM_RANLIB_PATH = Join-Path $TOOLCHAIN_BIN "llvm-ranlib.exe"
 $LLVM_NM_PATH = Join-Path $TOOLCHAIN_BIN "llvm-nm.exe"
+$LLVM_READELF_PATH = Join-Path $TOOLCHAIN_BIN "llvm-readelf.exe"
 $LLVM_OBJCOPY_PATH = Join-Path $TOOLCHAIN_BIN "llvm-objcopy.exe"
 $LLVM_STRIP_PATH = Join-Path $TOOLCHAIN_BIN "llvm-strip.exe"
 $VS_DEV_CMD = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat"
@@ -61,6 +65,7 @@ $RequiredLibraries = @(
     "libggml-base.so"
 )
 $PreferredToolPaths = @(
+    (Join-Path $env:USERPROFILE ".cargo\bin"),
     $TOOLCHAIN_BIN,
     $SHADER_TOOLS_BIN,
     (Split-Path $CMAKE_PATH),
@@ -68,6 +73,10 @@ $PreferredToolPaths = @(
     (Join-Path $env:WINDIR "System32"),
     $env:WINDIR
 )
+
+$env:ANDROID_NDK_ROOT = $NDK_PATH
+$env:ANDROID_NDK_HOME = $NDK_PATH
+$env:ANDROID_NDK = $NDK_PATH
 
 function Get-NativeRuntimeContract {
     param(
@@ -164,6 +173,34 @@ function Get-LiteRtLmPackageConfiguration {
         Root = $resolvedRoot
         AbiDirectory = $abiDirectory
         RequiredLibraries = @($requiredLibraries)
+    }
+}
+
+function Get-LiteRtLmVendoredTag {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$RuntimeContract
+    )
+
+    $packaging = $RuntimeContract.optionalRuntimePackaging.litertLm
+    if ($null -ne $packaging -and -not [string]::IsNullOrWhiteSpace($packaging.vendoredLiteRtLmTag)) {
+        return $packaging.vendoredLiteRtLmTag
+    }
+    return "unknown"
+}
+
+function Get-LiteRtLmUpstreamAndroidPrebuiltDir {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Root,
+        [Parameter(Mandatory = $true)]
+        [string]$Abi
+    )
+
+    switch ($Abi) {
+        "arm64-v8a" { return (Join-Path $Root "prebuilt\android_arm64") }
+        "x86_64" { return (Join-Path $Root "prebuilt\android_x86_64") }
+        default { return $null }
     }
 }
 
@@ -270,6 +307,567 @@ function Restore-OptionalEnvVar {
     }
 }
 
+function Ensure-LiteRtLmCompatibilityLayout {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Root,
+        [Parameter(Mandatory = $true)]
+        [string]$Abi
+    )
+
+    $compatDir = Join-Path $Root "prebuilt\android\$Abi"
+    New-Item -ItemType Directory -Force -Path $compatDir | Out-Null
+
+    $upstreamAbiDir = Get-LiteRtLmUpstreamAndroidPrebuiltDir -Root $Root -Abi $Abi
+    if ($null -eq $upstreamAbiDir -or -not (Test-Path $upstreamAbiDir)) {
+        return $compatDir
+    }
+
+    Get-ChildItem -Path $upstreamAbiDir -File -Filter "*.so" | ForEach-Object {
+        $destinationPath = Join-Path $compatDir $_.Name
+        try {
+            Copy-Item -Path $_.FullName -Destination $destinationPath -Force
+        } catch [System.IO.IOException] {
+            if (-not (Test-Path $destinationPath)) {
+                throw
+            }
+            Write-Host "Warning: could not refresh locked LiteRT-LM prebuilt $destinationPath; keeping existing file."
+        }
+    }
+
+    return $compatDir
+}
+
+function Get-DynamicNeededEntries {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    if (-not (Test-Path $LLVM_READELF_PATH)) {
+        throw "llvm-readelf was not found: $LLVM_READELF_PATH"
+    }
+
+    $output = & $LLVM_READELF_PATH -d $LibraryPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "llvm-readelf failed for $LibraryPath"
+    }
+
+    $entries = @()
+    foreach ($line in $output) {
+        if ($line -match 'Shared library: \[(.+)\]') {
+            $entries += $Matches[1]
+        }
+    }
+    return @($entries)
+}
+
+function Resolve-LiteRtLmTransitiveDependencyPath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuiltLibraryPath,
+        [Parameter(Mandatory = $true)]
+        [string]$DependencyName
+    )
+
+    $parent = Split-Path -Parent $BuiltLibraryPath
+    for ($i = 0; $i -lt 4 -and -not [string]::IsNullOrWhiteSpace($parent); $i++) {
+        $parent = Split-Path -Parent $parent
+    }
+
+    if ([string]::IsNullOrWhiteSpace($parent) -or -not (Test-Path $parent)) {
+        $parent = $null
+    }
+
+    $candidate = $null
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        $candidate = Get-ChildItem -Path $parent -Recurse -File -Filter $DependencyName -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not [string]::IsNullOrWhiteSpace($candidate)) {
+        return $candidate
+    }
+
+    return Get-ChildItem -Path $ScriptRoot -Recurse -File -Filter $DependencyName -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like "*litert_lm*" } |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+
+function Sync-LiteRtLmTransitiveDependencies {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuiltLibraryPath,
+        [Parameter(Mandatory = $true)]
+        [string]$CompatDir
+    )
+
+    foreach ($neededEntry in Get-DynamicNeededEntries -LibraryPath $BuiltLibraryPath) {
+        if ($neededEntry -ne "libkissfft-float.so") {
+            continue
+        }
+
+        $destinationPath = Join-Path $CompatDir $neededEntry
+        if (Test-Path $destinationPath) {
+            continue
+        }
+
+        $sourcePath = Resolve-LiteRtLmTransitiveDependencyPath `
+            -BuiltLibraryPath $BuiltLibraryPath `
+            -DependencyName $neededEntry
+        if ([string]::IsNullOrWhiteSpace($sourcePath) -or -not (Test-Path $sourcePath)) {
+            throw "Failed to locate required LiteRT-LM transitive dependency '$neededEntry' for $BuiltLibraryPath"
+        }
+
+        Copy-Item -Path $sourcePath -Destination $destinationPath -Force
+    }
+}
+
+function Ensure-DirectoryForFile {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $parent = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+}
+
+function Ensure-ZipToolExtracted {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [string]$DownloadUrl,
+        [Parameter(Mandatory = $true)]
+        [string]$DestinationDir,
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedExecutable
+    )
+
+    if (Test-Path $ExpectedExecutable) {
+        return $ExpectedExecutable
+    }
+
+    $downloadDir = Join-Path $ScriptRoot "_downloads\litertlm-host-tools"
+    New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $DestinationDir | Out-Null
+
+    $archiveName = Split-Path $DownloadUrl -Leaf
+    $archivePath = Join-Path $downloadDir $archiveName
+
+    if (-not (Test-Path $archivePath)) {
+        Write-Host "Downloading $Name host tool from $DownloadUrl..."
+        Invoke-WebRequest -Uri $DownloadUrl -OutFile $archivePath
+    }
+
+    $extractRoot = Join-Path $DestinationDir "__extract"
+    if (Test-Path $extractRoot) {
+        Remove-DirectoryRobustly -Path $extractRoot
+    }
+    New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
+    Expand-Archive -Path $archivePath -DestinationPath $extractRoot -Force
+
+    $candidate = Get-ChildItem -Path $extractRoot -Recurse -File |
+        Where-Object { $_.Name -ieq (Split-Path $ExpectedExecutable -Leaf) } |
+        Select-Object -First 1
+    if ($null -eq $candidate) {
+        throw "Downloaded $Name archive did not contain $(Split-Path $ExpectedExecutable -Leaf)"
+    }
+
+    Ensure-DirectoryForFile -Path $ExpectedExecutable
+    Copy-Item -Path $candidate.FullName -Destination $ExpectedExecutable -Force
+    return $ExpectedExecutable
+}
+
+function Ensure-LiteRtLmHostGenerationTools {
+    $toolsRoot = Join-Path $ScriptRoot "_litertlm-host-tools"
+    $protocDir = Join-Path $toolsRoot "protobuf-31.1\bin"
+    $flatcDir = Join-Path $toolsRoot "flatbuffers-25.9.23\bin"
+    $protocExe = Join-Path $protocDir "protoc.exe"
+    $flatcExe = Join-Path $flatcDir "flatc.exe"
+
+    Ensure-ZipToolExtracted `
+        -Name "protoc" `
+        -DownloadUrl "https://github.com/protocolbuffers/protobuf/releases/download/v31.1/protoc-31.1-win64.zip" `
+        -DestinationDir $protocDir `
+        -ExpectedExecutable $protocExe | Out-Null
+
+    Ensure-ZipToolExtracted `
+        -Name "flatc" `
+        -DownloadUrl "https://github.com/google/flatbuffers/releases/download/v25.9.23/Windows.flatc.binary.zip" `
+        -DestinationDir $flatcDir `
+        -ExpectedExecutable $flatcExe | Out-Null
+
+    return [pscustomobject]@{
+        Protoc = $protocExe
+        ProtocBinDir = $protocDir
+        Flatc = $flatcExe
+        FlatcBinDir = $flatcDir
+    }
+}
+
+function Repair-LiteRtLmCargoAndroidToolchainBindings {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildDir,
+        [Parameter(Mandatory = $true)]
+        [string]$AndroidTriple,
+        [Parameter(Mandatory = $true)]
+        [string]$CargoLinkerWrapper,
+        [Parameter(Mandatory = $true)]
+        [string]$CcWrapper,
+        [Parameter(Mandatory = $true)]
+        [string]$CxxWrapper,
+        [Parameter(Mandatory = $true)]
+        [string]$ArPath
+    )
+
+    $buildNinjaPath = Join-Path $BuildDir "build.ninja"
+    if (-not (Test-Path $buildNinjaPath)) {
+        throw "LiteRT-LM build.ninja was not found: $buildNinjaPath"
+    }
+
+    $androidTriplePattern = [regex]::Escape($AndroidTriple)
+    $cargoEnvName = "CARGO_TARGET_$($AndroidTriple.Replace('-', '_').ToUpperInvariant())_LINKER"
+    $cargoEnvPattern = [regex]::Escape($cargoEnvName)
+    $updatedContent = Get-Content -Path $buildNinjaPath -Raw
+    $updatedContent = [regex]::Replace(
+        $updatedContent,
+        "${cargoEnvPattern}=[^ `r`n`"]+",
+        "${cargoEnvName}=$CargoLinkerWrapper"
+    )
+    $updatedContent = [regex]::Replace(
+        $updatedContent,
+        "CC_${androidTriplePattern}=[^ `r`n`"]+",
+        "CC_${AndroidTriple}=$CcWrapper"
+    )
+    $updatedContent = [regex]::Replace(
+        $updatedContent,
+        "CXX_${androidTriplePattern}=[^ `r`n`"]+",
+        "CXX_${AndroidTriple}=$CxxWrapper"
+    )
+    $updatedContent = [regex]::Replace(
+        $updatedContent,
+        "AR_${androidTriplePattern}=[^ `r`n`"]+",
+        "AR_${AndroidTriple}=$ArPath"
+    )
+
+    Set-Content -Path $buildNinjaPath -Value $updatedContent -NoNewline
+}
+
+function Repair-LiteRtLmCorrosionAndroidToolchainBindings {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildDir
+    )
+
+    $corrosionCmakePath = Join-Path $BuildDir "third_party\corrosion\cmake\Corrosion.cmake"
+    if (-not (Test-Path $corrosionCmakePath)) {
+        throw "LiteRT-LM Corrosion.cmake was not found: $corrosionCmakePath"
+    }
+
+    $originalContent = Get-Content -Path $corrosionCmakePath -Raw
+    $patchedContent = $originalContent
+
+    $corrosionBlockPattern = '(?ms)^(\s*)if\(CMAKE_C_COMPILER\)\r?\n.*?^\1endif\(\)\r?\n\1if\(CMAKE_CXX_COMPILER\)\r?\n.*?^\1endif\(\)\r?\n\1# cc-rs doesn''t seem to support `llvm-ar` \(commandline syntax\), wo we might as well just use\r?\n\1# the default AR\.\r?\n\1if\(CMAKE_AR AND NOT \(Rust_CARGO_TARGET_ENV STREQUAL "msvc"\)\)\r?\n.*?^\1endif\(\)'
+    $corrosionBlockReplacement = @'
+${indent}if(NOT ANDROID)
+${indent}    if(CMAKE_C_COMPILER)
+${indent}        # This variable is read by cc-rs (often used in build scripts) to determine the c-compiler.
+${indent}        # It can still be overridden if the user sets the non underscore variant via the environment variables
+${indent}        # on the target.
+${indent}        list(APPEND corrosion_cc_rs_flags "CC_${stripped_target_triple}=${CMAKE_C_COMPILER}")
+${indent}    endif()
+${indent}    if(CMAKE_CXX_COMPILER)
+${indent}        list(APPEND corrosion_cc_rs_flags "CXX_${stripped_target_triple}=${CMAKE_CXX_COMPILER}")
+${indent}    endif()
+${indent}    # cc-rs doesn't seem to support `llvm-ar` (commandline syntax), so we might as well just use
+${indent}    # the default AR.
+${indent}    if(CMAKE_AR AND NOT (Rust_CARGO_TARGET_ENV STREQUAL "msvc"))
+${indent}        list(APPEND corrosion_cc_rs_flags "AR_${stripped_target_triple}=${CMAKE_AR}")
+${indent}    endif()
+${indent}endif()
+'@
+
+    $patchedContent = [regex]::Replace(
+        $patchedContent,
+        $corrosionBlockPattern,
+        {
+            param($match)
+            $indent = $match.Groups[1].Value
+            return $corrosionBlockReplacement.Replace('${indent}', $indent)
+        },
+        1
+    )
+
+    if ($patchedContent -eq $originalContent) {
+        if ($originalContent -match "if\(NOT ANDROID\)\s*\r?\n\s*if\(CMAKE_C_COMPILER\)") {
+            return
+        }
+        throw "Failed to patch Corrosion Android cc-rs tool bindings in $corrosionCmakePath"
+    }
+
+    Set-Content -Path $corrosionCmakePath -Value $patchedContent -NoNewline
+}
+
+function Sync-LiteRtLmGeneratedRuntimeSources {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot,
+        [Parameter(Mandatory = $true)]
+        [string]$BuildDir
+    )
+
+    $sourceToGeneratedMap = @(
+        @{
+            Source = "runtime\executor\llm_executor_settings_utils.cc"
+            Destination = "generated\src\runtime\executor\llm_executor_settings_utils.cc"
+        },
+        @{
+            Source = "runtime\executor\llm_litert_npu_compiled_model_executor.cc"
+            Destination = "generated\src\runtime\executor\llm_litert_npu_compiled_model_executor.cc"
+        },
+        @{
+            Source = "runtime\executor\vision_litert_compiled_model_executor.cc"
+            Destination = "generated\src\runtime\executor\vision_litert_compiled_model_executor.cc"
+        },
+        @{
+            Source = "runtime\core\engine_impl.cc"
+            Destination = "generated\src\runtime\core\engine_impl.cc"
+        },
+        @{
+            Source = "runtime\components\prompt_template.cc"
+            Destination = "generated\src\runtime\components\prompt_template.cc"
+        },
+        @{
+            Source = "runtime\components\prompt_template.h"
+            Destination = "generated\src\runtime\components\prompt_template.h"
+        },
+        @{
+            Source = "runtime\components\tool_use\fc_parser_utils.cc"
+            Destination = "generated\src\runtime\components\tool_use\fc_parser_utils.cc"
+        },
+        @{
+            Source = "runtime\components\tool_use\json_parser_utils.cc"
+            Destination = "generated\src\runtime\components\tool_use\json_parser_utils.cc"
+        },
+        @{
+            Source = "runtime\components\tool_use\parser_common.cc"
+            Destination = "generated\src\runtime\components\tool_use\parser_common.cc"
+        },
+        @{
+            Source = "runtime\components\tool_use\parser_common.h"
+            Destination = "generated\src\runtime\components\tool_use\parser_common.h"
+        },
+        @{
+            Source = "runtime\components\tool_use\parser_common_test.cc"
+            Destination = "generated\src\runtime\components\tool_use\parser_common_test.cc"
+        },
+        @{
+            Source = "runtime\components\tool_use\python_parser_utils.cc"
+            Destination = "generated\src\runtime\components\tool_use\python_parser_utils.cc"
+        }
+    )
+
+    foreach ($entry in $sourceToGeneratedMap) {
+        $sourcePath = Join-Path $SourceRoot $entry.Source
+        $destinationPath = Join-Path $BuildDir $entry.Destination
+
+        if (-not (Test-Path $sourcePath)) {
+            throw "LiteRT-LM patched source file was not found: $sourcePath"
+        }
+        if (-not (Test-Path $destinationPath)) {
+            throw "LiteRT-LM generated mirror file was not found: $destinationPath"
+        }
+
+        Copy-Item -Path $sourcePath -Destination $destinationPath -Force
+    }
+}
+
+function Build-LiteRtLmCApiSharedLibrary {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Root,
+        [Parameter(Mandatory = $true)]
+        [string]$Abi,
+        [switch]$Incremental
+    )
+
+    $shortAbi = $Abi -replace "[^A-Za-z0-9]", ""
+    $buildDir = Join-Path $ScriptRoot "_lmrt-$shortAbi"
+    $cmakeSource = $Root
+    $toolchainFile = Join-Path $Root "cmake\toolchains\litertlm_android.toolchain.cmake"
+    $toolchainScript = Join-Path $Root "cmake\toolchains\litertlm_android.script.cmake"
+    $previousPath = $env:PATH
+    $previousInclude = $env:INCLUDE
+    $previousLib = $env:LIB
+    $previousLibPath = $env:LIBPATH
+    $previousCc = $env:CC
+    $previousCxx = $env:CXX
+    $previousTargetCxxFlags = $env:TARGET_CXXFLAGS
+    $previousTargetCFlags = $env:TARGET_CFLAGS
+    $previousAndroidCxxFlags = ${env:CXXFLAGS_aarch64-linux-android}
+    $previousAndroidCxxFlagsAlt = $env:CXXFLAGS_aarch64_linux_android
+    $previousAndroidCFlags = ${env:CFLAGS_aarch64-linux-android}
+    $previousAndroidCFlagsAlt = $env:CFLAGS_aarch64_linux_android
+    $previousGitConfigCount = $env:GIT_CONFIG_COUNT
+    $previousGitConfigKey0 = $env:GIT_CONFIG_KEY_0
+    $previousGitConfigValue0 = $env:GIT_CONFIG_VALUE_0
+    $hostClPath = $null
+    $hostLinkPath = $null
+    $hostRcPath = $null
+    $hostMtPath = $null
+    $hostTools = $null
+    $androidTriple = switch ($Abi) {
+        "arm64-v8a" { "aarch64-linux-android" }
+        "x86_64" { "x86_64-linux-android" }
+        default { throw "Unsupported LiteRT-LM ABI: $Abi" }
+    }
+    $androidCcWrapper = (Join-Path $TOOLCHAIN_BIN "${androidTriple}28-clang.cmd").Replace('\', '/')
+    $androidCxxWrapper = (Join-Path $TOOLCHAIN_BIN "${androidTriple}28-clang++.cmd").Replace('\', '/')
+    $androidCargoLinker = (Join-Path $TOOLCHAIN_BIN "${androidTriple}28-clang.cmd").Replace('\', '/')
+    $androidArPath = (Join-Path $TOOLCHAIN_BIN "llvm-ar.exe").Replace('\', '/')
+
+    if (-not $Incremental -and (Test-Path $buildDir)) {
+        Remove-DirectoryRobustly -Path $buildDir
+    }
+
+    try {
+        Import-CmdEnvironment -BatchFile $VS_DEV_CMD -Arguments "-no_logo -arch=x64 -host_arch=x64"
+        $mergedPathEntries = @(
+            $PreferredToolPaths +
+            ($env:PATH -split ";" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        )
+        $env:PATH = ($mergedPathEntries | Select-Object -Unique) -join ";"
+        Remove-Item -Path Env:CC -ErrorAction SilentlyContinue
+        Remove-Item -Path Env:CXX -ErrorAction SilentlyContinue
+        $hostClCommand = Get-Command cl.exe -ErrorAction Stop
+        $hostClPath = $hostClCommand.Source.Replace('\', '/')
+        $hostLinkCommand = Get-Command link.exe -ErrorAction Stop
+        $hostLinkPath = $hostLinkCommand.Source.Replace('\', '/')
+        $hostRcCommand = Get-Command rc.exe -ErrorAction Stop
+        $hostRcPath = $hostRcCommand.Source.Replace('\', '/')
+        $hostMtCommand = Get-Command mt.exe -ErrorAction Stop
+        $hostMtPath = $hostMtCommand.Source.Replace('\', '/')
+        $hostTools = Ensure-LiteRtLmHostGenerationTools
+        $androidCargoFlags = "-D_LIBCPP_HAS_NO_COND_CLOCKWAIT"
+        Set-Item -Path "Env:TARGET_CXXFLAGS" -Value $androidCargoFlags
+        Set-Item -Path "Env:TARGET_CFLAGS" -Value $androidCargoFlags
+        Set-Item -Path "Env:CXXFLAGS_aarch64-linux-android" -Value $androidCargoFlags
+        Set-Item -Path "Env:CXXFLAGS_aarch64_linux_android" -Value $androidCargoFlags
+        Set-Item -Path "Env:CFLAGS_aarch64-linux-android" -Value $androidCargoFlags
+        Set-Item -Path "Env:CFLAGS_aarch64_linux_android" -Value $androidCargoFlags
+        Set-Item -Path "Env:GIT_CONFIG_COUNT" -Value "1"
+        Set-Item -Path "Env:GIT_CONFIG_KEY_0" -Value "core.longpaths"
+        Set-Item -Path "Env:GIT_CONFIG_VALUE_0" -Value "true"
+
+        $configureArgs = @(
+            "-S", $cmakeSource,
+            "-B", $buildDir,
+            "-G", "Ninja",
+            "-DCMAKE_MAKE_PROGRAM=$NINJA_PATH",
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchainFile",
+            "-DLITERTLM_TOOLCHAIN_SCRIPT=$toolchainScript",
+            "-DANDROID_NDK_ROOT=$NDK_PATH",
+            "-DANDROID_ABI=$Abi",
+            "-DANDROID_PLATFORM=android-28",
+            "-DCMAKE_C_COMPILER=$androidCcWrapper",
+            "-DCMAKE_CXX_COMPILER=$androidCxxWrapper",
+            "-DLITERTLM_HOST_C_COMPILER=$hostClPath",
+            "-DLITERTLM_HOST_CXX_COMPILER=$hostClPath",
+            "-DLITERTLM_HOST_LINKER=$hostLinkPath",
+            "-DLITERTLM_HOST_RC_COMPILER=$hostRcPath",
+            "-DLITERTLM_HOST_MT=$hostMtPath",
+            "-DLITERTLM_HOST_PROTOC=$($hostTools.Protoc.Replace('\', '/'))",
+            "-DLITERTLM_HOST_PROTOC_BIN_DIR=$($hostTools.ProtocBinDir.Replace('\', '/'))",
+            "-DLITERTLM_HOST_FLATC=$($hostTools.Flatc.Replace('\', '/'))",
+            "-DLITERTLM_HOST_FLATC_BIN_DIR=$($hostTools.FlatcBinDir.Replace('\', '/'))"
+        )
+
+        & $CMAKE_PATH @configureArgs | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime configure failed."
+        }
+
+        $innerConfigureTarget = "litert_lm/stamps/litert_lm-configure"
+        & $CMAKE_PATH --build $buildDir --target $innerConfigureTarget | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime inner configure failed."
+        }
+
+        $innerBuildDir = Join-Path $buildDir "litert_lm\build"
+        Repair-LiteRtLmCorrosionAndroidToolchainBindings -BuildDir $innerBuildDir
+        & $CMAKE_PATH --build $buildDir --target $innerConfigureTarget | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime inner reconfigure after Corrosion patch failed."
+        }
+        Sync-LiteRtLmGeneratedRuntimeSources -SourceRoot $Root -BuildDir $innerBuildDir
+        Repair-LiteRtLmCargoAndroidToolchainBindings `
+            -BuildDir $innerBuildDir `
+            -AndroidTriple $androidTriple `
+            -CargoLinkerWrapper $androidCargoLinker `
+            -CcWrapper $androidCcWrapper `
+            -CxxWrapper $androidCxxWrapper `
+            -ArPath $androidArPath
+
+        & $CMAKE_PATH --build $innerBuildDir --parallel 1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime build failed."
+        }
+
+        $sharedLib = Get-ChildItem -Path $innerBuildDir -File -Filter "liblitert_lm_c_api.so" -Recurse |
+            Sort-Object FullName |
+            Select-Object -First 1
+        if ($null -eq $sharedLib) {
+            throw "LiteRT-LM runtime build completed but liblitert_lm_c_api.so was not found under $buildDir"
+        }
+
+        return $sharedLib.FullName
+    }
+    finally {
+        $env:PATH = $previousPath
+        Restore-OptionalEnvVar -Name "INCLUDE" -Value $previousInclude
+        Restore-OptionalEnvVar -Name "LIB" -Value $previousLib
+        Restore-OptionalEnvVar -Name "LIBPATH" -Value $previousLibPath
+        Restore-OptionalEnvVar -Name "CC" -Value $previousCc
+        Restore-OptionalEnvVar -Name "CXX" -Value $previousCxx
+        Restore-OptionalEnvVar -Name "TARGET_CXXFLAGS" -Value $previousTargetCxxFlags
+        Restore-OptionalEnvVar -Name "TARGET_CFLAGS" -Value $previousTargetCFlags
+        Restore-OptionalEnvVar -Name "CXXFLAGS_aarch64-linux-android" -Value $previousAndroidCxxFlags
+        Restore-OptionalEnvVar -Name "CXXFLAGS_aarch64_linux_android" -Value $previousAndroidCxxFlagsAlt
+        Restore-OptionalEnvVar -Name "CFLAGS_aarch64-linux-android" -Value $previousAndroidCFlags
+        Restore-OptionalEnvVar -Name "CFLAGS_aarch64_linux_android" -Value $previousAndroidCFlagsAlt
+        Restore-OptionalEnvVar -Name "GIT_CONFIG_COUNT" -Value $previousGitConfigCount
+        Restore-OptionalEnvVar -Name "GIT_CONFIG_KEY_0" -Value $previousGitConfigKey0
+        Restore-OptionalEnvVar -Name "GIT_CONFIG_VALUE_0" -Value $previousGitConfigValue0
+    }
+}
+
+function Prepare-LiteRtLmPackage {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Root,
+        [Parameter(Mandatory = $true)]
+        [string]$Abi,
+        [switch]$Incremental
+    )
+
+    $compatDir = Ensure-LiteRtLmCompatibilityLayout -Root $Root -Abi $Abi
+    $cApiLibraryPath = Join-Path $compatDir "liblitert_lm_c_api.so"
+    if (-not (Test-Path $cApiLibraryPath) -or -not $Incremental) {
+        Write-Host "Building vendored LiteRT-LM C API for $Abi..."
+        $builtLibraryPath = Build-LiteRtLmCApiSharedLibrary -Root $Root -Abi $Abi -Incremental:$Incremental
+        Copy-Item -Path $builtLibraryPath -Destination $cApiLibraryPath -Force
+        Sync-LiteRtLmTransitiveDependencies -BuiltLibraryPath $builtLibraryPath -CompatDir $compatDir
+    } else {
+        Sync-LiteRtLmTransitiveDependencies -BuiltLibraryPath $cApiLibraryPath -CompatDir $compatDir
+    }
+
+    return $compatDir
+}
+
 function Get-CMakeCacheValue {
     param(
         [Parameter(Mandatory = $true)]
@@ -365,18 +963,27 @@ Push-Location $ScriptRoot
 try {
     $RuntimeContractPath = Join-Path $ScriptRoot "runtime_contract.json"
     $RuntimeContract = Get-NativeRuntimeContract -ContractPath $RuntimeContractPath
-    $LiteRtLmConfig = Get-LiteRtLmPackageConfiguration `
-        -RuntimeContract $RuntimeContract `
-        -ScriptRoot $ScriptRoot `
-        -Abi $ABI `
-        -Enabled $EnableLiteRtLm.IsPresent `
-        -ConfiguredRoot $LiteRtLmRoot
+    $VendoredLiteRtLmTag = Get-LiteRtLmVendoredTag -RuntimeContract $RuntimeContract
     if ([string]::IsNullOrWhiteSpace($NativeBuildStamp)) {
         $NativeBuildStamp = $RuntimeContract.nativeBuildStamp
     }
     if ([string]::IsNullOrWhiteSpace($RuntimeCompatibilityVersion)) {
         $RuntimeCompatibilityVersion = $RuntimeContract.runtimeCompatibilityVersion
     }
+    if ($EnableLiteRtLm.IsPresent) {
+        $PreparedLiteRtLmRoot = if (-not [string]::IsNullOrWhiteSpace($LiteRtLmRoot)) {
+            $LiteRtLmRoot
+        } else {
+            Join-Path $ScriptRoot (($RuntimeContract.optionalRuntimePackaging.litertLm.vendorRoot) -replace "/", "\")
+        }
+        Prepare-LiteRtLmPackage -Root $PreparedLiteRtLmRoot -Abi $ABI -Incremental:$Incremental | Out-Null
+    }
+    $LiteRtLmConfig = Get-LiteRtLmPackageConfiguration `
+        -RuntimeContract $RuntimeContract `
+        -ScriptRoot $ScriptRoot `
+        -Abi $ABI `
+        -Enabled $EnableLiteRtLm.IsPresent `
+        -ConfiguredRoot $LiteRtLmRoot
 
     $ResolvedBuildDir = $BUILD_DIR
     $CachePath = Join-Path $ResolvedBuildDir "CMakeCache.txt"
@@ -516,7 +1123,8 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         "-DGGML_HEXAGON=$($EnableHexagon.ToString().ToUpperInvariant())",
         "-DMINDFLOW_ENABLE_LITERT_LM=$($LiteRtLmConfig.Enabled.ToString().ToUpperInvariant())",
         "-DMINDFLOW_NATIVE_BUILD_STAMP=$NativeBuildStamp",
-        "-DMINDFLOW_RUNTIME_COMPATIBILITY_VERSION=$RuntimeCompatibilityVersion"
+        "-DMINDFLOW_RUNTIME_COMPATIBILITY_VERSION=$RuntimeCompatibilityVersion",
+        "-DMINDFLOW_VENDORED_LITERT_LM_TAG=$VendoredLiteRtLmTag"
     )
     if ($LiteRtLmConfig.Enabled) {
         $CmakeArgs += "-DMINDFLOW_LITERT_LM_ROOT=$($LiteRtLmConfig.Root)"
@@ -628,5 +1236,8 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
 }
 finally {
     $env:PATH = $OriginalPath
+    Restore-OptionalEnvVar -Name "ANDROID_NDK_ROOT" -Value $OriginalAndroidNdkRoot
+    Restore-OptionalEnvVar -Name "ANDROID_NDK_HOME" -Value $OriginalAndroidNdkHome
+    Restore-OptionalEnvVar -Name "ANDROID_NDK" -Value $OriginalAndroidNdk
     Pop-Location
 }

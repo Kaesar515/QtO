@@ -757,16 +757,16 @@ std::vector<const char*> ordered_executor_backends_for_profile(
     const std::string executor =
         runtime_profile_value(runtime_profile, "litert_executor");
 
-    if (executor == "cpu") {
+    if (runtime_profile.find("background_low_impact") != std::string::npos) {
         return {"cpu"};
+    }
+
+    if (executor == "cpu") {
+        return {"cpu", "gpu"};
     }
 
     if (executor == "gpu") {
         return {"gpu", "cpu"};
-    }
-
-    if (runtime_profile.find("background_low_impact") != std::string::npos) {
-        return {"cpu"};
     }
 
     return {"gpu", "cpu"};
@@ -2449,13 +2449,15 @@ struct EngineSelection {
     EnginePtr engine;
     std::string executor_backend;
     std::string vision_executor_backend;
+    bool vision_enabled;
     std::string failure_reason;
 };
 
 EngineSelection create_engine_for_runtime_profile(
     const char* model_path,
     const std::string& runtime_profile,
-    int max_num_tokens
+    int max_num_tokens,
+    bool enable_vision
 ) {
     static std::once_flag once;
     std::call_once(once, []() { litert_lm_set_min_log_level(2); });
@@ -2463,6 +2465,53 @@ EngineSelection create_engine_for_runtime_profile(
     std::string combined_failure_reason;
     for (const char* executor_backend :
          ordered_executor_backends_for_profile(runtime_profile)) {
+        if (!enable_vision) {
+            EngineSettingsPtr settings = create_engine_settings(
+                model_path,
+                executor_backend,
+                nullptr,
+                max_num_tokens
+            );
+            if (!settings) {
+                if (!combined_failure_reason.empty()) {
+                    combined_failure_reason += " ";
+                }
+                combined_failure_reason +=
+                    std::string("Settings creation failed for text=") +
+                    executor_backend + " vision=none.";
+                continue;
+            }
+
+            EnginePtr engine(
+                litert_lm_engine_create(settings.get()),
+                litert_lm_engine_delete
+            );
+            if (engine) {
+                ai_core_info(
+                    "LiteRT-LM engine config file=" +
+                    basename_from_path(model_path) +
+                    " text_backend=" + std::string(executor_backend) +
+                    " vision_backend=none" +
+                    " runtime_profile=" + runtime_profile
+                );
+                return EngineSelection{
+                    std::move(engine),
+                    executor_backend,
+                    std::string(),
+                    false,
+                    std::string(),
+                };
+            }
+
+            if (!combined_failure_reason.empty()) {
+                combined_failure_reason += " ";
+            }
+            combined_failure_reason +=
+                std::string("Engine creation failed for text=") +
+                executor_backend + " vision=none.";
+            continue;
+        }
+
         for (const auto& vision_executor_backend :
              ordered_vision_backends_for_profile(
                  runtime_profile,
@@ -2501,6 +2550,7 @@ EngineSelection create_engine_for_runtime_profile(
                     std::move(engine),
                     executor_backend,
                     vision_executor_backend,
+                    true,
                     std::string(),
                 };
             }
@@ -2518,6 +2568,7 @@ EngineSelection create_engine_for_runtime_profile(
         EnginePtr(nullptr, litert_lm_engine_delete),
         std::string(),
         std::string(),
+        false,
         combined_failure_reason.empty()
             ? "LiteRT-LM could not initialize CPU or GPU runtime."
             : combined_failure_reason,
@@ -2533,7 +2584,8 @@ public:
     bool load_model(
         const char* model_path,
         const char* backend_type,
-        const char* runtime_profile
+        const char* runtime_profile,
+        bool enable_vision = false
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         if (!ensure_litert_api_loaded(&last_error_)) {
@@ -2558,7 +2610,8 @@ public:
             create_engine_for_runtime_profile(
                 model_path,
                 profile,
-                context_tokens
+                context_tokens,
+                enable_vision
             );
         if (!selection.engine) {
             last_error_ = selection.failure_reason;
@@ -2573,13 +2626,17 @@ public:
         loaded_runtime_profile_ = profile;
         loaded_executor_backend_ = selection.executor_backend;
         loaded_vision_executor_backend_ = selection.vision_executor_backend;
+        loaded_requires_vision_ = selection.vision_enabled;
         loaded_context_tokens_ = context_tokens;
         loaded_model_size_mb_ = model_size_mb(model_path);
         last_error_.clear();
         ai_core_info(
             "LiteRT-LM load_model ok file=" + loaded_model_basename_ +
             " executor=" + loaded_executor_backend_ +
-            " vision_executor=" + loaded_vision_executor_backend_ +
+            " vision_executor=" +
+                (loaded_vision_executor_backend_.empty()
+                    ? std::string("none")
+                    : loaded_vision_executor_backend_) +
             " profile=" + loaded_runtime_profile_ +
             " context_tokens=" + std::to_string(loaded_context_tokens_)
         );
@@ -2621,7 +2678,8 @@ public:
         EngineSelection selection = create_engine_for_runtime_profile(
             loaded_model_path_.c_str(),
             profile,
-            context_tokens
+            context_tokens,
+            loaded_requires_vision_
         );
         if (!selection.engine) {
             last_error_ = selection.failure_reason;
@@ -2634,6 +2692,7 @@ public:
         engine_ = selection.engine.release();
         loaded_executor_backend_ = selection.executor_backend;
         loaded_vision_executor_backend_ = selection.vision_executor_backend;
+        loaded_requires_vision_ = selection.vision_enabled;
         loaded_context_tokens_ = context_tokens;
         last_error_.clear();
         return true;
@@ -2656,6 +2715,7 @@ public:
         loaded_runtime_profile_.clear();
         loaded_executor_backend_.clear();
         loaded_vision_executor_backend_.clear();
+        loaded_requires_vision_ = false;
         loaded_context_tokens_ = 0;
         loaded_model_size_mb_ = 0.0;
 #endif
@@ -2805,6 +2865,16 @@ public:
         const std::vector<std::string>& image_bytes
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (!ensure_loaded_model_for_request(
+                loaded_model_path_.c_str(),
+                loaded_backend_type_.c_str(),
+                loaded_runtime_profile_.c_str(),
+                true
+            )) {
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
         if (engine_ == nullptr) {
             last_error_ = "LiteRT-LM engine is not initialized.";
             return "{\"error\":\"Engine not initialized\"}";
@@ -2907,6 +2977,16 @@ public:
         const std::vector<std::string>& image_bytes
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
+        if (!ensure_loaded_model_for_request(
+                loaded_model_path_.c_str(),
+                loaded_backend_type_.c_str(),
+                loaded_runtime_profile_.c_str(),
+                true
+            )) {
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
         if (engine_ == nullptr) {
             last_error_ = "LiteRT-LM engine is not initialized.";
             return "{\"error\":\"Engine not initialized\"}";
@@ -3211,7 +3291,8 @@ private:
     bool ensure_loaded_model_for_request(
         const char* model_path,
         const char* backend_type,
-        const char* runtime_profile
+        const char* runtime_profile,
+        bool requires_vision = false
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         const std::string path = model_path != nullptr ? model_path : "";
@@ -3221,14 +3302,21 @@ private:
         if (engine_ != nullptr &&
             path == loaded_model_path_ &&
             backend == loaded_backend_type_ &&
-            profile == loaded_runtime_profile_) {
+            profile == loaded_runtime_profile_ &&
+            (!requires_vision || loaded_requires_vision_)) {
             return true;
         }
-        return load_model(model_path, backend_type, runtime_profile);
+        return load_model(
+            model_path,
+            backend_type,
+            runtime_profile,
+            requires_vision
+        );
 #else
         (void)model_path;
         (void)backend_type;
         (void)runtime_profile;
+        (void)requires_vision;
         last_error_ = kLiteRtLmUnavailableReason;
         return false;
 #endif
@@ -3242,6 +3330,7 @@ private:
     std::string loaded_runtime_profile_;
     std::string loaded_executor_backend_;
     std::string loaded_vision_executor_backend_;
+    bool loaded_requires_vision_ = false;
     int loaded_context_tokens_ = 0;
     double loaded_model_size_mb_ = 0.0;
 #endif

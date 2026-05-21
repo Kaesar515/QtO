@@ -5882,7 +5882,9 @@ class AiRuntimeManager
         final profile = _ProfileSnapshot(
           backendType: backend,
           runtimeExecutor:
-              existing?.runtimeExecutor ?? requestedRuntimeExecutor,
+              actualRuntimeExecutor ??
+              existing?.runtimeExecutor ??
+              requestedRuntimeExecutor,
           runtimeProfile: existing?.runtimeProfile ?? profileRuntimeProfile,
           requestedRuntimeExecutor:
               existing?.requestedRuntimeExecutor ?? requestedRuntimeExecutor,
@@ -5978,6 +5980,7 @@ class AiRuntimeManager
       calibrationState: AiCalibrationState.ready,
       performanceMode: performanceMode,
       manualOverrideBackend: decision.manualOverrideBackend,
+      selectedRuntimeExecutor: decision.selectedRuntimeExecutor,
       lastBenchAt: benchAt,
       lastWarmAt: selection.lastWarmAt,
     );
@@ -6368,7 +6371,8 @@ class AiRuntimeManager
       final failedTimingResult = timingResult ?? chatFirstTokenResult;
       return _ProfileSnapshot(
         backendType: backendType,
-        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeExecutor:
+            failedActualRuntimeExecutor ?? requestedRuntimeExecutor,
         runtimeProfile: profileRuntimeProfile,
         requestedRuntimeExecutor: requestedRuntimeExecutor,
         actualRuntimeExecutor: failedActualRuntimeExecutor,
@@ -6449,7 +6453,8 @@ class AiRuntimeManager
     );
     final profile = _ProfileSnapshot(
       backendType: backendType,
-      runtimeExecutor: requestedRuntimeExecutor,
+      runtimeExecutor:
+          successfulActualRuntimeExecutor ?? requestedRuntimeExecutor,
       runtimeProfile: profileRuntimeProfile,
       requestedRuntimeExecutor: requestedRuntimeExecutor,
       actualRuntimeExecutor: successfulActualRuntimeExecutor,
@@ -6551,7 +6556,7 @@ class AiRuntimeManager
     if (!success) {
       final failedProfile = _ProfileSnapshot(
         backendType: backendType,
-        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeExecutor: actualRuntimeExecutor ?? requestedRuntimeExecutor,
         runtimeProfile: runtimeProfileOverride,
         requestedRuntimeExecutor: requestedRuntimeExecutor,
         actualRuntimeExecutor: actualRuntimeExecutor,
@@ -6580,7 +6585,7 @@ class AiRuntimeManager
     if (!benchmarkHasUsableTiming(chatResult)) {
       final invalidProfile = _ProfileSnapshot(
         backendType: backendType,
-        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeExecutor: actualRuntimeExecutor ?? requestedRuntimeExecutor,
         runtimeProfile: runtimeProfileOverride,
         requestedRuntimeExecutor: requestedRuntimeExecutor,
         actualRuntimeExecutor: actualRuntimeExecutor,
@@ -6609,7 +6614,7 @@ class AiRuntimeManager
     if (generatedTokens <= 0) {
       final proxyProfile = _ProfileSnapshot(
         backendType: backendType,
-        runtimeExecutor: requestedRuntimeExecutor,
+        runtimeExecutor: actualRuntimeExecutor ?? requestedRuntimeExecutor,
         runtimeProfile: runtimeProfileOverride,
         requestedRuntimeExecutor: requestedRuntimeExecutor,
         actualRuntimeExecutor: actualRuntimeExecutor,
@@ -6646,7 +6651,7 @@ class AiRuntimeManager
 
     final profile = _ProfileSnapshot(
       backendType: backendType,
-      runtimeExecutor: requestedRuntimeExecutor,
+      runtimeExecutor: actualRuntimeExecutor ?? requestedRuntimeExecutor,
       runtimeProfile: runtimeProfileOverride,
       requestedRuntimeExecutor: requestedRuntimeExecutor,
       actualRuntimeExecutor: actualRuntimeExecutor,
@@ -6848,6 +6853,7 @@ class AiRuntimeManager
           reason:
               '${fallbackBackend.label} stays active because ${manualOverride.label} cannot be used. $blockedReason',
           manualOverrideBackend: null,
+          selectedRuntimeExecutor: null,
         );
       }
       _ProfileSnapshot? overrideProfile;
@@ -6865,6 +6871,9 @@ class AiRuntimeManager
               ? 'Manual override keeps ${manualOverride.label} active for ${performanceMode.label.toLowerCase()}.'
               : 'Manual override keeps ${manualOverride.label} active from the device compatibility check while benchmark timing is still missing.',
           manualOverrideBackend: manualOverride,
+          selectedRuntimeExecutor: _selectedLiteRtExecutorForProfile(
+            overrideProfile,
+          ),
         );
       }
     }
@@ -6878,6 +6887,7 @@ class AiRuntimeManager
             ? cpuFallbackReason
             : 'Using ${fallbackBackend.label} until compatibility data is available.',
         manualOverrideBackend: null,
+        selectedRuntimeExecutor: null,
       );
     }
 
@@ -6895,7 +6905,26 @@ class AiRuntimeManager
               ? '${winner.backendType.label} ranked first for ${performanceMode.label.toLowerCase()} on this device.'
               : '${winner.backendType.label} is already compatible on this device, so auto mode keeps acceleration active even before benchmark timing is saved.',
       manualOverrideBackend: null,
+      selectedRuntimeExecutor: _selectedLiteRtExecutorForProfile(winner),
     );
+  }
+
+  AiLiteRtExecutorPreference? _selectedLiteRtExecutorForProfile(
+    _ProfileSnapshot? profile,
+  ) {
+    if (profile == null ||
+        profile.backendType != AiBackendType.androidLiteRtLm) {
+      return null;
+    }
+    final executor = normalizeLiteRtRuntimeExecutor(
+      profile.actualRuntimeExecutor ??
+          profile.runtimeExecutor ??
+          profile.requestedRuntimeExecutor,
+    );
+    if (executor == null) {
+      return null;
+    }
+    return AiLiteRtExecutorPreferenceX.fromValue(executor);
   }
 
   List<AiBackendType> _rankBackends(
@@ -8322,12 +8351,14 @@ class _AiRuntimeDecision {
     required this.rankedBackends,
     required this.reason,
     required this.manualOverrideBackend,
+    required this.selectedRuntimeExecutor,
   });
 
   final AiBackendType selectedBackend;
   final List<AiBackendType> rankedBackends;
   final String reason;
   final AiBackendType? manualOverrideBackend;
+  final AiLiteRtExecutorPreference? selectedRuntimeExecutor;
 }
 
 class _ScenarioNoteBackendLock {
