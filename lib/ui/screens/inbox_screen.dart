@@ -19,6 +19,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/ai_model_install_prompt.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
@@ -529,6 +530,14 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   }
 
   Future<void> _openChatSheet(BuildContext context, WidgetRef ref) async {
+    final modelReady = await promptForAiModelInstallIfNeeded(
+      context,
+      ref,
+      source: 'chat_open',
+    );
+    if (!modelReady || !context.mounted) {
+      return;
+    }
     final rememberedConversationId = ref.read(
       lastActiveChatConversationIdProvider,
     );

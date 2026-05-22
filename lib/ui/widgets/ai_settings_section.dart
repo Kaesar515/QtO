@@ -14,6 +14,7 @@ import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/model_presentation.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
@@ -2543,11 +2544,7 @@ String _performanceModeLabel(BuildContext context, AiPerformanceMode mode) {
 }
 
 String _formatBytes(int bytes) {
-  final mb = bytes / (1024 * 1024);
-  if (mb >= 1024) {
-    return '${(mb / 1024).toStringAsFixed(1)} GB';
-  }
-  return '${mb.toStringAsFixed(0)} MB';
+  return formatManagedModelSizeGb(bytes);
 }
 
 String _runtimeInstallSourceLabel(String installSource) {

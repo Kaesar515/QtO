@@ -44,7 +44,50 @@ void main() {
     personalScore: null,
   );
 
-  Future<void> pumpStatsScreen(WidgetTester tester) async {
+  const dashboardWithPersonalScore = StatsDashboardData(
+    totalNotes: 17,
+    notesThisWeek: 17,
+    todayTasks: TodayTasksSummary(0, 0),
+    totalTasksCompleted: 0,
+    weeklyTaskCompletionRate: 0,
+    topRoutineStreaks: <RoutineStreak>[],
+    routine7Day: CompletionWindowSummary(
+      completed: 0,
+      expected: 0,
+      label: 'Last 7 days',
+    ),
+    routine30Day: CompletionWindowSummary(
+      completed: 0,
+      expected: 0,
+      label: 'Last 30 days',
+    ),
+    weeklyRoutineProgress: CompletionWindowSummary(
+      completed: 0,
+      expected: 0,
+      label: 'This week',
+    ),
+    heatmap: <RoutineHeatmapCell>[],
+    weeklyTaskProductivity: TaskProductivitySummary(
+      completed: 0,
+      total: 0,
+      overdue: 0,
+    ),
+    insights: <RoutineInsightLine>[
+      RoutineInsightLine(kind: RoutineInsightKind.empty),
+    ],
+    personalScore: PersonalScoreSummary(
+      score: 84,
+      routineRate: 90,
+      taskRate: 75,
+      tasksCompletedToday: 3,
+    ),
+  );
+
+  Future<void> pumpStatsScreen(
+    WidgetTester tester, {
+    StatsDashboardData data = dashboard,
+    bool showPersonalScore = false,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -55,8 +98,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          statsDashboardProvider.overrideWith((ref) async => dashboard),
-          initialShowPersonalScoreProvider.overrideWith((ref) => false),
+          statsDashboardProvider.overrideWith((ref) async => data),
+          initialShowPersonalScoreProvider.overrideWith(
+            (ref) => showPersonalScore,
+          ),
         ],
         child: MaterialApp(
           supportedLocales: AppLocalizations.supportedLocales,
@@ -102,5 +147,27 @@ void main() {
 
     expect(find.text('Insights'), findsNothing);
     expect(find.text('Routine insights will grow here'), findsNothing);
+  });
+
+  testWidgets('stats hides the personal score card when disabled', (
+    tester,
+  ) async {
+    await pumpStatsScreen(
+      tester,
+      data: dashboardWithPersonalScore,
+      showPersonalScore: false,
+    );
+
+    expect(find.text('84/100'), findsNothing);
+  });
+
+  testWidgets('stats shows the personal score card when enabled', (tester) async {
+    await pumpStatsScreen(
+      tester,
+      data: dashboardWithPersonalScore,
+      showPersonalScore: true,
+    );
+
+    expect(find.text('84/100'), findsOneWidget);
   });
 }

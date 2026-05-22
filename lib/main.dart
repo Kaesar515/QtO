@@ -22,6 +22,7 @@ import 'package:mind_flow/database/database_seeder.dart';
 import 'package:mind_flow/router/app_router.dart';
 import 'package:mind_flow/services/task_day_rollover_service.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/ai_model_install_prompt.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/beta_features_preferences.dart';
@@ -290,6 +291,14 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
         await ref
             .read(aiNoteProcessorProvider)
             .recoverInterruptedNoteWork(reason: 'app_start');
+        if (!mounted) {
+          return;
+        }
+        await promptForAiModelInstallIfNeeded(
+          context,
+          ref,
+          source: 'app_open',
+        );
       }());
     });
   }

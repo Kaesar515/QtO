@@ -1851,7 +1851,7 @@ void main() {
 
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
-      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-q4_k_m');
     });
 
     test(
@@ -1908,20 +1908,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      final qwenPath =
-          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
-      final qwenFile = File(qwenPath);
-      await qwenFile.parent.create(recursive: true);
-      final qwenHandle = await qwenFile.open(mode: FileMode.write);
-      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
-      await qwenHandle.close();
+      final ggufPath =
+          '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
+      final ggufFile = File(ggufPath);
+      await ggufFile.parent.create(recursive: true);
+      final ggufHandle = await ggufFile.open(mode: FileMode.write);
+      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
+      await ggufHandle.close();
       await repository.setModelInstalled(
-        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
-        installedPath: qwenPath,
+        installedPath: ggufPath,
         installedAt: DateTime(2026, 5, 21, 9),
       );
-      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -1961,20 +1961,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      final qwenPath =
-          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
-      final qwenFile = File(qwenPath);
-      await qwenFile.parent.create(recursive: true);
-      final qwenHandle = await qwenFile.open(mode: FileMode.write);
-      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
-      await qwenHandle.close();
+      final ggufPath =
+          '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
+      final ggufFile = File(ggufPath);
+      await ggufFile.parent.create(recursive: true);
+      final ggufHandle = await ggufFile.open(mode: FileMode.write);
+      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
+      await ggufHandle.close();
       await repository.setModelInstalled(
-        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
-        installedPath: qwenPath,
+        installedPath: ggufPath,
         installedAt: DateTime(2026, 5, 21, 9),
       );
-      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -2019,20 +2019,20 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
-      final qwenPath =
-          '${tempDir.path}${Platform.pathSeparator}Qwen3.5-0.8B-Q4_K_M.gguf';
-      final qwenFile = File(qwenPath);
-      await qwenFile.parent.create(recursive: true);
-      final qwenHandle = await qwenFile.open(mode: FileMode.write);
-      await qwenHandle.truncate(aiModelExpectedSizes[aiQwen35FallbackModelName]!);
-      await qwenHandle.close();
+      final ggufPath =
+          '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
+      final ggufFile = File(ggufPath);
+      await ggufFile.parent.create(recursive: true);
+      final ggufHandle = await ggufFile.open(mode: FileMode.write);
+      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
+      await ggufHandle.close();
       await repository.setModelInstalled(
-        modelId: 'qwen-3-5-0-8b-q4_k_m',
+        modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
-        installedPath: qwenPath,
+        installedPath: ggufPath,
         installedAt: DateTime(2026, 5, 21, 9),
       );
-      await repository.setActiveModel('qwen-3-5-0-8b-q4_k_m');
+      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
       final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
       final manager = AiRuntimeManager(
         repository: repository,
@@ -2798,7 +2798,7 @@ void main() {
       expect(activeModel!.modelId, 'gemma-4-e2b-it-litert-lm');
     });
 
-    test('installModel verifies Gemma 3 LiteRT-LM from a manual local file',
+    test('installModel downloads Gemma 3 LiteRT-LM into app storage',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_gemma3_litert_local_',
@@ -2818,12 +2818,6 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
-        manualLocalModelDetector: (model) async {
-          if (model.modelId == 'gemma-3-1b-it-litert-lm') {
-            return '/tmp/gemma3-1b-it-int4.litertlm';
-          }
-          return null;
-        },
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2834,9 +2828,13 @@ void main() {
 
       final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
       expect(model, isNotNull);
-      expect(model!.installSource, AiModelInstallSource.manualLocalFile);
+      expect(model!.installSource, AiModelInstallSource.appManagedDownload);
       expect(model.installState, AiModelInstallState.ready);
-      expect(model.installedPath, '/tmp/gemma3-1b-it-int4.litertlm');
+      expect(model.installedPath, isNotNull);
+      expect(
+        model.installedPath!,
+        endsWith('${Platform.pathSeparator}gemma3-1b-it-int4.litertlm'),
+      );
     });
 
     test('initialize repairs an incompatible saved backend for LiteRT-LM',
@@ -3073,7 +3071,7 @@ void main() {
 
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
-      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-q4_k_m');
 
       final reply = await manager.processChat('hello');
       expect(reply, 'chat-ok');
@@ -3082,7 +3080,7 @@ void main() {
         engine.processChatBackendHistory,
         <AiBackendType?>[AiBackendType.llamaCpu],
       );
-      expect(engine.lastProcessChatModelFileName, aiQwen35FallbackModelName);
+      expect(engine.lastProcessChatModelFileName, aiGemma4GgufModelName);
     });
 
     test(
@@ -3142,7 +3140,7 @@ void main() {
       );
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
-      expect(activeModel!.modelId, 'qwen-3-5-0-8b-q4_k_m');
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-q4_k_m');
 
       final reply = await manager.processChat('hello again');
       expect(reply, 'chat-ok');
@@ -3154,7 +3152,7 @@ void main() {
           AiBackendType.llamaCpu,
         ],
       );
-      expect(engine.lastProcessChatModelFileName, aiQwen35FallbackModelName);
+      expect(engine.lastProcessChatModelFileName, aiGemma4GgufModelName);
     });
 
     test('processChat enters a short runtime rest after repeated native session failures',

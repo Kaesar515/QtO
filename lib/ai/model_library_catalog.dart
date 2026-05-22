@@ -54,30 +54,7 @@ class AiManagedModelDefinition {
   }
 }
 
-const aiBundledModelDefinitions = <AiManagedModelDefinition>[
-  AiManagedModelDefinition(
-    modelId: 'qwen-3-5-0-8b-q4_k_m',
-    displayName: aiQwen35FallbackModelLabel,
-    fileName: aiQwen35FallbackModelName,
-    quantization: 'Q4_K_M',
-    runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
-    runtimeFamily: aiRuntimeFamilyLlamaCppGguf,
-    preinstalled: true,
-    defaultActive: false,
-    installSource: AiModelInstallSource.bundledAsset,
-    expectedSizeBytes: 532517120,
-    artifactAssetByBackend: <AiBackendType, String?>{
-      AiBackendType.llamaCpu: null,
-      AiBackendType.llamaVulkan: null,
-      AiBackendType.androidLiteRtLm: null,
-      AiBackendType.androidQnnNpu: null,
-      AiBackendType.iosCoreMlCpuOnly: null,
-      AiBackendType.iosCoreMlCpuGpu: null,
-      AiBackendType.iosCoreMlCpuNe: null,
-      AiBackendType.iosCoreMlAll: null,
-    },
-  ),
-];
+const aiBundledModelDefinitions = <AiManagedModelDefinition>[];
 
 const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
   AiManagedModelDefinition(
@@ -90,9 +67,9 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     preinstalled: false,
     defaultActive: true,
     installSource: AiModelInstallSource.appManagedDownload,
-    expectedSizeBytes: 2583085056,
+    expectedSizeBytes: 2588147712,
     checksum:
-        'sha256:ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
+        'sha256:181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c',
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,
@@ -135,7 +112,7 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     runtimeFamily: aiRuntimeFamilyLiteRtLm,
     preinstalled: false,
     defaultActive: false,
-    installSource: AiModelInstallSource.manualLocalFile,
+    installSource: AiModelInstallSource.appManagedDownload,
     expectedSizeBytes: 584417280,
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,

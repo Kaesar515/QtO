@@ -1,15 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/app_database.dart';
 
 void main() {
   group('defaultAiManagedModelDownloadUriResolver', () {
-    test('returns the LiteRT-LM download uri only for the LiteRT model', () async {
+    test('returns the release download urls for the Pro and Base models', () async {
       final now = DateTime.utc(2026, 5, 3);
-      final liteRtModel = AiManagedModel(
+      final proModel = AiManagedModel(
         modelId: 'gemma-4-e2b-it-litert-lm',
-        displayName: 'Gemma 4 E2B LiteRT-LM',
+        displayName: 'QtO Pro AI',
         modelFileName: 'gemma-4-E2B-it.litertlm',
         quantization: 'LiteRT-LM',
         runtimeCompatibilityVersion: 'phase8-gemma-v4',
@@ -24,30 +26,46 @@ void main() {
         createdAt: now,
         updatedAt: now,
       );
-      final ggufModel = AiManagedModel(
-        modelId: 'gemma-4-e2b-it-q4_k_m',
-        displayName: 'Gemma 4 E2B GGUF',
-        modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
-        quantization: 'Q4_K_M',
+      final baseModel = AiManagedModel(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        displayName: 'QtO Base AI',
+        modelFileName: 'gemma3-1b-it-int4.litertlm',
+        quantization: 'LiteRT-LM',
         runtimeCompatibilityVersion: 'phase8-gemma-v4',
-        installSource: AiModelInstallSource.manualLocalFile,
+        installSource: AiModelInstallSource.appManagedDownload,
         artifactManifestJson: '{}',
-        expectedSizeBytes: 3427873312,
+        expectedSizeBytes: 584417280,
         installState: 'not_downloaded',
-        isActive: true,
+        isActive: false,
         isPreinstalled: false,
         createdAt: now,
         updatedAt: now,
       );
 
-      final liteRtUri = await defaultAiManagedModelDownloadUriResolver(liteRtModel);
-      final ggufUri = await defaultAiManagedModelDownloadUriResolver(ggufModel);
+      final proUri = await defaultAiManagedModelDownloadUriResolver(proModel);
+      final baseUri = await defaultAiManagedModelDownloadUriResolver(baseModel);
 
       expect(
-        liteRtUri?.toString(),
+        proUri?.toString(),
         'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true',
       );
-      expect(ggufUri, isNull);
+      expect(
+        baseUri?.toString(),
+        'https://github.com/Kaesar515/MindFlow/releases/latest/download/gemma3-1b-it-int4.litertlm',
+      );
+    });
+
+    test('release model catalog removes the bundled Qwen path', () {
+      expect(
+        aiKnownModelNames.any((name) => name.toLowerCase().contains('qwen')),
+        isFalse,
+      );
+      expect(
+        aiAllManagedModelDefinitions.any(
+          (definition) => definition.modelId.contains('qwen'),
+        ),
+        isFalse,
+      );
     });
   });
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:path/path.dart' as p;
 
@@ -18,6 +19,7 @@ abstract interface class AiManagedModelDownloader {
 const _gemma4LiteRtLmModelId = 'gemma-4-e2b-it-litert-lm';
 const _gemma4LiteRtLmDownloadUri =
     'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true';
+const _gemma31bLiteRtLmModelId = 'gemma-3-1b-it-litert-lm';
 
 final aiManagedModelDownloadUriResolverProvider =
     Provider<AiManagedModelDownloadUriResolver>((ref) {
@@ -28,6 +30,8 @@ Future<Uri?> defaultAiManagedModelDownloadUriResolver(AiManagedModel model) asyn
   switch (model.modelId) {
     case _gemma4LiteRtLmModelId:
       return Uri.parse(_gemma4LiteRtLmDownloadUri);
+    case _gemma31bLiteRtLmModelId:
+      return Uri.parse(mindFlowGemma31bDownloadUrl);
     default:
       return null;
   }

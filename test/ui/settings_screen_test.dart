@@ -24,7 +24,6 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
-import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/widgets/ai_settings_section.dart';
 
 import '../helpers/overflow_test_guard.dart';
@@ -601,13 +600,13 @@ void main() {
     );
     final liteRtModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-litert-lm',
-      displayName: 'Gemma 4 E2B LiteRT-LM',
+      displayName: 'QtO Pro AI',
       modelFileName: 'gemma-4-E2B-it.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
       installSource: 'app_managed_download',
       artifactManifestJson: '{}',
-      expectedSizeBytes: 2583085056,
+      expectedSizeBytes: 2588147712,
       installState: 'not_downloaded',
       isActive: false,
       isPreinstalled: false,
@@ -686,7 +685,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Gemma 4 E2B LiteRT-LM'), findsOneWidget);
+    expect(find.text('QtO Pro AI'), findsOneWidget);
     expect(find.textContaining('Unsupported in current engine'), findsOneWidget);
   });
 
@@ -709,7 +708,7 @@ void main() {
     );
     final liteRtModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-litert-lm',
-      displayName: 'Gemma 4 E2B LiteRT-LM',
+      displayName: 'QtO Pro AI',
       modelFileName: 'gemma-4-E2B-it.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
@@ -765,7 +764,7 @@ void main() {
         overrides: [
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           currentAiModelLabelProvider.overrideWith(
-            (ref) => 'Gemma 4 E2B LiteRT-LM',
+            (ref) => 'QtO Pro AI',
           ),
           aiRuntimeModelsProvider.overrideWith(
             (ref) => Stream.value(<AiManagedModel>[liteRtModel]),
@@ -862,7 +861,7 @@ void main() {
     );
     final liteRtModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-litert-lm',
-      displayName: 'Gemma 4 E2B LiteRT-LM',
+      displayName: 'QtO Pro AI',
       modelFileName: 'gemma-4-E2B-it.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
@@ -949,7 +948,7 @@ void main() {
         overrides: [
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           currentAiModelLabelProvider.overrideWith(
-            (ref) => 'Gemma 4 E2B LiteRT-LM',
+            (ref) => 'QtO Pro AI',
           ),
           aiRuntimeModelsProvider.overrideWith(
             (ref) => Stream.value(<AiManagedModel>[liteRtModel]),
@@ -1042,7 +1041,7 @@ void main() {
     );
     final activeModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-litert-lm',
-      displayName: 'Gemma 4 E2B LiteRT-LM',
+      displayName: 'QtO Pro AI',
       modelFileName: 'gemma-4-E2B-it.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
@@ -1080,7 +1079,7 @@ void main() {
         overrides: [
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           currentAiModelLabelProvider.overrideWith(
-            (ref) => 'Gemma 4 E2B LiteRT-LM',
+            (ref) => 'QtO Pro AI',
           ),
           aiRuntimeModelsProvider.overrideWith(
             (ref) => Stream.value(<AiManagedModel>[activeModel]),
@@ -1173,7 +1172,7 @@ void main() {
     );
     final liteRtModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-litert-lm',
-      displayName: 'Gemma 4 E2B LiteRT-LM',
+      displayName: 'QtO Pro AI',
       modelFileName: 'gemma-4-E2B-it.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
@@ -1207,11 +1206,11 @@ void main() {
     );
     final gemma3Model = AiManagedModel(
       modelId: 'gemma-3-1b-it-litert-lm',
-      displayName: 'Gemma 3 1B LiteRT-LM',
+      displayName: 'QtO Base AI',
       modelFileName: 'gemma3-1b-it-int4.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
-      installSource: 'manual_local_file',
+      installSource: 'app_managed_download',
       artifactManifestJson: '{}',
       expectedSizeBytes: 584417280,
       installState: 'ready',
@@ -1228,7 +1227,7 @@ void main() {
         overrides: [
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           currentAiModelLabelProvider.overrideWith(
-            (ref) => 'Gemma 4 E2B LiteRT-LM',
+            (ref) => 'QtO Pro AI',
           ),
           aiRuntimeModelsProvider.overrideWith(
             (ref) => Stream.value(<AiManagedModel>[
@@ -1288,13 +1287,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Gemma 4 E2B LiteRT-LM'), findsOneWidget);
-    expect(find.text('Gemma 3 1B LiteRT-LM'), findsOneWidget);
+    expect(find.text('QtO Pro AI'), findsOneWidget);
+    expect(find.text('QtO Base AI'), findsOneWidget);
     expect(find.text('Gemma 4 E2B GGUF'), findsNothing);
   });
 
   testWidgets(
-      'settings screen requires a real manual file before Gemma 3 LiteRT-LM can be used',
+      'settings screen shows Base AI as an app-managed download when it is not ready',
       (
     tester,
   ) async {
@@ -1331,14 +1330,14 @@ void main() {
     );
     final gemma3Model = AiManagedModel(
       modelId: 'gemma-3-1b-it-litert-lm',
-      displayName: 'Gemma 3 1B LiteRT-LM',
+      displayName: 'QtO Base AI',
       modelFileName: 'gemma3-1b-it-int4.litertlm',
       quantization: 'LiteRT-LM',
       runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
-      installSource: 'manual_local_file',
+      installSource: 'app_managed_download',
       artifactManifestJson: '{}',
       expectedSizeBytes: 584417280,
-      installState: 'ready',
+      installState: 'not_downloaded',
       isActive: false,
       isPreinstalled: false,
       installedPath: null,
@@ -1408,17 +1407,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Gemma 3 1B LiteRT-LM'), findsOneWidget);
-    expect(find.textContaining('Experimental manual file'), findsOneWidget);
-    expect(find.textContaining('557 MB'), findsOneWidget);
+    expect(find.text('QtO Base AI'), findsOneWidget);
+    expect(find.textContaining('Ready to download'), findsOneWidget);
+    expect(find.textContaining('0.58 GB'), findsOneWidget);
     expect(
       find.textContaining(
-        'Manual file required. Copy gemma3-1b-it-int4.litertlm into app storage, then tap Verify.',
+        'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
       ),
       findsOneWidget,
     );
     expect(find.text('Use'), findsNothing);
-    expect(find.text('Verify'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
   });
 
   testWidgets('settings screen uses three responsive columns on wide tablets', (
