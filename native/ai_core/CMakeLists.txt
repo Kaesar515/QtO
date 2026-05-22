@@ -34,6 +34,15 @@ set(LLAMA_BUILD_COMMON ON CACHE BOOL "Build common utils library" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "Build examples" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "Build server example" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "Build tests" FORCE)
+set(MINDFLOW_LLAMA_CPP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llama.cpp")
+
+if(NOT EXISTS "${MINDFLOW_LLAMA_CPP_ROOT}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "The llama.cpp submodule is not initialized at ${MINDFLOW_LLAMA_CPP_ROOT}. "
+        "Run `git submodule update --init --recursive native/ai_core/third_party/llama.cpp` "
+        "from the MindFlow repo root before rebuilding native code."
+    )
+endif()
 
 add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
 
