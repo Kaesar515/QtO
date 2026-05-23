@@ -5107,6 +5107,7 @@ class AiRuntimeManager
         continue;
       }
       if (AiModelInstallState.isReady(model.installState) ||
+          AiModelInstallState.isBusy(model.installState) ||
           model.installedPath != null) {
         await repository.setModelInstalled(
           modelId: model.modelId,

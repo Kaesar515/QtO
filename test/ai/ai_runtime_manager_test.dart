@@ -1893,6 +1893,47 @@ void main() {
     });
 
     test(
+        'initialize resets stale downloading state when no managed model file exists',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_stale_download_state_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+      );
+
+      await manager.initialize();
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.installState, AiModelInstallState.notDownloaded);
+      expect(activeModel.installedPath, isNull);
+    });
+
+    test(
         'initialize does not immediately warm or auto-calibrate on first launch',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(

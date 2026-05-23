@@ -81,15 +81,29 @@ if(MINDFLOW_ENABLE_LITERT_LM)
     set(MINDFLOW_LITERT_LM_C_API_LIB
         "${MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR}/liblitert_lm_c_api.so"
     )
+    set(MINDFLOW_ANDROID_STL_SHARED_LIB
+        "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+    )
 
     if(NOT EXISTS "${MINDFLOW_LITERT_LM_C_API_LIB}")
         message(FATAL_ERROR "LiteRT-LM C API library was not found at ${MINDFLOW_LITERT_LM_C_API_LIB}")
+    endif()
+    if(NOT EXISTS "${MINDFLOW_ANDROID_STL_SHARED_LIB}")
+        message(FATAL_ERROR "Android libc++ shared runtime was not found at ${MINDFLOW_ANDROID_STL_SHARED_LIB}")
     endif()
 
     target_include_directories(mindflow_ai PRIVATE
         "${MINDFLOW_LITERT_LM_ROOT}"
         "${MINDFLOW_LITERT_LM_ROOT}/include"
         "${MINDFLOW_LITERT_LM_ROOT}/c"
+    )
+
+    add_custom_target(mindflow_android_stl_runtime ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${MINDFLOW_ANDROID_STL_SHARED_LIB}"
+            "$<TARGET_FILE_DIR:mindflow_ai>/libc++_shared.so"
+        DEPENDS mindflow_ai
+        VERBATIM
     )
 endif()
 

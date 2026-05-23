@@ -2,6 +2,7 @@ param (
     [string]$ABI = "arm64-v8a",
     [switch]$Incremental,
     [switch]$EnableLiteRtLm,
+    [switch]$DisableHexagon,
     [string]$LiteRtLmRoot = "",
     [string]$NativeBuildStamp = "",
     [string]$RuntimeCompatibilityVersion = ""
@@ -990,15 +991,23 @@ try {
     $BuildNinjaPath = Join-Path $ResolvedBuildDir "build.ninja"
 
     $EnableVulkan = $ABI -eq "arm64-v8a"
-    $VulkanLibraryPath = Join-Path $NDK_PATH "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\24\libvulkan.so"
-    $HexagonSdkRoot = Resolve-HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_SDK_ROOT
-    $HexagonToolsRoot = Resolve-HexagonToolsRoot -SdkRoot $HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_TOOLS_ROOT
-    $EnableHexagon = `
-        $ABI -eq "arm64-v8a" -and `
-        -not [string]::IsNullOrWhiteSpace($HexagonSdkRoot) -and `
-        -not [string]::IsNullOrWhiteSpace($HexagonToolsRoot) -and `
-        (Test-Path $HexagonSdkRoot) -and `
-        (Test-Path $HexagonToolsRoot)
+    $AndroidPlatformLevel = if ($ABI -eq "arm64-v8a") { "android-28" } else { "android-24" }
+    $AndroidApiLevelNumber = $AndroidPlatformLevel.Replace("android-", "")
+    $VulkanLibraryPath = Join-Path $NDK_PATH "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\$AndroidApiLevelNumber\libvulkan.so"
+    if ($DisableHexagon) {
+        $HexagonSdkRoot = $null
+        $HexagonToolsRoot = $null
+        $EnableHexagon = $false
+    } else {
+        $HexagonSdkRoot = Resolve-HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_SDK_ROOT
+        $HexagonToolsRoot = Resolve-HexagonToolsRoot -SdkRoot $HexagonSdkRoot -ConfiguredRoot $env:HEXAGON_TOOLS_ROOT
+        $EnableHexagon = `
+            $ABI -eq "arm64-v8a" -and `
+            -not [string]::IsNullOrWhiteSpace($HexagonSdkRoot) -and `
+            -not [string]::IsNullOrWhiteSpace($HexagonToolsRoot) -and `
+            (Test-Path $HexagonSdkRoot) -and `
+            (Test-Path $HexagonToolsRoot)
+    }
 
     Write-Host "Preparing native Android build for $ABI..."
     Write-Host "Native build stamp: $NativeBuildStamp"
@@ -1092,6 +1101,8 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         Write-Host "Hexagon SDK detected. The Android NPU backend will be built."
         Write-Host "HEXAGON_SDK_ROOT = $HexagonSdkRoot"
         Write-Host "HEXAGON_TOOLS_ROOT = $HexagonToolsRoot"
+    } elseif ($DisableHexagon) {
+        Write-Host "Hexagon backend explicitly disabled for this build."
     } else {
         Write-Host "Hexagon SDK not detected. The Android NPU backend will stay disabled in this build."
         Write-Host "Install it with native\\ai_core\\setup_android_qnn_sdk.ps1, or set HEXAGON_SDK_ROOT and HEXAGON_TOOLS_ROOT manually."
@@ -1103,7 +1114,7 @@ Install a Vulkan SDK/header package that provides vulkan/vulkan.hpp, or add thos
         "-S", $ScriptRoot,
         "-B", $ResolvedBuildDir,
         "-DANDROID_ABI=$ABI",
-        "-DANDROID_PLATFORM=android-24",
+        "-DANDROID_PLATFORM=$AndroidPlatformLevel",
         "-DANDROID_USE_LEGACY_TOOLCHAIN_FILE=OFF",
         "-DCMAKE_TOOLCHAIN_FILE=$NDK_PATH\build\cmake\android.toolchain.cmake",
         "-DCMAKE_MAKE_PROGRAM=$NINJA_PATH",

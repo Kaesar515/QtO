@@ -284,9 +284,6 @@ std::string llama_ftype_label_from_value(int64_t file_type) {
         case LLAMA_FTYPE_MOSTLY_BF16:
             label = "BF16";
             break;
-        case LLAMA_FTYPE_MOSTLY_Q1_0:
-            label = "Q1_0";
-            break;
         case LLAMA_FTYPE_MOSTLY_Q4_0:
             label = "Q4_0";
             break;

@@ -82,6 +82,22 @@ function Get-LibraryManifest {
     return $manifest
 }
 
+function Merge-LibraryManifests {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable[]]$Manifests
+    )
+
+    $merged = @{}
+    foreach ($manifest in $Manifests) {
+        foreach ($entry in $manifest.GetEnumerator()) {
+            $merged[$entry.Key] = $entry.Value
+        }
+    }
+
+    return $merged
+}
+
 function Compare-LibraryManifest {
     param(
         [Parameter(Mandatory = $true)]
@@ -282,6 +298,7 @@ $overallFailures = @()
 
 foreach ($abiName in $Abi) {
     $buildDir = Join-Path $ScriptRoot "build-android-$abiName"
+    $expectedPackagedRuntimeDir = Join-Path $buildDir "expected-packaged-runtime-libs"
     $jniLibsDir = Join-Path $ProjectRoot "android\app\src\main\jniLibs\$abiName"
 
     Write-Host ""
@@ -290,6 +307,12 @@ foreach ($abiName in $Abi) {
     Write-Host "  jniLibs   : $jniLibsDir"
 
     $buildManifest = Get-LibraryManifest -RootPath $buildDir
+    if (Test-Path $expectedPackagedRuntimeDir) {
+        $buildManifest = Merge-LibraryManifests @(
+            $buildManifest,
+            (Get-LibraryManifest -RootPath $expectedPackagedRuntimeDir)
+        )
+    }
     $packagedManifest = Get-LibraryManifest -RootPath $jniLibsDir
     $manifestAbi = $manifest.abis.$abiName
     if ($null -eq $manifestAbi) {
