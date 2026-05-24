@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
@@ -66,12 +67,11 @@ class AiSettingsSection extends ConsumerWidget {
             eventsAsync.valueOrNull ?? const <AiRuntimeEventRecord>[];
         final latestBenchmarkEvent = _latestBenchmarkEvent(events);
         final workStatus = workStatusAsync.valueOrNull;
-        final runtimeControlStatus =
-            runtimeControlStatusAsync.valueOrNull ??
-                const AiRuntimeControlStatus(
-                  residency: AiRuntimeResidency.unloaded,
-                  backgroundQueuePaused: false,
-                );
+        final runtimeControlStatus = runtimeControlStatusAsync.valueOrNull ??
+            const AiRuntimeControlStatus(
+              residency: AiRuntimeResidency.unloaded,
+              backgroundQueuePaused: false,
+            );
         final androidBackendPlan = androidBackendPlanAsync.valueOrNull;
         final nativeRuntimeInfo = runtimeManager.nativeRuntimeInfo();
         final backendModelId = activeModel?.modelId ??
@@ -102,7 +102,8 @@ class AiSettingsSection extends ConsumerWidget {
                     profile.requestedRuntimeExecutor,
                   ) ??
                   normalizeLiteRtRuntimeExecutor(profile.actualRuntimeExecutor);
-          if (executor != null && !liteRtProfilesByExecutor.containsKey(executor)) {
+          if (executor != null &&
+              !liteRtProfilesByExecutor.containsKey(executor)) {
             liteRtProfilesByExecutor[executor] = profile;
           }
         }
@@ -136,14 +137,14 @@ class AiSettingsSection extends ConsumerWidget {
         final calibrationState = selection == null
             ? AiCalibrationState.neverRun
             : AiCalibrationState.fromValue(selection.calibrationState);
-          final activeRuntimeFamily = activeModel == null
-              ? null
-              : runtimeFamilyForModelIdOrThrow(activeModel.modelId);
-          final liteRtDeepBenchmarkDisabled =
-              activeRuntimeFamily == aiRuntimeFamilyLiteRtLm;
+        final activeRuntimeFamily = activeModel == null
+            ? null
+            : runtimeFamilyForModelIdOrThrow(activeModel.modelId);
+        final liteRtDeepBenchmarkDisabled =
+            activeRuntimeFamily == aiRuntimeFamilyLiteRtLm;
         final liteRtExecutorPreference =
-              activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
-                  ? AiLiteRtExecutorPreferenceX.fromValue(
+            activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
+                ? AiLiteRtExecutorPreferenceX.fromValue(
                     selection?.selectedRuntimeExecutor,
                   )
                 : null;
@@ -184,9 +185,9 @@ class AiSettingsSection extends ConsumerWidget {
                 title: localizedText(
                   context,
                   en: 'Device Acceleration',
-                  ar: 'تسريع الجهاز',
-                  de: 'Gerätebeschleunigung',
-                  ru: 'Ускорение устройства',
+                  ar: 'ØªØ³Ø±ÙŠØ¹ Ø§Ù„Ø¬Ù‡Ø§Ø²',
+                  de: 'GerÃ¤tebeschleunigung',
+                  ru: 'Ð£ÑÐºÐ¾Ñ€ÐµÐ½Ð¸Ðµ ÑƒÑÑ‚Ñ€Ð¾Ð¹ÑÑ‚Ð²Ð°',
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,9 +208,9 @@ class AiSettingsSection extends ConsumerWidget {
                           localizedText(
                             context,
                             en: 'View acceleration details',
-                            ar: 'عرض تفاصيل التسريع',
+                            ar: 'Ø¹Ø±Ø¶ ØªÙØ§ØµÙŠÙ„ Ø§Ù„ØªØ³Ø±ÙŠØ¹',
                             de: 'Beschleunigungsdetails anzeigen',
-                            ru: 'Показать детали ускорения',
+                            ru: 'ÐŸÐ¾ÐºÐ°Ð·Ð°Ñ‚ÑŒ Ð´ÐµÑ‚Ð°Ð»Ð¸ ÑƒÑÐºÐ¾Ñ€ÐµÐ½Ð¸Ñ',
                           ),
                         ),
                         children: [
@@ -218,9 +219,9 @@ class AiSettingsSection extends ConsumerWidget {
                             localizedText(
                               context,
                               en: 'Detected GPU family: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
-                              ar: 'فئة المعالج الرسومي المكتشفة: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                              ar: 'ÙØ¦Ø© Ø§Ù„Ù…Ø¹Ø§Ù„Ø¬ Ø§Ù„Ø±Ø³ÙˆÙ…ÙŠ Ø§Ù„Ù…ÙƒØªØ´ÙØ©: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
                               de: 'Erkannte GPU-Familie: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
-                              ru: 'Обнаруженное семейство GPU: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
+                              ru: 'ÐžÐ±Ð½Ð°Ñ€ÑƒÐ¶ÐµÐ½Ð½Ð¾Ðµ ÑÐµÐ¼ÐµÐ¹ÑÑ‚Ð²Ð¾ GPU: ${androidGpuFamilyLabel(androidBackendPlan.gpuFamily)}',
                             ),
                             style: theme.textTheme.bodySmall,
                           ),
@@ -229,9 +230,9 @@ class AiSettingsSection extends ConsumerWidget {
                             localizedText(
                               context,
                               en: 'Recommended backend: ${androidBackendPlan.preferredBackend.label}',
-                              ar: 'الواجهة الموصى بها: ${androidBackendPlan.preferredBackend.label}',
+                              ar: 'Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ø§Ù„Ù…ÙˆØµÙ‰ Ø¨Ù‡Ø§: ${androidBackendPlan.preferredBackend.label}',
                               de: 'Empfohlenes Backend: ${androidBackendPlan.preferredBackend.label}',
-                              ru: 'Рекомендуемый бэкенд: ${androidBackendPlan.preferredBackend.label}',
+                              ru: 'Ð ÐµÐºÐ¾Ð¼ÐµÐ½Ð´ÑƒÐµÐ¼Ñ‹Ð¹ Ð±ÑÐºÐµÐ½Ð´: ${androidBackendPlan.preferredBackend.label}',
                             ),
                             style: theme.textTheme.bodySmall,
                           ),
@@ -240,9 +241,9 @@ class AiSettingsSection extends ConsumerWidget {
                             localizedText(
                               context,
                               en: 'Driver / API: ${androidBackendPlan.driverApiLabel}',
-                              ar: 'برنامج التشغيل / الواجهة: ${androidBackendPlan.driverApiLabel}',
+                              ar: 'Ø¨Ø±Ù†Ø§Ù…Ø¬ Ø§Ù„ØªØ´ØºÙŠÙ„ / Ø§Ù„ÙˆØ§Ø¬Ù‡Ø©: ${androidBackendPlan.driverApiLabel}',
                               de: 'Treiber / API: ${androidBackendPlan.driverApiLabel}',
-                              ru: 'Драйвер / API: ${androidBackendPlan.driverApiLabel}',
+                              ru: 'Ð”Ñ€Ð°Ð¹Ð²ÐµÑ€ / API: ${androidBackendPlan.driverApiLabel}',
                             ),
                             style: theme.textTheme.bodySmall,
                           ),
@@ -256,9 +257,9 @@ class AiSettingsSection extends ConsumerWidget {
                             localizedText(
                               context,
                               en: 'GPU path: ${androidBackendPlan.vulkanStatus}',
-                              ar: 'مسار المعالج الرسومي: ${androidBackendPlan.vulkanStatus}',
+                              ar: 'Ù…Ø³Ø§Ø± Ø§Ù„Ù…Ø¹Ø§Ù„Ø¬ Ø§Ù„Ø±Ø³ÙˆÙ…ÙŠ: ${androidBackendPlan.vulkanStatus}',
                               de: 'GPU-Pfad: ${androidBackendPlan.vulkanStatus}',
-                              ru: 'Путь GPU: ${androidBackendPlan.vulkanStatus}',
+                              ru: 'ÐŸÑƒÑ‚ÑŒ GPU: ${androidBackendPlan.vulkanStatus}',
                             ),
                             style: theme.textTheme.bodySmall,
                           ),
@@ -267,9 +268,9 @@ class AiSettingsSection extends ConsumerWidget {
                             localizedText(
                               context,
                               en: 'NPU path: ${androidBackendPlan.qnnStatus}',
-                              ar: 'مسار وحدة المعالجة العصبية: ${androidBackendPlan.qnnStatus}',
+                              ar: 'Ù…Ø³Ø§Ø± ÙˆØ­Ø¯Ø© Ø§Ù„Ù…Ø¹Ø§Ù„Ø¬Ø© Ø§Ù„Ø¹ØµØ¨ÙŠØ©: ${androidBackendPlan.qnnStatus}',
                               de: 'NPU-Pfad: ${androidBackendPlan.qnnStatus}',
-                              ru: 'Путь NPU: ${androidBackendPlan.qnnStatus}',
+                              ru: 'ÐŸÑƒÑ‚ÑŒ NPU: ${androidBackendPlan.qnnStatus}',
                             ),
                             style: theme.textTheme.bodySmall,
                           ),
@@ -285,9 +286,9 @@ class AiSettingsSection extends ConsumerWidget {
               title: localizedText(
                 context,
                 en: 'Models',
-                ar: 'النماذج',
+                ar: 'Ø§Ù„Ù†Ù…Ø§Ø°Ø¬',
                 de: 'Modelle',
-                ru: 'Модели',
+                ru: 'ÐœÐ¾Ð´ÐµÐ»Ð¸',
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -296,9 +297,9 @@ class AiSettingsSection extends ConsumerWidget {
                     localizedText(
                       context,
                       en: 'The active local model depends on what this phone can verify. Faster backends stay active only after runtime checks pass.',
-                      ar: 'Gemma 4 E2B هو النموذج المحلي النشط. تظهر المسارات الأسرع فقط بعد أن يتحقق هذا الهاتف منها.',
-                      de: 'Gemma 4 E2B ist das aktive lokale Modell. Schnellere Backends erscheinen erst, wenn dieses Gerät sie bestätigt.',
-                      ru: 'Gemma 4 E2B — активная локальная модель. Более быстрые пути появятся только после проверки на этом устройстве.',
+                      ar: 'Gemma 4 E2B Ù‡Ùˆ Ø§Ù„Ù†Ù…ÙˆØ°Ø¬ Ø§Ù„Ù…Ø­Ù„ÙŠ Ø§Ù„Ù†Ø´Ø·. ØªØ¸Ù‡Ø± Ø§Ù„Ù…Ø³Ø§Ø±Ø§Øª Ø§Ù„Ø£Ø³Ø±Ø¹ ÙÙ‚Ø· Ø¨Ø¹Ø¯ Ø£Ù† ÙŠØªØ­Ù‚Ù‚ Ù‡Ø°Ø§ Ø§Ù„Ù‡Ø§ØªÙ Ù…Ù†Ù‡Ø§.',
+                      de: 'Gemma 4 E2B ist das aktive lokale Modell. Schnellere Backends erscheinen erst, wenn dieses GerÃ¤t sie bestÃ¤tigt.',
+                      ru: 'Gemma 4 E2B â€” Ð°ÐºÑ‚Ð¸Ð²Ð½Ð°Ñ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ð°Ñ Ð¼Ð¾Ð´ÐµÐ»ÑŒ. Ð‘Ð¾Ð»ÐµÐµ Ð±Ñ‹ÑÑ‚Ñ€Ñ‹Ðµ Ð¿ÑƒÑ‚Ð¸ Ð¿Ð¾ÑÐ²ÑÑ‚ÑÑ Ñ‚Ð¾Ð»ÑŒÐºÐ¾ Ð¿Ð¾ÑÐ»Ðµ Ð¿Ñ€Ð¾Ð²ÐµÑ€ÐºÐ¸ Ð½Ð° ÑÑ‚Ð¾Ð¼ ÑƒÑÑ‚Ñ€Ð¾Ð¹ÑÑ‚Ð²Ðµ.',
                     ),
                     style: theme.textTheme.bodySmall,
                   ),
@@ -314,8 +315,13 @@ class AiSettingsSection extends ConsumerWidget {
                       );
                       final hasInstalledPath =
                           model.installedPath?.trim().isNotEmpty ?? false;
-                      final needsManualVerification =
-                          model.installSource ==
+                      final hasPartialDownload =
+                          (model.downloadedBytes ?? 0) > 0;
+                      final hasConfiguredAppManagedSource =
+                          model.installSource !=
+                                  AiModelInstallSource.appManagedDownload ||
+                              aiManagedModelHasConfiguredDownloadSource(model);
+                      final needsManualVerification = model.installSource ==
                               AiModelInstallSource.manualLocalFile &&
                           !hasInstalledPath;
                       final canActivateModel = unsupportedReason == null &&
@@ -325,7 +331,8 @@ class AiSettingsSection extends ConsumerWidget {
                                     model.installState,
                                   ) &&
                                   (model.installSource !=
-                                          AiModelInstallSource.manualLocalFile ||
+                                          AiModelInstallSource
+                                              .manualLocalFile ||
                                       hasInstalledPath)));
                       return _ModelTile(
                         model: model,
@@ -340,6 +347,7 @@ class AiSettingsSection extends ConsumerWidget {
                                 ),
                         onInstall: unsupportedReason == null &&
                                 !model.isPreinstalled &&
+                                hasConfiguredAppManagedSource &&
                                 (!AiModelInstallState.isReady(
                                       model.installState,
                                     ) ||
@@ -356,12 +364,16 @@ class AiSettingsSection extends ConsumerWidget {
                                       : model.installSource ==
                                               AiModelInstallSource
                                                   .appManagedDownload
-                                          ? 'Downloading ${model.displayName} into app storage...'
+                                          ? null
                                           : 'Installing ${model.displayName} from the local app package...',
                                   successMessage: model.installSource ==
                                           AiModelInstallSource.manualLocalFile
                                       ? '${model.displayName} is ready.'
-                                      : '${model.displayName} installed.',
+                                      : model.installSource ==
+                                              AiModelInstallSource
+                                                  .appManagedDownload
+                                          ? null
+                                          : '${model.displayName} installed.',
                                 )
                             : null,
                         onActivate: canActivateModel
@@ -378,8 +390,22 @@ class AiSettingsSection extends ConsumerWidget {
                                 )
                             : null,
                         onRemove: (!model.isPreinstalled &&
-                                !model.isActive &&
-                                AiModelInstallState.isReady(model.installState))
+                                !(model.isActive &&
+                                    AiModelInstallState.isReady(
+                                      model.installState,
+                                    )) &&
+                                (AiModelInstallState.isReady(
+                                      model.installState,
+                                    ) ||
+                                    hasPartialDownload ||
+                                    (model.installSource ==
+                                            AiModelInstallSource
+                                                .appManagedDownload &&
+                                        (model.installState ==
+                                                AiModelInstallState.failed ||
+                                            AiModelInstallState.isBusy(
+                                              model.installState,
+                                            )))))
                             ? () => _runAction(
                                   context,
                                   () => ref
@@ -401,9 +427,9 @@ class AiSettingsSection extends ConsumerWidget {
               title: localizedText(
                 context,
                 en: 'Performance Mode',
-                ar: 'وضع الأداء',
+                ar: 'ÙˆØ¶Ø¹ Ø§Ù„Ø£Ø¯Ø§Ø¡',
                 de: 'Leistungsmodus',
-                ru: 'Режим производительности',
+                ru: 'Ð ÐµÐ¶Ð¸Ð¼ Ð¿Ñ€Ð¾Ð¸Ð·Ð²Ð¾Ð´Ð¸Ñ‚ÐµÐ»ÑŒÐ½Ð¾ÑÑ‚Ð¸',
               ),
               child: Wrap(
                 spacing: 8,
@@ -421,16 +447,16 @@ class AiSettingsSection extends ConsumerWidget {
                           pendingMessage: localizedText(
                             context,
                             en: 'Applying ${_performanceModeLabel(context, mode).toLowerCase()} mode...',
-                            ar: 'جارٍ تطبيق وضع ${_performanceModeLabel(context, mode)}...',
+                            ar: 'Ø¬Ø§Ø±Ù ØªØ·Ø¨ÙŠÙ‚ ÙˆØ¶Ø¹ ${_performanceModeLabel(context, mode)}...',
                             de: 'Modus ${_performanceModeLabel(context, mode)} wird angewendet...',
-                            ru: 'Применяется режим ${_performanceModeLabel(context, mode)}...',
+                            ru: 'ÐŸÑ€Ð¸Ð¼ÐµÐ½ÑÐµÑ‚ÑÑ Ñ€ÐµÐ¶Ð¸Ð¼ ${_performanceModeLabel(context, mode)}...',
                           ),
                           successMessage: localizedText(
                             context,
                             en: '${_performanceModeLabel(context, mode)} selected.',
-                            ar: 'تم اختيار ${_performanceModeLabel(context, mode)}.',
-                            de: '${_performanceModeLabel(context, mode)} ausgewählt.',
-                            ru: 'Выбран режим ${_performanceModeLabel(context, mode)}.',
+                            ar: 'ØªÙ… Ø§Ø®ØªÙŠØ§Ø± ${_performanceModeLabel(context, mode)}.',
+                            de: '${_performanceModeLabel(context, mode)} ausgewÃ¤hlt.',
+                            ru: 'Ð’Ñ‹Ð±Ñ€Ð°Ð½ Ñ€ÐµÐ¶Ð¸Ð¼ ${_performanceModeLabel(context, mode)}.',
                           ),
                         ),
                       ),
@@ -592,7 +618,8 @@ class AiSettingsSection extends ConsumerWidget {
                             );
                           },
                           icon: Icon(
-                            _runtimeActionIcon(runtimeControlPresentation.action),
+                            _runtimeActionIcon(
+                                runtimeControlPresentation.action),
                           ),
                           label: Text(
                             _runtimeActionLabelForSettings(
@@ -618,48 +645,48 @@ class AiSettingsSection extends ConsumerWidget {
                         ),
                         child: const Text('Run backend check'),
                       ),
-                        FilledButton.tonalIcon(
-                          onPressed: () => _runAction(
-                                    context,
-                                    () async {
-                                      await ref
-                                          .read(aiRuntimeManagerProvider)
-                                          .runSpeedBenchmarkNow();
-                                      ref.invalidate(
-                                        aiRuntimeAndroidBackendPlanProvider,
-                                      );
-                                    },
-                                    pendingMessage:
-                                        'Running the quick speed benchmark with the shortened practical chat/note cases...',
-                                    successMessage:
-                                        'Quick speed benchmark finished. Shortened timing rows were refreshed below when available.',
-                                    allowDismissWhileRunning: true,
-                                  ),
-                          icon: const Icon(Icons.speed_rounded),
-                          label: const Text('Run speed benchmark'),
+                      FilledButton.tonalIcon(
+                        onPressed: () => _runAction(
+                          context,
+                          () async {
+                            await ref
+                                .read(aiRuntimeManagerProvider)
+                                .runSpeedBenchmarkNow();
+                            ref.invalidate(
+                              aiRuntimeAndroidBackendPlanProvider,
+                            );
+                          },
+                          pendingMessage:
+                              'Running the quick speed benchmark with the shortened practical chat/note cases...',
+                          successMessage:
+                              'Quick speed benchmark finished. Shortened timing rows were refreshed below when available.',
+                          allowDismissWhileRunning: true,
                         ),
-                        OutlinedButton.icon(
-                          onPressed: liteRtDeepBenchmarkDisabled
-                              ? null
-                              : () => _runAction(
-                                    context,
-                                    () async {
-                                      await ref
-                                          .read(aiRuntimeManagerProvider)
-                                          .runDeepBenchmarkNow();
-                                      ref.invalidate(
-                                        aiRuntimeAndroidBackendPlanProvider,
-                                      );
-                                    },
-                                    pendingMessage:
-                                        'Running the deep benchmark with the extended note/chat cases for investigation...',
-                                    successMessage:
-                                        'Deep benchmark finished. Extended timing rows were refreshed below when available.',
-                                    allowDismissWhileRunning: true,
-                                  ),
-                          icon: const Icon(Icons.science_rounded),
-                          label: const Text('Run deep benchmark'),
-                        ),
+                        icon: const Icon(Icons.speed_rounded),
+                        label: const Text('Run speed benchmark'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: liteRtDeepBenchmarkDisabled
+                            ? null
+                            : () => _runAction(
+                                  context,
+                                  () async {
+                                    await ref
+                                        .read(aiRuntimeManagerProvider)
+                                        .runDeepBenchmarkNow();
+                                    ref.invalidate(
+                                      aiRuntimeAndroidBackendPlanProvider,
+                                    );
+                                  },
+                                  pendingMessage:
+                                      'Running the deep benchmark with the extended note/chat cases for investigation...',
+                                  successMessage:
+                                      'Deep benchmark finished. Extended timing rows were refreshed below when available.',
+                                  allowDismissWhileRunning: true,
+                                ),
+                        icon: const Icon(Icons.science_rounded),
+                        label: const Text('Run deep benchmark'),
+                      ),
                       OutlinedButton(
                         onPressed: () => _runAction(
                           context,
@@ -755,26 +782,22 @@ class AiSettingsSection extends ConsumerWidget {
                           _LiteRtExecutorBenchmarkTile(
                             label: 'LiteRT CPU',
                             record: liteRtProfilesByExecutor['cpu'],
-                            isSelected:
-                                liteRtExecutorPreference ==
+                            isSelected: liteRtExecutorPreference ==
                                 AiLiteRtExecutorPreference.cpu,
-                            isBest:
-                                bestBenchmarkProfile?.runtimeExecutor == 'cpu' ||
-                                bestBenchmarkProfile
-                                        ?.actualRuntimeExecutor ==
+                            isBest: bestBenchmarkProfile?.runtimeExecutor ==
+                                    'cpu' ||
+                                bestBenchmarkProfile?.actualRuntimeExecutor ==
                                     'cpu',
                           ),
                           const SizedBox(height: 8),
                           _LiteRtExecutorBenchmarkTile(
                             label: 'LiteRT GPU',
                             record: liteRtProfilesByExecutor['gpu'],
-                            isSelected:
-                                liteRtExecutorPreference ==
+                            isSelected: liteRtExecutorPreference ==
                                 AiLiteRtExecutorPreference.gpu,
-                            isBest:
-                                bestBenchmarkProfile?.runtimeExecutor == 'gpu' ||
-                                bestBenchmarkProfile
-                                        ?.actualRuntimeExecutor ==
+                            isBest: bestBenchmarkProfile?.runtimeExecutor ==
+                                    'gpu' ||
+                                bestBenchmarkProfile?.actualRuntimeExecutor ==
                                     'gpu',
                           ),
                         ] else ...[
@@ -810,9 +833,9 @@ class AiSettingsSection extends ConsumerWidget {
           localizedText(
             context,
             en: 'AI settings are still preparing. Open this page again in a moment if the runtime is still starting.\n\n$error',
-            ar: 'إعدادات الذكاء ما زالت قيد التجهيز. افتح هذه الصفحة مرة أخرى بعد لحظة إذا كان المحرك ما يزال يبدأ.\n\n$error',
-            de: 'Die KI-Einstellungen werden noch vorbereitet. Öffne diese Seite in einem Moment erneut, falls die Laufzeit noch startet.\n\n$error',
-            ru: 'Настройки ИИ ещё подготавливаются. Откройте эту страницу чуть позже, если среда выполнения всё ещё запускается.\n\n$error',
+            ar: 'Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª Ø§Ù„Ø°ÙƒØ§Ø¡ Ù…Ø§ Ø²Ø§Ù„Øª Ù‚ÙŠØ¯ Ø§Ù„ØªØ¬Ù‡ÙŠØ². Ø§ÙØªØ­ Ù‡Ø°Ù‡ Ø§Ù„ØµÙØ­Ø© Ù…Ø±Ø© Ø£Ø®Ø±Ù‰ Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø© Ø¥Ø°Ø§ ÙƒØ§Ù† Ø§Ù„Ù…Ø­Ø±Ùƒ Ù…Ø§ ÙŠØ²Ø§Ù„ ÙŠØ¨Ø¯Ø£.\n\n$error',
+            de: 'Die KI-Einstellungen werden noch vorbereitet. Ã–ffne diese Seite in einem Moment erneut, falls die Laufzeit noch startet.\n\n$error',
+            ru: 'ÐÐ°ÑÑ‚Ñ€Ð¾Ð¹ÐºÐ¸ Ð˜Ð˜ ÐµÑ‰Ñ‘ Ð¿Ð¾Ð´Ð³Ð¾Ñ‚Ð°Ð²Ð»Ð¸Ð²Ð°ÑŽÑ‚ÑÑ. ÐžÑ‚ÐºÑ€Ð¾Ð¹Ñ‚Ðµ ÑÑ‚Ñƒ ÑÑ‚Ñ€Ð°Ð½Ð¸Ñ†Ñƒ Ñ‡ÑƒÑ‚ÑŒ Ð¿Ð¾Ð·Ð¶Ðµ, ÐµÑÐ»Ð¸ ÑÑ€ÐµÐ´Ð° Ð²Ñ‹Ð¿Ð¾Ð»Ð½ÐµÐ½Ð¸Ñ Ð²ÑÑ‘ ÐµÑ‰Ñ‘ Ð·Ð°Ð¿ÑƒÑÐºÐ°ÐµÑ‚ÑÑ.\n\n$error',
           ),
         ),
       ),
@@ -1047,7 +1070,7 @@ class AiSettingsSection extends ConsumerWidget {
   Future<void> _runAction(
     BuildContext context,
     Future<void> Function() action, {
-    required String successMessage,
+    String? successMessage,
     String? pendingMessage,
     bool allowDismissWhileRunning = false,
   }) async {
@@ -1093,7 +1116,7 @@ class AiSettingsSection extends ConsumerWidget {
       if (loadingShown && dialogStillOpen && context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
       }
-      if (context.mounted) {
+      if (context.mounted && successMessage != null) {
         AppTopNotification.show(
           context,
           message: successMessage,
@@ -1113,7 +1136,6 @@ class AiSettingsSection extends ConsumerWidget {
       }
     }
   }
-
 }
 
 String _runtimeActionLabelForSettings(
@@ -1127,16 +1149,16 @@ String _runtimeActionLabelForSettings(
     AiRuntimeControlAction.load => localizedText(
         context,
         en: 'Load AI runtime',
-        ar: 'تحميل محرك الذكاء',
+        ar: 'ØªØ­Ù…ÙŠÙ„ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡',
         de: 'KI-Laufzeit laden',
-        ru: 'Загрузить среду ИИ',
+        ru: 'Ð—Ð°Ð³Ñ€ÑƒÐ·Ð¸Ñ‚ÑŒ ÑÑ€ÐµÐ´Ñƒ Ð˜Ð˜',
       ),
     AiRuntimeControlAction.unload => localizedText(
         context,
         en: 'Unload AI runtime',
-        ar: 'إخراج محرك الذكاء',
+        ar: 'Ø¥Ø®Ø±Ø§Ø¬ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡',
         de: 'KI-Laufzeit entladen',
-        ru: 'Выгрузить среду ИИ',
+        ru: 'Ð’Ñ‹Ð³Ñ€ÑƒÐ·Ð¸Ñ‚ÑŒ ÑÑ€ÐµÐ´Ñƒ Ð˜Ð˜',
       ),
     _ => localizedAiRuntimeActionLabel(context, presentation.action),
   };
@@ -1150,37 +1172,37 @@ String _runtimeActionPendingMessage(
     AiRuntimeControlAction.load => localizedText(
         context,
         en: 'Loading the current AI runtime...',
-        ar: 'جارٍ تحميل محرك الذكاء الحالي...',
+        ar: 'Ø¬Ø§Ø±Ù ØªØ­Ù…ÙŠÙ„ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø­Ø§Ù„ÙŠ...',
         de: 'Aktuelle KI-Laufzeit wird geladen...',
-        ru: 'Загрузка текущей среды ИИ...',
+        ru: 'Ð—Ð°Ð³Ñ€ÑƒÐ·ÐºÐ° Ñ‚ÐµÐºÑƒÑ‰ÐµÐ¹ ÑÑ€ÐµÐ´Ñ‹ Ð˜Ð˜...',
       ),
     AiRuntimeControlAction.unload => localizedText(
         context,
         en: 'Unloading the current AI runtime...',
-        ar: 'جارٍ إخراج محرك الذكاء الحالي...',
+        ar: 'Ø¬Ø§Ø±Ù Ø¥Ø®Ø±Ø§Ø¬ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø­Ø§Ù„ÙŠ...',
         de: 'Aktuelle KI-Laufzeit wird entladen...',
-        ru: 'Выгрузка текущей среды ИИ...',
+        ru: 'Ð’Ñ‹Ð³Ñ€ÑƒÐ·ÐºÐ° Ñ‚ÐµÐºÑƒÑ‰ÐµÐ¹ ÑÑ€ÐµÐ´Ñ‹ Ð˜Ð˜...',
       ),
     AiRuntimeControlAction.pauseQueue => localizedText(
         context,
         en: 'Pausing background AI after the current note finishes...',
-        ar: 'سيتم إيقاف الذكاء الخلفي بعد انتهاء الملاحظة الحالية...',
+        ar: 'Ø³ÙŠØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø®Ù„ÙÙŠ Ø¨Ø¹Ø¯ Ø§Ù†ØªÙ‡Ø§Ø¡ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø© Ø§Ù„Ø­Ø§Ù„ÙŠØ©...',
         de: 'Hintergrund-KI wird nach der aktuellen Notiz pausiert...',
-        ru: 'Фоновый ИИ будет приостановлен после текущей заметки...',
+        ru: 'Ð¤Ð¾Ð½Ð¾Ð²Ñ‹Ð¹ Ð˜Ð˜ Ð±ÑƒÐ´ÐµÑ‚ Ð¿Ñ€Ð¸Ð¾ÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½ Ð¿Ð¾ÑÐ»Ðµ Ñ‚ÐµÐºÑƒÑ‰ÐµÐ¹ Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸...',
       ),
     AiRuntimeControlAction.resumeQueue => localizedText(
         context,
         en: 'Resuming the background AI queue...',
-        ar: 'جارٍ استئناف قائمة الذكاء الخلفية...',
+        ar: 'Ø¬Ø§Ø±Ù Ø§Ø³ØªØ¦Ù†Ø§Ù Ù‚Ø§Ø¦Ù…Ø© Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø®Ù„ÙÙŠØ©...',
         de: 'Hintergrund-KI-Warteschlange wird fortgesetzt...',
-        ru: 'Возобновление фоновой очереди ИИ...',
+        ru: 'Ð’Ð¾Ð·Ð¾Ð±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¸Ðµ Ñ„Ð¾Ð½Ð¾Ð²Ð¾Ð¹ Ð¾Ñ‡ÐµÑ€ÐµÐ´Ð¸ Ð˜Ð˜...',
       ),
     AiRuntimeControlAction.none => localizedText(
         context,
         en: 'Updating AI runtime control...',
-        ar: 'جارٍ تحديث التحكم في محرك الذكاء...',
+        ar: 'Ø¬Ø§Ø±Ù ØªØ­Ø¯ÙŠØ« Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡...',
         de: 'KI-Laufzeitsteuerung wird aktualisiert...',
-        ru: 'Обновление управления средой ИИ...',
+        ru: 'ÐžÐ±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¸Ðµ ÑƒÐ¿Ñ€Ð°Ð²Ð»ÐµÐ½Ð¸Ñ ÑÑ€ÐµÐ´Ð¾Ð¹ Ð˜Ð˜...',
       ),
   };
 }
@@ -1193,37 +1215,37 @@ String _runtimeActionSuccessMessage(
     AiRuntimeControlAction.load => localizedText(
         context,
         en: 'AI runtime loaded.',
-        ar: 'تم تحميل محرك الذكاء.',
+        ar: 'ØªÙ… ØªØ­Ù…ÙŠÙ„ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡.',
         de: 'KI-Laufzeit geladen.',
-        ru: 'Среда ИИ загружена.',
+        ru: 'Ð¡Ñ€ÐµÐ´Ð° Ð˜Ð˜ Ð·Ð°Ð³Ñ€ÑƒÐ¶ÐµÐ½Ð°.',
       ),
     AiRuntimeControlAction.unload => localizedText(
         context,
         en: 'AI runtime unloaded.',
-        ar: 'تم إخراج محرك الذكاء.',
+        ar: 'ØªÙ… Ø¥Ø®Ø±Ø§Ø¬ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡.',
         de: 'KI-Laufzeit entladen.',
-        ru: 'Среда ИИ выгружена.',
+        ru: 'Ð¡Ñ€ÐµÐ´Ð° Ð˜Ð˜ Ð²Ñ‹Ð³Ñ€ÑƒÐ¶ÐµÐ½Ð°.',
       ),
     AiRuntimeControlAction.pauseQueue => localizedText(
         context,
         en: 'Background AI will pause after the current note.',
-        ar: 'سيتوقف الذكاء الخلفي بعد الملاحظة الحالية.',
+        ar: 'Ø³ÙŠØªÙˆÙ‚Ù Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø®Ù„ÙÙŠ Ø¨Ø¹Ø¯ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø© Ø§Ù„Ø­Ø§Ù„ÙŠØ©.',
         de: 'Hintergrund-KI pausiert nach der aktuellen Notiz.',
-        ru: 'Фоновый ИИ будет остановлен после текущей заметки.',
+        ru: 'Ð¤Ð¾Ð½Ð¾Ð²Ñ‹Ð¹ Ð˜Ð˜ Ð±ÑƒÐ´ÐµÑ‚ Ð¾ÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½ Ð¿Ð¾ÑÐ»Ðµ Ñ‚ÐµÐºÑƒÑ‰ÐµÐ¹ Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸.',
       ),
     AiRuntimeControlAction.resumeQueue => localizedText(
         context,
         en: 'Background AI queue resumed.',
-        ar: 'تم استئناف قائمة الذكاء الخلفية.',
+        ar: 'ØªÙ… Ø§Ø³ØªØ¦Ù†Ø§Ù Ù‚Ø§Ø¦Ù…Ø© Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø®Ù„ÙÙŠØ©.',
         de: 'Hintergrund-KI-Warteschlange fortgesetzt.',
-        ru: 'Фоновая очередь ИИ возобновлена.',
+        ru: 'Ð¤Ð¾Ð½Ð¾Ð²Ð°Ñ Ð¾Ñ‡ÐµÑ€ÐµÐ´ÑŒ Ð˜Ð˜ Ð²Ð¾Ð·Ð¾Ð±Ð½Ð¾Ð²Ð»ÐµÐ½Ð°.',
       ),
     AiRuntimeControlAction.none => localizedText(
         context,
         en: 'AI runtime control updated.',
-        ar: 'تم تحديث التحكم في محرك الذكاء.',
+        ar: 'ØªÙ… ØªØ­Ø¯ÙŠØ« Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡.',
         de: 'KI-Laufzeitsteuerung aktualisiert.',
-        ru: 'Управление средой ИИ обновлено.',
+        ru: 'Ð£Ð¿Ñ€Ð°Ð²Ð»ÐµÐ½Ð¸Ðµ ÑÑ€ÐµÐ´Ð¾Ð¹ Ð˜Ð˜ Ð¾Ð±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¾.',
       ),
   };
 }
@@ -1391,25 +1413,25 @@ class _StatusCard extends StatelessWidget {
         ? localizedText(
             context,
             en: 'No calibration yet',
-            ar: 'لا توجد معايرة بعد',
+            ar: 'Ù„Ø§ ØªÙˆØ¬Ø¯ Ù…Ø¹Ø§ÙŠØ±Ø© Ø¨Ø¹Ø¯',
             de: 'Noch keine Kalibrierung',
-            ru: 'Калибровка ещё не выполнялась',
+            ru: 'ÐšÐ°Ð»Ð¸Ð±Ñ€Ð¾Ð²ÐºÐ° ÐµÑ‰Ñ‘ Ð½Ðµ Ð²Ñ‹Ð¿Ð¾Ð»Ð½ÑÐ»Ð°ÑÑŒ',
           )
         : DateFormat('yyyy-MM-dd HH:mm').format(selection!.lastBenchAt!);
     final laneLabel = workStatus?.parallelSupported == true
         ? localizedText(
             context,
             en: 'Parallel lane',
-            ar: 'مسار متوازٍ',
+            ar: 'Ù…Ø³Ø§Ø± Ù…ØªÙˆØ§Ø²Ù',
             de: 'Parallele Spur',
-            ru: 'Параллельная линия',
+            ru: 'ÐŸÐ°Ñ€Ð°Ð»Ð»ÐµÐ»ÑŒÐ½Ð°Ñ Ð»Ð¸Ð½Ð¸Ñ',
           )
         : localizedText(
             context,
             en: 'Single lane',
-            ar: 'مسار واحد',
+            ar: 'Ù…Ø³Ø§Ø± ÙˆØ§Ø­Ø¯',
             de: 'Einzelspur',
-            ru: 'Одиночная линия',
+            ru: 'ÐžÐ´Ð¸Ð½Ð¾Ñ‡Ð½Ð°Ñ Ð»Ð¸Ð½Ð¸Ñ',
           );
     final activeWorkLabel = _buildActiveWorkLabel(context, workStatus);
     final benchmarkWinner = benchmarkSummary.benchmarkWinner;
@@ -1444,48 +1466,48 @@ class _StatusCard extends StatelessWidget {
         ? localizedText(
             context,
             en: 'Preparing local AI',
-            ar: 'جارٍ تجهيز الذكاء المحلي',
+            ar: 'Ø¬Ø§Ø±Ù ØªØ¬Ù‡ÙŠØ² Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ù…Ø­Ù„ÙŠ',
             de: 'Lokale KI wird vorbereitet',
-            ru: 'Подготавливается локальный ИИ',
+            ru: 'ÐŸÐ¾Ð´Ð³Ð¾Ñ‚Ð°Ð²Ð»Ð¸Ð²Ð°ÐµÑ‚ÑÑ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ñ‹Ð¹ Ð˜Ð˜',
           )
         : localizedText(
             context,
             en: 'Local AI is ready',
-            ar: 'الذكاء المحلي جاهز',
+            ar: 'Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ù…Ø­Ù„ÙŠ Ø¬Ø§Ù‡Ø²',
             de: 'Lokale KI ist bereit',
-            ru: 'Локальный ИИ готов',
+            ru: 'Ð›Ð¾ÐºÐ°Ð»ÑŒÐ½Ñ‹Ð¹ Ð˜Ð˜ Ð³Ð¾Ñ‚Ð¾Ð²',
           );
     final runtimeSummary = isPreparingRuntime
         ? localizedText(
             context,
             en: 'QtO is still checking the local model and the safest backend for this device.',
-            ar: 'ما يزال QtO يتحقق من النموذج المحلي ومن أكثر الواجهات أمانًا لهذا الجهاز.',
-            de: 'QtO prüft noch das lokale Modell und das sicherste Backend für dieses Gerät.',
-            ru: 'QtO всё ещё проверяет локальную модель и самый безопасный бэкенд для этого устройства.',
+            ar: 'Ù…Ø§ ÙŠØ²Ø§Ù„ QtO ÙŠØªØ­Ù‚Ù‚ Ù…Ù† Ø§Ù„Ù†Ù…ÙˆØ°Ø¬ Ø§Ù„Ù…Ø­Ù„ÙŠ ÙˆÙ…Ù† Ø£ÙƒØ«Ø± Ø§Ù„ÙˆØ§Ø¬Ù‡Ø§Øª Ø£Ù…Ø§Ù†Ù‹Ø§ Ù„Ù‡Ø°Ø§ Ø§Ù„Ø¬Ù‡Ø§Ø².',
+            de: 'QtO prÃ¼ft noch das lokale Modell und das sicherste Backend fÃ¼r dieses GerÃ¤t.',
+            ru: 'QtO Ð²ÑÑ‘ ÐµÑ‰Ñ‘ Ð¿Ñ€Ð¾Ð²ÐµÑ€ÑÐµÑ‚ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½ÑƒÑŽ Ð¼Ð¾Ð´ÐµÐ»ÑŒ Ð¸ ÑÐ°Ð¼Ñ‹Ð¹ Ð±ÐµÐ·Ð¾Ð¿Ð°ÑÐ½Ñ‹Ð¹ Ð±ÑÐºÐµÐ½Ð´ Ð´Ð»Ñ ÑÑ‚Ð¾Ð³Ð¾ ÑƒÑÑ‚Ñ€Ð¾Ð¹ÑÑ‚Ð²Ð°.',
           )
         : effectiveBackend == noteBackend || noteBackend == null
             ? localizedText(
                 context,
                 en: 'Chat and notes are using the same local AI route.',
-                ar: 'تستخدم الدردشة والملاحظات نفس مسار الذكاء المحلي.',
+                ar: 'ØªØ³ØªØ®Ø¯Ù… Ø§Ù„Ø¯Ø±Ø¯Ø´Ø© ÙˆØ§Ù„Ù…Ù„Ø§Ø­Ø¸Ø§Øª Ù†ÙØ³ Ù…Ø³Ø§Ø± Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ù…Ø­Ù„ÙŠ.',
                 de: 'Chat und Notizen verwenden denselben lokalen KI-Pfad.',
-                ru: 'Чат и заметки используют один и тот же локальный путь ИИ.',
+                ru: 'Ð§Ð°Ñ‚ Ð¸ Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸ Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÑŽÑ‚ Ð¾Ð´Ð¸Ð½ Ð¸ Ñ‚Ð¾Ñ‚ Ð¶Ðµ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ñ‹Ð¹ Ð¿ÑƒÑ‚ÑŒ Ð˜Ð˜.',
               )
             : localizedText(
                 context,
                 en: 'Chat stays on $effectiveBackendLabel while notes use ${noteBackend.label} for safer background work.',
-                ar: 'تبقى الدردشة على $effectiveBackendLabel بينما تستخدم الملاحظات ${noteBackend.label} لعمل الخلفية بشكل أكثر أمانًا.',
-                de: 'Der Chat bleibt auf $effectiveBackendLabel, während Notizen ${noteBackend.label} für sicherere Hintergrundarbeit verwenden.',
-                ru: 'Чат остаётся на $effectiveBackendLabel, а заметки используют ${noteBackend.label} для более безопасной фоновой работы.',
+                ar: 'ØªØ¨Ù‚Ù‰ Ø§Ù„Ø¯Ø±Ø¯Ø´Ø© Ø¹Ù„Ù‰ $effectiveBackendLabel Ø¨ÙŠÙ†Ù…Ø§ ØªØ³ØªØ®Ø¯Ù… Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø§Øª ${noteBackend.label} Ù„Ø¹Ù…Ù„ Ø§Ù„Ø®Ù„ÙÙŠØ© Ø¨Ø´ÙƒÙ„ Ø£ÙƒØ«Ø± Ø£Ù…Ø§Ù†Ù‹Ø§.',
+                de: 'Der Chat bleibt auf $effectiveBackendLabel, wÃ¤hrend Notizen ${noteBackend.label} fÃ¼r sicherere Hintergrundarbeit verwenden.',
+                ru: 'Ð§Ð°Ñ‚ Ð¾ÑÑ‚Ð°Ñ‘Ñ‚ÑÑ Ð½Ð° $effectiveBackendLabel, Ð° Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸ Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÑŽÑ‚ ${noteBackend.label} Ð´Ð»Ñ Ð±Ð¾Ð»ÐµÐµ Ð±ÐµÐ·Ð¾Ð¿Ð°ÑÐ½Ð¾Ð¹ Ñ„Ð¾Ð½Ð¾Ð²Ð¾Ð¹ Ñ€Ð°Ð±Ð¾Ñ‚Ñ‹.',
               );
 
     return _SectionCard(
       title: localizedText(
         context,
         en: 'AI Runtime',
-        ar: 'محرك الذكاء',
+        ar: 'Ù…Ø­Ø±Ùƒ Ø§Ù„Ø°ÙƒØ§Ø¡',
         de: 'KI-Laufzeit',
-        ru: 'Среда ИИ',
+        ru: 'Ð¡Ñ€ÐµÐ´Ð° Ð˜Ð˜',
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1507,36 +1529,36 @@ class _StatusCard extends StatelessWidget {
                 label: localizedText(
                   context,
                   en: 'Selected backend: $selectedBackendLabel',
-                  ar: 'الواجهة المختارة: $selectedBackendLabel',
-                  de: 'Gewähltes Backend: $selectedBackendLabel',
-                  ru: 'Выбранный бэкенд: $selectedBackendLabel',
+                  ar: 'Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ø§Ù„Ù…Ø®ØªØ§Ø±Ø©: $selectedBackendLabel',
+                  de: 'GewÃ¤hltes Backend: $selectedBackendLabel',
+                  ru: 'Ð’Ñ‹Ð±Ñ€Ð°Ð½Ð½Ñ‹Ð¹ Ð±ÑÐºÐµÐ½Ð´: $selectedBackendLabel',
                 ),
               ),
               _RuntimeChip(
                 label: localizedText(
                   context,
                   en: 'Effective chat backend: $effectiveBackendLabel',
-                  ar: 'واجهة الدردشة الفعلية: $effectiveBackendLabel',
+                  ar: 'ÙˆØ§Ø¬Ù‡Ø© Ø§Ù„Ø¯Ø±Ø¯Ø´Ø© Ø§Ù„ÙØ¹Ù„ÙŠØ©: $effectiveBackendLabel',
                   de: 'Effektives Chat-Backend: $effectiveBackendLabel',
-                  ru: 'Фактический бэкенд чата: $effectiveBackendLabel',
+                  ru: 'Ð¤Ð°ÐºÑ‚Ð¸Ñ‡ÐµÑÐºÐ¸Ð¹ Ð±ÑÐºÐµÐ½Ð´ Ñ‡Ð°Ñ‚Ð°: $effectiveBackendLabel',
                 ),
               ),
               _RuntimeChip(
                 label: localizedText(
                   context,
                   en: 'Mode: ${_performanceModeLabel(context, performanceMode)}',
-                  ar: 'الوضع: ${_performanceModeLabel(context, performanceMode)}',
+                  ar: 'Ø§Ù„ÙˆØ¶Ø¹: ${_performanceModeLabel(context, performanceMode)}',
                   de: 'Modus: ${_performanceModeLabel(context, performanceMode)}',
-                  ru: 'Режим: ${_performanceModeLabel(context, performanceMode)}',
+                  ru: 'Ð ÐµÐ¶Ð¸Ð¼: ${_performanceModeLabel(context, performanceMode)}',
                 ),
               ),
               _RuntimeChip(
                 label: localizedText(
                   context,
                   en: 'Last check: $lastBenchText',
-                  ar: 'آخر فحص: $lastBenchText',
-                  de: 'Letzte Prüfung: $lastBenchText',
-                  ru: 'Последняя проверка: $lastBenchText',
+                  ar: 'Ø¢Ø®Ø± ÙØ­Øµ: $lastBenchText',
+                  de: 'Letzte PrÃ¼fung: $lastBenchText',
+                  ru: 'ÐŸÐ¾ÑÐ»ÐµÐ´Ð½ÑÑ Ð¿Ñ€Ð¾Ð²ÐµÑ€ÐºÐ°: $lastBenchText',
                 ),
               ),
               if (latestBenchmark != null) _RuntimeChip(label: latestBenchmark),
@@ -1548,9 +1570,9 @@ class _StatusCard extends StatelessWidget {
               localizedText(
                 context,
                 en: 'Active work: $activeWorkLabel',
-                ar: 'العمل النشط: $activeWorkLabel',
+                ar: 'Ø§Ù„Ø¹Ù…Ù„ Ø§Ù„Ù†Ø´Ø·: $activeWorkLabel',
                 de: 'Aktive Arbeit: $activeWorkLabel',
-                ru: 'Активная работа: $activeWorkLabel',
+                ru: 'ÐÐºÑ‚Ð¸Ð²Ð½Ð°Ñ Ñ€Ð°Ð±Ð¾Ñ‚Ð°: $activeWorkLabel',
               ),
               style: theme.textTheme.bodySmall,
             ),
@@ -1564,38 +1586,38 @@ class _StatusCard extends StatelessWidget {
                   ? localizedText(
                       context,
                       en: 'Benchmark winner: ${benchmarkWinnerBackend.label}',
-                      ar: 'الفائز بالقياس: ${benchmarkWinnerBackend.label}',
+                      ar: 'Ø§Ù„ÙØ§Ø¦Ø² Ø¨Ø§Ù„Ù‚ÙŠØ§Ø³: ${benchmarkWinnerBackend.label}',
                       de: 'Benchmark-Sieger: ${benchmarkWinnerBackend.label}',
-                      ru: 'Победитель измерения: ${benchmarkWinnerBackend.label}',
+                      ru: 'ÐŸÐ¾Ð±ÐµÐ´Ð¸Ñ‚ÐµÐ»ÑŒ Ð¸Ð·Ð¼ÐµÑ€ÐµÐ½Ð¸Ñ: ${benchmarkWinnerBackend.label}',
                     )
                   : localizedText(
                       context,
                       en: 'Benchmark winner: ${benchmarkWinnerBackend.label} (current backend: $effectiveBackendLabel)',
-                      ar: 'الفائز بالقياس: ${benchmarkWinnerBackend.label} (الواجهة الحالية: $effectiveBackendLabel)',
+                      ar: 'Ø§Ù„ÙØ§Ø¦Ø² Ø¨Ø§Ù„Ù‚ÙŠØ§Ø³: ${benchmarkWinnerBackend.label} (Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ø§Ù„Ø­Ø§Ù„ÙŠØ©: $effectiveBackendLabel)',
                       de: 'Benchmark-Sieger: ${benchmarkWinnerBackend.label} (aktuelles Backend: $effectiveBackendLabel)',
-                      ru: 'Победитель измерения: ${benchmarkWinnerBackend.label} (текущий бэкенд: $effectiveBackendLabel)',
+                      ru: 'ÐŸÐ¾Ð±ÐµÐ´Ð¸Ñ‚ÐµÐ»ÑŒ Ð¸Ð·Ð¼ÐµÑ€ÐµÐ½Ð¸Ñ: ${benchmarkWinnerBackend.label} (Ñ‚ÐµÐºÑƒÑ‰Ð¸Ð¹ Ð±ÑÐºÐµÐ½Ð´: $effectiveBackendLabel)',
                     ),
               style: theme.textTheme.bodySmall,
             ),
           ] else if (benchmarkSummary.hasVisibleProfiles) ...[
             const SizedBox(height: 8),
-              Text(
-                compatibleWithoutBenchmarkLabels.isNotEmpty
-                    ? localizedText(
-                        context,
-                        en: activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
-                            ? 'Compatibility is verified for LiteRT on this device. Auto mode can use it now, and saved timing rows stay visible when they already exist.'
-                            : 'Compatibility is verified for some backends. Auto mode can use them now, and speed benchmark saves timing results.',
-                      ar: 'تم التحقق من التوافق لبعض الواجهات. يمكن للوضع التلقائي استخدامها الآن، ويحفظ قياس السرعة نتائج التوقيت.',
-                      de: 'Die Kompatibilität ist für einige Backends bestätigt. Der Automatikmodus kann sie jetzt verwenden, und der Geschwindigkeitsbenchmark speichert Zeitwerte.',
-                      ru: 'Для некоторых бэкендов совместимость подтверждена. Авто-режим уже может их использовать, а скоростной бенчмарк сохраняет результаты времени.',
+            Text(
+              compatibleWithoutBenchmarkLabels.isNotEmpty
+                  ? localizedText(
+                      context,
+                      en: activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
+                          ? 'Compatibility is verified for LiteRT on this device. Auto mode can use it now, and saved timing rows stay visible when they already exist.'
+                          : 'Compatibility is verified for some backends. Auto mode can use them now, and speed benchmark saves timing results.',
+                      ar: 'ØªÙ… Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† Ø§Ù„ØªÙˆØ§ÙÙ‚ Ù„Ø¨Ø¹Ø¶ Ø§Ù„ÙˆØ§Ø¬Ù‡Ø§Øª. ÙŠÙ…ÙƒÙ† Ù„Ù„ÙˆØ¶Ø¹ Ø§Ù„ØªÙ„Ù‚Ø§Ø¦ÙŠ Ø§Ø³ØªØ®Ø¯Ø§Ù…Ù‡Ø§ Ø§Ù„Ø¢Ù†ØŒ ÙˆÙŠØ­ÙØ¸ Ù‚ÙŠØ§Ø³ Ø§Ù„Ø³Ø±Ø¹Ø© Ù†ØªØ§Ø¦Ø¬ Ø§Ù„ØªÙˆÙ‚ÙŠØª.',
+                      de: 'Die KompatibilitÃ¤t ist fÃ¼r einige Backends bestÃ¤tigt. Der Automatikmodus kann sie jetzt verwenden, und der Geschwindigkeitsbenchmark speichert Zeitwerte.',
+                      ru: 'Ð”Ð»Ñ Ð½ÐµÐºÐ¾Ñ‚Ð¾Ñ€Ñ‹Ñ… Ð±ÑÐºÐµÐ½Ð´Ð¾Ð² ÑÐ¾Ð²Ð¼ÐµÑÑ‚Ð¸Ð¼Ð¾ÑÑ‚ÑŒ Ð¿Ð¾Ð´Ñ‚Ð²ÐµÑ€Ð¶Ð´ÐµÐ½Ð°. ÐÐ²Ñ‚Ð¾-Ñ€ÐµÐ¶Ð¸Ð¼ ÑƒÐ¶Ðµ Ð¼Ð¾Ð¶ÐµÑ‚ Ð¸Ñ… Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ñ‚ÑŒ, Ð° ÑÐºÐ¾Ñ€Ð¾ÑÑ‚Ð½Ð¾Ð¹ Ð±ÐµÐ½Ñ‡Ð¼Ð°Ñ€Ðº ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ñ€ÐµÐ·ÑƒÐ»ÑŒÑ‚Ð°Ñ‚Ñ‹ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸.',
                     )
                   : localizedText(
                       context,
                       en: 'Benchmark data is available, but no backend finished successfully yet. Check the backend rows below for the exact reason on each backend.',
-                      ar: 'بيانات القياس متاحة، لكن لم يكتمل أي بُعد واجهة بنجاح بعد. راجع صفوف الواجهات أدناه لمعرفة السبب الدقيق لكل واجهة.',
-                      de: 'Benchmark-Daten sind verfügbar, aber noch kein Backend wurde erfolgreich abgeschlossen. Prüfe die Backend-Zeilen unten für den genauen Grund je Backend.',
-                      ru: 'Данные измерений доступны, но ни один бэкенд ещё не завершился успешно. Проверьте строки бэкендов ниже, чтобы увидеть точную причину для каждого.',
+                      ar: 'Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ù„Ù‚ÙŠØ§Ø³ Ù…ØªØ§Ø­Ø©ØŒ Ù„ÙƒÙ† Ù„Ù… ÙŠÙƒØªÙ…Ù„ Ø£ÙŠ Ø¨ÙØ¹Ø¯ ÙˆØ§Ø¬Ù‡Ø© Ø¨Ù†Ø¬Ø§Ø­ Ø¨Ø¹Ø¯. Ø±Ø§Ø¬Ø¹ ØµÙÙˆÙ Ø§Ù„ÙˆØ§Ø¬Ù‡Ø§Øª Ø£Ø¯Ù†Ø§Ù‡ Ù„Ù…Ø¹Ø±ÙØ© Ø§Ù„Ø³Ø¨Ø¨ Ø§Ù„Ø¯Ù‚ÙŠÙ‚ Ù„ÙƒÙ„ ÙˆØ§Ø¬Ù‡Ø©.',
+                      de: 'Benchmark-Daten sind verfÃ¼gbar, aber noch kein Backend wurde erfolgreich abgeschlossen. PrÃ¼fe die Backend-Zeilen unten fÃ¼r den genauen Grund je Backend.',
+                      ru: 'Ð”Ð°Ð½Ð½Ñ‹Ðµ Ð¸Ð·Ð¼ÐµÑ€ÐµÐ½Ð¸Ð¹ Ð´Ð¾ÑÑ‚ÑƒÐ¿Ð½Ñ‹, Ð½Ð¾ Ð½Ð¸ Ð¾Ð´Ð¸Ð½ Ð±ÑÐºÐµÐ½Ð´ ÐµÑ‰Ñ‘ Ð½Ðµ Ð·Ð°Ð²ÐµÑ€ÑˆÐ¸Ð»ÑÑ ÑƒÑÐ¿ÐµÑˆÐ½Ð¾. ÐŸÑ€Ð¾Ð²ÐµÑ€ÑŒÑ‚Ðµ ÑÑ‚Ñ€Ð¾ÐºÐ¸ Ð±ÑÐºÐµÐ½Ð´Ð¾Ð² Ð½Ð¸Ð¶Ðµ, Ñ‡Ñ‚Ð¾Ð±Ñ‹ ÑƒÐ²Ð¸Ð´ÐµÑ‚ÑŒ Ñ‚Ð¾Ñ‡Ð½ÑƒÑŽ Ð¿Ñ€Ð¸Ñ‡Ð¸Ð½Ñƒ Ð´Ð»Ñ ÐºÐ°Ð¶Ð´Ð¾Ð³Ð¾.',
                     ),
               style: theme.textTheme.bodySmall,
             ),
@@ -1605,9 +1627,9 @@ class _StatusCard extends StatelessWidget {
               localizedText(
                 context,
                 en: 'A backend-check timestamp exists, but no backend rows are visible for the current runtime profile yet. Run the backend check again to refresh the details here.',
-                ar: 'يوجد طابع زمني لفحص الواجهة، لكن لا توجد صفوف واجهات ظاهرة بعد لملف التشغيل الحالي. شغّل فحص الواجهة مرة أخرى لتحديث التفاصيل هنا.',
-                de: 'Es gibt einen Zeitstempel für die Backend-Prüfung, aber noch keine sichtbaren Backend-Zeilen für das aktuelle Laufzeitprofil. Führe die Backend-Prüfung erneut aus, um die Details hier zu aktualisieren.',
-                ru: 'Есть отметка времени проверки бэкенда, но строки бэкендов для текущего профиля выполнения ещё не видны. Запустите проверку бэкенда снова, чтобы обновить детали здесь.',
+                ar: 'ÙŠÙˆØ¬Ø¯ Ø·Ø§Ø¨Ø¹ Ø²Ù…Ù†ÙŠ Ù„ÙØ­Øµ Ø§Ù„ÙˆØ§Ø¬Ù‡Ø©ØŒ Ù„ÙƒÙ† Ù„Ø§ ØªÙˆØ¬Ø¯ ØµÙÙˆÙ ÙˆØ§Ø¬Ù‡Ø§Øª Ø¸Ø§Ù‡Ø±Ø© Ø¨Ø¹Ø¯ Ù„Ù…Ù„Ù Ø§Ù„ØªØ´ØºÙŠÙ„ Ø§Ù„Ø­Ø§Ù„ÙŠ. Ø´ØºÙ‘Ù„ ÙØ­Øµ Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ù…Ø±Ø© Ø£Ø®Ø±Ù‰ Ù„ØªØ­Ø¯ÙŠØ« Ø§Ù„ØªÙØ§ØµÙŠÙ„ Ù‡Ù†Ø§.',
+                de: 'Es gibt einen Zeitstempel fÃ¼r die Backend-PrÃ¼fung, aber noch keine sichtbaren Backend-Zeilen fÃ¼r das aktuelle Laufzeitprofil. FÃ¼hre die Backend-PrÃ¼fung erneut aus, um die Details hier zu aktualisieren.',
+                ru: 'Ð•ÑÑ‚ÑŒ Ð¾Ñ‚Ð¼ÐµÑ‚ÐºÐ° Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸ Ð¿Ñ€Ð¾Ð²ÐµÑ€ÐºÐ¸ Ð±ÑÐºÐµÐ½Ð´Ð°, Ð½Ð¾ ÑÑ‚Ñ€Ð¾ÐºÐ¸ Ð±ÑÐºÐµÐ½Ð´Ð¾Ð² Ð´Ð»Ñ Ñ‚ÐµÐºÑƒÑ‰ÐµÐ³Ð¾ Ð¿Ñ€Ð¾Ñ„Ð¸Ð»Ñ Ð²Ñ‹Ð¿Ð¾Ð»Ð½ÐµÐ½Ð¸Ñ ÐµÑ‰Ñ‘ Ð½Ðµ Ð²Ð¸Ð´Ð½Ñ‹. Ð—Ð°Ð¿ÑƒÑÑ‚Ð¸Ñ‚Ðµ Ð¿Ñ€Ð¾Ð²ÐµÑ€ÐºÑƒ Ð±ÑÐºÐµÐ½Ð´Ð° ÑÐ½Ð¾Ð²Ð°, Ñ‡Ñ‚Ð¾Ð±Ñ‹ Ð¾Ð±Ð½Ð¾Ð²Ð¸Ñ‚ÑŒ Ð´ÐµÑ‚Ð°Ð»Ð¸ Ð·Ð´ÐµÑÑŒ.',
               ),
               style: theme.textTheme.bodySmall,
             ),
@@ -1642,9 +1664,9 @@ class _StatusCard extends StatelessWidget {
                 localizedText(
                   context,
                   en: 'Runtime details',
-                  ar: 'تفاصيل المحرك',
+                  ar: 'ØªÙØ§ØµÙŠÙ„ Ø§Ù„Ù…Ø­Ø±Ùƒ',
                   de: 'Laufzeitdetails',
-                  ru: 'Детали среды',
+                  ru: 'Ð”ÐµÑ‚Ð°Ð»Ð¸ ÑÑ€ÐµÐ´Ñ‹',
                 ),
               ),
               children: [
@@ -1808,17 +1830,17 @@ class _StatusCard extends StatelessWidget {
                     'Android acceleration depends on what this build and this phone actually support. CPU, Vulkan, and Android NPU results are shown below with the exact availability reason for each backend.',
                     style: theme.textTheme.bodySmall,
                   ),
-                    if ((androidBackendPlan?.vulkanReady == true ||
-                            androidBackendPlan?.qnnReady == true) &&
-                        compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
-                            ? 'Compatibility has already been verified for LiteRT on this device. Auto mode and Choose backend can use it now; run speed benchmark for CPU-vs-GPU timing numbers.'
-                            : 'Compatibility has already been verified for those backends. Auto mode and Choose backend can use them now; run speed benchmark for CPU-vs-GPU timing numbers.',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
+                  if ((androidBackendPlan?.vulkanReady == true ||
+                          androidBackendPlan?.qnnReady == true) &&
+                      compatibleWithoutBenchmarkLabels.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      activeRuntimeFamily == aiRuntimeFamilyLiteRtLm
+                          ? 'Compatibility has already been verified for LiteRT on this device. Auto mode and Choose backend can use it now; run speed benchmark for CPU-vs-GPU timing numbers.'
+                          : 'Compatibility has already been verified for those backends. Auto mode and Choose backend can use them now; run speed benchmark for CPU-vs-GPU timing numbers.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -1875,45 +1897,44 @@ class _StatusCard extends StatelessWidget {
         return localizedText(
           context,
           en: 'Chat',
-          ar: 'دردشة',
+          ar: 'Ø¯Ø±Ø¯Ø´Ø©',
           de: 'Chat',
-          ru: 'Чат',
+          ru: 'Ð§Ð°Ñ‚',
         );
       case AiWorkType.noteRefine:
         return localizedText(
           context,
           en: 'Note refine',
-          ar: 'تنقيح ملاحظة',
+          ar: 'ØªÙ†Ù‚ÙŠØ­ Ù…Ù„Ø§Ø­Ø¸Ø©',
           de: 'Notiz verfeinern',
-          ru: 'Уточнение заметки',
+          ru: 'Ð£Ñ‚Ð¾Ñ‡Ð½ÐµÐ½Ð¸Ðµ Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸',
         );
       case AiWorkType.noteRetry:
         return localizedText(
           context,
           en: 'Note retry',
-          ar: 'إعادة محاولة الملاحظة',
+          ar: 'Ø¥Ø¹Ø§Ø¯Ø© Ù…Ø­Ø§ÙˆÙ„Ø© Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©',
           de: 'Notiz erneut versuchen',
-          ru: 'Повтор заметки',
+          ru: 'ÐŸÐ¾Ð²Ñ‚Ð¾Ñ€ Ð·Ð°Ð¼ÐµÑ‚ÐºÐ¸',
         );
       case AiWorkType.benchmark:
         return localizedText(
           context,
           en: 'Benchmark',
-          ar: 'قياس',
+          ar: 'Ù‚ÙŠØ§Ø³',
           de: 'Benchmark',
-          ru: 'Измерение',
+          ru: 'Ð˜Ð·Ð¼ÐµÑ€ÐµÐ½Ð¸Ðµ',
         );
       case AiWorkType.warmup:
         return localizedText(
           context,
           en: 'Warmup',
-          ar: 'تهيئة',
-          de: 'Aufwärmen',
-          ru: 'Прогрев',
-      );
+          ar: 'ØªÙ‡ÙŠØ¦Ø©',
+          de: 'AufwÃ¤rmen',
+          ru: 'ÐŸÑ€Ð¾Ð³Ñ€ÐµÐ²',
+        );
     }
   }
-
 }
 
 class _ModelTile extends StatelessWidget {
@@ -1940,6 +1961,22 @@ class _ModelTile extends StatelessWidget {
     final hasInstalledPath = model.installedPath?.trim().isNotEmpty ?? false;
     final manualLocalReady =
         AiModelInstallState.isReady(model.installState) && hasInstalledPath;
+    final appManagedReady = AiModelInstallState.isReady(model.installState);
+    final downloadBytes = model.downloadedBytes ?? 0;
+    final downloadTotalBytes =
+        model.downloadTotalBytes ?? model.expectedSizeBytes;
+    final downloadFraction = downloadTotalBytes > 0
+        ? (downloadBytes / downloadTotalBytes).clamp(0.0, 1.0)
+        : 0.0;
+    final hasPartialDownload = downloadBytes > 0;
+    final modelReady =
+        model.installSource == AiModelInstallSource.manualLocalFile
+            ? manualLocalReady
+            : appManagedReady;
+    final installBusy = AiModelInstallState.isBusy(model.installState);
+    final hasConfiguredAppManagedSource =
+        model.installSource != AiModelInstallSource.appManagedDownload ||
+            aiManagedModelHasConfiguredDownloadSource(model);
     final isGemma3Experimental = model.modelId == 'gemma-3-1b-it-litert-lm';
     final subtitleParts = <String>[
       model.quantization,
@@ -1948,39 +1985,41 @@ class _ModelTile extends StatelessWidget {
         context,
         model.installState,
         installSource: model.installSource,
+        model: model,
       ),
       if (isActive)
         localizedText(
           context,
-          en: 'Active',
-          ar: 'نشط',
+          en: modelReady ? 'Active' : 'Selected',
+          ar: 'Ù†Ø´Ø·',
           de: 'Aktiv',
-          ru: 'Активно',
+          ru: 'ÐÐºÑ‚Ð¸Ð²Ð½Ð¾',
         ),
       if (unsupportedReason != null)
         localizedText(
           context,
           en: 'Unsupported in current engine',
-          ar: 'غير مدعوم في المحرك الحالي',
-          de: 'In der aktuellen Engine nicht unterstützt',
-          ru: 'Не поддерживается текущим движком',
+          ar: 'ØºÙŠØ± Ù…Ø¯Ø¹ÙˆÙ… ÙÙŠ Ø§Ù„Ù…Ø­Ø±Ùƒ Ø§Ù„Ø­Ø§Ù„ÙŠ',
+          de: 'In der aktuellen Engine nicht unterstÃ¼tzt',
+          ru: 'ÐÐµ Ð¿Ð¾Ð´Ð´ÐµÑ€Ð¶Ð¸Ð²Ð°ÐµÑ‚ÑÑ Ñ‚ÐµÐºÑƒÑ‰Ð¸Ð¼ Ð´Ð²Ð¸Ð¶ÐºÐ¾Ð¼',
         ),
       if (model.installSource == AiModelInstallSource.bundledAsset)
         localizedText(
           context,
           en: 'Bundled local package',
-          ar: 'حزمة محلية مضمّنة',
-          de: 'Gebündeltes lokales Paket',
-          ru: 'Встроенный локальный пакет',
+          ar: 'Ø­Ø²Ù…Ø© Ù…Ø­Ù„ÙŠØ© Ù…Ø¶Ù…Ù‘Ù†Ø©',
+          de: 'GebÃ¼ndeltes lokales Paket',
+          ru: 'Ð’ÑÑ‚Ñ€Ð¾ÐµÐ½Ð½Ñ‹Ð¹ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ñ‹Ð¹ Ð¿Ð°ÐºÐµÑ‚',
         ),
       if (model.installSource == AiModelInstallSource.manualLocalFile)
         localizedText(
           context,
-          en:
-              isGemma3Experimental ? 'Experimental manual file' : 'Managed local model',
-          ar: 'نموذج محلي مُدار',
+          en: isGemma3Experimental
+              ? 'Experimental manual file'
+              : 'Managed local model',
+          ar: 'Ù†Ù…ÙˆØ°Ø¬ Ù…Ø­Ù„ÙŠ Ù…ÙØ¯Ø§Ø±',
           de: 'Verwaltetes lokales Modell',
-          ru: 'Управляемая локальная модель',
+          ru: 'Ð£Ð¿Ñ€Ð°Ð²Ð»ÑÐµÐ¼Ð°Ñ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ð°Ñ Ð¼Ð¾Ð´ÐµÐ»ÑŒ',
         ),
     ];
 
@@ -1989,7 +2028,7 @@ class _ModelTile extends StatelessWidget {
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(model.displayName),
-          subtitle: Text(subtitleParts.join(' • ')),
+          subtitle: Text(subtitleParts.join(' â€¢ ')),
           trailing: Wrap(
             spacing: 8,
             children: [
@@ -2001,25 +2040,25 @@ class _ModelTile extends StatelessWidget {
                         ? localizedText(
                             context,
                             en: 'Verify',
-                            ar: 'تحقق',
-                            de: 'Prüfen',
-                            ru: 'Проверить',
+                            ar: 'ØªØ­Ù‚Ù‚',
+                            de: 'PrÃ¼fen',
+                            ru: 'ÐŸÑ€Ð¾Ð²ÐµÑ€Ð¸Ñ‚ÑŒ',
                           )
                         : model.installSource ==
                                 AiModelInstallSource.appManagedDownload
                             ? localizedText(
                                 context,
                                 en: 'Download',
-                                ar: 'ØªÙ†Ø²ÙŠÙ„',
+                                ar: 'Ã˜ÂªÃ™â€ Ã˜Â²Ã™Å Ã™â€ž',
                                 de: 'Herunterladen',
-                                ru: 'Ð¡ÐºÐ°Ñ‡Ð°Ñ‚ÑŒ',
+                                ru: 'ÃÂ¡ÃÂºÃÂ°Ã‘â€¡ÃÂ°Ã‘â€šÃ‘Å’',
                               )
                             : localizedText(
                                 context,
                                 en: 'Install',
-                                ar: 'تثبيت',
+                                ar: 'ØªØ«Ø¨ÙŠØª',
                                 de: 'Installieren',
-                                ru: 'Установить',
+                                ru: 'Ð£ÑÑ‚Ð°Ð½Ð¾Ð²Ð¸Ñ‚ÑŒ',
                               ),
                   ),
                 ),
@@ -2029,10 +2068,10 @@ class _ModelTile extends StatelessWidget {
                   child: Text(
                     localizedText(
                       context,
-                      en: 'In use',
-                      ar: 'قيد الاستخدام',
+                      en: modelReady ? 'In use' : 'Selected',
+                      ar: 'Ù‚ÙŠØ¯ Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù…',
                       de: 'In Verwendung',
-                      ru: 'Используется',
+                      ru: 'Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐµÑ‚ÑÑ',
                     ),
                   ),
                 )
@@ -2043,9 +2082,9 @@ class _ModelTile extends StatelessWidget {
                     localizedText(
                       context,
                       en: 'Use',
-                      ar: 'استخدام',
+                      ar: 'Ø§Ø³ØªØ®Ø¯Ø§Ù…',
                       de: 'Verwenden',
-                      ru: 'Использовать',
+                      ru: 'Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ñ‚ÑŒ',
                     ),
                   ),
                 )
@@ -2056,9 +2095,9 @@ class _ModelTile extends StatelessWidget {
                     localizedText(
                       context,
                       en: 'Use',
-                      ar: 'استخدام',
+                      ar: 'Ø§Ø³ØªØ®Ø¯Ø§Ù…',
                       de: 'Verwenden',
-                      ru: 'Использовать',
+                      ru: 'Ð˜ÑÐ¿Ð¾Ð»ÑŒÐ·Ð¾Ð²Ð°Ñ‚ÑŒ',
                     ),
                   ),
                 ),
@@ -2087,36 +2126,97 @@ class _ModelTile extends StatelessWidget {
                             en: isGemma3Experimental
                                 ? 'The experimental LiteRT-LM file is ready in app storage. You can switch to it now.'
                                 : 'Gemma is ready in app storage. You can switch to it now like the main AI model.',
-                            ar: 'Gemma جاهز في مساحة تخزين التطبيق. يمكنك التبديل إليه الآن مثل نموذج الذكاء الرئيسي.',
+                            ar: 'Gemma Ø¬Ø§Ù‡Ø² ÙÙŠ Ù…Ø³Ø§Ø­Ø© ØªØ®Ø²ÙŠÙ† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚. ÙŠÙ…ÙƒÙ†Ùƒ Ø§Ù„ØªØ¨Ø¯ÙŠÙ„ Ø¥Ù„ÙŠÙ‡ Ø§Ù„Ø¢Ù† Ù…Ø«Ù„ Ù†Ù…ÙˆØ°Ø¬ Ø§Ù„Ø°ÙƒØ§Ø¡ Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠ.',
                             de: 'Gemma ist im App-Speicher bereit. Du kannst jetzt wie beim Haupt-KI-Modell zu ihm wechseln.',
-                            ru: 'Gemma готов в хранилище приложения. Вы можете переключиться на него так же, как на основную модель ИИ.',
+                            ru: 'Gemma Ð³Ð¾Ñ‚Ð¾Ð² Ð² Ñ…Ñ€Ð°Ð½Ð¸Ð»Ð¸Ñ‰Ðµ Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ. Ð’Ñ‹ Ð¼Ð¾Ð¶ÐµÑ‚Ðµ Ð¿ÐµÑ€ÐµÐºÐ»ÑŽÑ‡Ð¸Ñ‚ÑŒÑÑ Ð½Ð° Ð½ÐµÐ³Ð¾ Ñ‚Ð°Ðº Ð¶Ðµ, ÐºÐ°Ðº Ð½Ð° Ð¾ÑÐ½Ð¾Ð²Ð½ÑƒÑŽ Ð¼Ð¾Ð´ÐµÐ»ÑŒ Ð˜Ð˜.',
                           )
                         : model.installSource ==
                                 AiModelInstallSource.appManagedDownload
-                            ? localizedText(
-                                context,
-                                en: 'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
-                                ar: 'Ù„Ù… ÙŠØªÙ… ØªÙ†Ø²ÙŠÙ„ Gemma Ø¨Ø¹Ø¯. Ø§Ø¶ØºØ· ØªÙ†Ø²ÙŠÙ„ Ù„ÙˆØ¶Ø¹Ù‡ ÙÙŠ Ù…Ø³Ø§Ø­Ø© ØªØ®Ø²ÙŠÙ† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ø¹Ù†Ø¯Ù…Ø§ ÙŠØ­ØªÙˆÙŠ Ù‡Ø°Ø§ Ø§Ù„Ø¥ØµØ¯Ø§Ø± Ø¹Ù„Ù‰ Ù…ØµØ¯Ø± Ù…ÙÙ‡ÙŠÙ‘Ø£.',
-                                de: 'Gemma wurde noch nicht heruntergeladen. Tippe auf Herunterladen, um es im App-Speicher abzulegen, sobald diese Build-Konfiguration eine Quelle hat.',
-                                ru: 'Gemma ÐµÑ‰Ñ‘ Ð½Ðµ Ð·Ð°Ð³Ñ€ÑƒÐ¶ÐµÐ½. ÐÐ°Ð¶Ð¼Ð¸Ñ‚Ðµ Â«Ð¡ÐºÐ°Ñ‡Ð°Ñ‚ÑŒÂ», Ñ‡Ñ‚Ð¾Ð±Ñ‹ Ð¿Ð¾Ð¼ÐµÑÑ‚Ð¸Ñ‚ÑŒ ÐµÐ³Ð¾ Ð² Ñ…Ñ€Ð°Ð½Ð¸Ð»Ð¸Ñ‰Ðµ Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ, ÐºÐ¾Ð³Ð´Ð° Ð´Ð»Ñ ÑÑ‚Ð¾Ð¹ ÑÐ±Ð¾Ñ€ÐºÐ¸ Ð±ÑƒÐ´ÐµÑ‚ Ð½Ð°ÑÑ‚Ñ€Ð¾ÐµÐ½ Ð¸ÑÑ‚Ð¾Ñ‡Ð½Ð¸Ðº.',
-                              )
+                            ? !hasConfiguredAppManagedSource
+                                ? localizedText(
+                                    context,
+                                    en: 'A hosted download source is not configured for this build yet. Add a Gemma 1B download URL before enabling Base AI downloads.',
+                                    ar: 'A hosted download source is not configured for this build yet. Add a Gemma 1B download URL before enabling Base AI downloads.',
+                                    de: 'Für diesen Build ist noch keine gehostete Download-Quelle konfiguriert. Füge eine Gemma-1B-Download-URL hinzu, bevor Base-AI-Downloads aktiviert werden.',
+                                    ru: 'A hosted download source is not configured for this build yet. Add a Gemma 1B download URL before enabling Base AI downloads.',
+                                  )
+                                : localizedText(
+                                    context,
+                                    en: 'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+                                    ar: 'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+                                    de: 'Gemma wurde noch nicht heruntergeladen. Tippe auf Herunterladen, um es im App-Speicher abzulegen, sobald diese Build-Konfiguration eine Quelle hat.',
+                                    ru: 'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+                                  )
                             : localizedText(
                                 context,
                                 en: isGemma3Experimental
                                     ? 'Manual file required. Copy ${model.modelFileName} into app storage, then tap Verify.'
                                     : 'Gemma is not bundled in this build. Copy it into app storage, then tap Verify.',
-                                ar: 'Gemma غير مضمّن في هذا الإصدار. انسخه إلى مساحة تخزين التطبيق ثم اضغط تحقق.',
-                                de: 'Gemma ist in diesem Build nicht enthalten. Kopiere es in den App-Speicher und tippe dann auf Prüfen.',
-                                ru: 'Gemma не включён в эту сборку. Скопируйте его в хранилище приложения, затем нажмите «Проверить».',
+                                ar: 'Gemma ØºÙŠØ± Ù…Ø¶Ù…Ù‘Ù† ÙÙŠ Ù‡Ø°Ø§ Ø§Ù„Ø¥ØµØ¯Ø§Ø±. Ø§Ù†Ø³Ø®Ù‡ Ø¥Ù„Ù‰ Ù…Ø³Ø§Ø­Ø© ØªØ®Ø²ÙŠÙ† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ø«Ù… Ø§Ø¶ØºØ· ØªØ­Ù‚Ù‚.',
+                                de: 'Gemma ist in diesem Build nicht enthalten. Kopiere es in den App-Speicher und tippe dann auf PrÃ¼fen.',
+                                ru: 'Gemma Ð½Ðµ Ð²ÐºÐ»ÑŽÑ‡Ñ‘Ð½ Ð² ÑÑ‚Ñƒ ÑÐ±Ð¾Ñ€ÐºÑƒ. Ð¡ÐºÐ¾Ð¿Ð¸Ñ€ÑƒÐ¹Ñ‚Ðµ ÐµÐ³Ð¾ Ð² Ñ…Ñ€Ð°Ð½Ð¸Ð»Ð¸Ñ‰Ðµ Ð¿Ñ€Ð¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ, Ð·Ð°Ñ‚ÐµÐ¼ Ð½Ð°Ð¶Ð¼Ð¸Ñ‚Ðµ Â«ÐŸÑ€Ð¾Ð²ÐµÑ€Ð¸Ñ‚ÑŒÂ».',
                               )),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
           ),
-        if (AiModelInstallState.isBusy(model.installState))
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: LinearProgressIndicator(),
+        if (model.installSource == AiModelInstallSource.appManagedDownload &&
+            model.installState == AiModelInstallState.verifying)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                localizedText(
+                  context,
+                  en: 'Download complete • Finishing setup in app storage...',
+                  ar: 'Download complete • Finishing setup in app storage...',
+                  de: 'Download abgeschlossen • Einrichtung im App-Speicher wird beendet...',
+                  ru: 'Download complete • Finishing setup in app storage...',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          )
+        else if (model.installSource ==
+                AiModelInstallSource.appManagedDownload &&
+            hasPartialDownload)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                installBusy
+                    ? _downloadProgressLabel(
+                        context,
+                        downloadedBytes: downloadBytes,
+                        totalBytes: downloadTotalBytes,
+                        statusDetail: model.downloadStatusDetail,
+                      )
+                    : localizedText(
+                        context,
+                        en: 'Last download reached ${(downloadFraction * 100).floor()}% • ${_formatBytes(downloadBytes)} of ${_formatBytes(downloadTotalBytes)}',
+                        ar: 'Last download reached ${(downloadFraction * 100).floor()}% • ${_formatBytes(downloadBytes)} of ${_formatBytes(downloadTotalBytes)}',
+                        de: 'Der letzte Download erreichte ${(downloadFraction * 100).floor()} % • ${_formatBytes(downloadBytes)} von ${_formatBytes(downloadTotalBytes)}',
+                        ru: 'Last download reached ${(downloadFraction * 100).floor()}% • ${_formatBytes(downloadBytes)} of ${_formatBytes(downloadTotalBytes)}',
+                      ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ),
+        if (installBusy)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: LinearProgressIndicator(
+              value:
+                  model.installSource == AiModelInstallSource.appManagedDownload
+                      ? model.installState == AiModelInstallState.verifying
+                          ? 1
+                          : hasPartialDownload
+                              ? downloadFraction
+                              : null
+                      : null,
+            ),
           ),
       ],
     );
@@ -2258,19 +2358,19 @@ class _LiteRtExecutorBenchmarkTile extends StatelessWidget {
   final bool isSelected;
   final bool isBest;
 
-    @override
-    Widget build(BuildContext context) {
-      final theme = Theme.of(context);
-      final proxyTimingNote =
-          record == null ? null : aiRuntimeProfileProxyTimingNote(record!);
-      final subtitle = switch (record) {
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final proxyTimingNote =
+        record == null ? null : aiRuntimeProfileProxyTimingNote(record!);
+    final subtitle = switch (record) {
       null =>
         'No saved timing row yet. Run the LiteRT quick benchmark to save CPU-vs-GPU timing here.',
-        _ when !record!.available => record!.failureReason ?? 'Unavailable',
-        _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
-        _ when aiRuntimeProfileUsesProxyTiming(record!) =>
-          'Timing is approximate. Total ${record!.realisticCaseMs > 0 ? record!.realisticCaseMs : record!.promptMs} ms${_liteRtExecutorActualSuffix(record!)}',
-        _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
+      _ when !record!.available => record!.failureReason ?? 'Unavailable',
+      _ when !record!.compatible => record!.failureReason ?? 'Incompatible',
+      _ when aiRuntimeProfileUsesProxyTiming(record!) =>
+        'Timing is approximate. Total ${record!.realisticCaseMs > 0 ? record!.realisticCaseMs : record!.promptMs} ms${_liteRtExecutorActualSuffix(record!)}',
+      _ when !record!.successful => record!.failureReason ?? 'Benchmark failed',
       _ when !_hasTokenTiming(record!) =>
         'Timing incomplete. The executor finished without enough generated tokens to trust the numbers.',
       _ =>
@@ -2416,73 +2516,76 @@ String _installLabel(
   BuildContext context,
   String installState, {
   String? installSource,
+  AiManagedModel? model,
 }) {
   switch (installState) {
     case AiModelInstallState.ready:
       return localizedText(
         context,
         en: 'Ready',
-        ar: 'جاهز',
+        ar: 'Ø¬Ø§Ù‡Ø²',
         de: 'Bereit',
-        ru: 'Готово',
+        ru: 'Ð“Ð¾Ñ‚Ð¾Ð²Ð¾',
       );
     case AiModelInstallState.downloading:
       return localizedText(
         context,
         en: 'Downloading',
-        ar: 'جارٍ التنزيل',
+        ar: 'Ø¬Ø§Ø±Ù Ø§Ù„ØªÙ†Ø²ÙŠÙ„',
         de: 'Wird heruntergeladen',
-        ru: 'Загрузка',
+        ru: 'Ð—Ð°Ð³Ñ€ÑƒÐ·ÐºÐ°',
       );
     case AiModelInstallState.downloaded:
       return localizedText(
         context,
         en: 'Downloaded',
-        ar: 'تم التنزيل',
+        ar: 'ØªÙ… Ø§Ù„ØªÙ†Ø²ÙŠÙ„',
         de: 'Heruntergeladen',
-        ru: 'Загружено',
+        ru: 'Ð—Ð°Ð³Ñ€ÑƒÐ¶ÐµÐ½Ð¾',
       );
     case AiModelInstallState.verifying:
       return installSource == AiModelInstallSource.manualLocalFile
           ? localizedText(
               context,
               en: 'Verifying',
-              ar: 'جارٍ التحقق',
-              de: 'Wird geprüft',
-              ru: 'Проверка',
+              ar: 'Ø¬Ø§Ø±Ù Ø§Ù„ØªØ­Ù‚Ù‚',
+              de: 'Wird geprÃ¼ft',
+              ru: 'ÐŸÑ€Ð¾Ð²ÐµÑ€ÐºÐ°',
             )
           : localizedText(
               context,
-              en: 'Installing',
-              ar: 'جارٍ التثبيت',
+              en: 'Finishing',
+              ar: 'Ø¬Ø§Ø±Ù Ø§Ù„ØªØ«Ø¨ÙŠØª',
               de: 'Wird installiert',
-              ru: 'Установка',
+              ru: 'Ð£ÑÑ‚Ð°Ð½Ð¾Ð²ÐºÐ°',
             );
     case AiModelInstallState.failed:
       return installSource == AiModelInstallSource.manualLocalFile
           ? localizedText(
               context,
               en: 'Local file missing',
-              ar: 'الملف المحلي مفقود',
+              ar: 'Ø§Ù„Ù…Ù„Ù Ø§Ù„Ù…Ø­Ù„ÙŠ Ù…ÙÙ‚ÙˆØ¯',
               de: 'Lokale Datei fehlt',
-              ru: 'Локальный файл отсутствует',
+              ru: 'Ð›Ð¾ÐºÐ°Ð»ÑŒÐ½Ñ‹Ð¹ Ñ„Ð°Ð¹Ð» Ð¾Ñ‚ÑÑƒÑ‚ÑÑ‚Ð²ÑƒÐµÑ‚',
             )
           : localizedText(
               context,
               en: installSource == AiModelInstallSource.appManagedDownload
-                  ? 'Download failed'
+                  ? (!aiManagedModelHasConfiguredDownloadSource(model!)
+                      ? 'Source unavailable'
+                      : 'Download failed')
                   : 'Install failed',
-              ar: 'فشل التثبيت',
+              ar: 'ÙØ´Ù„ Ø§Ù„ØªØ«Ø¨ÙŠØª',
               de: 'Installation fehlgeschlagen',
-              ru: 'Установка не удалась',
+              ru: 'Ð£ÑÑ‚Ð°Ð½Ð¾Ð²ÐºÐ° Ð½Ðµ ÑƒÐ´Ð°Ð»Ð°ÑÑŒ',
             );
     case AiModelInstallState.updateAvailable:
       return localizedText(
         context,
         en: 'Update available',
-        ar: 'يوجد تحديث متاح',
-        de: 'Update verfügbar',
-        ru: 'Доступно обновление',
+        ar: 'ÙŠÙˆØ¬Ø¯ ØªØ­Ø¯ÙŠØ« Ù…ØªØ§Ø­',
+        de: 'Update verfÃ¼gbar',
+        ru: 'Ð”Ð¾ÑÑ‚ÑƒÐ¿Ð½Ð¾ Ð¾Ð±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¸Ðµ',
       );
     case AiModelInstallState.notDownloaded:
     default:
@@ -2490,20 +2593,78 @@ String _installLabel(
           ? localizedText(
               context,
               en: 'Waiting for local file',
-              ar: 'بانتظار الملف المحلي',
+              ar: 'Ø¨Ø§Ù†ØªØ¸Ø§Ø± Ø§Ù„Ù…Ù„Ù Ø§Ù„Ù…Ø­Ù„ÙŠ',
               de: 'Warte auf lokale Datei',
-              ru: 'Ожидание локального файла',
+              ru: 'ÐžÐ¶Ð¸Ð´Ð°Ð½Ð¸Ðµ Ð»Ð¾ÐºÐ°Ð»ÑŒÐ½Ð¾Ð³Ð¾ Ñ„Ð°Ð¹Ð»Ð°',
             )
           : localizedText(
               context,
               en: installSource == AiModelInstallSource.appManagedDownload
-                  ? 'Ready to download'
+                  ? (!aiManagedModelHasConfiguredDownloadSource(model!)
+                      ? 'Source unavailable'
+                      : 'Ready to download')
                   : 'Not installed',
-              ar: 'غير مثبت',
+              ar: 'ØºÙŠØ± Ù…Ø«Ø¨Øª',
               de: 'Nicht installiert',
-              ru: 'Не установлено',
+              ru: 'ÐÐµ ÑƒÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½Ð¾',
             );
   }
+}
+
+String _downloadProgressLabel(
+  BuildContext context, {
+  required int downloadedBytes,
+  required int totalBytes,
+  String? statusDetail,
+}) {
+  final percent = totalBytes > 0
+      ? ((downloadedBytes / totalBytes).clamp(0.0, 1.0) * 100).floor()
+      : 0;
+  final stateLabel = switch (statusDetail) {
+    'queued' => localizedText(
+        context,
+        en: 'Queued',
+        ar: 'في الانتظار',
+        de: 'In Warteschlange',
+        ru: 'В очереди',
+      ),
+    'waiting_for_network' => localizedText(
+        context,
+        en: 'Waiting for network',
+        ar: 'بانتظار الشبكة',
+        de: 'Warten auf Netzwerk',
+        ru: 'Ожидание сети',
+      ),
+    'waiting_to_retry' => localizedText(
+        context,
+        en: 'Waiting to retry',
+        ar: 'بانتظار إعادة المحاولة',
+        de: 'Warten auf neuen Versuch',
+        ru: 'Ожидание повтора',
+      ),
+    'queued_for_wifi' => localizedText(
+        context,
+        en: 'Queued for Wi-Fi',
+        ar: 'في الانتظار لشبكة Wi-Fi',
+        de: 'Für WLAN vorgemerkt',
+        ru: 'Ожидание Wi‑Fi',
+      ),
+    'paused_by_system' => localizedText(
+        context,
+        en: 'Paused by system',
+        ar: 'موقوف بواسطة النظام',
+        de: 'Vom System pausiert',
+        ru: 'Приостановлено системой',
+      ),
+    _ => localizedText(
+        context,
+        en: 'Downloading',
+        ar: 'جارٍ التنزيل',
+        de: 'Wird heruntergeladen',
+        ru: 'Загрузка',
+      ),
+  };
+  return '$stateLabel • $percent% • ${_formatBytes(downloadedBytes)} of ${_formatBytes(totalBytes)}';
 }
 
 String _performanceModeLabel(BuildContext context, AiPerformanceMode mode) {
@@ -2512,33 +2673,33 @@ String _performanceModeLabel(BuildContext context, AiPerformanceMode mode) {
       return localizedText(
         context,
         en: 'Balanced',
-        ar: 'متوازن',
+        ar: 'Ù…ØªÙˆØ§Ø²Ù†',
         de: 'Ausgewogen',
-        ru: 'Сбалансированный',
+        ru: 'Ð¡Ð±Ð°Ð»Ð°Ð½ÑÐ¸Ñ€Ð¾Ð²Ð°Ð½Ð½Ñ‹Ð¹',
       );
     case AiPerformanceMode.fastestResponse:
       return localizedText(
         context,
         en: 'Fastest response',
-        ar: 'أسرع استجابة',
+        ar: 'Ø£Ø³Ø±Ø¹ Ø§Ø³ØªØ¬Ø§Ø¨Ø©',
         de: 'Schnellste Antwort',
-        ru: 'Самый быстрый отклик',
+        ru: 'Ð¡Ð°Ð¼Ñ‹Ð¹ Ð±Ñ‹ÑÑ‚Ñ€Ñ‹Ð¹ Ð¾Ñ‚ÐºÐ»Ð¸Ðº',
       );
     case AiPerformanceMode.batterySaver:
       return localizedText(
         context,
         en: 'Battery saver',
-        ar: 'توفير البطارية',
+        ar: 'ØªÙˆÙÙŠØ± Ø§Ù„Ø¨Ø·Ø§Ø±ÙŠØ©',
         de: 'Batteriesparen',
-        ru: 'Экономия батареи',
+        ru: 'Ð­ÐºÐ¾Ð½Ð¾Ð¼Ð¸Ñ Ð±Ð°Ñ‚Ð°Ñ€ÐµÐ¸',
       );
     case AiPerformanceMode.stable:
       return localizedText(
         context,
         en: 'Stable',
-        ar: 'مستقر',
+        ar: 'Ù…Ø³ØªÙ‚Ø±',
         de: 'Stabil',
-        ru: 'Стабильный',
+        ru: 'Ð¡Ñ‚Ð°Ð±Ð¸Ð»ÑŒÐ½Ñ‹Ð¹',
       );
   }
 }
@@ -2578,18 +2739,16 @@ String _liteRtExecutorProfileLine(AiRuntimeProfileRecord record) {
           normalizeLiteRtRuntimeExecutor(record.runtimeExecutor);
   final actual = normalizeLiteRtRuntimeExecutor(record.actualRuntimeExecutor);
   final baseLabel = _liteRtExecutorDisplayLabel(requested);
-  final actualSuffix =
-      actual == null || actual == requested
-          ? ''
-          : ' -> actual ${_liteRtExecutorDisplayLabel(actual)}';
+  final actualSuffix = actual == null || actual == requested
+      ? ''
+      : ' -> actual ${_liteRtExecutorDisplayLabel(actual)}';
   final status = aiRuntimeProfileTimingStatusLabel(record);
   if (!aiRuntimeProfileHasBenchmarkResult(record)) {
     return '$baseLabel$actualSuffix: $status';
   }
-  final chatSummary =
-      record.firstTokenMs > 0 || record.decodeMsPerToken > 0
-          ? 'chat ${record.firstTokenMs} ms / ${record.decodeMsPerToken.toStringAsFixed(1)} ms-token'
-          : 'chat timing unavailable';
+  final chatSummary = record.firstTokenMs > 0 || record.decodeMsPerToken > 0
+      ? 'chat ${record.firstTokenMs} ms / ${record.decodeMsPerToken.toStringAsFixed(1)} ms-token'
+      : 'chat timing unavailable';
   return '$baseLabel$actualSuffix: $status | refine ${record.promptMs} ms | $chatSummary';
 }
 
@@ -2601,9 +2760,8 @@ String _liteRtBenchmarkHeadline({
   AiRuntimeProfileRecord? cpu;
   AiRuntimeProfileRecord? gpu;
   for (final profile in profiles) {
-    final executor =
-        normalizeLiteRtRuntimeExecutor(profile.runtimeExecutor) ??
-            normalizeLiteRtRuntimeExecutor(profile.requestedRuntimeExecutor);
+    final executor = normalizeLiteRtRuntimeExecutor(profile.runtimeExecutor) ??
+        normalizeLiteRtRuntimeExecutor(profile.requestedRuntimeExecutor);
     if (executor == 'cpu' && cpu == null) {
       cpu = profile;
     } else if (executor == 'gpu' && gpu == null) {
@@ -2651,10 +2809,9 @@ String _liteRtExecutorTimingSummary(AiRuntimeProfileRecord record) {
   final requested =
       normalizeLiteRtRuntimeExecutor(record.requestedRuntimeExecutor) ??
           normalizeLiteRtRuntimeExecutor(record.runtimeExecutor);
-  final actualSuffix =
-      actual == null || requested == actual
-          ? ''
-          : ' actual ${_liteRtExecutorDisplayLabel(actual)}';
+  final actualSuffix = actual == null || requested == actual
+      ? ''
+      : ' actual ${_liteRtExecutorDisplayLabel(actual)}';
   return '~$shortChatMs ms short chat$actualSuffix';
 }
 
@@ -2680,44 +2837,44 @@ String _thermalSummaryLine(
     DeviceThermalLevel.normal => localizedText(
         context,
         en: 'Normal',
-        ar: 'طبيعي',
+        ar: 'Ø·Ø¨ÙŠØ¹ÙŠ',
         de: 'Normal',
-        ru: 'Нормально',
+        ru: 'ÐÐ¾Ñ€Ð¼Ð°Ð»ÑŒÐ½Ð¾',
       ),
     DeviceThermalLevel.warm => localizedText(
         context,
         en: 'Warm',
-        ar: 'دافئ',
+        ar: 'Ø¯Ø§ÙØ¦',
         de: 'Warm',
-        ru: 'Тёплый',
+        ru: 'Ð¢Ñ‘Ð¿Ð»Ñ‹Ð¹',
       ),
     DeviceThermalLevel.hot => localizedText(
         context,
         en: 'Hot',
-        ar: 'حار',
-        de: 'Heiß',
-        ru: 'Горячий',
+        ar: 'Ø­Ø§Ø±',
+        de: 'HeiÃŸ',
+        ru: 'Ð“Ð¾Ñ€ÑÑ‡Ð¸Ð¹',
       ),
     DeviceThermalLevel.critical => localizedText(
         context,
         en: 'Critical',
-        ar: 'حرج',
+        ar: 'Ø­Ø±Ø¬',
         de: 'Kritisch',
-        ru: 'Критично',
+        ru: 'ÐšÑ€Ð¸Ñ‚Ð¸Ñ‡Ð½Ð¾',
       ),
     DeviceThermalLevel.shutdown => localizedText(
         context,
         en: 'Shutdown',
-        ar: 'إيقاف',
+        ar: 'Ø¥ÙŠÙ‚Ø§Ù',
         de: 'Abschaltung',
-        ru: 'Отключение',
+        ru: 'ÐžÑ‚ÐºÐ»ÑŽÑ‡ÐµÐ½Ð¸Ðµ',
       ),
     DeviceThermalLevel.unknown => localizedText(
         context,
         en: 'Unknown',
-        ar: 'غير معروف',
+        ar: 'ØºÙŠØ± Ù…Ø¹Ø±ÙˆÙ',
         de: 'Unbekannt',
-        ru: 'Неизвестно',
+        ru: 'ÐÐµÐ¸Ð·Ð²ÐµÑÑ‚Ð½Ð¾',
       ),
   };
   final statusName = snapshot.thermalStatusName == 'unknown'
@@ -2727,35 +2884,35 @@ String _thermalSummaryLine(
     return localizedText(
       context,
       en: 'Current guard level: $level$statusName. QtO is in safer AI mode.',
-      ar: 'مستوى الحماية الحالي: $level$statusName. QtO في وضع ذكاء أكثر أمانًا.',
+      ar: 'Ù…Ø³ØªÙˆÙ‰ Ø§Ù„Ø­Ù…Ø§ÙŠØ© Ø§Ù„Ø­Ø§Ù„ÙŠ: $level$statusName. QtO ÙÙŠ ÙˆØ¶Ø¹ Ø°ÙƒØ§Ø¡ Ø£ÙƒØ«Ø± Ø£Ù…Ø§Ù†Ù‹Ø§.',
       de: 'Aktuelle Schutzstufe: $level$statusName. QtO ist im sichereren KI-Modus.',
-      ru: 'Текущий уровень защиты: $level$statusName. QtO работает в более безопасном режиме ИИ.',
+      ru: 'Ð¢ÐµÐºÑƒÑ‰Ð¸Ð¹ ÑƒÑ€Ð¾Ð²ÐµÐ½ÑŒ Ð·Ð°Ñ‰Ð¸Ñ‚Ñ‹: $level$statusName. QtO Ñ€Ð°Ð±Ð¾Ñ‚Ð°ÐµÑ‚ Ð² Ð±Ð¾Ð»ÐµÐµ Ð±ÐµÐ·Ð¾Ð¿Ð°ÑÐ½Ð¾Ð¼ Ñ€ÐµÐ¶Ð¸Ð¼Ðµ Ð˜Ð˜.',
     );
   }
   if (coolingStatus?.kind == AiCoolingStatusKind.hot) {
     return localizedText(
       context,
       en: 'Current guard level: $level$statusName. QtO is cooling down.',
-      ar: 'مستوى الحماية الحالي: $level$statusName. QtO يدخل في فترة تبريد.',
-      de: 'Aktuelle Schutzstufe: $level$statusName. QtO kühlt ab.',
-      ru: 'Текущий уровень защиты: $level$statusName. QtO охлаждается.',
+      ar: 'Ù…Ø³ØªÙˆÙ‰ Ø§Ù„Ø­Ù…Ø§ÙŠØ© Ø§Ù„Ø­Ø§Ù„ÙŠ: $level$statusName. QtO ÙŠØ¯Ø®Ù„ ÙÙŠ ÙØªØ±Ø© ØªØ¨Ø±ÙŠØ¯.',
+      de: 'Aktuelle Schutzstufe: $level$statusName. QtO kÃ¼hlt ab.',
+      ru: 'Ð¢ÐµÐºÑƒÑ‰Ð¸Ð¹ ÑƒÑ€Ð¾Ð²ÐµÐ½ÑŒ Ð·Ð°Ñ‰Ð¸Ñ‚Ñ‹: $level$statusName. QtO Ð¾Ñ…Ð»Ð°Ð¶Ð´Ð°ÐµÑ‚ÑÑ.',
     );
   }
   if (coolingStatus?.kind == AiCoolingStatusKind.critical) {
     return localizedText(
       context,
       en: 'Current guard level: $level$statusName. AI is paused for safety.',
-      ar: 'مستوى الحماية الحالي: $level$statusName. تم إيقاف الذكاء مؤقتًا للسلامة.',
-      de: 'Aktuelle Schutzstufe: $level$statusName. Die KI ist aus Sicherheitsgründen pausiert.',
-      ru: 'Текущий уровень защиты: $level$statusName. ИИ приостановлен для безопасности.',
+      ar: 'Ù…Ø³ØªÙˆÙ‰ Ø§Ù„Ø­Ù…Ø§ÙŠØ© Ø§Ù„Ø­Ø§Ù„ÙŠ: $level$statusName. ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„Ø°ÙƒØ§Ø¡ Ù…Ø¤Ù‚ØªÙ‹Ø§ Ù„Ù„Ø³Ù„Ø§Ù…Ø©.',
+      de: 'Aktuelle Schutzstufe: $level$statusName. Die KI ist aus SicherheitsgrÃ¼nden pausiert.',
+      ru: 'Ð¢ÐµÐºÑƒÑ‰Ð¸Ð¹ ÑƒÑ€Ð¾Ð²ÐµÐ½ÑŒ Ð·Ð°Ñ‰Ð¸Ñ‚Ñ‹: $level$statusName. Ð˜Ð˜ Ð¿Ñ€Ð¸Ð¾ÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½ Ð´Ð»Ñ Ð±ÐµÐ·Ð¾Ð¿Ð°ÑÐ½Ð¾ÑÑ‚Ð¸.',
     );
   }
   return localizedText(
     context,
     en: 'Current guard level: $level$statusName',
-    ar: 'مستوى الحماية الحالي: $level$statusName',
+    ar: 'Ù…Ø³ØªÙˆÙ‰ Ø§Ù„Ø­Ù…Ø§ÙŠØ© Ø§Ù„Ø­Ø§Ù„ÙŠ: $level$statusName',
     de: 'Aktuelle Schutzstufe: $level$statusName',
-    ru: 'Текущий уровень защиты: $level$statusName',
+    ru: 'Ð¢ÐµÐºÑƒÑ‰Ð¸Ð¹ ÑƒÑ€Ð¾Ð²ÐµÐ½ÑŒ Ð·Ð°Ñ‰Ð¸Ñ‚Ñ‹: $level$statusName',
   );
 }
 

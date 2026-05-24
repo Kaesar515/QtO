@@ -201,6 +201,7 @@ class _FakeManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     throw UnimplementedError();
   }
@@ -686,7 +687,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('QtO Pro AI'), findsOneWidget);
-    expect(find.textContaining('Unsupported in current engine'), findsOneWidget);
+    expect(
+        find.textContaining('Unsupported in current engine'), findsOneWidget);
   });
 
   testWidgets(
@@ -959,7 +961,8 @@ void main() {
           aiRuntimeSelectionProvider.overrideWith(
             (ref) => Stream.value(selection),
           ),
-          aiRuntimeProfilesProvider.overrideWith((ref) => Stream.value(profiles)),
+          aiRuntimeProfilesProvider
+              .overrideWith((ref) => Stream.value(profiles)),
           aiRuntimeAllProfilesProvider.overrideWith(
             (ref) => Stream.value(profiles),
           ),
@@ -1155,7 +1158,8 @@ void main() {
     expect(deepButton.onPressed, isNull);
   });
 
-  testWidgets('settings screen hides the GGUF fallback model from the normal list',
+  testWidgets(
+      'settings screen hides the GGUF fallback model from the normal list',
       (tester) async {
     final diagnostics = _FakeDiagnosticsService();
     final now = DateTime(2026, 5, 6, 12, 0);
@@ -1293,7 +1297,7 @@ void main() {
   });
 
   testWidgets(
-      'settings screen shows Base AI as an app-managed download when it is not ready',
+      'settings screen shows Base AI as source unavailable when no hosted url is configured',
       (
     tester,
   ) async {
@@ -1408,16 +1412,127 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('QtO Base AI'), findsOneWidget);
-    expect(find.textContaining('Ready to download'), findsOneWidget);
+    expect(find.textContaining('Source unavailable'), findsOneWidget);
     expect(find.textContaining('0.58 GB'), findsOneWidget);
     expect(
       find.textContaining(
-        'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+        'A hosted download source is not configured for this build yet.',
       ),
       findsOneWidget,
     );
     expect(find.text('Use'), findsNothing);
-    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Download'), findsNothing);
+  });
+
+  testWidgets(
+      'settings screen marks a selected downloading model as selected, not in use',
+      (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 23, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final proModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'QtO Pro AI',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2588147712,
+      installState: 'downloading',
+      isActive: true,
+      isPreinstalled: false,
+      installedPath: null,
+      downloadedBytes: 1294073856,
+      installedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'QtO Pro AI'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[proModel]),
+          ),
+          aiRuntimeActiveModelProvider
+              .overrideWith((ref) => Stream.value(proModel)),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('QtO Pro AI'), findsOneWidget);
+    expect(find.textContaining('Downloading'), findsWidgets);
+    expect(find.text('Selected'), findsOneWidget);
+    expect(find.text('In use'), findsNothing);
+    expect(find.textContaining('50%'), findsWidgets);
+    expect(find.byType(LinearProgressIndicator), findsWidgets);
+    final indicator = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator).first,
+    );
+    expect(indicator.value, closeTo(0.5, 0.001));
   });
 
   testWidgets('settings screen uses three responsive columns on wide tablets', (

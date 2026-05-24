@@ -22,6 +22,7 @@ import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 void main() {
@@ -1039,7 +1040,8 @@ void main() {
       expect(summary.selectedHasSuccessfulBenchmark, isFalse);
     });
 
-    test('does not certify a benchmark winner when all timing rows are proxy-only',
+    test(
+        'does not certify a benchmark winner when all timing rows are proxy-only',
         () {
       final cpu = _runtimeProfile(
         backend: AiBackendType.androidLiteRtLm,
@@ -1479,12 +1481,14 @@ void main() {
 
       expect(downloader.calls, 1);
       expect(reply, 'chat-ok');
-      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=cpu'));
+      expect(engine.lastProcessChatRuntimeProfile,
+          contains('litert_executor=cpu'));
     });
   });
 
   group('managed model flow', () {
-    test('processNote uses the low-impact runtime profile on single-lane note work',
+    test(
+        'processNote uses the low-impact runtime profile on single-lane note work',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_note_low_impact_profile_',
@@ -1717,7 +1721,8 @@ void main() {
       await expectHiddenDrainBlocked(manager.recheckCompatibility());
     });
 
-    test('currentPerformanceDiagnostics exposes note attribution fields at rest',
+    test(
+        'currentPerformanceDiagnostics exposes note attribution fields at rest',
         () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
@@ -2105,7 +2110,9 @@ void main() {
       expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
     });
 
-    test('first-launch maintenance keeps the longer quiet-period gate before any early work', () async {
+    test(
+        'first-launch maintenance keeps the longer quiet-period gate before any early work',
+        () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_startup_maintenance_calibration_quiet_',
       );
@@ -2124,7 +2131,8 @@ void main() {
       final gemmaFile = File(gemmaPath);
       await gemmaFile.parent.create(recursive: true);
       final gemmaHandle = await gemmaFile.open(mode: FileMode.write);
-      await gemmaHandle.truncate(aiModelExpectedSizes[aiGemma4LiteRtModelName]!);
+      await gemmaHandle
+          .truncate(aiModelExpectedSizes[aiGemma4LiteRtModelName]!);
       await gemmaHandle.close();
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
@@ -2137,11 +2145,11 @@ void main() {
         ..localModelAvailable = true
         ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
             <String, dynamic>{
-              'available': true,
-              'compatible': true,
-              'successful': true,
-              'selectedRuntimeBackend': 'cpu',
-            };
+          'available': true,
+          'compatible': true,
+          'successful': true,
+          'selectedRuntimeBackend': 'cpu',
+        };
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
@@ -2209,9 +2217,108 @@ void main() {
         File(model.installedPath!).lengthSync(),
         expectedModel!.expectedSizeBytes,
       );
+      expect(model.downloadedBytes, isNull);
     });
 
-    test('installModel fails clearly when no download source is configured',
+    test('installModel persists app-managed download progress while active',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_downloadable_progress_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final expectedModel =
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(expectedModel, isNotNull);
+
+      const partialBytes = 64 * 1024 * 1024;
+      final downloader = _ProgressReportingManagedModelDownloader(
+        partialBytes: partialBytes,
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      final installFuture = manager.installModel('gemma-4-e2b-it-litert-lm');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final inFlightModel =
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(inFlightModel, isNotNull);
+      expect(inFlightModel!.installState, AiModelInstallState.downloading);
+      expect(inFlightModel.downloadedBytes, partialBytes);
+
+      await installFuture;
+
+      final finalModel =
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(finalModel, isNotNull);
+      expect(finalModel!.installState, AiModelInstallState.ready);
+      expect(finalModel.downloadedBytes, isNull);
+    });
+
+    test('installModel enqueues Android managed downloads without blocking',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_enqueue_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.running,
+          downloadedBytes: 123,
+          totalBytes: 2583085056,
+          localPath: '/tmp/gemma-4-E2B-it.litertlm.download',
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.installModel('gemma-4-e2b-it-litert-lm');
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.downloading);
+      expect(model.downloadTaskId, 41);
+      expect(model.downloadStagingPath, contains('gemma-4-E2B-it.litertlm'));
+      expect(model.downloadedBytes, 0);
+      expect(bridge.enqueueCalls, 1);
+    });
+
+    test(
+        'installModel fails clearly when Base AI has no configured download source',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_fail_',
@@ -2238,7 +2345,7 @@ void main() {
       );
 
       await expectLater(
-        manager.installModel('gemma-4-e2b-it-litert-lm'),
+        manager.installModel('gemma-3-1b-it-litert-lm'),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
@@ -2248,9 +2355,418 @@ void main() {
         ),
       );
 
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.failed);
+    });
+
+    test('refreshInstalledModelStates detects a copied app-managed model file',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_refresh_downloaded_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final targetFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await targetFile.parent.create(recursive: true);
+      final writer = await targetFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(2588147712);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, targetFile.path);
+    });
+
+    test(
+        'refreshInstalledModelStates accepts the previous official Gemma 4 LiteRT artifact',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_refresh_legacy_downloaded_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+
+      final targetFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await targetFile.parent.create(recursive: true);
+      final writer = await targetFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(2583085056);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, targetFile.path);
+      expect(model.downloadedBytes, isNull);
+    });
+
+    test(
+        'refreshInstalledModelStates marks a partial managed download as failed with saved progress',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_refresh_partial_download_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(0),
+      );
+
+      final partialFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download',
+      );
+      await partialFile.parent.create(recursive: true);
+      const partialBytes = 128 * 1024 * 1024;
+      final writer = await partialFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(partialBytes);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.refreshInstalledModelStates();
+
       final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(model, isNotNull);
       expect(model!.installState, AiModelInstallState.failed);
+      expect(model.installedPath, isNull);
+      expect(model.downloadedBytes, partialBytes);
+    });
+
+    test(
+        'refreshInstalledModelStates promotes a completed Android managed download into app storage',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_complete_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final stagedDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}staged',
+      )..createSync(recursive: true);
+      final stagedFile = File(
+        '${stagedDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download',
+      );
+      final writer = await stagedFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(2583085056);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(0),
+        downloadTaskId: const Value(41),
+        downloadStagingPath: Value(stagedFile.path),
+      );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(2583085056),
+        ),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.successful,
+          downloadedBytes: 2583085056,
+          totalBytes: 2583085056,
+          localPath: stagedFile.path,
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.downloadTaskId, isNull);
+      expect(model.downloadStagingPath, isNull);
+      expect(model.installedPath, isNotNull);
+      expect(File(model.installedPath!).existsSync(), isTrue);
+      expect(stagedFile.existsSync(), isFalse);
+    });
+
+    test(
+        'refreshInstalledModelStates recovers a completed staging file after download manager restart loss',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_recover_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final stagedDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}staged',
+      )..createSync(recursive: true);
+      final stagedFile = File(
+        '${stagedDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download',
+      );
+      final writer = await stagedFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(2583085056);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(2583085056),
+        downloadTotalBytes: const Value(2583085056),
+        downloadTaskId: const Value(41),
+        downloadStagingPath: Value(stagedFile.path),
+        downloadStatusDetail: const Value('download_complete'),
+      );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(2583085056),
+        ),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.notFound,
+          downloadedBytes: 0,
+          totalBytes: 0,
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.downloadTaskId, isNull);
+      expect(model.downloadStagingPath, isNull);
+      expect(model.downloadStatusDetail, isNull);
+      expect(model.installedPath, isNotNull);
+      expect(File(model.installedPath!).existsSync(), isTrue);
+      expect(stagedFile.existsSync(), isFalse);
+    });
+
+    test('removeModel cancels an active selected managed download', () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_remove_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(123),
+        downloadTaskId: const Value(41),
+        downloadStagingPath:
+            const Value('/tmp/gemma-4-E2B-it.litertlm.download'),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.removeModel('gemma-4-e2b-it-litert-lm');
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.notDownloaded);
+      expect(model.downloadTaskId, isNull);
+      expect(bridge.cancelCalls, 1);
+    });
+
+    test(
+        'processChat fails honestly while the active managed model is not ready',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_downloading_model_chat_guard_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await repository.ensureBundledModelsSeeded();
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+      );
+
+      final engine = _RetryingLocalModelEngine();
+      final downloader = _RecordingManagedModelDownloader();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: downloader,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await expectLater(
+        manager.processChat('hello'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('not installed yet'),
+          ),
+        ),
+      );
+
+      expect(downloader.calls, 0);
+      expect(engine.processChatCalls, 0);
+      expect(engine.ensureModelIsLocalCalls, 0);
     });
 
     test('installModel rejects LiteRT-LM before any download starts', () async {
@@ -2372,7 +2888,8 @@ void main() {
       );
     });
 
-    test('LiteRT speed benchmark is disabled while mixed-device safety is hardened',
+    test(
+        'LiteRT speed benchmark is disabled while mixed-device safety is hardened',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_litert_quick_benchmark_',
@@ -2618,7 +3135,8 @@ void main() {
       expect(engine.lastProbeBackendType, AiBackendType.androidLiteRtLm);
     });
 
-    test('LiteRT deep benchmark is disabled while mixed-device safety is hardened',
+    test(
+        'LiteRT deep benchmark is disabled while mixed-device safety is hardened',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_litert_deep_benchmark_disabled_',
@@ -2839,8 +3357,7 @@ void main() {
       expect(activeModel!.modelId, 'gemma-4-e2b-it-litert-lm');
     });
 
-    test('installModel downloads Gemma 3 LiteRT-LM into app storage',
-        () async {
+    test('installModel downloads Gemma 3 LiteRT-LM into app storage', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_gemma3_litert_local_',
       );
@@ -2993,7 +3510,8 @@ void main() {
         AiBackendType.androidLiteRtLm,
       );
       expect(engine.lastProcessChatModelFileName, 'gemma-4-E2B-it.litertlm');
-      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=cpu'));
+      expect(engine.lastProcessChatRuntimeProfile,
+          contains('litert_executor=cpu'));
     });
 
     test(
@@ -3024,11 +3542,11 @@ void main() {
         ..localModelAvailable = true
         ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
             <String, dynamic>{
-              'available': true,
-              'compatible': true,
-              'successful': false,
-              'selectedRuntimeBackend': 'gpu',
-            };
+          'available': true,
+          'compatible': true,
+          'successful': false,
+          'selectedRuntimeBackend': 'gpu',
+        };
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
@@ -3056,7 +3574,8 @@ void main() {
 
       final reply = await manager.processChat('hello');
       expect(reply, 'chat-ok');
-      expect(engine.lastProcessChatRuntimeProfile, contains('litert_executor=gpu'));
+      expect(engine.lastProcessChatRuntimeProfile,
+          contains('litert_executor=gpu'));
     });
 
     test(
@@ -3087,13 +3606,13 @@ void main() {
         ..localModelAvailable = true
         ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
             <String, dynamic>{
-              'available': true,
-              'compatible': true,
-              'successful': false,
-              'stage': 'model_load',
-              'error': 'Engine creation failed for text=cpu vision=none.',
-              'selectedRuntimeBackend': 'cpu',
-            };
+          'available': true,
+          'compatible': true,
+          'successful': false,
+          'stage': 'model_load',
+          'error': 'Engine creation failed for text=cpu vision=none.',
+          'selectedRuntimeBackend': 'cpu',
+        };
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
@@ -3196,7 +3715,8 @@ void main() {
       expect(engine.lastProcessChatModelFileName, aiGemma4GgufModelName);
     });
 
-    test('processChat enters a short runtime rest after repeated native session failures',
+    test(
+        'processChat enters a short runtime rest after repeated native session failures',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_chat_rest_after_native_failures_',
@@ -3234,8 +3754,10 @@ void main() {
 
       await manager.initialize();
 
-      await expectLater(manager.processChat('hello'), throwsA(isA<StateError>()));
-      await expectLater(manager.processChat('hello again'), throwsA(isA<StateError>()));
+      await expectLater(
+          manager.processChat('hello'), throwsA(isA<StateError>()));
+      await expectLater(
+          manager.processChat('hello again'), throwsA(isA<StateError>()));
       await Future<void>.delayed(Duration.zero);
 
       expect(manager.currentRuntimeControlStatus.runtimeResting, isTrue);
@@ -4049,6 +4571,7 @@ class _ThrowingManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     calls++;
     throw StateError(
@@ -4064,8 +4587,15 @@ class _RecordingManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     calls++;
+    if (onProgress != null && model.expectedSizeBytes > 0) {
+      await onProgress(
+        downloadedBytes: model.expectedSizeBytes,
+        totalBytes: model.expectedSizeBytes,
+      );
+    }
     final file = File(targetPath);
     await file.parent.create(recursive: true);
     final writer = await file.open(mode: FileMode.writeOnly);
@@ -4081,6 +4611,87 @@ class _RecordingManagedModelDownloader implements AiManagedModelDownloader {
     }
     return targetPath;
   }
+}
+
+class _ProgressReportingManagedModelDownloader
+    implements AiManagedModelDownloader {
+  _ProgressReportingManagedModelDownloader({
+    required this.partialBytes,
+  });
+
+  final int partialBytes;
+
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
+  }) async {
+    if (onProgress != null) {
+      await onProgress(
+        downloadedBytes: partialBytes,
+        totalBytes: model.expectedSizeBytes,
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+
+    final file = File(targetPath);
+    await file.parent.create(recursive: true);
+    final writer = await file.open(mode: FileMode.writeOnly);
+    try {
+      if (model.expectedSizeBytes > 0) {
+        await writer.truncate(model.expectedSizeBytes);
+      } else {
+        await writer.writeFrom(const <int>[1, 2, 3, 4]);
+      }
+      await writer.flush();
+    } finally {
+      await writer.close();
+    }
+    return targetPath;
+  }
+}
+
+class _FakeAndroidManagedModelDownloadBridge
+    extends AndroidManagedModelDownloadBridge {
+  _FakeAndroidManagedModelDownloadBridge({
+    this.queryResult,
+  }) : super(supportsPlatformOverride: true);
+
+  int enqueueCalls = 0;
+  int cancelCalls = 0;
+  final AndroidManagedModelDownloadStatus? queryResult;
+
+  @override
+  Future<AndroidManagedModelDownloadEnqueueResult?> enqueueDownload({
+    required String modelId,
+    required String displayName,
+    required String downloadUrl,
+    required String fileName,
+  }) async {
+    enqueueCalls++;
+    return AndroidManagedModelDownloadEnqueueResult(
+      downloadId: 41,
+      stagingPath: '/tmp/$fileName.download',
+    );
+  }
+
+  @override
+  Future<AndroidManagedModelDownloadStatus?> queryDownload(
+      int downloadId) async {
+    return queryResult;
+  }
+
+  @override
+  Future<void> cancelDownload({
+    required int downloadId,
+    String? stagingPath,
+  }) async {
+    cancelCalls++;
+  }
+
+  @override
+  Future<void> deleteStagingArtifact(String stagingPath) async {}
 }
 
 Future<void> _cleanupTempDir(Directory tempDir) async {

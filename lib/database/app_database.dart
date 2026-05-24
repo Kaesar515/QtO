@@ -187,6 +187,11 @@ class AiModelLibrary extends Table {
   BoolColumn get isPreinstalled =>
       boolean().withDefault(const Constant(false))();
   TextColumn get installedPath => text().nullable()();
+  IntColumn get downloadedBytes => integer().nullable()();
+  IntColumn get downloadTotalBytes => integer().nullable()();
+  IntColumn get downloadTaskId => integer().nullable()();
+  TextColumn get downloadStagingPath => text().nullable()();
+  TextColumn get downloadStatusDetail => text().nullable()();
   DateTimeColumn get installedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
@@ -282,7 +287,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 30;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -692,6 +697,40 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 27) {
             await _ensureNotesSurfaceIndexes();
+          }
+          if (from < 28) {
+            if (!await _hasColumn('ai_model_library', 'downloaded_bytes')) {
+              await m.addColumn(aiModelLibrary, aiModelLibrary.downloadedBytes);
+            }
+          }
+          if (from < 29) {
+            if (!await _hasColumn('ai_model_library', 'download_task_id')) {
+              await m.addColumn(aiModelLibrary, aiModelLibrary.downloadTaskId);
+            }
+            if (!await _hasColumn(
+                'ai_model_library', 'download_staging_path')) {
+              await m.addColumn(
+                aiModelLibrary,
+                aiModelLibrary.downloadStagingPath,
+              );
+            }
+          }
+          if (from < 30) {
+            if (!await _hasColumn('ai_model_library', 'download_total_bytes')) {
+              await m.addColumn(
+                aiModelLibrary,
+                aiModelLibrary.downloadTotalBytes as GeneratedColumn<Object>,
+              );
+            }
+            if (!await _hasColumn(
+              'ai_model_library',
+              'download_status_detail',
+            )) {
+              await m.addColumn(
+                aiModelLibrary,
+                aiModelLibrary.downloadStatusDetail as GeneratedColumn<Object>,
+              );
+            }
           }
         },
       );

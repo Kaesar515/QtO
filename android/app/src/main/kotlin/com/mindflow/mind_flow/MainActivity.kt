@@ -56,6 +56,7 @@ class MainActivity : FlutterActivity() {
     private var initialBackgroundDrainActionPayload: Map<String, Any>? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private val thermalGuardBridge by lazy { ThermalGuardBridge(this) }
+    private val managedModelDownloadBridge by lazy { ManagedModelDownloadBridge(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -223,6 +224,7 @@ class MainActivity : FlutterActivity() {
         }
 
         thermalGuardBridge.configure(flutterEngine)
+        managedModelDownloadBridge.configure(flutterEngine)
     }
 
     override fun onNewIntent(intent: Intent) {

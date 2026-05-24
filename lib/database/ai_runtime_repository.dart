@@ -180,6 +180,11 @@ class AiRuntimeRepository {
     required String installState,
     String? installedPath,
     DateTime? installedAt,
+    Value<int?> downloadedBytes = const Value.absent(),
+    Value<int?> downloadTotalBytes = const Value.absent(),
+    Value<int?> downloadTaskId = const Value.absent(),
+    Value<String?> downloadStagingPath = const Value.absent(),
+    Value<String?> downloadStatusDetail = const Value.absent(),
   }) {
     return (db.update(db.aiModelLibrary)
           ..where((t) => t.modelId.equals(modelId)))
@@ -187,7 +192,52 @@ class AiRuntimeRepository {
       AiModelLibraryCompanion(
         installState: Value(installState),
         installedPath: Value(installedPath),
+        downloadedBytes: downloadedBytes,
+        downloadTotalBytes: downloadTotalBytes,
+        downloadTaskId: downloadTaskId,
+        downloadStagingPath: downloadStagingPath,
+        downloadStatusDetail: downloadStatusDetail,
         installedAt: Value(installedAt),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> setModelDownloadProgress({
+    required String modelId,
+    required int downloadedBytes,
+    int? downloadTotalBytes,
+    String? downloadStatusDetail,
+  }) {
+    return (db.update(db.aiModelLibrary)
+          ..where((t) => t.modelId.equals(modelId)))
+        .write(
+      AiModelLibraryCompanion(
+        installState: const Value(AiModelInstallState.downloading),
+        downloadedBytes: Value(downloadedBytes),
+        downloadTotalBytes: Value(downloadTotalBytes),
+        downloadStatusDetail: Value(downloadStatusDetail),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> setModelDownloadQueued({
+    required String modelId,
+    required int downloadTaskId,
+    required String stagingPath,
+    String? downloadStatusDetail,
+  }) {
+    return (db.update(db.aiModelLibrary)
+          ..where((t) => t.modelId.equals(modelId)))
+        .write(
+      AiModelLibraryCompanion(
+        installState: const Value(AiModelInstallState.downloading),
+        downloadedBytes: const Value(0),
+        downloadTotalBytes: const Value(null),
+        downloadTaskId: Value(downloadTaskId),
+        downloadStagingPath: Value(stagingPath),
+        downloadStatusDetail: Value(downloadStatusDetail),
         updatedAt: Value(DateTime.now()),
       ),
     );

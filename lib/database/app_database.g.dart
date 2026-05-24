@@ -6061,6 +6061,36 @@ class $AiModelLibraryTable extends AiModelLibrary
   late final GeneratedColumn<String> installedPath = GeneratedColumn<String>(
       'installed_path', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _downloadedBytesMeta =
+      const VerificationMeta('downloadedBytes');
+  @override
+  late final GeneratedColumn<int> downloadedBytes = GeneratedColumn<int>(
+      'downloaded_bytes', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _downloadTotalBytesMeta =
+      const VerificationMeta('downloadTotalBytes');
+  @override
+  late final GeneratedColumn<int> downloadTotalBytes = GeneratedColumn<int>(
+      'download_total_bytes', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _downloadTaskIdMeta =
+      const VerificationMeta('downloadTaskId');
+  @override
+  late final GeneratedColumn<int> downloadTaskId = GeneratedColumn<int>(
+      'download_task_id', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _downloadStagingPathMeta =
+      const VerificationMeta('downloadStagingPath');
+  @override
+  late final GeneratedColumn<String> downloadStagingPath =
+      GeneratedColumn<String>('download_staging_path', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _downloadStatusDetailMeta =
+      const VerificationMeta('downloadStatusDetail');
+  @override
+  late final GeneratedColumn<String> downloadStatusDetail =
+      GeneratedColumn<String>('download_status_detail', aliasedName, true,
+          type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _installedAtMeta =
       const VerificationMeta('installedAt');
   @override
@@ -6099,6 +6129,11 @@ class $AiModelLibraryTable extends AiModelLibrary
         isActive,
         isPreinstalled,
         installedPath,
+        downloadedBytes,
+        downloadTotalBytes,
+        downloadTaskId,
+        downloadStagingPath,
+        downloadStatusDetail,
         installedAt,
         createdAt,
         updatedAt
@@ -6208,6 +6243,36 @@ class $AiModelLibraryTable extends AiModelLibrary
           installedPath.isAcceptableOrUnknown(
               data['installed_path']!, _installedPathMeta));
     }
+    if (data.containsKey('downloaded_bytes')) {
+      context.handle(
+          _downloadedBytesMeta,
+          downloadedBytes.isAcceptableOrUnknown(
+              data['downloaded_bytes']!, _downloadedBytesMeta));
+    }
+    if (data.containsKey('download_total_bytes')) {
+      context.handle(
+          _downloadTotalBytesMeta,
+          downloadTotalBytes.isAcceptableOrUnknown(
+              data['download_total_bytes']!, _downloadTotalBytesMeta));
+    }
+    if (data.containsKey('download_task_id')) {
+      context.handle(
+          _downloadTaskIdMeta,
+          downloadTaskId.isAcceptableOrUnknown(
+              data['download_task_id']!, _downloadTaskIdMeta));
+    }
+    if (data.containsKey('download_staging_path')) {
+      context.handle(
+          _downloadStagingPathMeta,
+          downloadStagingPath.isAcceptableOrUnknown(
+              data['download_staging_path']!, _downloadStagingPathMeta));
+    }
+    if (data.containsKey('download_status_detail')) {
+      context.handle(
+          _downloadStatusDetailMeta,
+          downloadStatusDetail.isAcceptableOrUnknown(
+              data['download_status_detail']!, _downloadStatusDetailMeta));
+    }
     if (data.containsKey('installed_at')) {
       context.handle(
           _installedAtMeta,
@@ -6261,6 +6326,17 @@ class $AiModelLibraryTable extends AiModelLibrary
           .read(DriftSqlType.bool, data['${effectivePrefix}is_preinstalled'])!,
       installedPath: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}installed_path']),
+      downloadedBytes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}downloaded_bytes']),
+      downloadTotalBytes: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}download_total_bytes']),
+      downloadTaskId: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}download_task_id']),
+      downloadStagingPath: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}download_staging_path']),
+      downloadStatusDetail: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}download_status_detail']),
       installedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}installed_at']),
       createdAt: attachedDatabase.typeMapping
@@ -6291,6 +6367,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
   final bool isActive;
   final bool isPreinstalled;
   final String? installedPath;
+  final int? downloadedBytes;
+  final int? downloadTotalBytes;
+  final int? downloadTaskId;
+  final String? downloadStagingPath;
+  final String? downloadStatusDetail;
   final DateTime? installedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -6309,6 +6390,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       required this.isActive,
       required this.isPreinstalled,
       this.installedPath,
+      this.downloadedBytes,
+      this.downloadTotalBytes,
+      this.downloadTaskId,
+      this.downloadStagingPath,
+      this.downloadStatusDetail,
       this.installedAt,
       required this.createdAt,
       required this.updatedAt});
@@ -6335,6 +6421,21 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
     map['is_preinstalled'] = Variable<bool>(isPreinstalled);
     if (!nullToAbsent || installedPath != null) {
       map['installed_path'] = Variable<String>(installedPath);
+    }
+    if (!nullToAbsent || downloadedBytes != null) {
+      map['downloaded_bytes'] = Variable<int>(downloadedBytes);
+    }
+    if (!nullToAbsent || downloadTotalBytes != null) {
+      map['download_total_bytes'] = Variable<int>(downloadTotalBytes);
+    }
+    if (!nullToAbsent || downloadTaskId != null) {
+      map['download_task_id'] = Variable<int>(downloadTaskId);
+    }
+    if (!nullToAbsent || downloadStagingPath != null) {
+      map['download_staging_path'] = Variable<String>(downloadStagingPath);
+    }
+    if (!nullToAbsent || downloadStatusDetail != null) {
+      map['download_status_detail'] = Variable<String>(downloadStatusDetail);
     }
     if (!nullToAbsent || installedAt != null) {
       map['installed_at'] = Variable<DateTime>(installedAt);
@@ -6366,6 +6467,21 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       installedPath: installedPath == null && nullToAbsent
           ? const Value.absent()
           : Value(installedPath),
+      downloadedBytes: downloadedBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(downloadedBytes),
+      downloadTotalBytes: downloadTotalBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(downloadTotalBytes),
+      downloadTaskId: downloadTaskId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(downloadTaskId),
+      downloadStagingPath: downloadStagingPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(downloadStagingPath),
+      downloadStatusDetail: downloadStatusDetail == null && nullToAbsent
+          ? const Value.absent()
+          : Value(downloadStatusDetail),
       installedAt: installedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(installedAt),
@@ -6394,6 +6510,13 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       isActive: serializer.fromJson<bool>(json['isActive']),
       isPreinstalled: serializer.fromJson<bool>(json['isPreinstalled']),
       installedPath: serializer.fromJson<String?>(json['installedPath']),
+      downloadedBytes: serializer.fromJson<int?>(json['downloadedBytes']),
+      downloadTotalBytes: serializer.fromJson<int?>(json['downloadTotalBytes']),
+      downloadTaskId: serializer.fromJson<int?>(json['downloadTaskId']),
+      downloadStagingPath:
+          serializer.fromJson<String?>(json['downloadStagingPath']),
+      downloadStatusDetail:
+          serializer.fromJson<String?>(json['downloadStatusDetail']),
       installedAt: serializer.fromJson<DateTime?>(json['installedAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -6418,6 +6541,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       'isActive': serializer.toJson<bool>(isActive),
       'isPreinstalled': serializer.toJson<bool>(isPreinstalled),
       'installedPath': serializer.toJson<String?>(installedPath),
+      'downloadedBytes': serializer.toJson<int?>(downloadedBytes),
+      'downloadTotalBytes': serializer.toJson<int?>(downloadTotalBytes),
+      'downloadTaskId': serializer.toJson<int?>(downloadTaskId),
+      'downloadStagingPath': serializer.toJson<String?>(downloadStagingPath),
+      'downloadStatusDetail': serializer.toJson<String?>(downloadStatusDetail),
       'installedAt': serializer.toJson<DateTime?>(installedAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -6439,6 +6567,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           bool? isActive,
           bool? isPreinstalled,
           Value<String?> installedPath = const Value.absent(),
+          Value<int?> downloadedBytes = const Value.absent(),
+          Value<int?> downloadTotalBytes = const Value.absent(),
+          Value<int?> downloadTaskId = const Value.absent(),
+          Value<String?> downloadStagingPath = const Value.absent(),
+          Value<String?> downloadStatusDetail = const Value.absent(),
           Value<DateTime?> installedAt = const Value.absent(),
           DateTime? createdAt,
           DateTime? updatedAt}) =>
@@ -6461,6 +6594,20 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
         isPreinstalled: isPreinstalled ?? this.isPreinstalled,
         installedPath:
             installedPath.present ? installedPath.value : this.installedPath,
+        downloadedBytes: downloadedBytes.present
+            ? downloadedBytes.value
+            : this.downloadedBytes,
+        downloadTotalBytes: downloadTotalBytes.present
+            ? downloadTotalBytes.value
+            : this.downloadTotalBytes,
+        downloadTaskId:
+            downloadTaskId.present ? downloadTaskId.value : this.downloadTaskId,
+        downloadStagingPath: downloadStagingPath.present
+            ? downloadStagingPath.value
+            : this.downloadStagingPath,
+        downloadStatusDetail: downloadStatusDetail.present
+            ? downloadStatusDetail.value
+            : this.downloadStatusDetail,
         installedAt: installedAt.present ? installedAt.value : this.installedAt,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
@@ -6502,6 +6649,21 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       installedPath: data.installedPath.present
           ? data.installedPath.value
           : this.installedPath,
+      downloadedBytes: data.downloadedBytes.present
+          ? data.downloadedBytes.value
+          : this.downloadedBytes,
+      downloadTotalBytes: data.downloadTotalBytes.present
+          ? data.downloadTotalBytes.value
+          : this.downloadTotalBytes,
+      downloadTaskId: data.downloadTaskId.present
+          ? data.downloadTaskId.value
+          : this.downloadTaskId,
+      downloadStagingPath: data.downloadStagingPath.present
+          ? data.downloadStagingPath.value
+          : this.downloadStagingPath,
+      downloadStatusDetail: data.downloadStatusDetail.present
+          ? data.downloadStatusDetail.value
+          : this.downloadStatusDetail,
       installedAt:
           data.installedAt.present ? data.installedAt.value : this.installedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -6526,6 +6688,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           ..write('isActive: $isActive, ')
           ..write('isPreinstalled: $isPreinstalled, ')
           ..write('installedPath: $installedPath, ')
+          ..write('downloadedBytes: $downloadedBytes, ')
+          ..write('downloadTotalBytes: $downloadTotalBytes, ')
+          ..write('downloadTaskId: $downloadTaskId, ')
+          ..write('downloadStagingPath: $downloadStagingPath, ')
+          ..write('downloadStatusDetail: $downloadStatusDetail, ')
           ..write('installedAt: $installedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -6534,24 +6701,30 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
   }
 
   @override
-  int get hashCode => Object.hash(
-      modelId,
-      displayName,
-      modelFileName,
-      quantization,
-      runtimeCompatibilityVersion,
-      installSource,
-      bundledAssetPath,
-      artifactManifestJson,
-      checksum,
-      expectedSizeBytes,
-      installState,
-      isActive,
-      isPreinstalled,
-      installedPath,
-      installedAt,
-      createdAt,
-      updatedAt);
+  int get hashCode => Object.hashAll([
+        modelId,
+        displayName,
+        modelFileName,
+        quantization,
+        runtimeCompatibilityVersion,
+        installSource,
+        bundledAssetPath,
+        artifactManifestJson,
+        checksum,
+        expectedSizeBytes,
+        installState,
+        isActive,
+        isPreinstalled,
+        installedPath,
+        downloadedBytes,
+        downloadTotalBytes,
+        downloadTaskId,
+        downloadStagingPath,
+        downloadStatusDetail,
+        installedAt,
+        createdAt,
+        updatedAt
+      ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -6571,6 +6744,11 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           other.isActive == this.isActive &&
           other.isPreinstalled == this.isPreinstalled &&
           other.installedPath == this.installedPath &&
+          other.downloadedBytes == this.downloadedBytes &&
+          other.downloadTotalBytes == this.downloadTotalBytes &&
+          other.downloadTaskId == this.downloadTaskId &&
+          other.downloadStagingPath == this.downloadStagingPath &&
+          other.downloadStatusDetail == this.downloadStatusDetail &&
           other.installedAt == this.installedAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -6591,6 +6769,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
   final Value<bool> isActive;
   final Value<bool> isPreinstalled;
   final Value<String?> installedPath;
+  final Value<int?> downloadedBytes;
+  final Value<int?> downloadTotalBytes;
+  final Value<int?> downloadTaskId;
+  final Value<String?> downloadStagingPath;
+  final Value<String?> downloadStatusDetail;
   final Value<DateTime?> installedAt;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -6610,6 +6793,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     this.isActive = const Value.absent(),
     this.isPreinstalled = const Value.absent(),
     this.installedPath = const Value.absent(),
+    this.downloadedBytes = const Value.absent(),
+    this.downloadTotalBytes = const Value.absent(),
+    this.downloadTaskId = const Value.absent(),
+    this.downloadStagingPath = const Value.absent(),
+    this.downloadStatusDetail = const Value.absent(),
     this.installedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -6630,6 +6818,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     this.isActive = const Value.absent(),
     this.isPreinstalled = const Value.absent(),
     this.installedPath = const Value.absent(),
+    this.downloadedBytes = const Value.absent(),
+    this.downloadTotalBytes = const Value.absent(),
+    this.downloadTaskId = const Value.absent(),
+    this.downloadStagingPath = const Value.absent(),
+    this.downloadStatusDetail = const Value.absent(),
     this.installedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -6657,6 +6850,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     Expression<bool>? isActive,
     Expression<bool>? isPreinstalled,
     Expression<String>? installedPath,
+    Expression<int>? downloadedBytes,
+    Expression<int>? downloadTotalBytes,
+    Expression<int>? downloadTaskId,
+    Expression<String>? downloadStagingPath,
+    Expression<String>? downloadStatusDetail,
     Expression<DateTime>? installedAt,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -6679,6 +6877,14 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       if (isActive != null) 'is_active': isActive,
       if (isPreinstalled != null) 'is_preinstalled': isPreinstalled,
       if (installedPath != null) 'installed_path': installedPath,
+      if (downloadedBytes != null) 'downloaded_bytes': downloadedBytes,
+      if (downloadTotalBytes != null)
+        'download_total_bytes': downloadTotalBytes,
+      if (downloadTaskId != null) 'download_task_id': downloadTaskId,
+      if (downloadStagingPath != null)
+        'download_staging_path': downloadStagingPath,
+      if (downloadStatusDetail != null)
+        'download_status_detail': downloadStatusDetail,
       if (installedAt != null) 'installed_at': installedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -6701,6 +6907,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       Value<bool>? isActive,
       Value<bool>? isPreinstalled,
       Value<String?>? installedPath,
+      Value<int?>? downloadedBytes,
+      Value<int?>? downloadTotalBytes,
+      Value<int?>? downloadTaskId,
+      Value<String?>? downloadStagingPath,
+      Value<String?>? downloadStatusDetail,
       Value<DateTime?>? installedAt,
       Value<DateTime>? createdAt,
       Value<DateTime>? updatedAt,
@@ -6721,6 +6932,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       isActive: isActive ?? this.isActive,
       isPreinstalled: isPreinstalled ?? this.isPreinstalled,
       installedPath: installedPath ?? this.installedPath,
+      downloadedBytes: downloadedBytes ?? this.downloadedBytes,
+      downloadTotalBytes: downloadTotalBytes ?? this.downloadTotalBytes,
+      downloadTaskId: downloadTaskId ?? this.downloadTaskId,
+      downloadStagingPath: downloadStagingPath ?? this.downloadStagingPath,
+      downloadStatusDetail: downloadStatusDetail ?? this.downloadStatusDetail,
       installedAt: installedAt ?? this.installedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -6775,6 +6991,23 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     if (installedPath.present) {
       map['installed_path'] = Variable<String>(installedPath.value);
     }
+    if (downloadedBytes.present) {
+      map['downloaded_bytes'] = Variable<int>(downloadedBytes.value);
+    }
+    if (downloadTotalBytes.present) {
+      map['download_total_bytes'] = Variable<int>(downloadTotalBytes.value);
+    }
+    if (downloadTaskId.present) {
+      map['download_task_id'] = Variable<int>(downloadTaskId.value);
+    }
+    if (downloadStagingPath.present) {
+      map['download_staging_path'] =
+          Variable<String>(downloadStagingPath.value);
+    }
+    if (downloadStatusDetail.present) {
+      map['download_status_detail'] =
+          Variable<String>(downloadStatusDetail.value);
+    }
     if (installedAt.present) {
       map['installed_at'] = Variable<DateTime>(installedAt.value);
     }
@@ -6807,6 +7040,11 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
           ..write('isActive: $isActive, ')
           ..write('isPreinstalled: $isPreinstalled, ')
           ..write('installedPath: $installedPath, ')
+          ..write('downloadedBytes: $downloadedBytes, ')
+          ..write('downloadTotalBytes: $downloadTotalBytes, ')
+          ..write('downloadTaskId: $downloadTaskId, ')
+          ..write('downloadStagingPath: $downloadStagingPath, ')
+          ..write('downloadStatusDetail: $downloadStatusDetail, ')
           ..write('installedAt: $installedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -13150,6 +13388,11 @@ typedef $$AiModelLibraryTableCreateCompanionBuilder = AiModelLibraryCompanion
   Value<bool> isActive,
   Value<bool> isPreinstalled,
   Value<String?> installedPath,
+  Value<int?> downloadedBytes,
+  Value<int?> downloadTotalBytes,
+  Value<int?> downloadTaskId,
+  Value<String?> downloadStagingPath,
+  Value<String?> downloadStatusDetail,
   Value<DateTime?> installedAt,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -13171,6 +13414,11 @@ typedef $$AiModelLibraryTableUpdateCompanionBuilder = AiModelLibraryCompanion
   Value<bool> isActive,
   Value<bool> isPreinstalled,
   Value<String?> installedPath,
+  Value<int?> downloadedBytes,
+  Value<int?> downloadTotalBytes,
+  Value<int?> downloadTaskId,
+  Value<String?> downloadStagingPath,
+  Value<String?> downloadStatusDetail,
   Value<DateTime?> installedAt,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -13232,6 +13480,26 @@ class $$AiModelLibraryTableFilterComposer
 
   ColumnFilters<String> get installedPath => $composableBuilder(
       column: $table.installedPath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get downloadedBytes => $composableBuilder(
+      column: $table.downloadedBytes,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get downloadTotalBytes => $composableBuilder(
+      column: $table.downloadTotalBytes,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get downloadTaskId => $composableBuilder(
+      column: $table.downloadTaskId,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get downloadStagingPath => $composableBuilder(
+      column: $table.downloadStagingPath,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get downloadStatusDetail => $composableBuilder(
+      column: $table.downloadStatusDetail,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get installedAt => $composableBuilder(
       column: $table.installedAt, builder: (column) => ColumnFilters(column));
@@ -13304,6 +13572,26 @@ class $$AiModelLibraryTableOrderingComposer
       column: $table.installedPath,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get downloadedBytes => $composableBuilder(
+      column: $table.downloadedBytes,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get downloadTotalBytes => $composableBuilder(
+      column: $table.downloadTotalBytes,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get downloadTaskId => $composableBuilder(
+      column: $table.downloadTaskId,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get downloadStagingPath => $composableBuilder(
+      column: $table.downloadStagingPath,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get downloadStatusDetail => $composableBuilder(
+      column: $table.downloadStatusDetail,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get installedAt => $composableBuilder(
       column: $table.installedAt, builder: (column) => ColumnOrderings(column));
 
@@ -13365,6 +13653,21 @@ class $$AiModelLibraryTableAnnotationComposer
   GeneratedColumn<String> get installedPath => $composableBuilder(
       column: $table.installedPath, builder: (column) => column);
 
+  GeneratedColumn<int> get downloadedBytes => $composableBuilder(
+      column: $table.downloadedBytes, builder: (column) => column);
+
+  GeneratedColumn<int> get downloadTotalBytes => $composableBuilder(
+      column: $table.downloadTotalBytes, builder: (column) => column);
+
+  GeneratedColumn<int> get downloadTaskId => $composableBuilder(
+      column: $table.downloadTaskId, builder: (column) => column);
+
+  GeneratedColumn<String> get downloadStagingPath => $composableBuilder(
+      column: $table.downloadStagingPath, builder: (column) => column);
+
+  GeneratedColumn<String> get downloadStatusDetail => $composableBuilder(
+      column: $table.downloadStatusDetail, builder: (column) => column);
+
   GeneratedColumn<DateTime> get installedAt => $composableBuilder(
       column: $table.installedAt, builder: (column) => column);
 
@@ -13416,6 +13719,11 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             Value<bool> isActive = const Value.absent(),
             Value<bool> isPreinstalled = const Value.absent(),
             Value<String?> installedPath = const Value.absent(),
+            Value<int?> downloadedBytes = const Value.absent(),
+            Value<int?> downloadTotalBytes = const Value.absent(),
+            Value<int?> downloadTaskId = const Value.absent(),
+            Value<String?> downloadStagingPath = const Value.absent(),
+            Value<String?> downloadStatusDetail = const Value.absent(),
             Value<DateTime?> installedAt = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -13436,6 +13744,11 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             isActive: isActive,
             isPreinstalled: isPreinstalled,
             installedPath: installedPath,
+            downloadedBytes: downloadedBytes,
+            downloadTotalBytes: downloadTotalBytes,
+            downloadTaskId: downloadTaskId,
+            downloadStagingPath: downloadStagingPath,
+            downloadStatusDetail: downloadStatusDetail,
             installedAt: installedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,
@@ -13456,6 +13769,11 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             Value<bool> isActive = const Value.absent(),
             Value<bool> isPreinstalled = const Value.absent(),
             Value<String?> installedPath = const Value.absent(),
+            Value<int?> downloadedBytes = const Value.absent(),
+            Value<int?> downloadTotalBytes = const Value.absent(),
+            Value<int?> downloadTaskId = const Value.absent(),
+            Value<String?> downloadStagingPath = const Value.absent(),
+            Value<String?> downloadStatusDetail = const Value.absent(),
             Value<DateTime?> installedAt = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -13476,6 +13794,11 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             isActive: isActive,
             isPreinstalled: isPreinstalled,
             installedPath: installedPath,
+            downloadedBytes: downloadedBytes,
+            downloadTotalBytes: downloadTotalBytes,
+            downloadTaskId: downloadTaskId,
+            downloadStagingPath: downloadStagingPath,
+            downloadStatusDetail: downloadStatusDetail,
             installedAt: installedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,

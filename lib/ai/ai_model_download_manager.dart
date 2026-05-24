@@ -6,13 +6,18 @@ import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:path/path.dart' as p;
 
-typedef AiManagedModelDownloadUriResolver =
-    Future<Uri?> Function(AiManagedModel model);
+typedef AiManagedModelDownloadUriResolver = Future<Uri?> Function(
+    AiManagedModel model);
+typedef AiManagedModelDownloadProgressCallback = Future<void> Function({
+  required int downloadedBytes,
+  required int totalBytes,
+});
 
 abstract interface class AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   });
 }
 
@@ -26,15 +31,29 @@ final aiManagedModelDownloadUriResolverProvider =
   return defaultAiManagedModelDownloadUriResolver;
 });
 
-Future<Uri?> defaultAiManagedModelDownloadUriResolver(AiManagedModel model) async {
+Future<Uri?> defaultAiManagedModelDownloadUriResolver(
+    AiManagedModel model) async {
+  final configuredDownloadUrl = configuredAiManagedModelDownloadUrl(model);
+  if (configuredDownloadUrl == null) {
+    return null;
+  }
+  return Uri.parse(configuredDownloadUrl);
+}
+
+String? configuredAiManagedModelDownloadUrl(AiManagedModel model) {
   switch (model.modelId) {
     case _gemma4LiteRtLmModelId:
-      return Uri.parse(_gemma4LiteRtLmDownloadUri);
+      return _gemma4LiteRtLmDownloadUri;
     case _gemma31bLiteRtLmModelId:
-      return Uri.parse(mindFlowGemma31bDownloadUrl);
+      final normalized = mindFlowGemma31bDownloadUrl.trim();
+      return normalized.isEmpty ? null : normalized;
     default:
       return null;
   }
+}
+
+bool aiManagedModelHasConfiguredDownloadSource(AiManagedModel model) {
+  return configuredAiManagedModelDownloadUrl(model) != null;
 }
 
 final aiManagedModelDownloaderProvider = Provider<AiManagedModelDownloader>((
@@ -58,6 +77,7 @@ class HttpAiManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     final uri = await resolveDownloadUri(model);
     final expectedSha256 = _expectedSha256(model.checksum);
@@ -87,13 +107,39 @@ class HttpAiManagedModelDownloader implements AiManagedModelDownloader {
 
       final sink = tempFile.openWrite();
       var downloadedBytes = 0;
+      var lastReportedBytes = 0;
+      var lastReportedAt = DateTime.fromMillisecondsSinceEpoch(0);
       try {
         await for (final chunk in response) {
           downloadedBytes += chunk.length;
           sink.add(chunk);
+          if (onProgress != null) {
+            final now = DateTime.now();
+            final shouldReport = downloadedBytes == model.expectedSizeBytes ||
+                downloadedBytes - lastReportedBytes >= 8 * 1024 * 1024 ||
+                now.difference(lastReportedAt) >=
+                    const Duration(milliseconds: 400);
+            if (shouldReport) {
+              lastReportedBytes = downloadedBytes;
+              lastReportedAt = now;
+              await onProgress(
+                downloadedBytes: downloadedBytes,
+                totalBytes: model.expectedSizeBytes,
+              );
+            }
+          }
         }
       } finally {
         await sink.close();
+      }
+
+      if (onProgress != null &&
+          downloadedBytes > 0 &&
+          downloadedBytes != lastReportedBytes) {
+        await onProgress(
+          downloadedBytes: downloadedBytes,
+          totalBytes: model.expectedSizeBytes,
+        );
       }
 
       if (model.expectedSizeBytes > 0 &&
