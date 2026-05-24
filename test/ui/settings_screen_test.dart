@@ -1297,7 +1297,7 @@ void main() {
   });
 
   testWidgets(
-      'settings screen shows Base AI as source unavailable when no hosted url is configured',
+      'settings screen shows Base AI as downloadable when a hosted url is configured',
       (
     tester,
   ) async {
@@ -1412,16 +1412,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('QtO Base AI'), findsOneWidget);
-    expect(find.textContaining('Source unavailable'), findsOneWidget);
+    expect(find.textContaining('Ready to download'), findsOneWidget);
     expect(find.textContaining('0.58 GB'), findsOneWidget);
     expect(
       find.textContaining(
-        'A hosted download source is not configured for this build yet.',
+        'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
       ),
       findsOneWidget,
     );
     expect(find.text('Use'), findsNothing);
-    expect(find.text('Download'), findsNothing);
+    expect(find.text('Download'), findsOneWidget);
   });
 
   testWidgets(

@@ -10,7 +10,8 @@ const mindFlowBuildStamp = String.fromEnvironment(
 
 const mindFlowGemma31bDownloadUrl = String.fromEnvironment(
   'MINDFLOW_GEMMA31B_DOWNLOAD_URL',
-  defaultValue: '',
+  defaultValue:
+      'https://media.githubusercontent.com/media/Kaesar515/QtO_models/refs/heads/main/models/gemma3-1b-it-int4.litertlm',
 );
 
 const mindFlowGemma31bModelInfoUrl =

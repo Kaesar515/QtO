@@ -2318,7 +2318,7 @@ void main() {
     });
 
     test(
-        'installModel fails clearly when Base AI has no configured download source',
+        'installModel starts Base AI download when a hosted source is configured',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloadable_fail_',
@@ -2334,30 +2334,26 @@ void main() {
       final repository = AiRuntimeRepository(db);
       await repository.ensureBundledModelsSeeded();
 
+      final bridge = _FakeAndroidManagedModelDownloadBridge();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _ThrowingManagedModelDownloader(),
+        androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
         isAndroidRuntimeOverride: true,
       );
 
-      await expectLater(
-        manager.installModel('gemma-3-1b-it-litert-lm'),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            contains('No download source is configured'),
-          ),
-        ),
-      );
+      await manager.installModel('gemma-3-1b-it-litert-lm');
 
       final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
       expect(model, isNotNull);
-      expect(model!.installState, AiModelInstallState.failed);
+      expect(model!.installState, AiModelInstallState.downloading);
+      expect(model.downloadTaskId, 41);
+      expect(model.downloadStagingPath, contains('gemma3-1b-it-int4.litertlm'));
+      expect(bridge.enqueueCalls, 1);
     });
 
     test('refreshInstalledModelStates detects a copied app-managed model file',
