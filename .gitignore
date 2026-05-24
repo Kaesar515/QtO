@@ -70,6 +70,8 @@ app.*.map.json
 !/tools/build_model_variant.ps1
 /model_assets/
 /assets/models/
+!/assets/models/
+!/assets/models/gemma3-1b-it-int4.litertlm
 /logcat*.txt
 /build_log*.txt
 /emulator_screen.png
