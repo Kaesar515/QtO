@@ -857,13 +857,8 @@ function Prepare-LiteRtLmPackage {
 
     $compatDir = Ensure-LiteRtLmCompatibilityLayout -Root $Root -Abi $Abi
     $cApiLibraryPath = Join-Path $compatDir "liblitert_lm_c_api.so"
-    if (-not (Test-Path $cApiLibraryPath) -or -not $Incremental) {
-        Write-Host "Building vendored LiteRT-LM C API for $Abi..."
-        $builtLibraryPath = Build-LiteRtLmCApiSharedLibrary -Root $Root -Abi $Abi -Incremental:$Incremental
-        Copy-Item -Path $builtLibraryPath -Destination $cApiLibraryPath -Force
-        Sync-LiteRtLmTransitiveDependencies -BuiltLibraryPath $builtLibraryPath -CompatDir $compatDir
-    } else {
-        Sync-LiteRtLmTransitiveDependencies -BuiltLibraryPath $cApiLibraryPath -CompatDir $compatDir
+    if (-not (Test-Path $cApiLibraryPath)) {
+        throw "LiteRT-LM prebuilt core runtime was not found: $cApiLibraryPath"
     }
 
     return $compatDir

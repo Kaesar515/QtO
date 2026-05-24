@@ -1,152 +1,117 @@
-﻿{
-    "generatedAtUtc":  "2026-05-21T16:34:08.8033258Z",
-    "nativeBuildStamp":  "phase8-gemma4-turn-v4-native-log-sink",
-    "runtimeCompatibilityVersion":  "phase8-gemma-v4",
-    "abis":  {
-                 "arm64-v8a":  {
-                                   "litertLmEnabled":  true,
-                                   "libraries":  [
-                                                     {
-                                                         "name":  "libc++_shared.so",
-                                                         "size":  9236352,
-                                                         "sha256":  "ab4e6c71b96b851de45a8a9bd86369e7dbc2130a44b3b4520564be94847910f2"
-                                                     },
-                                                     {
-                                                         "name":  "libGemmaModelConstraintProvider.so",
-                                                         "size":  20092072,
-                                                         "sha256":  "45ca57e55d52976e5d2dadfc0e874499fc0671c169a28077772c25264f9d81f6"
-                                                     },
-                                                     {
-                                                         "name":  "libggml.so",
-                                                         "size":  1423384,
-                                                         "sha256":  "3410b8d2af77675468e16140912a0ce9f313478d09587e1ab1fa7be15a33f7a4"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-base.so",
-                                                         "size":  3811472,
-                                                         "sha256":  "1e48dffefc9e771801da88f456b5a875e1d728a0231ed9ea69a6f740bd5d074b"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-cpu.so",
-                                                         "size":  963008,
-                                                         "sha256":  "eb5e6f4ed2f815d5015e7d87e8f9934afc593c8559353e1d315dc8bf3cbdcad9"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-hexagon.so",
-                                                         "size":  3096960,
-                                                         "sha256":  "dbbfed1cf9f4263cb76ea75839d79bfcce3f192c8bdef57323c4621b95f3e27c"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v68.so",
-                                                         "size":  320232,
-                                                         "sha256":  "6e84228d42498bd5e1b3d86dbc5d76747dd414bc3422cc587cdef09c2927040e"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v69.so",
-                                                         "size":  324328,
-                                                         "sha256":  "6174dd6aad469dfbdbb57f73bba3ff2995353998a873146bea6aefd82223a907"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v73.so",
-                                                         "size":  354472,
-                                                         "sha256":  "a7ac8da80b1328de8ea59a99dadfdf30775aae981403f07ad91495f42274b280"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v75.so",
-                                                         "size":  313128,
-                                                         "sha256":  "c09bd7074bcfc9e75bcd3f0bc60f55dfda4e2215a8428e83c73939ff3253fe75"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v79.so",
-                                                         "size":  317224,
-                                                         "sha256":  "82c234791d09ba51be47d288a5d90c6c4316aef6b07854b511ef09ad6a03167e"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-htp-v81.so",
-                                                         "size":  317224,
-                                                         "sha256":  "b4d2899506acdfca58fbadfd5e5b9f6bf92792c82f5ff0a09685ea373883f9c2"
-                                                     },
-                                                     {
-                                                         "name":  "libggml-vulkan.so",
-                                                         "size":  40982472,
-                                                         "sha256":  "23358ec23d29088050ccb2f3d1a433059849cddf406c0bf46c855a4227508560"
-                                                     },
-                                                     {
-                                                         "name":  "libkissfft-float.so",
-                                                         "size":  59080,
-                                                         "sha256":  "464740b0add83866f9c6b5f9c3fde888a6cf9623336c427f2de84372c26b8119"
-                                                     },
-                                                     {
-                                                         "name":  "liblitert_lm_c_api.so",
-                                                         "size":  212018504,
-                                                         "sha256":  "39cec0004c6b7e64aa04c131bead10ed2e71fed8875d24b96a632d10fafd7bfb"
-                                                     },
-                                                     {
-                                                         "name":  "libLiteRtGpuAccelerator.so",
-                                                         "size":  8779336,
-                                                         "sha256":  "8b34f71405a8145461358f304bc3b773c9cee8f189dd764ca5f03f87e7dcdec8"
-                                                     },
-                                                     {
-                                                         "name":  "libLiteRtOpenClAccelerator.so",
-                                                         "size":  2696144,
-                                                         "sha256":  "e3386a53095e13c37ea0b0f63ebcf5ec1698404e63baf606558664ebe8c5dcf1"
-                                                     },
-                                                     {
-                                                         "name":  "libLiteRtTopKOpenClSampler.so",
-                                                         "size":  1266984,
-                                                         "sha256":  "2c6849c4c59980ffbd39ce0b51602cf7bf6328de84d861862c677b3ba783ab90"
-                                                     },
-                                                     {
-                                                         "name":  "libLiteRtTopKWebGpuSampler.so",
-                                                         "size":  1301960,
-                                                         "sha256":  "438f408248c5e2329fb4a3371d5569689a31adf1f07f6663bac87c91c31fc6f1"
-                                                     },
-                                                     {
-                                                         "name":  "libLiteRtWebGpuAccelerator.so",
-                                                         "size":  8566344,
-                                                         "sha256":  "7ba9b2e940e479cfd0cb237e6a8fc8b56ffdaea2f010ee2fba53e38f71a6a596"
-                                                     },
-                                                     {
-                                                         "name":  "libllama.so",
-                                                         "size":  3227264,
-                                                         "sha256":  "b4d23cd23ec2a1d01a3d1d6e4b09a9c278f56befa1585dcf07175ce7772a4878"
-                                                     },
-                                                     {
-                                                         "name":  "libmindflow_ai.so",
-                                                         "size":  636672,
-                                                         "sha256":  "08e9d15d51522504ffd19c09574337c7d42cea1275dce83aa40d8ede7ff8a4cc"
-                                                     }
-                                                 ]
-                               },
-                 "x86_64":  {
-                                "litertLmEnabled":  false,
-                                "libraries":  [
-                                                  {
-                                                      "name":  "libggml.so",
-                                                      "size":  1381864,
-                                                      "sha256":  "bd60c679d16d89a66705a68abfe23a059cfebc5b993357e30fd46439014aaa17"
-                                                  },
-                                                  {
-                                                      "name":  "libggml-base.so",
-                                                      "size":  3505016,
-                                                      "sha256":  "e08306530c20284750b902724292380c154868032d00985cc9b7977bf2ddf367"
-                                                  },
-                                                  {
-                                                      "name":  "libggml-cpu.so",
-                                                      "size":  1028584,
-                                                      "sha256":  "0bf45d2173f7000a81571a303d7751a2a9e8e0126b5908b5cab091e078c96fb5"
-                                                  },
-                                                  {
-                                                      "name":  "libllama.so",
-                                                      "size":  6647856,
-                                                      "sha256":  "1135b92aa3bd3cf66a1a928cf97cb2c68de232498c21cd67ddd3d2782e3ddcc5"
-                                                  },
-                                                  {
-                                                      "name":  "libmindflow_ai.so",
-                                                      "size":  421176,
-                                                      "sha256":  "5ed936dda4aba2a1cc4683b067ef819554545a4dffcb63c5bd6a19a93cf5e065"
-                                                  }
-                                              ]
-                            }
-             }
+{
+    "generatedAtUtc": "2026-05-24T10:39:36.329558Z",
+    "nativeBuildStamp": "phase8-gemma4-turn-v4-native-log-sink",
+    "runtimeCompatibilityVersion": "phase8-gemma-v4",
+    "abis": {
+        "arm64-v8a": {
+            "libraries": [
+                {
+                    "name": "libc++_shared.so",
+                    "size": 9236352,
+                    "sha256": "ab4e6c71b96b851de45a8a9bd86369e7dbc2130a44b3b4520564be94847910f2"
+                },
+                {
+                    "name": "libGemmaModelConstraintProvider.so",
+                    "size": 20092072,
+                    "sha256": "45ca57e55d52976e5d2dadfc0e874499fc0671c169a28077772c25264f9d81f6"
+                },
+                {
+                    "name": "libggml-base.so",
+                    "size": 3723080,
+                    "sha256": "1756ae56cca347e84c9829a4a1bc3030aad2eaf2da728050473ae880f75e6403"
+                },
+                {
+                    "name": "libggml-cpu.so",
+                    "size": 957416,
+                    "sha256": "149109a136599d8d9a4abd59bd7190f825968b566c67a5fd51ae6f909dafd37e"
+                },
+                {
+                    "name": "libggml-vulkan.so",
+                    "size": 34624640,
+                    "sha256": "9ed3f1c66f2829068b4f03ab6be12977d59a8d5ecf999bfd8742ae7ba2a62d4e"
+                },
+                {
+                    "name": "libggml.so",
+                    "size": 1423120,
+                    "sha256": "810734012aa6d269f1344f10851bf858e1b7c801d169c05fa84e3b14f43face5"
+                },
+                {
+                    "name": "libkissfft-float.so",
+                    "size": 59080,
+                    "sha256": "464740b0add83866f9c6b5f9c3fde888a6cf9623336c427f2de84372c26b8119"
+                },
+                {
+                    "name": "liblitert_lm_c_api.so",
+                    "size": 55268352,
+                    "sha256": "0cf18b8fe87847876b9f6f8324f66a06909a43e479f820a88567c6eca465a0fb"
+                },
+                {
+                    "name": "libLiteRtGpuAccelerator.so",
+                    "size": 8779336,
+                    "sha256": "8b34f71405a8145461358f304bc3b773c9cee8f189dd764ca5f03f87e7dcdec8"
+                },
+                {
+                    "name": "libLiteRtOpenClAccelerator.so",
+                    "size": 2696144,
+                    "sha256": "e3386a53095e13c37ea0b0f63ebcf5ec1698404e63baf606558664ebe8c5dcf1"
+                },
+                {
+                    "name": "libLiteRtTopKOpenClSampler.so",
+                    "size": 1266984,
+                    "sha256": "2c6849c4c59980ffbd39ce0b51602cf7bf6328de84d861862c677b3ba783ab90"
+                },
+                {
+                    "name": "libLiteRtTopKWebGpuSampler.so",
+                    "size": 1301960,
+                    "sha256": "438f408248c5e2329fb4a3371d5569689a31adf1f07f6663bac87c91c31fc6f1"
+                },
+                {
+                    "name": "libLiteRtWebGpuAccelerator.so",
+                    "size": 8566344,
+                    "sha256": "7ba9b2e940e479cfd0cb237e6a8fc8b56ffdaea2f010ee2fba53e38f71a6a596"
+                },
+                {
+                    "name": "libllama.so",
+                    "size": 3203864,
+                    "sha256": "aadfccafb5ba3440bcb5bb84b908b416d6ada2196e4da0d3e997011299eb8947"
+                },
+                {
+                    "name": "libmindflow_ai.so",
+                    "size": 639928,
+                    "sha256": "e28d2282cea38ea20120d8d0d79929ecdd429287cbe2ec967ba9a3ac4b32b870"
+                }
+            ],
+            "litertLmEnabled": true
+        },
+        "x86_64": {
+            "libraries": [
+                {
+                    "name": "libggml-base.so",
+                    "size": 3505016,
+                    "sha256": "e08306530c20284750b902724292380c154868032d00985cc9b7977bf2ddf367"
+                },
+                {
+                    "name": "libggml-cpu.so",
+                    "size": 1028584,
+                    "sha256": "0bf45d2173f7000a81571a303d7751a2a9e8e0126b5908b5cab091e078c96fb5"
+                },
+                {
+                    "name": "libggml.so",
+                    "size": 1381864,
+                    "sha256": "bd60c679d16d89a66705a68abfe23a059cfebc5b993357e30fd46439014aaa17"
+                },
+                {
+                    "name": "libllama.so",
+                    "size": 6647856,
+                    "sha256": "1135b92aa3bd3cf66a1a928cf97cb2c68de232498c21cd67ddd3d2782e3ddcc5"
+                },
+                {
+                    "name": "libmindflow_ai.so",
+                    "size": 421176,
+                    "sha256": "5ed936dda4aba2a1cc4683b067ef819554545a4dffcb63c5bd6a19a93cf5e065"
+                }
+            ],
+            "litertLmEnabled": false
+        }
+    }
 }

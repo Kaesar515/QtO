@@ -80,6 +80,9 @@ std::string unavailable_error_json() {
 
 using json = nlohmann::json;
 
+void ai_core_info(const std::string& message);
+void ai_core_warn(const std::string& message);
+
 std::mutex g_active_session_mutex;
 LiteRtLmSession* g_active_session = nullptr;
 LiteRtLmConversation* g_active_conversation = nullptr;
@@ -87,6 +90,7 @@ LiteRtLmConversation* g_active_conversation = nullptr;
 struct LiteRtLmApi {
     std::mutex mutex;
     void* handle = nullptr;
+    std::vector<void*> support_library_handles;
     bool load_attempted = false;
     bool available = false;
     std::string unavailable_reason;
@@ -209,6 +213,37 @@ bool resolve_litert_symbol(
     return true;
 }
 
+bool load_litert_support_library(
+    LiteRtLmApi& api,
+    const char* library_name,
+    bool required,
+    std::string* error
+) {
+    dlerror();
+    void* handle = dlopen(library_name, RTLD_NOW | RTLD_GLOBAL);
+    if (handle == nullptr) {
+        const char* loader_error = dlerror();
+        const std::string failure =
+            std::string("LiteRT-LM support library failed to load: ") +
+            library_name + " -> " +
+            (loader_error != nullptr ? loader_error : "unknown loader error");
+        if (required) {
+            if (error != nullptr) {
+                *error = failure;
+            }
+            return false;
+        }
+        ai_core_warn(failure);
+        return true;
+    }
+
+    api.support_library_handles.push_back(handle);
+    ai_core_info(
+        std::string("LiteRT-LM support library loaded: ") + library_name
+    );
+    return true;
+}
+
 bool ensure_litert_api_loaded(std::string* error) {
     auto& api = litert_api();
     std::lock_guard<std::mutex> lock(api.mutex);
@@ -226,7 +261,7 @@ bool ensure_litert_api_loaded(std::string* error) {
     }
 
     api.load_attempted = true;
-    api.handle = dlopen("liblitert_lm_c_api.so", RTLD_NOW | RTLD_LOCAL);
+    api.handle = dlopen("liblitert_lm_c_api.so", RTLD_NOW | RTLD_GLOBAL);
     if (api.handle == nullptr) {
         const char* loader_error = dlerror();
         api.unavailable_reason = std::string("LiteRT-LM runtime failed to load: ") +
@@ -235,6 +270,49 @@ bool ensure_litert_api_loaded(std::string* error) {
             *error = api.unavailable_reason;
         }
         return false;
+    }
+    ai_core_info("LiteRT-LM core runtime loaded: liblitert_lm_c_api.so");
+
+    const std::array<const char*, 1> required_support_libraries = {
+        "libGemmaModelConstraintProvider.so",
+    };
+    for (const char* library_name : required_support_libraries) {
+        if (!load_litert_support_library(
+                api,
+                library_name,
+                true,
+                &api.unavailable_reason
+            )) {
+            dlclose(api.handle);
+            api.handle = nullptr;
+            if (error != nullptr) {
+                *error = api.unavailable_reason;
+            }
+            return false;
+        }
+    }
+
+    const std::array<const char*, 5> optional_support_libraries = {
+        "libLiteRtGpuAccelerator.so",
+        "libLiteRtOpenClAccelerator.so",
+        "libLiteRtTopKOpenClSampler.so",
+        "libLiteRtTopKWebGpuSampler.so",
+        "libLiteRtWebGpuAccelerator.so",
+    };
+    for (const char* library_name : optional_support_libraries) {
+        if (!load_litert_support_library(
+                api,
+                library_name,
+                false,
+                nullptr
+            )) {
+            dlclose(api.handle);
+            api.handle = nullptr;
+            if (error != nullptr) {
+                *error = api.unavailable_reason;
+            }
+            return false;
+        }
     }
 
     struct SymbolBinding {

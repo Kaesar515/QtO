@@ -3,14 +3,13 @@
   "nativeBuildStamp": "phase8-gemma4-turn-v4-native-log-sink",
   "optionalRuntimePackaging": {
     "litertLm": {
-      "vendoredLiteRtLmTag": "v0.11.0",
+      "vendoredLiteRtLmTag": "restored-prebuilt-67617f7",
       "defaultEnabled": false,
       "firstSupportedAbi": "arm64-v8a",
       "vendorRoot": "third_party/litert_lm",
       "androidPrebuiltSubdir": "prebuilt/android",
       "requiredLibraries": [
         "liblitert_lm_c_api.so",
-        "libkissfft-float.so",
         "libGemmaModelConstraintProvider.so",
         "libLiteRtGpuAccelerator.so",
         "libLiteRtOpenClAccelerator.so",
