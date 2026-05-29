@@ -721,6 +721,21 @@ void main() {
       await cleanupEditor(tester);
     });
 
+    testWidgets('focuses the title field when creating a new note',
+        (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditor(tester);
+
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is EditableText && widget.focusNode.hasFocus,
+        ),
+        findsOneWidget,
+      );
+
+      await cleanupEditor(tester);
+    });
+
     testWidgets('checklist keyboard next creates a new checkbox row',
         (tester) async {
       createHarness(withDatabase: true);

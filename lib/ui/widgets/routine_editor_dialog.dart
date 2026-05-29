@@ -23,6 +23,7 @@ class RoutineEditorDialog extends ConsumerStatefulWidget {
 class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _detailsController;
+  final FocusNode _titleFocusNode = FocusNode();
   late String _repeatPattern;
   late Set<int> _selectedDays;
   late int? _scheduledMinutes;
@@ -43,10 +44,19 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
         : routineScheduledWeekdays(routine);
     _scheduledMinutes = routine?.scheduledMinutes;
     _reminderMinutes = routine?.reminderMinutes;
+    if (!_isEditing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        _titleFocusNode.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
+    _titleFocusNode.dispose();
     _titleController.dispose();
     _detailsController.dispose();
     super.dispose();
@@ -86,7 +96,7 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
           final introFields = <Widget>[
             TextField(
               controller: _titleController,
-              autofocus: !_isEditing,
+              focusNode: _titleFocusNode,
               decoration: InputDecoration(
                 hintText: localizedText(
                   context,

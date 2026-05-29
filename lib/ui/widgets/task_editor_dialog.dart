@@ -47,6 +47,7 @@ class TaskEditorDialog extends ConsumerStatefulWidget {
 class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _detailsController = TextEditingController();
+  final FocusNode _titleFocusNode = FocusNode();
 
   late DateTime? _dueAt;
   late DateTime? _reminderAt;
@@ -80,10 +81,19 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
       dueAt: _dueAt,
       reminderAt: _reminderAt,
     );
+    if (!_isEditing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        _titleFocusNode.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
+    _titleFocusNode.dispose();
     _titleController.dispose();
     _detailsController.dispose();
     super.dispose();
@@ -124,7 +134,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           final introFields = <Widget>[
             TextField(
               controller: _titleController,
-              autofocus: !_isEditing,
+              focusNode: _titleFocusNode,
               decoration: InputDecoration(
                 hintText: localizedText(
                   context,

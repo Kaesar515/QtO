@@ -25,7 +25,8 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:path/path.dart' as p;
 
-class _CapturingNoteInference implements NoteInference, MultimodalNoteInference {
+class _CapturingNoteInference
+    implements NoteInference, MultimodalNoteInference {
   _CapturingNoteInference(this.result);
 
   final AiProcessResult result;
@@ -33,6 +34,7 @@ class _CapturingNoteInference implements NoteInference, MultimodalNoteInference 
   AiMultimodalRequest? lastMultimodalRequest;
   AiCommandIntent? lastFallbackCommandIntent;
   final List<String> requestPayloads = <String>[];
+  final List<Duration?> requestTimeouts = <Duration?>[];
   int multimodalCallCount = 0;
 
   @override
@@ -47,6 +49,7 @@ class _CapturingNoteInference implements NoteInference, MultimodalNoteInference 
   }) async {
     lastRequestPayload = text;
     requestPayloads.add(text);
+    requestTimeouts.add(requestTimeout);
     lastFallbackCommandIntent = fallbackCommandIntent;
     return result;
   }
@@ -80,6 +83,7 @@ class _SequencedNoteInference implements NoteInference {
 
   final List<AiProcessResult> results;
   final List<String> requestPayloads = <String>[];
+  final List<Duration?> requestTimeouts = <Duration?>[];
   int _index = 0;
 
   @override
@@ -93,6 +97,7 @@ class _SequencedNoteInference implements NoteInference {
     Duration? cancelDrainTimeout,
   }) async {
     requestPayloads.add(text);
+    requestTimeouts.add(requestTimeout);
     final safeIndex = _index < results.length ? _index : results.length - 1;
     _index++;
     return results[safeIndex];
@@ -110,6 +115,7 @@ class _DelayedSequencedNoteInference implements NoteInference {
   final Set<int> delayedCallNumbers;
   final Duration delayPastTimeout;
   final List<String> requestPayloads = <String>[];
+  final List<Duration?> requestTimeouts = <Duration?>[];
   Duration? lastDelayedRequestTimeout;
   int _index = 0;
 
@@ -124,6 +130,7 @@ class _DelayedSequencedNoteInference implements NoteInference {
     Duration? cancelDrainTimeout,
   }) async {
     requestPayloads.add(text);
+    requestTimeouts.add(requestTimeout);
     final safeIndex = _index < results.length ? _index : results.length - 1;
     final callNumber = _index + 1;
     final result = results[safeIndex];
@@ -709,7 +716,8 @@ void main() {
       final suggestions = await aiRepository.watchPendingSuggestions().first;
 
       expect(extractPayload['operation_mode'], 'extract_actions');
-      expect(extractPayload['allowed_kinds'], containsAll(<String>['event', 'task']));
+      expect(extractPayload['allowed_kinds'],
+          containsAll(<String>['event', 'task']));
       expect(suggestions.where((item) => item.kind == 'event'), isNotEmpty);
       expect(suggestions.where((item) => item.kind == 'task'), isNotEmpty);
     });
@@ -948,7 +956,8 @@ void main() {
       final inference = _SequencedNoteInference(<AiProcessResult>[
         AiProcessResult.failure(
           stage: 'native',
-          error: 'LiteRT-LM note prompt is too large for current context window.',
+          error:
+              'LiteRT-LM note prompt is too large for current context window.',
         ),
         AiProcessResult.success(
           refinedText:
@@ -994,8 +1003,7 @@ void main() {
       );
     });
 
-    test(
-        'uses a reduced LiteRT payload immediately for obviously huge notes',
+    test('uses a reduced LiteRT payload immediately for obviously huge notes',
         () async {
       final originalText = List<String>.filled(
         96,
@@ -1282,7 +1290,8 @@ void main() {
       await processor.queueAndProcess(noteId, waitForCompletion: true);
 
       final suggestions = await aiRepository.watchPendingSuggestions().first;
-      final eventSuggestion = suggestions.firstWhere((item) => item.kind == 'event');
+      final eventSuggestion =
+          suggestions.firstWhere((item) => item.kind == 'event');
       final metadata =
           AiSuggestionDraft.decodeMetadataJson(eventSuggestion.metadataJson);
 
@@ -1537,8 +1546,8 @@ void main() {
       final suggestions = await aiRepository.watchPendingSuggestions().first;
       final recoveredSuggestion = suggestions
           .firstWhere((item) => item.kind == 'event' || item.kind == 'task');
-      final metadata =
-          AiSuggestionDraft.decodeMetadataJson(recoveredSuggestion.metadataJson);
+      final metadata = AiSuggestionDraft.decodeMetadataJson(
+          recoveredSuggestion.metadataJson);
 
       expect(note, isNotNull);
       expect(note!.aiStatus, AiNoteStatus.succeeded);
@@ -1598,7 +1607,8 @@ void main() {
 
       final note = await notesRepository.getNoteById(noteId);
       final suggestions = await aiRepository.watchPendingSuggestions().first;
-      final recoveredTask = suggestions.firstWhere((item) => item.kind == 'task');
+      final recoveredTask =
+          suggestions.firstWhere((item) => item.kind == 'task');
       final recoveredEvent =
           suggestions.firstWhere((item) => item.kind == 'event');
       final taskMetadata =
@@ -1625,6 +1635,65 @@ void main() {
       expect(eventMetadata['action_extract_failure_stage'], 'timeout');
       expect(inference.lastDelayedRequestTimeout, isNotNull);
       expect(inference.requestPayloads, hasLength(4));
+    });
+
+    test(
+        'extends refine and extraction watchdog budgets after prior runtime timeout pressure',
+        () async {
+      final firstNoteId = await notesRepository.addNote(
+        'Timeout note',
+        'this note should fail once',
+      );
+      final secondNoteId = await notesRepository.addNote(
+        'Action note',
+        'meeting tomorrow at 10, call Diana',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.failure(
+          stage: 'timeout',
+          error:
+              'AI note processing exceeded the note time budget and did not stop cleanly.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10. Call Diana.',
+        ),
+        AiProcessResult.success(
+          refinedText: 'Meeting tomorrow at 10. Call Diana.',
+          suggestions: const <AiSuggestionDraft>[
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.event,
+              title: 'Meeting tomorrow at 10',
+              category: AiCategory.event,
+              suggestedDestination: 'calendar',
+              extractedText: 'meeting tomorrow at 10',
+            ),
+            AiSuggestionDraft(
+              kind: AiSuggestionKind.task,
+              title: 'Call Diana',
+              category: AiCategory.task,
+              suggestedDestination: 'today',
+              extractedText: 'call Diana',
+            ),
+          ],
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(firstNoteId, waitForCompletion: true);
+      await processor.queueAndProcess(secondNoteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(secondNoteId);
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(inference.requestTimeouts, hasLength(3));
+      expect(inference.requestTimeouts[0], const Duration(seconds: 45));
+      expect(inference.requestTimeouts[1], const Duration(seconds: 50));
+      expect(inference.requestTimeouts[2], const Duration(seconds: 45));
     });
 
     test(
@@ -1797,8 +1866,7 @@ void main() {
       expect(eventSuggestion.startAt ?? eventSuggestion.dueAt, isNotNull);
     });
 
-    test('deduplicates repeated task suggestions before persistence',
-        () async {
+    test('deduplicates repeated task suggestions before persistence', () async {
       final noteId = await notesRepository.addNote(
         'New Note',
         'buy milk',
@@ -1942,7 +2010,9 @@ void main() {
 
       final suggestions = await aiRepository.watchPendingSuggestions().first;
       expect(
-        suggestions.where((item) => item.kind == 'task').map((item) => item.title),
+        suggestions
+            .where((item) => item.kind == 'task')
+            .map((item) => item.title),
         containsAll(const <String>['Buy milk', 'Buy eggs', 'Buy bread']),
       );
       expect(suggestions.where((item) => item.kind == 'task'), hasLength(3));

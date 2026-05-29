@@ -47,6 +47,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   final TextEditingController _titleController = TextEditingController();
   final _StyledNoteTextController _contentController =
       _StyledNoteTextController();
+  final FocusNode _titleFocusNode = FocusNode();
   final ImagePicker _imagePicker = ImagePicker();
   final List<TextEditingController> _checklistControllers =
       <TextEditingController>[];
@@ -185,6 +186,9 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _isArchived = widget.note?.isArchived ?? false;
     _selectedLabels = decodeStoredLabels(widget.note?.tags).toSet();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isEditing && mounted) {
+        _titleFocusNode.requestFocus();
+      }
       unawaited(_loadEditorState());
     });
   }
@@ -192,6 +196,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   @override
   void dispose() {
     _contentController.removeListener(_syncDraftFromController);
+    _titleFocusNode.dispose();
     _titleController.dispose();
     _contentController.dispose();
     for (final controller in _checklistControllers) {
@@ -206,6 +211,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final labelColorDefaults =
         ref.watch(labelColorDefaultsProvider).asData?.value ??
             const <String, int>{};
@@ -273,6 +279,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                 children: [
                   TextField(
                     controller: _titleController,
+                    focusNode: _titleFocusNode,
                     style: theme.textTheme.displayLarge?.copyWith(
                       fontSize: 24,
                       height: 1.05,
@@ -354,51 +361,61 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     );
 
     if (_isFullscreen) {
-      return PopScope<void>(
-        canPop: _allowRoutePop,
-        onPopInvokedWithResult: _handlePopInvoked,
-        child: Dialog.fullscreen(
-          backgroundColor: backgroundColor,
-          child: content,
+      return AnimatedPadding(
+        duration: const Duration(milliseconds: 70),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(bottom: keyboardInset),
+        child: PopScope<void>(
+          canPop: _allowRoutePop,
+          onPopInvokedWithResult: _handlePopInvoked,
+          child: Dialog.fullscreen(
+            backgroundColor: backgroundColor,
+            child: content,
+          ),
         ),
       );
     }
 
-    return PopScope<void>(
-      canPop: _allowRoutePop,
-      onPopInvokedWithResult: _handlePopInvoked,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _dismissWithAutoSave,
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 70),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: PopScope<void>(
+        canPop: _allowRoutePop,
+        onPopInvokedWithResult: _handlePopInvoked,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _dismissWithAutoSave,
+                ),
               ),
-            ),
-            Center(
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 36, vertical: 54),
-                child: Dialog(
-                  backgroundColor: outerColor,
-                  insetPadding: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(32),
-                  ),
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: 760, maxHeight: 560),
-                    child: ClipRRect(
+              Center(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 36, vertical: 54),
+                  child: Dialog(
+                    backgroundColor: outerColor,
+                    insetPadding: EdgeInsets.zero,
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(32),
-                      child: content,
+                    ),
+                    child: ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(maxWidth: 760, maxHeight: 560),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(32),
+                        child: content,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

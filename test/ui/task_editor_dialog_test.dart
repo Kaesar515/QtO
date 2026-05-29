@@ -177,6 +177,20 @@ void main() {
 
       await cleanupDialog(tester);
     });
+
+    testWidgets('focuses the title field when creating a new task',
+        (tester) async {
+      await pumpDialog(tester);
+
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is EditableText && widget.focusNode.hasFocus,
+        ),
+        findsOneWidget,
+      );
+
+      await cleanupDialog(tester);
+    });
   });
 }
 

@@ -57,10 +57,13 @@ const Duration _explicitCommandWatchdog = Duration(seconds: 90);
 const Duration _largeExplicitCommandWatchdog = Duration(minutes: 3);
 const Duration _cancelDrainGrace = Duration(seconds: 8);
 const Duration _watchdogResultSettleGrace = Duration(seconds: 2);
+const Duration _runtimePressureWatchdogStep = Duration(seconds: 5);
+const Duration _actionExtractPressureWatchdogBonus = Duration(seconds: 5);
+const Duration _memoryPressureWatchdogBonus = Duration(seconds: 10);
 const Duration _queueDiagnosticsMinInterval = Duration(milliseconds: 750);
 const Duration _defaultBackgroundDrainMaxDuration = Duration(seconds: 75);
-typedef AiBackgroundDrainModeChanged =
-    Future<void> Function(bool active, String reason);
+typedef AiBackgroundDrainModeChanged = Future<void> Function(
+    bool active, String reason);
 
 class _AiPromptBudget {
   const _AiPromptBudget({
@@ -366,7 +369,8 @@ class AiNoteProcessor {
         currentLanguageCodeResolver =
             currentLanguageCodeResolver ?? _defaultCurrentLanguageCodeResolver;
 
-  AiBackgroundDrainSession? get backgroundDrainSession => _backgroundDrainSession;
+  AiBackgroundDrainSession? get backgroundDrainSession =>
+      _backgroundDrainSession;
 
   AiNoteQueueStatus get currentQueueStatus {
     final activeWork = _activeWork;
@@ -388,8 +392,8 @@ class AiNoteProcessor {
             : manualRuntimePauseActive
                 ? _manualRuntimeProcessingBlockReason
                 : backgroundPauseActive
-                ? backgroundDecision.reason
-                : null;
+                    ? backgroundDecision.reason
+                    : null;
     return AiNoteQueueStatus(
       queuedNoteIds: _queuedNoteOrder.toList(growable: false),
       queuedNoteIdSet: _queuedNoteOrder.toSet(),
@@ -407,8 +411,7 @@ class AiNoteProcessor {
           : _resolveModelDisplayName(activeModelFileName),
       lastTransitionAt: activeWork?.updatedAt,
       maxQueuedCount: 0,
-      isPaused:
-          requeuePauseActive ||
+      isPaused: requeuePauseActive ||
           cooldownPauseActive ||
           backgroundPauseActive ||
           manualRuntimePauseActive,
@@ -920,8 +923,9 @@ class AiNoteProcessor {
   }
 
   String _queueUiSignature(AiNoteQueueStatus status) {
-    final activeElapsedBucket =
-        status.activeElapsedMs == null ? 'none' : status.activeElapsedMs! ~/ 5000;
+    final activeElapsedBucket = status.activeElapsedMs == null
+        ? 'none'
+        : status.activeElapsedMs! ~/ 5000;
     final cooldownBucket = status.runtimeCooldownRemainingMs == null
         ? 'none'
         : ((status.runtimeCooldownRemainingMs! + 999) ~/ 1000);
@@ -1054,8 +1058,7 @@ class AiNoteProcessor {
         } on AiThermalBlockedException catch (error) {
           work.requestRequeue(error.pauseReason);
           work.markStage('thermal_paused');
-          _runtimeCooldownUntil =
-              error.blockedUntil ??
+          _runtimeCooldownUntil = error.blockedUntil ??
               DateTime.now().add(const Duration(minutes: 1));
           _runtimePressureReason = error.message;
           await aiRepository.markJobQueuedForThermalPause(
@@ -1305,8 +1308,7 @@ class AiNoteProcessor {
       return;
     }
     await _releaseRuntimeResourcesForCooldownIfNeeded(
-      reason:
-          _runtimePressureReason ??
+      reason: _runtimePressureReason ??
           'AI is cooling down briefly after heavy work.',
     );
     final reason = _runtimePressureReason ??
@@ -1793,7 +1795,8 @@ class AiNoteProcessor {
         operationMode: _operationModeExplicitCommand,
         timeout: watchdogTimeout,
       );
-      if (_isLiteRtContextWindowOverflow(aiResult) && !preparedPayload.reduced) {
+      if (_isLiteRtContextWindowOverflow(aiResult) &&
+          !preparedPayload.reduced) {
         preparedPayload = _prepareAiRequestPayload(
           operationMode: _operationModeExplicitCommand,
           text: primaryContent,
@@ -2664,7 +2667,11 @@ class AiNoteProcessor {
 
     final headChars = (maxChars * 0.55).floor();
     final tailChars = (maxChars * 0.2).floor();
-    final clauseBudget = maxChars - headChars - tailChars - _liteRtContextOmittedMarker.length - 8;
+    final clauseBudget = maxChars -
+        headChars -
+        tailChars -
+        _liteRtContextOmittedMarker.length -
+        8;
     final clauses = _extractCandidateClauses(normalized);
     final prioritizedClauses = clauses
         .where((clause) => clause.length <= 180)
@@ -2698,7 +2705,8 @@ class AiNoteProcessor {
       if (remainingChars <= 0) {
         break;
       }
-      final trimmed = _truncateForPrompt(item.text.trim(), maxChars: remainingChars);
+      final trimmed =
+          _truncateForPrompt(item.text.trim(), maxChars: remainingChars);
       if (trimmed.isEmpty) {
         continue;
       }
@@ -3229,13 +3237,32 @@ class AiNoteProcessor {
       );
     }
     final isLarge = inputChars >= 5000 || requestPayloadChars >= 9000;
+    late final Duration baseTimeout;
     if (operationMode == _operationModeRefineOnly) {
-      return isLarge ? _largeRefineOnlyWatchdog : _refineOnlyWatchdog;
+      baseTimeout = isLarge ? _largeRefineOnlyWatchdog : _refineOnlyWatchdog;
+    } else if (operationMode == _operationModeActionExtract) {
+      baseTimeout =
+          isLarge ? _largeActionExtractWatchdog : _actionExtractWatchdog;
+    } else {
+      baseTimeout =
+          isLarge ? _largeExplicitCommandWatchdog : _explicitCommandWatchdog;
     }
-    if (operationMode == _operationModeActionExtract) {
-      return isLarge ? _largeActionExtractWatchdog : _actionExtractWatchdog;
+    return baseTimeout + _watchdogPressureBonusFor(operationMode);
+  }
+
+  Duration _watchdogPressureBonusFor(String operationMode) {
+    var bonus = Duration.zero;
+    if (_runtimePressureLevel > 0) {
+      bonus += _runtimePressureWatchdogStep * _runtimePressureLevel;
     }
-    return isLarge ? _largeExplicitCommandWatchdog : _explicitCommandWatchdog;
+    if (_memoryPressureBackoffActive) {
+      bonus += _memoryPressureWatchdogBonus;
+    }
+    if (operationMode == _operationModeActionExtract &&
+        (_runtimePressureLevel > 0 || _memoryPressureBackoffActive)) {
+      bonus += _actionExtractPressureWatchdogBonus;
+    }
+    return bonus;
   }
 
   Future<void> _persistQueuedSuccess({
@@ -3525,16 +3552,15 @@ class AiNoteProcessor {
           .map((line) => line.trim())
           .where((line) => line.isNotEmpty)
           .where((line) {
-            final normalizedLine = _normalize(line);
-            if (normalizedLine.isEmpty) {
-              return false;
-            }
-            if (normalizedPrimaryContent.contains(normalizedLine)) {
-              return false;
-            }
-            return seenNormalizedLines.add(normalizedLine);
-          })
-          .toList(growable: false);
+        final normalizedLine = _normalize(line);
+        if (normalizedLine.isEmpty) {
+          return false;
+        }
+        if (normalizedPrimaryContent.contains(normalizedLine)) {
+          return false;
+        }
+        return seenNormalizedLines.add(normalizedLine);
+      }).toList(growable: false);
       if (filteredLines.isEmpty) {
         continue;
       }
