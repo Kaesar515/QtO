@@ -13,14 +13,13 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/note_editor_state.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
-
-const _defaultNewNoteTitle = 'New Note';
 
 enum _EditorTextTool { small, normal, medium, large, bold, italic, underline }
 
@@ -278,8 +277,14 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                       fontSize: 24,
                       height: 1.05,
                     ),
-                    decoration: const InputDecoration(
-                      hintText: 'Title',
+                    decoration: InputDecoration(
+                      hintText: localizedText(
+                        context,
+                        en: 'Title',
+                        ar: 'العنوان',
+                        de: 'Titel',
+                        ru: 'Название',
+                      ),
                       border: InputBorder.none,
                     ),
                   ),
@@ -401,9 +406,21 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
   String _editorSubtitle() {
     if (widget.note == null) {
-      return 'NEW NOTE';
+      return localizedText(
+        context,
+        en: 'NEW NOTE',
+        ar: 'ملاحظة جديدة',
+        de: 'NEUE NOTIZ',
+        ru: 'НОВАЯ ЗАМЕТКА',
+      );
     }
-    return 'EDITED ${DateFormat('yyyy-MM-dd').format(widget.note!.updatedAt)}';
+    return localizedText(
+      context,
+      en: 'EDITED ${DateFormat('yyyy-MM-dd').format(widget.note!.updatedAt)}',
+      ar: 'عُدّلت ${DateFormat('yyyy-MM-dd').format(widget.note!.updatedAt)}',
+      de: 'BEARBEITET ${DateFormat('yyyy-MM-dd').format(widget.note!.updatedAt)}',
+      ru: 'ИЗМЕНЕНО ${DateFormat('yyyy-MM-dd').format(widget.note!.updatedAt)}',
+    );
   }
 
   Widget _buildContentField(BuildContext context) {
@@ -414,7 +431,13 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
         maxLines: null,
         style: _contentTextStyle(theme),
         decoration: InputDecoration(
-          hintText: 'Type your note...',
+          hintText: localizedText(
+            context,
+            en: 'Type your note...',
+            ar: 'اكتب ملاحظتك...',
+            de: 'Schreibe deine Notiz...',
+            ru: 'Напишите заметку...',
+          ),
           hintStyle: theme.textTheme.bodyLarge?.copyWith(
             color: AppTheme.mutedTextColor(context, opacity: 0.8),
           ),
@@ -1258,7 +1281,13 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     final source = await showDialog<ImageSource>(
       context: context,
       builder: (dialogContext) => AppDialogShell(
-        title: 'Add Attachment',
+        title: localizedText(
+          context,
+          en: 'Add Attachment',
+          ar: 'إضافة مرفق',
+          de: 'Anhang hinzufügen',
+          ru: 'Добавить вложение',
+        ),
         icon: Icons.add_photo_alternate_outlined,
         maxWidth: 420,
         maxHeight: 280,
@@ -1268,7 +1297,15 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Choose from gallery'),
+              title: Text(
+                localizedText(
+                  context,
+                  en: 'Choose from gallery',
+                  ar: 'اختر من المعرض',
+                  de: 'Aus Galerie wählen',
+                  ru: 'Выбрать из галереи',
+                ),
+              ),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),
               ),
@@ -1276,7 +1313,15 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
             ),
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('Take photo'),
+              title: Text(
+                localizedText(
+                  context,
+                  en: 'Take photo',
+                  ar: 'التقاط صورة',
+                  de: 'Foto aufnehmen',
+                  ru: 'Сделать фото',
+                ),
+              ),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),
               ),
@@ -1334,7 +1379,15 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
     try {
       final repo = ref.read(notesRepositoryProvider);
-      final finalTitle = title.isEmpty ? _defaultNewNoteTitle : title;
+      final finalTitle = title.isEmpty
+          ? localizedText(
+              context,
+              en: 'New Note',
+              ar: 'ملاحظة جديدة',
+              de: 'Neue Notiz',
+              ru: 'Новая заметка',
+            )
+          : title;
       final encodedLabels = encodeStoredLabels(_selectedLabels);
       await repo.ensureLabelsExist(_selectedLabels);
 
@@ -2258,7 +2311,13 @@ class _NoteDraftAttachmentPreviewState
     }
     AppTopNotification.show(
       context,
-      message: 'Extracted text copied.',
+      message: localizedText(
+        context,
+        en: 'Extracted text copied.',
+        ar: 'تم نسخ النص المستخرج.',
+        de: 'Erkannter Text kopiert.',
+        ru: 'Распознанный текст скопирован.',
+      ),
       tone: AppTopNotificationTone.success,
     );
   }
@@ -2331,8 +2390,23 @@ class _NoteDraftAttachmentPreviewState
                 : Icon(_showOcr
                     ? Icons.expand_less_rounded
                     : Icons.expand_more_rounded),
-            label:
-                Text(_showOcr ? 'Hide extracted text' : 'Show extracted text'),
+            label: Text(
+              _showOcr
+                  ? localizedText(
+                      context,
+                      en: 'Hide extracted text',
+                      ar: 'إخفاء النص المستخرج',
+                      de: 'Erkannten Text ausblenden',
+                      ru: 'Скрыть распознанный текст',
+                    )
+                  : localizedText(
+                      context,
+                      en: 'Show extracted text',
+                      ar: 'إظهار النص المستخرج',
+                      de: 'Erkannten Text anzeigen',
+                      ru: 'Показать распознанный текст',
+                    ),
+            ),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               minimumSize: const Size(0, 32),
@@ -2360,7 +2434,15 @@ class _NoteDraftAttachmentPreviewState
                         child: TextButton.icon(
                           onPressed: _copyOcrText,
                           icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: const Text('Copy'),
+                          label: Text(
+                            localizedText(
+                              context,
+                              en: 'Copy',
+                              ar: 'نسخ',
+                              de: 'Kopieren',
+                              ru: 'Копировать',
+                            ),
+                          ),
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
@@ -2374,7 +2456,13 @@ class _NoteDraftAttachmentPreviewState
                     SelectableText(
                       (_ocrText?.trim().isNotEmpty ?? false)
                           ? _ocrText!.trim()
-                          : 'No text found in this photo.',
+                          : localizedText(
+                              context,
+                              en: 'No text found in this photo.',
+                              ar: 'لم يتم العثور على نص في هذه الصورة.',
+                              de: 'In diesem Foto wurde kein Text gefunden.',
+                              ru: 'В этом фото текст не найден.',
+                            ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],

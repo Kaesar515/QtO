@@ -1332,6 +1332,7 @@ void main() {
         orchestrator: inference,
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
+        currentLanguageCodeResolver: () => 'de',
       );
 
       await processor.queueAndProcess(noteId, waitForCompletion: true);
@@ -1410,6 +1411,7 @@ void main() {
         orchestrator: inference,
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
+        currentLanguageCodeResolver: () => 'de',
       );
 
       await processor.queueAndProcess(noteId, waitForCompletion: true);
@@ -1456,6 +1458,7 @@ void main() {
         orchestrator: inference,
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
+        currentLanguageCodeResolver: () => 'de',
       );
 
       await processor.queueAndProcess(noteId, waitForCompletion: true);
@@ -2217,6 +2220,34 @@ void main() {
       expect(note, isNotNull);
       expect(note!.aiPrimaryCategory, 'work');
       expect(labelSuggestion.title, 'Work');
+      expect(labelSuggestion.category, 'work');
+    });
+
+    test('adds arabic category label titles when arabic is selected', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'client project presentation in the office',
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(
+          refinedText: 'Client project presentation in the office.',
+        ),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        currentLanguageCodeResolver: () => 'ar',
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final labelSuggestion =
+          suggestions.where((item) => item.kind == 'label').single;
+
+      expect(labelSuggestion.title, 'عمل');
       expect(labelSuggestion.category, 'work');
     });
 

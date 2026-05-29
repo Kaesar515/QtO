@@ -9,6 +9,7 @@ import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
+import 'package:mind_flow/ai/domain/entities/ai_category.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
@@ -404,6 +405,13 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     required bool isSelected,
   }) {
     final recoveredSuggestion = _suggestionWasRecovered(suggestion);
+    final languageCode = Localizations.localeOf(context).languageCode;
+    final localizedTitle = localizedAiSuggestionTitle(
+      suggestion.title,
+      kind: suggestion.kind,
+      category: suggestion.category,
+      languageCode: languageCode,
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -440,7 +448,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        suggestion.title,
+                        localizedTitle,
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -450,9 +458,19 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _TagPill(text: suggestion.kind),
+                          _TagPill(
+                            text: localizedAiSuggestionDescriptor(
+                              suggestion.kind,
+                              languageCode: languageCode,
+                            ),
+                          ),
                           if (suggestion.category != null)
-                            _TagPill(text: suggestion.category!),
+                            _TagPill(
+                              text: localizedAiSuggestionDescriptor(
+                                suggestion.category!,
+                                languageCode: languageCode,
+                              ),
+                            ),
                           if (recoveredSuggestion)
                             _TagPill(text: l10n.aiReviewRecovered),
                         ],

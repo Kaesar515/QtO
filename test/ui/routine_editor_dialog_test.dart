@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/routine_editor_dialog.dart';
 
@@ -33,6 +34,7 @@ void main() {
       WidgetTester tester, {
       RoutineEditorDialog dialog = const RoutineEditorDialog(),
       Size size = const Size(800, 1280),
+      Locale? locale,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -51,6 +53,9 @@ void main() {
           ],
           child: MaterialApp(
             theme: AppTheme.darkTheme,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: Scaffold(
               body: Center(child: dialog),
             ),
@@ -71,6 +76,24 @@ void main() {
 
       expect((schedule.dy - routineTime.dy).abs(), lessThan(24));
       expect(routineTime.dx, greaterThan(schedule.dx + 220));
+
+      await cleanupDialog(tester);
+    });
+
+    testWidgets('localizes routine creation copy in German', (tester) async {
+      await pumpDialog(
+        tester,
+        locale: const Locale('de'),
+      );
+
+      expect(find.text('Neue Routine'), findsOneWidget);
+      expect(find.text('Zeitplan'), findsOneWidget);
+      expect(find.text('Täglich'), findsOneWidget);
+      expect(find.text('Werktage'), findsOneWidget);
+      expect(find.text('Routinezeit'), findsOneWidget);
+      expect(find.text('Zeit festlegen'), findsNWidgets(2));
+      expect(find.text('What routine do you want to track?'), findsNothing);
+      expect(find.text('Schedule'), findsNothing);
 
       await cleanupDialog(tester);
     });

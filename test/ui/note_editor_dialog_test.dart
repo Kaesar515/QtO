@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
@@ -253,6 +254,7 @@ void main() {
       Note note, {
       NoteEditorContentVersion initialContentVersion =
           NoteEditorContentVersion.refined,
+      Locale? locale,
     }) async {
       registerCleanup(tester);
       await tester.pumpWidget(
@@ -260,6 +262,9 @@ void main() {
           container: container!,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: _DialogHost(
               builder: (_) => NoteEditorDialog(
                 note: note,
@@ -282,13 +287,16 @@ void main() {
       await pumpTestFrames(tester);
     }
 
-    Future<void> pumpNewEditor(WidgetTester tester) async {
+    Future<void> pumpNewEditor(WidgetTester tester, {Locale? locale}) async {
       registerCleanup(tester);
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container!,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: _DialogHost(
               builder: (_) => const NoteEditorDialog(),
             ),
@@ -696,6 +704,19 @@ void main() {
 
       expect(children.last.toPlainText(), ' beta');
       expect(children.last.style?.fontWeight, FontWeight.w700);
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('localizes new note editor copy in German', (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditor(tester, locale: const Locale('de'));
+
+      expect(find.text('Titel'), findsOneWidget);
+      expect(find.text('NEUE NOTIZ'), findsOneWidget);
+      expect(find.text('Schreibe deine Notiz...'), findsOneWidget);
+      expect(find.text('Title'), findsNothing);
+      expect(find.text('Type your note...'), findsNothing);
 
       await cleanupEditor(tester);
     });

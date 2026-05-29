@@ -98,6 +98,51 @@ void main() {
     await cleanupWidgetTest(tester);
   });
 
+  testWidgets(
+    'AiNoteReviewSheet localizes default label suggestion titles and chips in Arabic',
+    (tester) async {
+      final note = _testNote(
+        id: 91,
+        title: 'Arabic label note',
+        originalText: 'project review',
+        refinedText: 'Project review.',
+      );
+      final suggestions = <AiSuggestionEntry>[
+        _testSuggestion(
+          id: 11,
+          sourceNoteId: note.id,
+          title: 'Work',
+          kind: 'label',
+          category: 'work',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            noteSuggestionsProvider(
+              (noteId: note.id, noteRevision: note.aiRevision),
+            ).overrideWith((ref) => Stream.value(suggestions)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(
+              body: AiNoteReviewSheet(note: note),
+            ),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      expect(find.text('عمل'), findsWidgets);
+      expect(find.text('Work'), findsNothing);
+
+      await cleanupWidgetTest(tester);
+    },
+  );
+
   testWidgets('AiNoteReviewSheet shows refined text by default',
       (tester) async {
     final note = _testNote(
@@ -677,6 +722,8 @@ AiSuggestionEntry _testSuggestion({
   required int id,
   required int sourceNoteId,
   required String title,
+  String kind = 'task',
+  String? category,
   String? details,
   String? metadataJson,
 }) {
@@ -685,9 +732,10 @@ AiSuggestionEntry _testSuggestion({
     id: id,
     sourceNoteId: sourceNoteId,
     noteRevision: 1,
-    kind: 'task',
+    kind: kind,
     status: 'pending',
     title: title,
+    category: category,
     details: details,
     metadataJson: metadataJson,
     strength: 'soft',

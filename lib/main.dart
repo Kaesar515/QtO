@@ -38,7 +38,8 @@ final String _appProcessSessionId =
     '${DateTime.now().microsecondsSinceEpoch}-$pid';
 
 Map<String, Object?> _buildRuntimeSnapshot(ProviderContainer container) {
-  final queueStatus = container.read(aiNoteProcessorProvider).currentQueueStatus;
+  final queueStatus =
+      container.read(aiNoteProcessorProvider).currentQueueStatus;
   final runtimeControl =
       container.read(aiRuntimeManagerProvider).currentRuntimeControlStatus;
   return <String, Object?>{
@@ -294,8 +295,12 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
         if (!mounted) {
           return;
         }
+        final dialogContext = rootNavigatorKey.currentContext;
+        if (dialogContext == null || !dialogContext.mounted) {
+          return;
+        }
         await promptForAiModelInstallIfNeeded(
-          context,
+          dialogContext,
           ref,
           source: 'app_open',
         );
@@ -388,9 +393,8 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       ),
     );
     unawaited(
-      ref
-          .read(aiNoteProcessorProvider)
-          .handleMemoryPressure(reason: 'QtO is easing note AI after memory pressure.'),
+      ref.read(aiNoteProcessorProvider).handleMemoryPressure(
+          reason: 'QtO is easing note AI after memory pressure.'),
     );
     unawaited(
       ref.read(aiRuntimeManagerProvider).handleMemoryPressure(reason),
@@ -404,6 +408,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     await ref
         .read(backgroundAiServiceBridgeProvider)
         .stopBackgroundDrainNotification(stopReason: 'app_resumed');
+    await ref.read(aiRuntimeManagerProvider).refreshInstalledModelStates();
     await ref
         .read(aiNoteProcessorProvider)
         .resumeForegroundProcessing(reason: 'app_resumed');
@@ -574,9 +579,9 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
 }
 
 Widget buildFixedAppShellDirection(BuildContext context, Widget? child) {
-  return _ThermalNotificationListener(
-    child: Directionality(
-      textDirection: TextDirection.ltr,
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: _ThermalNotificationListener(
       child: child ?? const SizedBox.shrink(),
     ),
   );

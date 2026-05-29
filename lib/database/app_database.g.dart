@@ -6045,6 +6045,16 @@ class $AiModelLibraryTable extends AiModelLibrary
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("is_active" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _isUserPreferredMeta =
+      const VerificationMeta('isUserPreferred');
+  @override
+  late final GeneratedColumn<bool> isUserPreferred = GeneratedColumn<bool>(
+      'is_user_preferred', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("is_user_preferred" IN (0, 1))'),
+      defaultValue: const Constant(false));
   static const VerificationMeta _isPreinstalledMeta =
       const VerificationMeta('isPreinstalled');
   @override
@@ -6091,6 +6101,14 @@ class $AiModelLibraryTable extends AiModelLibrary
   late final GeneratedColumn<String> downloadStatusDetail =
       GeneratedColumn<String>('download_status_detail', aliasedName, true,
           type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _downloadRetryCountMeta =
+      const VerificationMeta('downloadRetryCount');
+  @override
+  late final GeneratedColumn<int> downloadRetryCount = GeneratedColumn<int>(
+      'download_retry_count', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
   static const VerificationMeta _installedAtMeta =
       const VerificationMeta('installedAt');
   @override
@@ -6127,6 +6145,7 @@ class $AiModelLibraryTable extends AiModelLibrary
         expectedSizeBytes,
         installState,
         isActive,
+        isUserPreferred,
         isPreinstalled,
         installedPath,
         downloadedBytes,
@@ -6134,6 +6153,7 @@ class $AiModelLibraryTable extends AiModelLibrary
         downloadTaskId,
         downloadStagingPath,
         downloadStatusDetail,
+        downloadRetryCount,
         installedAt,
         createdAt,
         updatedAt
@@ -6231,6 +6251,12 @@ class $AiModelLibraryTable extends AiModelLibrary
       context.handle(_isActiveMeta,
           isActive.isAcceptableOrUnknown(data['is_active']!, _isActiveMeta));
     }
+    if (data.containsKey('is_user_preferred')) {
+      context.handle(
+          _isUserPreferredMeta,
+          isUserPreferred.isAcceptableOrUnknown(
+              data['is_user_preferred']!, _isUserPreferredMeta));
+    }
     if (data.containsKey('is_preinstalled')) {
       context.handle(
           _isPreinstalledMeta,
@@ -6272,6 +6298,12 @@ class $AiModelLibraryTable extends AiModelLibrary
           _downloadStatusDetailMeta,
           downloadStatusDetail.isAcceptableOrUnknown(
               data['download_status_detail']!, _downloadStatusDetailMeta));
+    }
+    if (data.containsKey('download_retry_count')) {
+      context.handle(
+          _downloadRetryCountMeta,
+          downloadRetryCount.isAcceptableOrUnknown(
+              data['download_retry_count']!, _downloadRetryCountMeta));
     }
     if (data.containsKey('installed_at')) {
       context.handle(
@@ -6322,6 +6354,8 @@ class $AiModelLibraryTable extends AiModelLibrary
           .read(DriftSqlType.string, data['${effectivePrefix}install_state'])!,
       isActive: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_active'])!,
+      isUserPreferred: attachedDatabase.typeMapping.read(
+          DriftSqlType.bool, data['${effectivePrefix}is_user_preferred'])!,
       isPreinstalled: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_preinstalled'])!,
       installedPath: attachedDatabase.typeMapping
@@ -6337,6 +6371,8 @@ class $AiModelLibraryTable extends AiModelLibrary
       downloadStatusDetail: attachedDatabase.typeMapping.read(
           DriftSqlType.string,
           data['${effectivePrefix}download_status_detail']),
+      downloadRetryCount: attachedDatabase.typeMapping.read(
+          DriftSqlType.int, data['${effectivePrefix}download_retry_count'])!,
       installedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}installed_at']),
       createdAt: attachedDatabase.typeMapping
@@ -6365,6 +6401,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
   final int expectedSizeBytes;
   final String installState;
   final bool isActive;
+  final bool isUserPreferred;
   final bool isPreinstalled;
   final String? installedPath;
   final int? downloadedBytes;
@@ -6372,6 +6409,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
   final int? downloadTaskId;
   final String? downloadStagingPath;
   final String? downloadStatusDetail;
+  final int downloadRetryCount;
   final DateTime? installedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -6388,6 +6426,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       required this.expectedSizeBytes,
       required this.installState,
       required this.isActive,
+      required this.isUserPreferred,
       required this.isPreinstalled,
       this.installedPath,
       this.downloadedBytes,
@@ -6395,6 +6434,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       this.downloadTaskId,
       this.downloadStagingPath,
       this.downloadStatusDetail,
+      required this.downloadRetryCount,
       this.installedAt,
       required this.createdAt,
       required this.updatedAt});
@@ -6418,6 +6458,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
     map['expected_size_bytes'] = Variable<int>(expectedSizeBytes);
     map['install_state'] = Variable<String>(installState);
     map['is_active'] = Variable<bool>(isActive);
+    map['is_user_preferred'] = Variable<bool>(isUserPreferred);
     map['is_preinstalled'] = Variable<bool>(isPreinstalled);
     if (!nullToAbsent || installedPath != null) {
       map['installed_path'] = Variable<String>(installedPath);
@@ -6437,6 +6478,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
     if (!nullToAbsent || downloadStatusDetail != null) {
       map['download_status_detail'] = Variable<String>(downloadStatusDetail);
     }
+    map['download_retry_count'] = Variable<int>(downloadRetryCount);
     if (!nullToAbsent || installedAt != null) {
       map['installed_at'] = Variable<DateTime>(installedAt);
     }
@@ -6463,6 +6505,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       expectedSizeBytes: Value(expectedSizeBytes),
       installState: Value(installState),
       isActive: Value(isActive),
+      isUserPreferred: Value(isUserPreferred),
       isPreinstalled: Value(isPreinstalled),
       installedPath: installedPath == null && nullToAbsent
           ? const Value.absent()
@@ -6482,6 +6525,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       downloadStatusDetail: downloadStatusDetail == null && nullToAbsent
           ? const Value.absent()
           : Value(downloadStatusDetail),
+      downloadRetryCount: Value(downloadRetryCount),
       installedAt: installedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(installedAt),
@@ -6508,6 +6552,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       expectedSizeBytes: serializer.fromJson<int>(json['expectedSizeBytes']),
       installState: serializer.fromJson<String>(json['installState']),
       isActive: serializer.fromJson<bool>(json['isActive']),
+      isUserPreferred: serializer.fromJson<bool>(json['isUserPreferred']),
       isPreinstalled: serializer.fromJson<bool>(json['isPreinstalled']),
       installedPath: serializer.fromJson<String?>(json['installedPath']),
       downloadedBytes: serializer.fromJson<int?>(json['downloadedBytes']),
@@ -6517,6 +6562,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           serializer.fromJson<String?>(json['downloadStagingPath']),
       downloadStatusDetail:
           serializer.fromJson<String?>(json['downloadStatusDetail']),
+      downloadRetryCount: serializer.fromJson<int>(json['downloadRetryCount']),
       installedAt: serializer.fromJson<DateTime?>(json['installedAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -6539,6 +6585,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       'expectedSizeBytes': serializer.toJson<int>(expectedSizeBytes),
       'installState': serializer.toJson<String>(installState),
       'isActive': serializer.toJson<bool>(isActive),
+      'isUserPreferred': serializer.toJson<bool>(isUserPreferred),
       'isPreinstalled': serializer.toJson<bool>(isPreinstalled),
       'installedPath': serializer.toJson<String?>(installedPath),
       'downloadedBytes': serializer.toJson<int?>(downloadedBytes),
@@ -6546,6 +6593,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       'downloadTaskId': serializer.toJson<int?>(downloadTaskId),
       'downloadStagingPath': serializer.toJson<String?>(downloadStagingPath),
       'downloadStatusDetail': serializer.toJson<String?>(downloadStatusDetail),
+      'downloadRetryCount': serializer.toJson<int>(downloadRetryCount),
       'installedAt': serializer.toJson<DateTime?>(installedAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -6565,6 +6613,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           int? expectedSizeBytes,
           String? installState,
           bool? isActive,
+          bool? isUserPreferred,
           bool? isPreinstalled,
           Value<String?> installedPath = const Value.absent(),
           Value<int?> downloadedBytes = const Value.absent(),
@@ -6572,6 +6621,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           Value<int?> downloadTaskId = const Value.absent(),
           Value<String?> downloadStagingPath = const Value.absent(),
           Value<String?> downloadStatusDetail = const Value.absent(),
+          int? downloadRetryCount,
           Value<DateTime?> installedAt = const Value.absent(),
           DateTime? createdAt,
           DateTime? updatedAt}) =>
@@ -6591,6 +6641,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
         expectedSizeBytes: expectedSizeBytes ?? this.expectedSizeBytes,
         installState: installState ?? this.installState,
         isActive: isActive ?? this.isActive,
+        isUserPreferred: isUserPreferred ?? this.isUserPreferred,
         isPreinstalled: isPreinstalled ?? this.isPreinstalled,
         installedPath:
             installedPath.present ? installedPath.value : this.installedPath,
@@ -6608,6 +6659,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
         downloadStatusDetail: downloadStatusDetail.present
             ? downloadStatusDetail.value
             : this.downloadStatusDetail,
+        downloadRetryCount: downloadRetryCount ?? this.downloadRetryCount,
         installedAt: installedAt.present ? installedAt.value : this.installedAt,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
@@ -6643,6 +6695,9 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           ? data.installState.value
           : this.installState,
       isActive: data.isActive.present ? data.isActive.value : this.isActive,
+      isUserPreferred: data.isUserPreferred.present
+          ? data.isUserPreferred.value
+          : this.isUserPreferred,
       isPreinstalled: data.isPreinstalled.present
           ? data.isPreinstalled.value
           : this.isPreinstalled,
@@ -6664,6 +6719,9 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
       downloadStatusDetail: data.downloadStatusDetail.present
           ? data.downloadStatusDetail.value
           : this.downloadStatusDetail,
+      downloadRetryCount: data.downloadRetryCount.present
+          ? data.downloadRetryCount.value
+          : this.downloadRetryCount,
       installedAt:
           data.installedAt.present ? data.installedAt.value : this.installedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -6686,6 +6744,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           ..write('expectedSizeBytes: $expectedSizeBytes, ')
           ..write('installState: $installState, ')
           ..write('isActive: $isActive, ')
+          ..write('isUserPreferred: $isUserPreferred, ')
           ..write('isPreinstalled: $isPreinstalled, ')
           ..write('installedPath: $installedPath, ')
           ..write('downloadedBytes: $downloadedBytes, ')
@@ -6693,6 +6752,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           ..write('downloadTaskId: $downloadTaskId, ')
           ..write('downloadStagingPath: $downloadStagingPath, ')
           ..write('downloadStatusDetail: $downloadStatusDetail, ')
+          ..write('downloadRetryCount: $downloadRetryCount, ')
           ..write('installedAt: $installedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -6714,6 +6774,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
         expectedSizeBytes,
         installState,
         isActive,
+        isUserPreferred,
         isPreinstalled,
         installedPath,
         downloadedBytes,
@@ -6721,6 +6782,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
         downloadTaskId,
         downloadStagingPath,
         downloadStatusDetail,
+        downloadRetryCount,
         installedAt,
         createdAt,
         updatedAt
@@ -6742,6 +6804,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           other.expectedSizeBytes == this.expectedSizeBytes &&
           other.installState == this.installState &&
           other.isActive == this.isActive &&
+          other.isUserPreferred == this.isUserPreferred &&
           other.isPreinstalled == this.isPreinstalled &&
           other.installedPath == this.installedPath &&
           other.downloadedBytes == this.downloadedBytes &&
@@ -6749,6 +6812,7 @@ class AiManagedModel extends DataClass implements Insertable<AiManagedModel> {
           other.downloadTaskId == this.downloadTaskId &&
           other.downloadStagingPath == this.downloadStagingPath &&
           other.downloadStatusDetail == this.downloadStatusDetail &&
+          other.downloadRetryCount == this.downloadRetryCount &&
           other.installedAt == this.installedAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -6767,6 +6831,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
   final Value<int> expectedSizeBytes;
   final Value<String> installState;
   final Value<bool> isActive;
+  final Value<bool> isUserPreferred;
   final Value<bool> isPreinstalled;
   final Value<String?> installedPath;
   final Value<int?> downloadedBytes;
@@ -6774,6 +6839,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
   final Value<int?> downloadTaskId;
   final Value<String?> downloadStagingPath;
   final Value<String?> downloadStatusDetail;
+  final Value<int> downloadRetryCount;
   final Value<DateTime?> installedAt;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -6791,6 +6857,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     this.expectedSizeBytes = const Value.absent(),
     this.installState = const Value.absent(),
     this.isActive = const Value.absent(),
+    this.isUserPreferred = const Value.absent(),
     this.isPreinstalled = const Value.absent(),
     this.installedPath = const Value.absent(),
     this.downloadedBytes = const Value.absent(),
@@ -6798,6 +6865,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     this.downloadTaskId = const Value.absent(),
     this.downloadStagingPath = const Value.absent(),
     this.downloadStatusDetail = const Value.absent(),
+    this.downloadRetryCount = const Value.absent(),
     this.installedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -6816,6 +6884,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     required int expectedSizeBytes,
     this.installState = const Value.absent(),
     this.isActive = const Value.absent(),
+    this.isUserPreferred = const Value.absent(),
     this.isPreinstalled = const Value.absent(),
     this.installedPath = const Value.absent(),
     this.downloadedBytes = const Value.absent(),
@@ -6823,6 +6892,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     this.downloadTaskId = const Value.absent(),
     this.downloadStagingPath = const Value.absent(),
     this.downloadStatusDetail = const Value.absent(),
+    this.downloadRetryCount = const Value.absent(),
     this.installedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -6848,6 +6918,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     Expression<int>? expectedSizeBytes,
     Expression<String>? installState,
     Expression<bool>? isActive,
+    Expression<bool>? isUserPreferred,
     Expression<bool>? isPreinstalled,
     Expression<String>? installedPath,
     Expression<int>? downloadedBytes,
@@ -6855,6 +6926,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     Expression<int>? downloadTaskId,
     Expression<String>? downloadStagingPath,
     Expression<String>? downloadStatusDetail,
+    Expression<int>? downloadRetryCount,
     Expression<DateTime>? installedAt,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -6875,6 +6947,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       if (expectedSizeBytes != null) 'expected_size_bytes': expectedSizeBytes,
       if (installState != null) 'install_state': installState,
       if (isActive != null) 'is_active': isActive,
+      if (isUserPreferred != null) 'is_user_preferred': isUserPreferred,
       if (isPreinstalled != null) 'is_preinstalled': isPreinstalled,
       if (installedPath != null) 'installed_path': installedPath,
       if (downloadedBytes != null) 'downloaded_bytes': downloadedBytes,
@@ -6885,6 +6958,8 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
         'download_staging_path': downloadStagingPath,
       if (downloadStatusDetail != null)
         'download_status_detail': downloadStatusDetail,
+      if (downloadRetryCount != null)
+        'download_retry_count': downloadRetryCount,
       if (installedAt != null) 'installed_at': installedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -6905,6 +6980,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       Value<int>? expectedSizeBytes,
       Value<String>? installState,
       Value<bool>? isActive,
+      Value<bool>? isUserPreferred,
       Value<bool>? isPreinstalled,
       Value<String?>? installedPath,
       Value<int?>? downloadedBytes,
@@ -6912,6 +6988,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       Value<int?>? downloadTaskId,
       Value<String?>? downloadStagingPath,
       Value<String?>? downloadStatusDetail,
+      Value<int>? downloadRetryCount,
       Value<DateTime?>? installedAt,
       Value<DateTime>? createdAt,
       Value<DateTime>? updatedAt,
@@ -6930,6 +7007,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       expectedSizeBytes: expectedSizeBytes ?? this.expectedSizeBytes,
       installState: installState ?? this.installState,
       isActive: isActive ?? this.isActive,
+      isUserPreferred: isUserPreferred ?? this.isUserPreferred,
       isPreinstalled: isPreinstalled ?? this.isPreinstalled,
       installedPath: installedPath ?? this.installedPath,
       downloadedBytes: downloadedBytes ?? this.downloadedBytes,
@@ -6937,6 +7015,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
       downloadTaskId: downloadTaskId ?? this.downloadTaskId,
       downloadStagingPath: downloadStagingPath ?? this.downloadStagingPath,
       downloadStatusDetail: downloadStatusDetail ?? this.downloadStatusDetail,
+      downloadRetryCount: downloadRetryCount ?? this.downloadRetryCount,
       installedAt: installedAt ?? this.installedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -6985,6 +7064,9 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     if (isActive.present) {
       map['is_active'] = Variable<bool>(isActive.value);
     }
+    if (isUserPreferred.present) {
+      map['is_user_preferred'] = Variable<bool>(isUserPreferred.value);
+    }
     if (isPreinstalled.present) {
       map['is_preinstalled'] = Variable<bool>(isPreinstalled.value);
     }
@@ -7007,6 +7089,9 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
     if (downloadStatusDetail.present) {
       map['download_status_detail'] =
           Variable<String>(downloadStatusDetail.value);
+    }
+    if (downloadRetryCount.present) {
+      map['download_retry_count'] = Variable<int>(downloadRetryCount.value);
     }
     if (installedAt.present) {
       map['installed_at'] = Variable<DateTime>(installedAt.value);
@@ -7038,6 +7123,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
           ..write('expectedSizeBytes: $expectedSizeBytes, ')
           ..write('installState: $installState, ')
           ..write('isActive: $isActive, ')
+          ..write('isUserPreferred: $isUserPreferred, ')
           ..write('isPreinstalled: $isPreinstalled, ')
           ..write('installedPath: $installedPath, ')
           ..write('downloadedBytes: $downloadedBytes, ')
@@ -7045,6 +7131,7 @@ class AiModelLibraryCompanion extends UpdateCompanion<AiManagedModel> {
           ..write('downloadTaskId: $downloadTaskId, ')
           ..write('downloadStagingPath: $downloadStagingPath, ')
           ..write('downloadStatusDetail: $downloadStatusDetail, ')
+          ..write('downloadRetryCount: $downloadRetryCount, ')
           ..write('installedAt: $installedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -13386,6 +13473,7 @@ typedef $$AiModelLibraryTableCreateCompanionBuilder = AiModelLibraryCompanion
   required int expectedSizeBytes,
   Value<String> installState,
   Value<bool> isActive,
+  Value<bool> isUserPreferred,
   Value<bool> isPreinstalled,
   Value<String?> installedPath,
   Value<int?> downloadedBytes,
@@ -13393,6 +13481,7 @@ typedef $$AiModelLibraryTableCreateCompanionBuilder = AiModelLibraryCompanion
   Value<int?> downloadTaskId,
   Value<String?> downloadStagingPath,
   Value<String?> downloadStatusDetail,
+  Value<int> downloadRetryCount,
   Value<DateTime?> installedAt,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -13412,6 +13501,7 @@ typedef $$AiModelLibraryTableUpdateCompanionBuilder = AiModelLibraryCompanion
   Value<int> expectedSizeBytes,
   Value<String> installState,
   Value<bool> isActive,
+  Value<bool> isUserPreferred,
   Value<bool> isPreinstalled,
   Value<String?> installedPath,
   Value<int?> downloadedBytes,
@@ -13419,6 +13509,7 @@ typedef $$AiModelLibraryTableUpdateCompanionBuilder = AiModelLibraryCompanion
   Value<int?> downloadTaskId,
   Value<String?> downloadStagingPath,
   Value<String?> downloadStatusDetail,
+  Value<int> downloadRetryCount,
   Value<DateTime?> installedAt,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -13474,6 +13565,10 @@ class $$AiModelLibraryTableFilterComposer
   ColumnFilters<bool> get isActive => $composableBuilder(
       column: $table.isActive, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<bool> get isUserPreferred => $composableBuilder(
+      column: $table.isUserPreferred,
+      builder: (column) => ColumnFilters(column));
+
   ColumnFilters<bool> get isPreinstalled => $composableBuilder(
       column: $table.isPreinstalled,
       builder: (column) => ColumnFilters(column));
@@ -13499,6 +13594,10 @@ class $$AiModelLibraryTableFilterComposer
 
   ColumnFilters<String> get downloadStatusDetail => $composableBuilder(
       column: $table.downloadStatusDetail,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get downloadRetryCount => $composableBuilder(
+      column: $table.downloadRetryCount,
       builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get installedAt => $composableBuilder(
@@ -13564,6 +13663,10 @@ class $$AiModelLibraryTableOrderingComposer
   ColumnOrderings<bool> get isActive => $composableBuilder(
       column: $table.isActive, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<bool> get isUserPreferred => $composableBuilder(
+      column: $table.isUserPreferred,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<bool> get isPreinstalled => $composableBuilder(
       column: $table.isPreinstalled,
       builder: (column) => ColumnOrderings(column));
@@ -13590,6 +13693,10 @@ class $$AiModelLibraryTableOrderingComposer
 
   ColumnOrderings<String> get downloadStatusDetail => $composableBuilder(
       column: $table.downloadStatusDetail,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get downloadRetryCount => $composableBuilder(
+      column: $table.downloadRetryCount,
       builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<DateTime> get installedAt => $composableBuilder(
@@ -13647,6 +13754,9 @@ class $$AiModelLibraryTableAnnotationComposer
   GeneratedColumn<bool> get isActive =>
       $composableBuilder(column: $table.isActive, builder: (column) => column);
 
+  GeneratedColumn<bool> get isUserPreferred => $composableBuilder(
+      column: $table.isUserPreferred, builder: (column) => column);
+
   GeneratedColumn<bool> get isPreinstalled => $composableBuilder(
       column: $table.isPreinstalled, builder: (column) => column);
 
@@ -13667,6 +13777,9 @@ class $$AiModelLibraryTableAnnotationComposer
 
   GeneratedColumn<String> get downloadStatusDetail => $composableBuilder(
       column: $table.downloadStatusDetail, builder: (column) => column);
+
+  GeneratedColumn<int> get downloadRetryCount => $composableBuilder(
+      column: $table.downloadRetryCount, builder: (column) => column);
 
   GeneratedColumn<DateTime> get installedAt => $composableBuilder(
       column: $table.installedAt, builder: (column) => column);
@@ -13717,6 +13830,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             Value<int> expectedSizeBytes = const Value.absent(),
             Value<String> installState = const Value.absent(),
             Value<bool> isActive = const Value.absent(),
+            Value<bool> isUserPreferred = const Value.absent(),
             Value<bool> isPreinstalled = const Value.absent(),
             Value<String?> installedPath = const Value.absent(),
             Value<int?> downloadedBytes = const Value.absent(),
@@ -13724,6 +13838,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             Value<int?> downloadTaskId = const Value.absent(),
             Value<String?> downloadStagingPath = const Value.absent(),
             Value<String?> downloadStatusDetail = const Value.absent(),
+            Value<int> downloadRetryCount = const Value.absent(),
             Value<DateTime?> installedAt = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -13742,6 +13857,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             expectedSizeBytes: expectedSizeBytes,
             installState: installState,
             isActive: isActive,
+            isUserPreferred: isUserPreferred,
             isPreinstalled: isPreinstalled,
             installedPath: installedPath,
             downloadedBytes: downloadedBytes,
@@ -13749,6 +13865,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             downloadTaskId: downloadTaskId,
             downloadStagingPath: downloadStagingPath,
             downloadStatusDetail: downloadStatusDetail,
+            downloadRetryCount: downloadRetryCount,
             installedAt: installedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,
@@ -13767,6 +13884,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             required int expectedSizeBytes,
             Value<String> installState = const Value.absent(),
             Value<bool> isActive = const Value.absent(),
+            Value<bool> isUserPreferred = const Value.absent(),
             Value<bool> isPreinstalled = const Value.absent(),
             Value<String?> installedPath = const Value.absent(),
             Value<int?> downloadedBytes = const Value.absent(),
@@ -13774,6 +13892,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             Value<int?> downloadTaskId = const Value.absent(),
             Value<String?> downloadStagingPath = const Value.absent(),
             Value<String?> downloadStatusDetail = const Value.absent(),
+            Value<int> downloadRetryCount = const Value.absent(),
             Value<DateTime?> installedAt = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -13792,6 +13911,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             expectedSizeBytes: expectedSizeBytes,
             installState: installState,
             isActive: isActive,
+            isUserPreferred: isUserPreferred,
             isPreinstalled: isPreinstalled,
             installedPath: installedPath,
             downloadedBytes: downloadedBytes,
@@ -13799,6 +13919,7 @@ class $$AiModelLibraryTableTableManager extends RootTableManager<
             downloadTaskId: downloadTaskId,
             downloadStagingPath: downloadStagingPath,
             downloadStatusDetail: downloadStatusDetail,
+            downloadRetryCount: downloadRetryCount,
             installedAt: installedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,

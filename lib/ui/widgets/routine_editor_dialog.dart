@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 
@@ -35,7 +36,8 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
     final routine = widget.routine;
     _titleController = TextEditingController(text: routine?.title ?? '');
     _detailsController = TextEditingController(text: routine?.details ?? '');
-    _repeatPattern = normalizeRoutineRepeatPattern(routine?.repeatPattern ?? 'daily');
+    _repeatPattern =
+        normalizeRoutineRepeatPattern(routine?.repeatPattern ?? 'daily');
     _selectedDays = routine == null
         ? <int>{DateTime.now().weekday}
         : routineScheduledWeekdays(routine);
@@ -52,24 +54,47 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context).languageCode;
+    final l10n = appL10n(context);
     final theme = Theme.of(context);
     final dimColor = theme.colorScheme.onSurface.withValues(alpha: 0.3);
 
     return AppDialogShell(
-      title: _isEditing ? 'Edit Routine' : 'New Routine',
+      title: _isEditing
+          ? localizedText(
+              context,
+              en: 'Edit Routine',
+              ar: 'تعديل الروتين',
+              de: 'Routine bearbeiten',
+              ru: 'Изменить рутину',
+            )
+          : localizedText(
+              context,
+              en: 'New Routine',
+              ar: 'روتين جديد',
+              de: 'Neue Routine',
+              ru: 'Новая рутина',
+            ),
       icon: Icons.repeat_rounded,
       maxWidth: 760,
       maxHeight: 760,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final textScale = MediaQuery.textScalerOf(context).scale(1);
-          final useWideLayout = constraints.maxWidth >= 680 && textScale <= 1.15;
+          final useWideLayout =
+              constraints.maxWidth >= 680 && textScale <= 1.15;
           final introFields = <Widget>[
             TextField(
               controller: _titleController,
               autofocus: !_isEditing,
               decoration: InputDecoration(
-                hintText: 'What routine do you want to track?',
+                hintText: localizedText(
+                  context,
+                  en: 'What routine do you want to track?',
+                  ar: 'ما الروتين الذي تريد متابعته؟',
+                  de: 'Welche Routine willst du verfolgen?',
+                  ru: 'Какую рутину вы хотите отслеживать?',
+                ),
                 hintStyle: TextStyle(color: dimColor),
                 border: InputBorder.none,
               ),
@@ -79,7 +104,13 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
             TextField(
               controller: _detailsController,
               decoration: InputDecoration(
-                hintText: 'Details (optional)',
+                hintText: localizedText(
+                  context,
+                  en: 'Details (optional)',
+                  ar: 'التفاصيل (اختياري)',
+                  de: 'Details (optional)',
+                  ru: 'Детали (необязательно)',
+                ),
                 hintStyle: TextStyle(color: dimColor),
                 border: InputBorder.none,
                 icon: Icon(
@@ -92,7 +123,13 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
           ];
           final leftColumn = <Widget>[
             Text(
-              'Schedule',
+              localizedText(
+                context,
+                en: 'Schedule',
+                ar: 'الجدول',
+                de: 'Zeitplan',
+                ru: 'Расписание',
+              ),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: AppTheme.mutedTextColor(context, opacity: 0.78),
@@ -104,12 +141,24 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
               runSpacing: 8,
               children: [
                 _PatternChip(
-                  label: 'Daily',
+                  label: localizedText(
+                    context,
+                    en: 'Daily',
+                    ar: 'يوميًا',
+                    de: 'Täglich',
+                    ru: 'Ежедневно',
+                  ),
                   active: _repeatPattern == 'daily',
                   onTap: () => setState(() => _repeatPattern = 'daily'),
                 ),
                 _PatternChip(
-                  label: 'Weekly',
+                  label: localizedText(
+                    context,
+                    en: 'Weekly',
+                    ar: 'أسبوعيًا',
+                    de: 'Wöchentlich',
+                    ru: 'Еженедельно',
+                  ),
                   active: _repeatPattern == 'weekly',
                   onTap: () => setState(() {
                     _repeatPattern = 'weekly';
@@ -122,12 +171,24 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                   }),
                 ),
                 _PatternChip(
-                  label: 'Weekdays',
+                  label: localizedText(
+                    context,
+                    en: 'Weekdays',
+                    ar: 'أيام الأسبوع',
+                    de: 'Werktage',
+                    ru: 'Будни',
+                  ),
                   active: _repeatPattern == 'weekdays',
                   onTap: () => setState(() => _repeatPattern = 'weekdays'),
                 ),
                 _PatternChip(
-                  label: 'Selected days',
+                  label: localizedText(
+                    context,
+                    en: 'Selected days',
+                    ar: 'أيام محددة',
+                    de: 'Ausgewählte Tage',
+                    ru: 'Выбранные дни',
+                  ),
                   active: _repeatPattern == 'selected_days',
                   onTap: () => setState(() {
                     _repeatPattern = 'selected_days';
@@ -142,7 +203,21 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                 _repeatPattern == 'selected_days') ...[
               const SizedBox(height: 18),
               Text(
-                _repeatPattern == 'weekly' ? 'Repeat on' : 'Repeat days',
+                _repeatPattern == 'weekly'
+                    ? localizedText(
+                        context,
+                        en: 'Repeat on',
+                        ar: 'يتكرر في',
+                        de: 'Wiederholen am',
+                        ru: 'Повторять по',
+                      )
+                    : localizedText(
+                        context,
+                        en: 'Repeat days',
+                        ar: 'أيام التكرار',
+                        de: 'Wiederholungstage',
+                        ru: 'Дни повтора',
+                      ),
                 style: theme.textTheme.labelLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                   color: AppTheme.mutedTextColor(context, opacity: 0.74),
@@ -155,7 +230,10 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                 children: [
                   for (var weekday = 1; weekday <= 7; weekday++)
                     _PatternChip(
-                      label: weekdayShortLabel(weekday),
+                      label: weekdayShortLabel(
+                        weekday,
+                        languageCode: locale,
+                      ),
                       active: _selectedDays.contains(weekday),
                       onTap: () => setState(() {
                         if (_repeatPattern == 'weekly') {
@@ -178,7 +256,13 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
           ];
           final rightColumn = <Widget>[
             Text(
-              'Routine time',
+              localizedText(
+                context,
+                en: 'Routine time',
+                ar: 'وقت الروتين',
+                de: 'Routinezeit',
+                ru: 'Время рутины',
+              ),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: AppTheme.mutedTextColor(context, opacity: 0.74),
@@ -190,13 +274,25 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
               runSpacing: 8,
               children: [
                 _PatternChip(
-                  label: 'None',
+                  label: localizedText(
+                    context,
+                    en: 'None',
+                    ar: 'بدون',
+                    de: 'Keine',
+                    ru: 'Нет',
+                  ),
                   active: _scheduledMinutes == null,
                   onTap: () => setState(() => _scheduledMinutes = null),
                 ),
                 _PatternChip(
                   label: _scheduledMinutes == null
-                      ? 'Set time'
+                      ? localizedText(
+                          context,
+                          en: 'Set time',
+                          ar: 'تحديد الوقت',
+                          de: 'Zeit festlegen',
+                          ru: 'Указать время',
+                        )
                       : _formatMinutesLabel(_scheduledMinutes!),
                   active: _scheduledMinutes != null,
                   onTap: () => _pickScheduledTime(context),
@@ -205,7 +301,13 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
             ),
             const SizedBox(height: 18),
             Text(
-              'Reminder',
+              localizedText(
+                context,
+                en: 'Reminder',
+                ar: 'تذكير',
+                de: 'Erinnerung',
+                ru: 'Напоминание',
+              ),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: AppTheme.mutedTextColor(context, opacity: 0.74),
@@ -217,13 +319,25 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
               runSpacing: 8,
               children: [
                 _PatternChip(
-                  label: 'None',
+                  label: localizedText(
+                    context,
+                    en: 'None',
+                    ar: 'بدون',
+                    de: 'Keine',
+                    ru: 'Нет',
+                  ),
                   active: _reminderMinutes == null,
                   onTap: () => setState(() => _reminderMinutes = null),
                 ),
                 _PatternChip(
                   label: _reminderMinutes == null
-                      ? 'Set time'
+                      ? localizedText(
+                          context,
+                          en: 'Set time',
+                          ar: 'تحديد الوقت',
+                          de: 'Zeit festlegen',
+                          ru: 'Указать время',
+                        )
                       : _formatMinutesLabel(_reminderMinutes!),
                   active: _reminderMinutes != null,
                   onTap: () => _pickReminderTime(context),
@@ -271,10 +385,10 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                     TextButton(
                       onPressed: () => Navigator.pop(context),
                       child: Text(
-                        'Cancel',
+                        l10n.commonCancel,
                         style: TextStyle(
-                          color:
-                              theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                          color: theme.colorScheme.onSurface
+                              .withValues(alpha: 0.5),
                         ),
                       ),
                     ),
@@ -285,9 +399,9 @@ class _RoutineEditorDialogState extends ConsumerState<RoutineEditorDialog> {
                         backgroundColor: AppTheme.primary,
                         foregroundColor: Colors.black,
                       ),
-                      child: const Text(
-                        'Save',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                      child: Text(
+                        l10n.commonSave,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
@@ -429,7 +543,10 @@ class _PatternChip extends StatelessWidget {
           style: TextStyle(
             color: active
                 ? AppTheme.primary
-                : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.7),
             fontWeight: FontWeight.w700,
             fontSize: 12,
           ),

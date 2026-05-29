@@ -49,5 +49,32 @@ void main() {
         3,
       );
     });
+
+    test('schedule summaries localize to the requested language', () {
+      final routine = RoutineItem(
+        id: 2,
+        sourceNoteId: null,
+        title: 'Gym',
+        details: null,
+        repeatPattern: 'weekly',
+        repeatDaysCsv: '1',
+        createdAt: DateTime(2026, 3, 1),
+        archived: false,
+        manualOrder: 0,
+      );
+
+      expect(
+        formatRoutineScheduleSummary(routine, languageCode: 'de'),
+        'Jeden Mo',
+      );
+      expect(
+        formatRoutineScheduleSummary(routine, languageCode: 'ar'),
+        'كل الاث',
+      );
+      expect(
+        formatRoutineScheduleSummary(routine, languageCode: 'ru'),
+        'Каждый Пн',
+      );
+    });
   });
 }

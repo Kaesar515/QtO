@@ -11,6 +11,36 @@ const List<String> _weekdayShortLabels = <String>[
   'Sun',
 ];
 
+const List<String> _weekdayShortLabelsAr = <String>[
+  'الاث',
+  'الثل',
+  'الأر',
+  'الخم',
+  'الجم',
+  'السب',
+  'الأح',
+];
+
+const List<String> _weekdayShortLabelsDe = <String>[
+  'Mo',
+  'Di',
+  'Mi',
+  'Do',
+  'Fr',
+  'Sa',
+  'So',
+];
+
+const List<String> _weekdayShortLabelsRu = <String>[
+  'Пн',
+  'Вт',
+  'Ср',
+  'Чт',
+  'Пт',
+  'Сб',
+  'Вс',
+];
+
 String normalizeRoutineRepeatPattern(String pattern) {
   switch (pattern.trim().toLowerCase()) {
     case 'daily':
@@ -52,11 +82,17 @@ String? encodeRoutineRepeatDaysCsv(Iterable<int> weekdays) {
   return ordered.join(',');
 }
 
-String weekdayShortLabel(int weekday) {
+String weekdayShortLabel(int weekday, {String languageCode = 'en'}) {
   if (weekday < 1 || weekday > 7) {
     return '';
   }
-  return _weekdayShortLabels[weekday - 1];
+  final labels = switch (languageCode) {
+    'ar' => _weekdayShortLabelsAr,
+    'de' => _weekdayShortLabelsDe,
+    'ru' => _weekdayShortLabelsRu,
+    _ => _weekdayShortLabels,
+  };
+  return labels[weekday - 1];
 }
 
 DateTime normalizeRoutineDate(DateTime date) {
@@ -108,27 +144,70 @@ bool isRoutineScheduledOnDate(RoutineItem routine, DateTime date) {
   return true;
 }
 
-String formatRoutineScheduleSummary(RoutineItem routine) {
+String formatRoutineScheduleSummary(
+  RoutineItem routine, {
+  String languageCode = 'en',
+}) {
   final pattern = normalizeRoutineRepeatPattern(routine.repeatPattern);
   switch (pattern) {
     case 'daily':
-      return 'Daily';
+      return switch (languageCode) {
+        'ar' => 'يوميًا',
+        'de' => 'Täglich',
+        'ru' => 'Ежедневно',
+        _ => 'Daily',
+      };
     case 'weekly':
       final weekdays = routineScheduledWeekdays(routine).toList()..sort();
       final weeklyDay = weekdays.isEmpty ? null : weekdays.first;
-      return weeklyDay == null ? 'Weekly' : 'Every ${weekdayShortLabel(weeklyDay)}';
-    case 'weekdays':
-      return 'Weekdays';
-    case 'selected_days':
-      final labels = routineScheduledWeekdays(routine)
-          .toList()
-        ..sort();
-      if (labels.isEmpty) {
-        return 'Selected days';
+      if (weeklyDay == null) {
+        return switch (languageCode) {
+          'ar' => 'أسبوعيًا',
+          'de' => 'Wöchentlich',
+          'ru' => 'Еженедельно',
+          _ => 'Weekly',
+        };
       }
-      return labels.map(weekdayShortLabel).join(', ');
+      final dayLabel = weekdayShortLabel(
+        weeklyDay,
+        languageCode: languageCode,
+      );
+      return switch (languageCode) {
+        'ar' => 'كل $dayLabel',
+        'de' => 'Jeden $dayLabel',
+        'ru' => 'Каждый $dayLabel',
+        _ => 'Every $dayLabel',
+      };
+    case 'weekdays':
+      return switch (languageCode) {
+        'ar' => 'أيام الأسبوع',
+        'de' => 'Werktage',
+        'ru' => 'Будни',
+        _ => 'Weekdays',
+      };
+    case 'selected_days':
+      final labels = routineScheduledWeekdays(routine).toList()..sort();
+      if (labels.isEmpty) {
+        return switch (languageCode) {
+          'ar' => 'أيام محددة',
+          'de' => 'Ausgewählte Tage',
+          'ru' => 'Выбранные дни',
+          _ => 'Selected days',
+        };
+      }
+      return labels
+          .map((weekday) => weekdayShortLabel(
+                weekday,
+                languageCode: languageCode,
+              ))
+          .join(', ');
   }
-  return 'Daily';
+  return switch (languageCode) {
+    'ar' => 'يوميًا',
+    'de' => 'Täglich',
+    'ru' => 'Ежедневно',
+    _ => 'Daily',
+  };
 }
 
 int countRoutineScheduledDays(
@@ -189,7 +268,8 @@ int calculateRoutineStreak(
   }
 
   var cursor = anchor;
-  while (!cursor.isBefore(created) && !isRoutineScheduledOnDate(routine, cursor)) {
+  while (
+      !cursor.isBefore(created) && !isRoutineScheduledOnDate(routine, cursor)) {
     cursor = cursor.subtract(const Duration(days: 1));
   }
 

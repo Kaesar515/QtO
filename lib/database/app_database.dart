@@ -184,6 +184,8 @@ class AiModelLibrary extends Table {
   TextColumn get installState =>
       text().withDefault(const Constant('not_installed'))();
   BoolColumn get isActive => boolean().withDefault(const Constant(false))();
+  BoolColumn get isUserPreferred =>
+      boolean().withDefault(const Constant(false))();
   BoolColumn get isPreinstalled =>
       boolean().withDefault(const Constant(false))();
   TextColumn get installedPath => text().nullable()();
@@ -192,6 +194,7 @@ class AiModelLibrary extends Table {
   IntColumn get downloadTaskId => integer().nullable()();
   TextColumn get downloadStagingPath => text().nullable()();
   TextColumn get downloadStatusDetail => text().nullable()();
+  IntColumn get downloadRetryCount => integer().withDefault(const Constant(0))();
   DateTimeColumn get installedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
@@ -287,7 +290,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 30;
+  int get schemaVersion => 31;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -729,6 +732,23 @@ class AppDatabase extends _$AppDatabase {
               await m.addColumn(
                 aiModelLibrary,
                 aiModelLibrary.downloadStatusDetail as GeneratedColumn<Object>,
+              );
+            }
+          }
+          if (from < 31) {
+            if (!await _hasColumn('ai_model_library', 'is_user_preferred')) {
+              await m.addColumn(
+                aiModelLibrary,
+                aiModelLibrary.isUserPreferred as GeneratedColumn<Object>,
+              );
+            }
+            if (!await _hasColumn(
+              'ai_model_library',
+              'download_retry_count',
+            )) {
+              await m.addColumn(
+                aiModelLibrary,
+                aiModelLibrary.downloadRetryCount as GeneratedColumn<Object>,
               );
             }
           }

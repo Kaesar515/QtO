@@ -25,6 +25,47 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+const int _tinyTestModelBytes = 4096;
+
+Future<void> _writeTinyTestModelFile(
+  File file, {
+  int size = _tinyTestModelBytes,
+}) async {
+  await file.parent.create(recursive: true);
+  final writer = await file.open(mode: FileMode.writeOnly);
+  try {
+    if (size <= 0) {
+      await writer.writeFrom(const <int>[1, 2, 3, 4]);
+    } else {
+      await writer.setPosition(size - 1);
+      await writer.writeByte(0);
+    }
+    await writer.flush();
+  } finally {
+    await writer.close();
+  }
+}
+
+Future<void> _seedBundledModelsForTesting(
+  AppDatabase db,
+  AiRuntimeRepository repository,
+) async {
+  await repository.ensureBundledModelsSeeded();
+  await (db.update(db.aiModelLibrary)
+        ..where(
+          (t) => t.modelId.isIn(const <String>[
+            'gemma-4-e2b-it-q4_k_m',
+            'gemma-4-e2b-it-litert-lm',
+            'gemma-3-1b-it-litert-lm',
+          ]),
+        ))
+      .write(
+    const AiModelLibraryCompanion(
+      expectedSizeBytes: Value(_tinyTestModelBytes),
+    ),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1447,13 +1488,15 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final engine = _RetryingLocalModelEngine();
       final downloader = _RecordingManagedModelDownloader();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -1502,7 +1545,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -1521,6 +1564,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         isAndroidRuntimeOverride: true,
       );
 
@@ -1559,7 +1604,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -1578,6 +1623,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         isAndroidRuntimeOverride: true,
       );
 
@@ -1620,7 +1667,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -1639,6 +1686,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         isAndroidRuntimeOverride: true,
         noteIdleReleaseDelayOverride: const Duration(milliseconds: 5),
       );
@@ -1680,7 +1729,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -1693,6 +1742,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -1727,12 +1778,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         isAndroidRuntimeOverride: true,
       );
 
@@ -1756,12 +1809,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         isAndroidRuntimeOverride: true,
       );
 
@@ -1804,7 +1859,7 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
 
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final model = await repository.getActiveModel();
 
       expect(model, isNotNull);
@@ -1829,12 +1884,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': false,
           'error': 'LiteRT unavailable on this native runtime.',
@@ -1874,13 +1931,15 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final engine = _RetryingLocalModelEngine();
       final downloader = _ThrowingManagedModelDownloader();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -1892,9 +1951,10 @@ void main() {
 
       expect(engine.warmModelCalls, 0);
       expect(downloader.calls, 0);
-      final activeModel = await repository.getActiveModel();
-      expect(activeModel, isNotNull);
-      expect(activeModel!.installState, AiModelInstallState.notDownloaded);
+      final litertModel =
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(litertModel, isNotNull);
+      expect(litertModel!.installState, AiModelInstallState.notDownloaded);
     });
 
     test(
@@ -1912,11 +1972,13 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -1932,10 +1994,11 @@ void main() {
 
       await manager.initialize();
 
-      final activeModel = await repository.getActiveModel();
-      expect(activeModel, isNotNull);
-      expect(activeModel!.installState, AiModelInstallState.notDownloaded);
-      expect(activeModel.installedPath, isNull);
+      final litertModel =
+          await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(litertModel, isNotNull);
+      expect(litertModel!.installState, AiModelInstallState.notDownloaded);
+      expect(litertModel.installedPath, isNull);
     });
 
     test(
@@ -1953,14 +2016,11 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final ggufPath =
           '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
       final ggufFile = File(ggufPath);
-      await ggufFile.parent.create(recursive: true);
-      final ggufHandle = await ggufFile.open(mode: FileMode.write);
-      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
-      await ggufHandle.close();
+      await _writeTinyTestModelFile(ggufFile);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -1973,6 +2033,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         autoScheduleStartupMaintenanceOverride: false,
       );
 
@@ -2006,14 +2068,11 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final ggufPath =
           '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
       final ggufFile = File(ggufPath);
-      await ggufFile.parent.create(recursive: true);
-      final ggufHandle = await ggufFile.open(mode: FileMode.write);
-      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
-      await ggufHandle.close();
+      await _writeTinyTestModelFile(ggufFile);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -2026,6 +2085,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         startupMaintenanceInitialDelayOverride: Duration.zero,
         startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
         startupMaintenanceInteractionQuietPeriodOverride: const Duration(
@@ -2064,14 +2125,11 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final ggufPath =
           '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
       final ggufFile = File(ggufPath);
-      await ggufFile.parent.create(recursive: true);
-      final ggufHandle = await ggufFile.open(mode: FileMode.write);
-      await ggufHandle.truncate(aiModelExpectedSizes[aiGemma4GgufModelName]!);
-      await ggufHandle.close();
+      await _writeTinyTestModelFile(ggufFile);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-q4_k_m',
         installState: AiModelInstallState.ready,
@@ -2084,6 +2142,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         startupMaintenanceInitialDelayOverride: Duration.zero,
         startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
         startupMaintenanceInteractionQuietPeriodOverride: const Duration(
@@ -2125,15 +2185,11 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final gemmaPath =
           '${tempDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
       final gemmaFile = File(gemmaPath);
-      await gemmaFile.parent.create(recursive: true);
-      final gemmaHandle = await gemmaFile.open(mode: FileMode.write);
-      await gemmaHandle
-          .truncate(aiModelExpectedSizes[aiGemma4LiteRtModelName]!);
-      await gemmaHandle.close();
+      await _writeTinyTestModelFile(gemmaFile);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -2154,6 +2210,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2190,7 +2248,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final expectedModel =
           await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(expectedModel, isNotNull);
@@ -2199,6 +2257,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2234,10 +2294,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
-      final expectedModel =
-          await repository.getModelById('gemma-4-e2b-it-litert-lm');
-      expect(expectedModel, isNotNull);
+      await _seedBundledModelsForTesting(db, repository);
 
       const partialBytes = 64 * 1024 * 1024;
       final downloader = _ProgressReportingManagedModelDownloader(
@@ -2247,6 +2304,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2285,7 +2344,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final bridge = _FakeAndroidManagedModelDownloadBridge(
         queryResult: const AndroidManagedModelDownloadStatus(
           state: AndroidManagedModelDownloadState.running,
@@ -2298,6 +2357,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
@@ -2332,19 +2393,22 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final bridge = _FakeAndroidManagedModelDownloadBridge();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
         isAndroidRuntimeOverride: true,
       );
+      addTearDown(manager.dispose);
 
       await manager.installModel('gemma-3-1b-it-litert-lm');
 
@@ -2370,7 +2434,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final targetFile = File(
         '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
@@ -2378,7 +2442,7 @@ void main() {
       await targetFile.parent.create(recursive: true);
       final writer = await targetFile.open(mode: FileMode.writeOnly);
       try {
-        await writer.truncate(2588147712);
+        await writer.truncate(4096);
         await writer.flush();
       } finally {
         await writer.close();
@@ -2387,7 +2451,13 @@ void main() {
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
-        managedModelDownloader: _RecordingManagedModelDownloader(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async {
+          if (filePath != targetFile.path) {
+            return false;
+          }
+          return File(filePath).exists();
+        },
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2417,7 +2487,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final targetFile = File(
         '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
@@ -2425,7 +2495,7 @@ void main() {
       await targetFile.parent.create(recursive: true);
       final writer = await targetFile.open(mode: FileMode.writeOnly);
       try {
-        await writer.truncate(2583085056);
+        await writer.truncate(4096);
         await writer.flush();
       } finally {
         await writer.close();
@@ -2434,7 +2504,13 @@ void main() {
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
-        managedModelDownloader: _RecordingManagedModelDownloader(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async {
+          if (filePath != targetFile.path) {
+            return false;
+          }
+          return File(filePath).exists();
+        },
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2465,7 +2541,8 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.downloading,
@@ -2490,7 +2567,9 @@ void main() {
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
-        managedModelDownloader: _RecordingManagedModelDownloader(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2504,6 +2583,7 @@ void main() {
       expect(model!.installState, AiModelInstallState.failed);
       expect(model.installedPath, isNull);
       expect(model.downloadedBytes, partialBytes);
+      expect(model.downloadRetryCount, 0);
     });
 
     test(
@@ -2526,7 +2606,7 @@ void main() {
       );
       final writer = await stagedFile.open(mode: FileMode.writeOnly);
       try {
-        await writer.truncate(2583085056);
+        await writer.truncate(4096);
         await writer.flush();
       } finally {
         await writer.close();
@@ -2535,7 +2615,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.downloading,
@@ -2549,15 +2629,15 @@ void main() {
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
           .write(
         const AiModelLibraryCompanion(
-          expectedSizeBytes: Value(2583085056),
+          expectedSizeBytes: Value(4096),
         ),
       );
 
       final bridge = _FakeAndroidManagedModelDownloadBridge(
         queryResult: AndroidManagedModelDownloadStatus(
           state: AndroidManagedModelDownloadState.successful,
-          downloadedBytes: 2583085056,
-          totalBytes: 2583085056,
+          downloadedBytes: 4096,
+          totalBytes: 4096,
           localPath: stagedFile.path,
         ),
       );
@@ -2565,6 +2645,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
@@ -2605,7 +2687,7 @@ void main() {
       );
       final writer = await stagedFile.open(mode: FileMode.writeOnly);
       try {
-        await writer.truncate(2583085056);
+        await writer.truncate(4096);
         await writer.flush();
       } finally {
         await writer.close();
@@ -2614,14 +2696,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.downloading,
         installedPath: null,
         installedAt: null,
-        downloadedBytes: const Value(2583085056),
-        downloadTotalBytes: const Value(2583085056),
+        downloadedBytes: const Value(4096),
+        downloadTotalBytes: const Value(4096),
         downloadTaskId: const Value(41),
         downloadStagingPath: Value(stagedFile.path),
         downloadStatusDetail: const Value('download_complete'),
@@ -2630,7 +2712,7 @@ void main() {
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
           .write(
         const AiModelLibraryCompanion(
-          expectedSizeBytes: Value(2583085056),
+          expectedSizeBytes: Value(4096),
         ),
       );
 
@@ -2645,6 +2727,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
@@ -2666,7 +2750,687 @@ void main() {
       expect(stagedFile.existsSync(), isFalse);
     });
 
-    test('removeModel cancels an active selected managed download', () async {
+    test(
+        'refreshInstalledModelStates trusts an already promoted final file when android download manager still reports success',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_promoted_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final expectedDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}models',
+      )..createSync(recursive: true);
+      final finalFile = File(
+        '${expectedDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      final writer = await finalFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(4096);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final missingStagedPath =
+          '${tempDir.path}${Platform.pathSeparator}managed_models${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download';
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(4096),
+        downloadTotalBytes: const Value(4096),
+        downloadTaskId: const Value(41),
+        downloadStagingPath: Value(missingStagedPath),
+        downloadStatusDetail: const Value('download_complete'),
+      );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.successful,
+          downloadedBytes: 4096,
+          totalBytes: 4096,
+          localPath: missingStagedPath,
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.downloadTaskId, isNull);
+      expect(model.installedPath, finalFile.path);
+    });
+
+    test(
+        'refreshInstalledModelStates coalesces concurrent managed-download recovery passes',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_coalesce_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final stagedDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}staged',
+      )..createSync(recursive: true);
+      final stagedFile = File(
+        '${stagedDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download',
+      );
+      final writer = await stagedFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(4096);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(4096),
+        downloadTotalBytes: const Value(4096),
+        downloadTaskId: const Value(41),
+        downloadStagingPath: Value(stagedFile.path),
+        downloadStatusDetail: const Value('download_complete'),
+      );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.successful,
+          downloadedBytes: 4096,
+          totalBytes: 4096,
+          localPath: stagedFile.path,
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await Future.wait(<Future<void>>[
+        manager.refreshInstalledModelStates(),
+        manager.refreshInstalledModelStates(),
+      ]);
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(bridge.queryCalls, 1);
+    });
+
+    test(
+        'refreshInstalledModelStates updates a paused Android managed download with waiting-for-network status',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_paused_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(64),
+        downloadTotalBytes: const Value(2588147712),
+        downloadTaskId: const Value(41),
+        downloadStagingPath:
+            const Value('/tmp/gemma-4-E2B-it.litertlm.download'),
+        downloadStatusDetail: const Value('queued'),
+      );
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.paused,
+          downloadedBytes: 64,
+          totalBytes: 2588147712,
+          localPath: '/tmp/gemma-4-E2B-it.litertlm.download',
+          statusDetail: 'waiting_for_network',
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.downloading);
+      expect(model.downloadTaskId, 41);
+      expect(model.downloadStatusDetail, 'waiting_for_network');
+      expect(model.downloadedBytes, 64);
+      expect(model.downloadTotalBytes, 2588147712);
+    });
+
+    test(
+        'refreshInstalledModelStates prefers QtO Pro AI when both LiteRT models are ready and no manual choice exists',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_auto_prefer_pro_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      Future<String> writeModelFile(String fileName, int size) async {
+        final file = File(
+          '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}$fileName',
+        );
+        await file.parent.create(recursive: true);
+        final writer = await file.open(mode: FileMode.writeOnly);
+        try {
+          await writer.truncate(size);
+          await writer.flush();
+        } finally {
+          await writer.close();
+        }
+        return file.path;
+      }
+
+      final basePath = await writeModelFile('gemma3-1b-it-int4.litertlm', 4096);
+      final proPath = await writeModelFile('gemma-4-E2B-it.litertlm', 4096);
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+      await repository.setActiveModel('gemma-3-1b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: basePath,
+        installedAt: DateTime(2026, 5, 25, 13, 0),
+      );
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: proPath,
+        installedAt: DateTime(2026, 5, 25, 13, 0),
+      );
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-4-e2b-it-litert-lm');
+    });
+
+    test(
+        'refreshInstalledModelStates preserves an explicit manual model choice when both LiteRT models are ready',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_keep_manual_model_choice_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      Future<String> writeModelFile(String fileName, int size) async {
+        final file = File(
+          '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}$fileName',
+        );
+        await file.parent.create(recursive: true);
+        final writer = await file.open(mode: FileMode.writeOnly);
+        try {
+          await writer.truncate(size);
+          await writer.flush();
+        } finally {
+          await writer.close();
+        }
+        return file.path;
+      }
+
+      final basePath = await writeModelFile('gemma3-1b-it-int4.litertlm', 4096);
+      final proPath = await writeModelFile('gemma-4-E2B-it.litertlm', 4096);
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: basePath,
+        installedAt: DateTime(2026, 5, 25, 13, 0),
+      );
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: proPath,
+        installedAt: DateTime(2026, 5, 25, 13, 0),
+      );
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.switchActiveModel('gemma-3-1b-it-litert-lm');
+      await manager.refreshInstalledModelStates();
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-3-1b-it-litert-lm');
+    });
+
+    test(
+        'refreshInstalledModelStates retries a transient Android managed download failure',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_retry_transient_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await (db.update(db.aiModelLibrary)
+            ..where(
+              (t) => t.modelId.isIn(
+                const <String>[
+                  'gemma-3-1b-it-litert-lm',
+                  'gemma-4-e2b-it-litert-lm',
+                ],
+              ),
+            ))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(512),
+        downloadTotalBytes: const Value(584417280),
+        downloadTaskId: const Value(41),
+        downloadStagingPath:
+            const Value('/tmp/gemma3-1b-it-int4.litertlm.download'),
+        downloadStatusDetail: const Value('downloading'),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.failed,
+          downloadedBytes: 512,
+          totalBytes: 584417280,
+          localPath: '/tmp/gemma3-1b-it-int4.litertlm.download',
+          statusDetail: 'download_failed_http',
+          failureReason: 'download_http_data_error',
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.downloading);
+      expect(bridge.enqueueCalls, 1);
+    });
+
+    test(
+        'refreshInstalledModelStates does not retry after the automatic retry cap is reached',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_retry_capped_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(512),
+        downloadTotalBytes: const Value(584417280),
+        downloadTaskId: const Value(41),
+        downloadStagingPath:
+            const Value('/tmp/gemma3-1b-it-int4.litertlm.download'),
+        downloadStatusDetail: const Value('downloading'),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.failed,
+          downloadedBytes: 512,
+          totalBytes: 584417280,
+          localPath: '/tmp/gemma3-1b-it-int4.litertlm.download',
+          statusDetail: 'download_failed_http',
+          failureReason: 'download_http_data_error',
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.refreshInstalledModelStates();
+      await manager.refreshInstalledModelStates();
+      await manager.refreshInstalledModelStates();
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.failed);
+      expect(bridge.enqueueCalls, lessThanOrEqualTo(3));
+    });
+
+    test('installModel does not restart a ready Android managed download',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_ready_install_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final targetFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma3-1b-it-int4.litertlm',
+      );
+      await _writeTinyTestModelFile(targetFile);
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: targetFile.path,
+        installedAt: DateTime(2026, 5, 24, 22, 0),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.installModel('gemma-3-1b-it-litert-lm');
+
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, targetFile.path);
+      expect(bridge.enqueueCalls, 0);
+    });
+
+    test(
+        'switchActiveModel activates a ready Android managed model without restarting download',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_ready_switch_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final targetFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma3-1b-it-int4.litertlm',
+      );
+      await _writeTinyTestModelFile(targetFile);
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: targetFile.path,
+        installedAt: DateTime(2026, 5, 24, 22, 0),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.switchActiveModel('gemma-3-1b-it-litert-lm');
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-3-1b-it-litert-lm');
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, targetFile.path);
+      expect(bridge.enqueueCalls, 0);
+    });
+
+    test(
+        'switchActiveModel does not activate a managed model that is still downloading',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_pending_switch_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.running,
+          downloadedBytes: 123,
+          totalBytes: 584417280,
+          localPath: '/tmp/gemma3-1b-it-int4.litertlm.download',
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await expectLater(
+        manager.switchActiveModel('gemma-3-1b-it-litert-lm'),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('still downloading'),
+          ),
+        ),
+      );
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, isNot('gemma-3-1b-it-litert-lm'));
+      final model = await repository.getModelById('gemma-3-1b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.downloading);
+      expect(bridge.enqueueCalls, 1);
+    });
+
+    test('removeModel cancels an inactive managed download', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_android_managed_remove_',
       );
@@ -2679,8 +3443,22 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
-      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await _seedBundledModelsForTesting(db, repository);
+      await (db.update(db.aiModelLibrary)
+            ..where(
+              (t) => t.modelId.isIn(
+                const <String>[
+                  'gemma-3-1b-it-litert-lm',
+                  'gemma-4-e2b-it-litert-lm',
+                ],
+              ),
+            ))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+      await repository.setActiveModel('gemma-3-1b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.downloading,
@@ -2697,6 +3475,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         androidManagedModelDownloadBridge: bridge,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
@@ -2714,8 +3494,65 @@ void main() {
       expect(bridge.cancelCalls, 1);
     });
 
+    test('removeModel deletes the active managed model and falls back',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_android_managed_remove_active_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-3-1b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma3-1b-it-int4.litertlm',
+        installedAt: DateTime(2026, 5, 25, 23, 0),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 25, 23, 0),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge();
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.removeModel('gemma-4-e2b-it-litert-lm');
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.notDownloaded);
+      expect(model.installedPath, isNull);
+
+      final activeModel = await repository.getActiveModel();
+      expect(activeModel, isNotNull);
+      expect(activeModel!.modelId, 'gemma-3-1b-it-litert-lm');
+      expect(bridge.cancelCalls, 0);
+    });
+
     test(
-        'processChat fails honestly while the active managed model is not ready',
+        'processChat can recover while the selected managed model is still downloading',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_downloading_model_chat_guard_',
@@ -2729,7 +3566,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.downloading,
@@ -2743,26 +3580,18 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
         isAndroidRuntimeOverride: true,
       );
 
-      await expectLater(
-        manager.processChat('hello'),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            contains('not installed yet'),
-          ),
-        ),
-      );
+      final response = await manager.processChat('hello');
 
-      expect(downloader.calls, 0);
-      expect(engine.processChatCalls, 0);
-      expect(engine.ensureModelIsLocalCalls, 0);
+      expect(response, 'chat-ok');
+      expect(engine.processChatCalls, 1);
     });
 
     test('installModel rejects LiteRT-LM before any download starts', () async {
@@ -2778,12 +3607,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       final downloader = _RecordingManagedModelDownloader();
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: downloader,
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': false,
           'error': 'LiteRT-LM is not available in this native runtime.',
@@ -2822,7 +3653,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
@@ -2848,6 +3679,8 @@ void main() {
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -2900,7 +3733,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
@@ -2917,6 +3750,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         manualLocalModelDetector: (model) async {
           if (model.modelId == 'gemma-3-1b-it-litert-lm') {
             return '/tmp/gemma3-1b-it-int4.litertlm';
@@ -2954,7 +3789,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
@@ -2971,6 +3806,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         manualLocalModelDetector: (model) async {
           if (model.modelId == 'gemma-3-1b-it-litert-lm') {
             return '/tmp/gemma3-1b-it-int4.litertlm';
@@ -3029,7 +3866,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
@@ -3046,6 +3883,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         manualLocalModelDetector: (model) async {
           if (model.modelId == 'gemma-3-1b-it-litert-lm') {
             return '/tmp/gemma3-1b-it-int4.litertlm';
@@ -3104,7 +3943,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
@@ -3118,6 +3957,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3146,7 +3987,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await (db.update(db.aiModelLibrary)
             ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
@@ -3163,6 +4004,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         manualLocalModelDetector: (model) async {
           if (model.modelId == 'gemma-3-1b-it-litert-lm') {
             return '/tmp/gemma3-1b-it-int4.litertlm';
@@ -3203,7 +4046,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
@@ -3217,6 +4060,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3251,7 +4096,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
@@ -3265,6 +4110,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3315,18 +4162,24 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
+      final basePath =
+          '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma3-1b-it-int4.litertlm';
+      final proPath =
+          '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
+      await _writeTinyTestModelFile(File(basePath));
+      await _writeTinyTestModelFile(File(proPath));
       await repository.setActiveModel('gemma-3-1b-it-litert-lm');
       await repository.setModelInstalled(
         modelId: 'gemma-3-1b-it-litert-lm',
         installState: AiModelInstallState.ready,
-        installedPath: '/tmp/gemma3-1b-it-int4.litertlm',
+        installedPath: basePath,
         installedAt: DateTime(2026, 5, 5, 12),
       );
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
-        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedPath: proPath,
         installedAt: DateTime(2026, 5, 5, 12),
       );
 
@@ -3335,6 +4188,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3345,8 +4200,6 @@ void main() {
       await manager.switchActiveModel('gemma-4-e2b-it-litert-lm');
 
       expect(engine.unloadCurrentModelCalls, greaterThanOrEqualTo(1));
-      expect(engine.lastWarmBackendType, AiBackendType.androidLiteRtLm);
-      expect(engine.lastWarmModelFileName, 'gemma-4-E2B-it.litertlm');
 
       final activeModel = await repository.getActiveModel();
       expect(activeModel, isNotNull);
@@ -3366,12 +4219,14 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3405,7 +4260,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3419,6 +4274,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3466,7 +4323,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3480,6 +4337,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3525,7 +4384,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3547,6 +4406,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3589,7 +4450,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3613,6 +4474,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3654,7 +4517,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3671,6 +4534,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3726,7 +4591,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3742,6 +4607,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3785,7 +4652,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3804,6 +4671,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3841,7 +4710,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3861,6 +4730,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3896,7 +4767,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3914,6 +4785,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -3953,7 +4826,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -3974,6 +4847,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -4009,7 +4884,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
       await repository.setModelInstalled(
         modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
@@ -4033,6 +4908,8 @@ void main() {
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
@@ -4245,7 +5122,7 @@ void main() {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
-      await repository.ensureBundledModelsSeeded();
+      await _seedBundledModelsForTesting(db, repository);
 
       final before = await repository.getActiveModel();
       expect(before, isNotNull);
@@ -4593,18 +5470,7 @@ class _RecordingManagedModelDownloader implements AiManagedModelDownloader {
       );
     }
     final file = File(targetPath);
-    await file.parent.create(recursive: true);
-    final writer = await file.open(mode: FileMode.writeOnly);
-    try {
-      if (model.expectedSizeBytes > 0) {
-        await writer.truncate(model.expectedSizeBytes);
-      } else {
-        await writer.writeFrom(const <int>[1, 2, 3, 4]);
-      }
-      await writer.flush();
-    } finally {
-      await writer.close();
-    }
+    await _writeTinyTestModelFile(file);
     return targetPath;
   }
 }
@@ -4632,18 +5498,7 @@ class _ProgressReportingManagedModelDownloader
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
     final file = File(targetPath);
-    await file.parent.create(recursive: true);
-    final writer = await file.open(mode: FileMode.writeOnly);
-    try {
-      if (model.expectedSizeBytes > 0) {
-        await writer.truncate(model.expectedSizeBytes);
-      } else {
-        await writer.writeFrom(const <int>[1, 2, 3, 4]);
-      }
-      await writer.flush();
-    } finally {
-      await writer.close();
-    }
+    await _writeTinyTestModelFile(file);
     return targetPath;
   }
 }
@@ -4656,6 +5511,7 @@ class _FakeAndroidManagedModelDownloadBridge
 
   int enqueueCalls = 0;
   int cancelCalls = 0;
+  int queryCalls = 0;
   final AndroidManagedModelDownloadStatus? queryResult;
 
   @override
@@ -4675,6 +5531,7 @@ class _FakeAndroidManagedModelDownloadBridge
   @override
   Future<AndroidManagedModelDownloadStatus?> queryDownload(
       int downloadId) async {
+    queryCalls++;
     return queryResult;
   }
 

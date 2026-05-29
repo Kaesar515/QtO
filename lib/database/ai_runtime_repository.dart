@@ -123,7 +123,9 @@ class AiRuntimeRepository {
                   ? AiModelInstallState.ready
                   : current.installState,
             ),
+            isUserPreferred: Value(current.isUserPreferred),
             isPreinstalled: Value(definition.preinstalled),
+            downloadRetryCount: Value(current.downloadRetryCount),
             installedAt: Value(
               definition.preinstalled
                   ? (current.installedAt ?? now)
@@ -156,7 +158,9 @@ class AiRuntimeRepository {
                 defaultInstallStateForManagedModel(definition),
               ),
               isActive: Value(definition.defaultActive),
+              isUserPreferred: const Value(false),
               isPreinstalled: Value(definition.preinstalled),
+              downloadRetryCount: const Value(0),
               installedAt: Value(definition.preinstalled ? now : null),
             ),
             mode: InsertMode.insertOrReplace,
@@ -172,7 +176,11 @@ class AiRuntimeRepository {
       (item) => item.defaultActive,
       orElse: () => aiDefaultManagedModelDefinition,
     );
-    await setActiveModel(defaultModel.modelId);
+    final activationCandidate = await getModelById(defaultModel.modelId) ??
+        await (db.select(db.aiModelLibrary)..limit(1)).getSingleOrNull();
+    if (activationCandidate != null) {
+      await setActiveModel(activationCandidate.modelId);
+    }
   }
 
   Future<void> setModelInstalled({
@@ -185,6 +193,7 @@ class AiRuntimeRepository {
     Value<int?> downloadTaskId = const Value.absent(),
     Value<String?> downloadStagingPath = const Value.absent(),
     Value<String?> downloadStatusDetail = const Value.absent(),
+    Value<int> downloadRetryCount = const Value.absent(),
   }) {
     return (db.update(db.aiModelLibrary)
           ..where((t) => t.modelId.equals(modelId)))
@@ -197,6 +206,7 @@ class AiRuntimeRepository {
         downloadTaskId: downloadTaskId,
         downloadStagingPath: downloadStagingPath,
         downloadStatusDetail: downloadStatusDetail,
+        downloadRetryCount: downloadRetryCount,
         installedAt: Value(installedAt),
         updatedAt: Value(DateTime.now()),
       ),
@@ -227,6 +237,7 @@ class AiRuntimeRepository {
     required int downloadTaskId,
     required String stagingPath,
     String? downloadStatusDetail,
+    int? downloadRetryCount,
   }) {
     return (db.update(db.aiModelLibrary)
           ..where((t) => t.modelId.equals(modelId)))
@@ -238,6 +249,51 @@ class AiRuntimeRepository {
         downloadTaskId: Value(downloadTaskId),
         downloadStagingPath: Value(stagingPath),
         downloadStatusDetail: Value(downloadStatusDetail),
+        downloadRetryCount: downloadRetryCount == null
+            ? const Value.absent()
+            : Value(downloadRetryCount),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<AiManagedModel?> getUserPreferredModel() {
+    return (db.select(db.aiModelLibrary)
+          ..where((t) => t.isUserPreferred.equals(true))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
+  Future<void> setUserPreferredModel(String modelId) async {
+    final targetModel = await getModelById(modelId);
+    if (targetModel == null) {
+      throw StateError('Cannot mark missing AI model as preferred: $modelId');
+    }
+    await db.transaction(() async {
+      await db.update(db.aiModelLibrary).write(
+            const AiModelLibraryCompanion(
+              isUserPreferred: Value(false),
+            ),
+          );
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals(modelId)))
+          .write(
+        AiModelLibraryCompanion(
+          isUserPreferred: const Value(true),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    });
+  }
+
+  Future<void> clearUserPreferredModel({String? modelId}) async {
+    final update = db.update(db.aiModelLibrary);
+    if (modelId != null) {
+      update.where((t) => t.modelId.equals(modelId));
+    }
+    await update.write(
+      AiModelLibraryCompanion(
+        isUserPreferred: const Value(false),
         updatedAt: Value(DateTime.now()),
       ),
     );
@@ -264,6 +320,14 @@ class AiRuntimeRepository {
         ),
       );
     });
+  }
+
+  Future<void> clearActiveModel() async {
+    await db.update(db.aiModelLibrary).write(
+          const AiModelLibraryCompanion(
+            isActive: Value(false),
+          ),
+        );
   }
 
   Future<void> upsertProfile(AiRuntimeProfilesCompanion companion) async {

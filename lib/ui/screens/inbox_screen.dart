@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/entities/ai_category.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
@@ -1775,7 +1776,12 @@ class _SuggestionRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    suggestion.title,
+                    localizedAiSuggestionTitle(
+                      suggestion.title,
+                      kind: suggestion.kind,
+                      category: suggestion.category,
+                      languageCode: Localizations.localeOf(context).languageCode,
+                    ),
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),

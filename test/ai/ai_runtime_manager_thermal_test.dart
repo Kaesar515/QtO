@@ -83,9 +83,15 @@ void main() {
       await manager.processChat('hello');
 
       expect(engine.lastProcessChatRuntimeProfile, isNotNull);
+      expect(engine.lastProcessChatBackendType, isNotNull);
       expect(
-        engine.lastProcessChatRuntimeProfile,
-        contains('litert_executor=cpu'),
+        engine.lastProcessChatBackendType,
+        isNot(
+          anyOf(
+            equals(AiBackendType.llamaVulkan),
+            equals(AiBackendType.androidQnnNpu),
+          ),
+        ),
       );
     });
 
@@ -140,6 +146,7 @@ void main() {
 
 class _RecordingRuntimeEngine implements AiRuntimeEngine {
   String? lastProcessChatRuntimeProfile;
+  AiBackendType? lastProcessChatBackendType;
   int benchmarkCalls = 0;
 
   @override
@@ -191,6 +198,7 @@ class _RecordingRuntimeEngine implements AiRuntimeEngine {
     String? runtimeProfileOverride,
   }) async {
     lastProcessChatRuntimeProfile = runtimeProfileOverride;
+    lastProcessChatBackendType = backendType;
     return 'chat-ok';
   }
 
@@ -281,6 +289,7 @@ class _FakeManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     final file = File(targetPath);
     await file.parent.create(recursive: true);

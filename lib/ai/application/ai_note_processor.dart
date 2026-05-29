@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
@@ -32,6 +33,7 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
+import 'package:mind_flow/ui/state/locale_preferences.dart';
 
 export 'package:mind_flow/ai/application/ai_prompt_versions.dart'
     show aiPromptVersion;
@@ -120,9 +122,14 @@ Future<String> _defaultActiveModelFileNameResolver() async {
   return aiActiveModelName;
 }
 
+String _defaultCurrentLanguageCodeResolver() {
+  return PlatformDispatcher.instance.locale.languageCode.toLowerCase();
+}
+
 final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
   final aiRepository = ref.watch(aiRepositoryProvider);
   final runtimeManager = ref.watch(aiRuntimeManagerProvider);
+  final appLocale = ref.watch(appLocaleProvider);
   return AiNoteProcessor(
     aiRepository: aiRepository,
     orchestrator: runtimeManager,
@@ -138,6 +145,10 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     onBackgroundDrainModeChanged: runtimeManager.setHiddenBackgroundDrainActive,
     releaseBackgroundRuntimeResources:
         runtimeManager.releaseBackgroundResources,
+    currentLanguageCodeResolver: () =>
+        (appLocale ?? PlatformDispatcher.instance.locale)
+            .languageCode
+            .toLowerCase(),
   );
 });
 
@@ -276,6 +287,7 @@ class AiNoteProcessor {
   final AiImageInputPreprocessor? imageInputPreprocessor;
   final AiRuntimeCapabilities runtimeCapabilities;
   final Future<String> Function() activeModelFileNameResolver;
+  final String Function() currentLanguageCodeResolver;
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
   final AiBackgroundPauseHandle Function(String reason)?
       pauseBackgroundRefinement;
@@ -333,6 +345,7 @@ class AiNoteProcessor {
     this.imageInputPreprocessor,
     AiRuntimeCapabilities? runtimeCapabilities,
     Future<String> Function()? activeModelFileNameResolver,
+    String Function()? currentLanguageCodeResolver,
     this.requestActiveInferenceCancel,
     this.pauseBackgroundRefinement,
     this.onBackgroundDrainModeChanged,
@@ -349,7 +362,9 @@ class AiNoteProcessor {
               supportsImageNoteRefine: false,
             ),
         activeModelFileNameResolver =
-            activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver;
+            activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver,
+        currentLanguageCodeResolver =
+            currentLanguageCodeResolver ?? _defaultCurrentLanguageCodeResolver;
 
   AiBackgroundDrainSession? get backgroundDrainSession => _backgroundDrainSession;
 
@@ -4682,24 +4697,10 @@ class AiNoteProcessor {
   }
 
   String _labelTitleForCategory(AiCategory category) {
-    switch (category) {
-      case AiCategory.work:
-        return 'Work';
-      case AiCategory.study:
-        return 'Study';
-      case AiCategory.shopping:
-        return 'Shopping';
-      case AiCategory.idea:
-        return 'Ideas';
-      case AiCategory.personal:
-        return 'Personal';
-      case AiCategory.task:
-        return 'Task';
-      case AiCategory.event:
-        return 'Event';
-      case AiCategory.routine:
-        return 'Routine';
-    }
+    return localizedAiCategoryLabel(
+      category,
+      languageCode: currentLanguageCodeResolver(),
+    );
   }
 
   int? _colorIndexForCategory(AiCategory? category) {

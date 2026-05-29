@@ -99,6 +99,24 @@ class _RetainedNotesBranchScreenState extends State<_RetainedNotesBranchScreen> 
   }
 }
 
+class _DirectionRecordingBranchScreen extends StatelessWidget {
+  const _DirectionRecordingBranchScreen({
+    required this.onBuild,
+  });
+
+  final ValueChanged<TextDirection> onBuild;
+
+  @override
+  Widget build(BuildContext context) {
+    onBuild(Directionality.of(context));
+    return const ColoredBox(
+      key: ValueKey<String>('direction-recording-branch'),
+      color: Colors.indigo,
+      child: SizedBox.expand(),
+    );
+  }
+}
+
 class _RecordingDiagnosticsService implements AppDiagnosticsService {
   final List<AppDiagnosticEventRecord> events = <AppDiagnosticEventRecord>[];
 
@@ -463,6 +481,53 @@ void main() {
       expect(find.text('Theme'), findsNothing);
       expect(find.byKey(const ValueKey<String>('branch-Notes branch')),
           findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'arabic locale keeps the settings drawer on the right and closes it with back',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('ar'),
+      );
+
+      openAppShellSettingsPanel();
+      await pumpTestFrames(tester);
+
+      final toggleFinder = find.byKey(const ValueKey('drawer-theme-toggle'));
+      expect(toggleFinder, findsOneWidget);
+      expect(tester.getTopLeft(toggleFinder).dx, greaterThan(320));
+
+      await tester.binding.handlePopRoute();
+      await pumpTestFrames(tester);
+
+      expect(toggleFinder, findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('branch-Notes branch')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'arabic locale keeps branch layout direction aligned with the english shell',
+    (tester) async {
+      TextDirection? recordedDirection;
+
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('ar'),
+        notesBody: _DirectionRecordingBranchScreen(
+          onBuild: (direction) => recordedDirection = direction,
+        ),
+      );
+
+      expect(recordedDirection, TextDirection.ltr);
       expect(tester.takeException(), isNull);
     },
   );

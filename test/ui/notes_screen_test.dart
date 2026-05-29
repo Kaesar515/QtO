@@ -11,6 +11,7 @@ import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
@@ -478,6 +479,28 @@ class _UiTestRuntimeEngine implements AiRuntimeEngine {
   }
 
   @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    yield 'ok';
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async =>
+      AiProcessResult.success(refinedText: 'ok', suggestions: const []);
+
+  @override
   Future<bool> removeLocalModelCopy(String modelFileName) async => true;
 
   @override
@@ -500,6 +523,7 @@ class _UiTestManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async =>
       targetPath;
 }

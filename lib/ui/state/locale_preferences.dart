@@ -53,10 +53,10 @@ String appLocaleLabel(BuildContext context, Locale? locale) {
     return l10n.languageSystemDefault;
   }
   return switch (locale.languageCode) {
-    'en' => l10n.languageEnglish,
-    'ar' => l10n.languageArabic,
-    'de' => l10n.languageGerman,
-    'ru' => l10n.languageRussian,
+    'en' => 'English',
+    'ar' => 'العربية',
+    'de' => 'Deutsch',
+    'ru' => 'Русский',
     _ => locale.languageCode,
   };
 }

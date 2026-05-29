@@ -553,7 +553,11 @@ class RoutineScreen extends ConsumerWidget {
                       title: Text(routine.title),
                       subtitle: Text(
                         _formatRoutineMetaLabel(context, routine) ??
-                            formatRoutineScheduleSummary(routine),
+                            formatRoutineScheduleSummary(
+                              routine,
+                              languageCode:
+                                  Localizations.localeOf(context).languageCode,
+                            ),
                       ),
                       trailing: Wrap(
                         spacing: 8,
@@ -997,14 +1001,18 @@ String? _formatRoutineMetaLabel(BuildContext context, RoutineItem routine) {
   if (routine.scheduledMinutes != null) {
     parts.add(_formatRoutineMinutes(context, routine.scheduledMinutes!));
   }
-  final scheduleLabel = formatRoutineScheduleSummary(routine);
-  if (scheduleLabel != 'Daily' || parts.isNotEmpty) {
+  final scheduleLabel = formatRoutineScheduleSummary(
+    routine,
+    languageCode: Localizations.localeOf(context).languageCode,
+  );
+  if (normalizeRoutineRepeatPattern(routine.repeatPattern) != 'daily' ||
+      parts.isNotEmpty) {
     parts.add(scheduleLabel);
   }
   if (parts.isEmpty) {
     return null;
   }
-  return parts.join(' Â· ');
+  return parts.join(' · ');
 }
 
 String _formatRoutineMinutes(BuildContext context, int minutes) {

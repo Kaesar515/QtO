@@ -6,6 +6,7 @@ import 'package:mind_flow/ai/domain/entities/task_placement.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart' show databaseProvider;
 import 'package:mind_flow/database/tasks_repository.dart';
+import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/task_editor_dialog.dart';
@@ -38,6 +39,7 @@ void main() {
       WidgetTester tester, {
       TaskEditorDialog dialog = const TaskEditorDialog(),
       Size size = const Size(800, 1280),
+      Locale? locale,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -59,6 +61,9 @@ void main() {
           ],
           child: MaterialApp(
             theme: AppTheme.darkTheme,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: Scaffold(
               body: Center(child: dialog),
             ),
@@ -151,6 +156,24 @@ void main() {
 
       expect((labels.dy - priority.dy).abs(), lessThan(24));
       expect(priority.dx, greaterThan(labels.dx + 220));
+
+      await cleanupDialog(tester);
+    });
+
+    testWidgets('localizes task creation copy in German', (tester) async {
+      await pumpDialog(
+        tester,
+        locale: const Locale('de'),
+      );
+
+      expect(find.text('Neue Aufgabe'), findsOneWidget);
+      expect(find.text('Was muss erledigt werden?'), findsOneWidget);
+      expect(find.text('Aufgabennotiz'), findsOneWidget);
+      expect(find.text('Priorität'), findsOneWidget);
+      expect(find.text('Einordnung'), findsOneWidget);
+      expect(find.text('Morgen'), findsOneWidget);
+      expect(find.text('What needs to be done?'), findsNothing);
+      expect(find.text('Priority'), findsNothing);
 
       await cleanupDialog(tester);
     });

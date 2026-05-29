@@ -169,7 +169,8 @@ List<AiImageInput> _decodeImagesFromIsolate(Object? rawImages) {
 @visibleForTesting
 List<Map<String, Object?>> encodeImagesForIsolateForTesting(
   List<AiImageInput> images,
-) => _encodeImagesForIsolate(images);
+) =>
+    _encodeImagesForIsolate(images);
 
 @visibleForTesting
 List<AiImageInput> decodeImagesFromIsolateForTesting(Object? rawImages) =>
@@ -612,14 +613,14 @@ class AiOrchestrator implements AiRuntimeEngine {
       if (modelSizeBytes != null) 'modelSizeBytes': modelSizeBytes,
       'nativeLogPath': nativeLogPath,
       'nativeLogExists': nativeLogExists,
-        if (nativeLogBytes != null) 'nativeLogBytes': nativeLogBytes,
-        if (requestTimeout != null)
-          'requestTimeoutMs': requestTimeout.inMilliseconds,
-        if (requestTimeout != null)
-          'runtimeProfileTimeoutMs':
-              encodedAiRuntimeProfileTimeoutMs(requestTimeout),
-      };
-    }
+      if (nativeLogBytes != null) 'nativeLogBytes': nativeLogBytes,
+      if (requestTimeout != null)
+        'requestTimeoutMs': requestTimeout.inMilliseconds,
+      if (requestTimeout != null)
+        'runtimeProfileTimeoutMs':
+            encodedAiRuntimeProfileTimeoutMs(requestTimeout),
+    };
+  }
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -654,7 +655,10 @@ class AiOrchestrator implements AiRuntimeEngine {
     if (await localFile.exists()) {
       final size = await localFile.length();
       final expectedSize = aiModelExpectedSizes[modelFileName];
-      if (expectedSize == null || size == expectedSize) {
+      if (isAcceptedAiModelSize(
+        modelFileName: modelFileName,
+        actualSize: size,
+      )) {
         unawaited(
           AppDiagnosticsService.instance.logEvent(
             scope: 'ai.orchestrator',
@@ -838,8 +842,8 @@ class AiOrchestrator implements AiRuntimeEngine {
         currentBackend: requestedBackendType,
       );
       final modelPath = await ensureModelIsLocal(resolvedModelFileName);
-      final effectiveRequestTimeout =
-          requestTimeout ?? await _timeoutForModelPath(
+      final effectiveRequestTimeout = requestTimeout ??
+          await _timeoutForModelPath(
             modelPath,
             _AiRequestKind.noteMultimodal,
           );
@@ -1105,8 +1109,7 @@ class AiOrchestrator implements AiRuntimeEngine {
         currentBackend: requestedBackendType,
       );
       final modelPath = await ensureModelIsLocal(resolvedModelFileName);
-      final effectiveRequestTimeout =
-          requestTimeout ??
+      final effectiveRequestTimeout = requestTimeout ??
           await _timeoutForModelPath(
             modelPath,
             _AiRequestKind.note,

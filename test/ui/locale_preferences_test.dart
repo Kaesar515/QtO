@@ -50,7 +50,32 @@ void main() {
     );
   });
 
-  testWidgets('app shell direction stays ltr for arabic locale', (
+  testWidgets('app locale labels always use language autonyms', (
+    tester,
+  ) async {
+    late BuildContext capturedContext;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Builder(
+          builder: (context) {
+            capturedContext = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    expect(appLocaleLabel(capturedContext, const Locale('en')), 'English');
+    expect(appLocaleLabel(capturedContext, const Locale('ar')), 'العربية');
+    expect(appLocaleLabel(capturedContext, const Locale('de')), 'Deutsch');
+    expect(appLocaleLabel(capturedContext, const Locale('ru')), 'Русский');
+  });
+
+  testWidgets('app shell direction stays fixed while arabic locale is active', (
     tester,
   ) async {
     TextDirection? direction;

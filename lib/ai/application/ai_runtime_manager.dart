@@ -47,6 +47,8 @@ const _parallelStrongDeviceMemoryThresholdMb = 3200.0;
 const _largeModelBenchmarkThresholdBytes = 2 * 1024 * 1024 * 1024;
 const _veryLargeModelBenchmarkThresholdBytes = 3 * 1024 * 1024 * 1024;
 const _noteRuntimeDegradedThreshold = 2;
+const _managedDownloadAutomaticRetryLimit = 3;
+const _gemma4LiteRtModelId = 'gemma-4-e2b-it-litert-lm';
 const _gemma4ModelId = 'gemma-4-e2b-it-q4_k_m';
 const _gemma3LiteRtModelId = 'gemma-3-1b-it-litert-lm';
 const _quickBenchmarkShortenedPrefix = '[quick-shortened]';
@@ -1819,6 +1821,8 @@ class AiRuntimeManager
     AiThermalGuard? thermalGuard,
     AiRuntimeEngine? backgroundOrchestrator,
     Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
+    Future<bool> Function(String filePath, int expectedSize)?
+        modelFileMatcherOverride,
     Map<String, Object?>? nativeRuntimeInfoOverride,
     bool? isAndroidRuntimeOverride,
     bool? isIosRuntimeOverride,
@@ -1841,6 +1845,7 @@ class AiRuntimeManager
         _readThermalOverrideEnabled =
             readThermalOverrideEnabled ?? (() => false),
         _manualLocalModelDetector = manualLocalModelDetector,
+        _modelFileMatcherOverride = modelFileMatcherOverride,
         _nativeRuntimeInfo = Map<String, Object?>.unmodifiable(
           nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
         ),
@@ -1875,6 +1880,8 @@ class AiRuntimeManager
   final bool Function() _readThermalOverrideEnabled;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
+  final Future<bool> Function(String filePath, int expectedSize)?
+      _modelFileMatcherOverride;
   final Map<String, Object?> _nativeRuntimeInfo;
   final bool _isAndroidRuntime;
   final bool _isIosRuntime;
@@ -1893,6 +1900,7 @@ class AiRuntimeManager
 
   Future<void>? _initializeFuture;
   Future<void>? _calibrationFuture;
+  Future<void>? _refreshInstalledModelStatesInFlight;
   Timer? _managedDownloadPollTimer;
   bool _isDisposed = false;
   int _runtimeJobGeneration = 0;
@@ -2593,9 +2601,16 @@ class AiRuntimeManager
       throw ArgumentError.value(modelId, 'modelId', 'Unknown AI model.');
     }
     await _ensureModelSupportedByCurrentRuntime(model);
+    if (await _hasPreparedLocalCopy(model)) {
+      return;
+    }
+    if (model.installSource == AiModelInstallSource.appManagedDownload &&
+        AiModelInstallState.isBusy(model.installState)) {
+      return;
+    }
     if (model.installSource == AiModelInstallSource.appManagedDownload &&
         _shouldUseAndroidManagedDownloadBridge) {
-      await _startManagedModelDownload(model);
+      await _startManagedModelDownload(model, retryAttempt: 0);
       return;
     }
     await _prepareModelLocalCopy(
@@ -2605,9 +2620,28 @@ class AiRuntimeManager
   }
 
   Future<void> refreshInstalledModelStates() async {
+    final inFlight = _refreshInstalledModelStatesInFlight;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+
+    final refreshFuture = _runRefreshInstalledModelStates();
+    _refreshInstalledModelStatesInFlight = refreshFuture;
+    try {
+      await refreshFuture;
+    } finally {
+      if (identical(_refreshInstalledModelStatesInFlight, refreshFuture)) {
+        _refreshInstalledModelStatesInFlight = null;
+      }
+    }
+  }
+
+  Future<void> _runRefreshInstalledModelStates() async {
     await repository.ensureBundledModelsSeeded();
     await _refreshManualLocalModels();
     await _refreshDownloadedManagedModels();
+    await _reconcilePreferredActiveModel();
     await _syncManagedDownloadPollingState();
   }
 
@@ -2748,11 +2782,30 @@ class AiRuntimeManager
     if (model == null) {
       return;
     }
-    if (model.isActive && AiModelInstallState.isReady(model.installState)) {
-      throw StateError('The active AI model cannot be removed.');
-    }
     if (model.isPreinstalled) {
       throw StateError('The bundled default AI model cannot be removed.');
+    }
+
+    if (model.isActive) {
+      await _runManualRuntimeOperation(
+        reason:
+            'AI model removal is running. Background note refinement is paused temporarily.',
+        thermalWorkKind: AiThermalWorkKind.modelSwitch,
+        operation: (_) => _removeModelInternal(model),
+      );
+      return;
+    }
+
+    await _removeModelInternal(model);
+  }
+
+  Future<void> _removeModelInternal(AiManagedModel model) async {
+    final remainingModels = (await repository.getModels())
+        .where((candidate) => candidate.modelId != model.modelId)
+        .toList(growable: false);
+
+    if (model.isActive) {
+      await _unloadAllRuntimeModels();
     }
 
     await _deleteManagedModelFiles(
@@ -2760,27 +2813,52 @@ class AiRuntimeManager
       downloadTaskId: model.downloadTaskId,
       downloadStagingPath: model.downloadStagingPath,
     );
+    if (model.isUserPreferred) {
+      await repository.clearUserPreferredModel(modelId: model.modelId);
+    }
     await repository.setModelInstalled(
-      modelId: modelId,
+      modelId: model.modelId,
       installState: AiModelInstallState.notDownloaded,
       installedPath: null,
       installedAt: null,
       downloadedBytes: const Value(null),
+      downloadTotalBytes: const Value(null),
       downloadTaskId: const Value(null),
       downloadStagingPath: const Value(null),
+      downloadStatusDetail: const Value(null),
+      downloadRetryCount: const Value(0),
     );
     await repository.deleteProfilesForModel(
       deviceKey: deviceKey,
-      modelId: modelId,
+      modelId: model.modelId,
     );
     await repository.deleteSelectionForModel(
       deviceKey: deviceKey,
-      modelId: modelId,
+      modelId: model.modelId,
     );
     await repository.deleteEventsForModel(
       deviceKey: deviceKey,
-      modelId: modelId,
+      modelId: model.modelId,
     );
+
+    if (!model.isActive) {
+      return;
+    }
+
+    final fallbackModel = await _bestAutomaticReadyModel(remainingModels);
+    if (fallbackModel != null) {
+      await repository.setActiveModel(fallbackModel.modelId);
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: fallbackModel.modelId,
+        eventType: 'model_auto_selected_after_removal',
+        details:
+            'Activated ${fallbackModel.displayName} after removing the previously active model.',
+      );
+      return;
+    }
+
+    await repository.clearActiveModel();
   }
 
   Future<void> switchActiveModel(String modelId) async {
@@ -2794,6 +2872,10 @@ class AiRuntimeManager
           return;
         }
         final model = await _ensureInstalledModelById(modelId);
+        if (model.installSource == AiModelInstallSource.appManagedDownload &&
+            !AiModelInstallState.isReady(model.installState)) {
+          _throwIfManagedModelNotReadyForRuntimeUse(model);
+        }
         final previousSelection = currentModel == null
             ? null
             : await repository.getSelection(
@@ -2922,6 +3004,7 @@ class AiRuntimeManager
           );
           await _updateParallelSupport(model, fallbackBackend);
         }
+        await repository.setUserPreferredModel(modelId);
       },
     );
   }
@@ -4838,9 +4921,7 @@ class AiRuntimeManager
   Future<AiManagedModel> _ensureActiveModelInstalled({
     bool allowAutoInstall = true,
   }) async {
-    await repository.ensureBundledModelsSeeded();
-    await _refreshManualLocalModels();
-    await _refreshDownloadedManagedModels();
+    await refreshInstalledModelStates();
     var activeModel = await repository.getActiveModel();
     if (activeModel == null) {
       final fallbackDefinition = _bestDefaultModelDefinitionForCurrentRuntime();
@@ -4966,6 +5047,86 @@ class AiRuntimeManager
       }
     }
     return preferred;
+  }
+
+  Future<void> _reconcilePreferredActiveModel() async {
+    final models = await repository.getModels();
+    if (models.isEmpty) {
+      return;
+    }
+    final activeModel = await repository.getActiveModel();
+    final preferredModel = await repository.getUserPreferredModel();
+    final targetModel = preferredModel != null &&
+            await _isAutomaticallySelectableModel(preferredModel)
+        ? preferredModel
+        : await _bestAutomaticReadyModel(models);
+    if (targetModel == null || activeModel?.modelId == targetModel.modelId) {
+      return;
+    }
+    await repository.setActiveModel(targetModel.modelId);
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: targetModel.modelId,
+      eventType: preferredModel != null
+          ? 'model_restored_from_user_preference'
+          : 'model_auto_selected',
+      details: preferredModel != null
+          ? 'Restored ${targetModel.displayName} because it is the user-preferred model and is healthy again.'
+          : 'Auto-selected ${targetModel.displayName} as the healthiest default local AI model.',
+    );
+  }
+
+  Future<AiManagedModel?> _bestAutomaticReadyModel(
+    List<AiManagedModel> models,
+  ) async {
+    final candidates = <AiManagedModel>[];
+    for (final model in models) {
+      if (await _isAutomaticallySelectableModel(model)) {
+        candidates.add(model);
+      }
+    }
+    if (candidates.isEmpty) {
+      return null;
+    }
+    candidates.sort((left, right) {
+      final byPriority = _automaticModelPriority(left)
+          .compareTo(_automaticModelPriority(right));
+      if (byPriority != 0) {
+        return byPriority;
+      }
+      return left.displayName.compareTo(right.displayName);
+    });
+    return candidates.first;
+  }
+
+  Future<bool> _isAutomaticallySelectableModel(AiManagedModel model) async {
+    if (unsupportedReasonForModelIdInCurrentRuntime(
+          modelId: model.modelId,
+          nativeRuntimeInfo: _nativeRuntimeInfo,
+        ) !=
+        null) {
+      return false;
+    }
+    if (model.installSource == AiModelInstallSource.manualLocalFile) {
+      if (!AiModelInstallState.isReady(model.installState)) {
+        return false;
+      }
+      return (model.installedPath?.trim().isNotEmpty ?? false) &&
+          await _hasPreparedLocalCopy(model);
+    }
+    if (model.isPreinstalled) {
+      return true;
+    }
+    return AiModelInstallState.isReady(model.installState);
+  }
+
+  int _automaticModelPriority(AiManagedModel model) {
+    return switch (model.modelId) {
+      _gemma4LiteRtModelId => 0,
+      _gemma3LiteRtModelId => 1,
+      _gemma4ModelId => 2,
+      _ => model.installSource == AiModelInstallSource.bundledAsset ? 3 : 4,
+    };
   }
 
   Future<AiManagedModel> _ensureInstalledModelById(String modelId) async {
@@ -5203,6 +5364,7 @@ class AiRuntimeManager
             downloadTaskId: const Value(null),
             downloadStagingPath: const Value(null),
             downloadStatusDetail: const Value(null),
+            downloadRetryCount: const Value(0),
           );
         }
         continue;
@@ -5233,6 +5395,15 @@ class AiRuntimeManager
               model.downloadStatusDetail ?? 'download_interrupted',
             ),
           );
+          final failedModel =
+              await repository.getModelById(model.modelId) ?? model;
+          if (await _maybeAutoRetryManagedDownload(
+            failedModel,
+            failureDetail:
+                failedModel.downloadStatusDetail ?? 'download_interrupted',
+          )) {
+            continue;
+          }
         }
         continue;
       }
@@ -5250,12 +5421,16 @@ class AiRuntimeManager
           downloadTaskId: const Value(null),
           downloadStagingPath: const Value(null),
           downloadStatusDetail: const Value(null),
+          downloadRetryCount: const Value(0),
         );
       }
     }
   }
 
-  Future<void> _startManagedModelDownload(AiManagedModel model) async {
+  Future<void> _startManagedModelDownload(
+    AiManagedModel model, {
+    required int retryAttempt,
+  }) async {
     final bridge = _managedDownloadBridge;
     if (bridge == null) {
       await _prepareModelLocalCopy(model, updateInstallState: true);
@@ -5267,7 +5442,7 @@ class AiRuntimeManager
         'No download source is configured for ${model.displayName}. Provide a download URI for ${model.modelId} before shipping this build. See $mindFlowGemma31bModelInfoUrl for the Gemma 1B model page.',
       );
     }
-    await _deleteManagedModelFiles(
+    await _deleteManagedDownloadArtifacts(
       model.modelFileName,
       downloadTaskId: model.downloadTaskId,
       downloadStagingPath: model.downloadStagingPath,
@@ -5293,6 +5468,7 @@ class AiRuntimeManager
       downloadTaskId: queued.downloadId,
       stagingPath: queued.stagingPath,
       downloadStatusDetail: 'queued',
+      downloadRetryCount: retryAttempt,
     );
     await _syncManagedDownloadPollingState();
   }
@@ -5334,6 +5510,31 @@ class AiRuntimeManager
         );
         return true;
       case AndroidManagedModelDownloadState.successful:
+        final existingFinalPath = await _expectedLocalModelPath(
+          model.modelFileName,
+        );
+        if (await _matchesExpectedModelFile(
+          existingFinalPath,
+          model.expectedSizeBytes,
+        )) {
+          await _markManagedModelReady(
+            model,
+            installedPath: existingFinalPath,
+          );
+          return true;
+        }
+        final trustedFinalPath = await _trustedInstalledModelPath(model);
+        if (trustedFinalPath != null &&
+            await _matchesExpectedModelFile(
+              trustedFinalPath,
+              model.expectedSizeBytes,
+            )) {
+          await _markManagedModelReady(
+            model,
+            installedPath: trustedFinalPath,
+          );
+          return true;
+        }
         final stagedPath =
             status.localPath ?? model.downloadStagingPath?.trim();
         if (stagedPath == null || stagedPath.isEmpty) {
@@ -5350,6 +5551,12 @@ class AiRuntimeManager
             downloadStagingPath: const Value(null),
             downloadStatusDetail:
                 const Value('download_failed_missing_staging'),
+          );
+          final failedModel =
+              await repository.getModelById(model.modelId) ?? model;
+          await _maybeAutoRetryManagedDownload(
+            failedModel,
+            failureDetail: 'download_failed_missing_staging',
           );
           return true;
         }
@@ -5375,16 +5582,9 @@ class AiRuntimeManager
             model,
             stagedPath: stagedPath,
           );
-          await repository.setModelInstalled(
-            modelId: model.modelId,
-            installState: AiModelInstallState.ready,
+          await _markManagedModelReady(
+            model,
             installedPath: finalPath,
-            installedAt: DateTime.now(),
-            downloadedBytes: const Value(null),
-            downloadTotalBytes: const Value(null),
-            downloadTaskId: const Value(null),
-            downloadStagingPath: const Value(null),
-            downloadStatusDetail: const Value(null),
           );
           await repository.recordEvent(
             deviceKey: deviceKey,
@@ -5413,6 +5613,13 @@ class AiRuntimeManager
             eventType: 'model_download_failed',
             details:
                 'App-managed model download verification failed for ${model.displayName}.',
+            failureReason: _redactedModelInstallFailure(error),
+          );
+          final failedModel =
+              await repository.getModelById(model.modelId) ?? model;
+          await _maybeAutoRetryManagedDownload(
+            failedModel,
+            failureDetail: 'finishing_failed',
             failureReason: _redactedModelInstallFailure(error),
           );
         }
@@ -5451,10 +5658,74 @@ class AiRuntimeManager
               'App-managed model download failed for ${model.displayName}.',
           failureReason: status.failureReason,
         );
+        final failedModel =
+            await repository.getModelById(model.modelId) ?? model;
+        await _maybeAutoRetryManagedDownload(
+          failedModel,
+          failureDetail: status.statusDetail,
+          failureReason: status.failureReason,
+        );
         return true;
       case AndroidManagedModelDownloadState.notFound:
         return _recoverCompletedManagedDownloadFromStaging(model);
     }
+  }
+
+  Future<bool> _maybeAutoRetryManagedDownload(
+    AiManagedModel model, {
+    String? failureDetail,
+    String? failureReason,
+  }) async {
+    if (await _hasPreparedLocalCopy(model) ||
+        !_isRetryableManagedDownloadFailure(
+          failureDetail: failureDetail,
+          failureReason: failureReason,
+        ) ||
+        model.downloadRetryCount >= _managedDownloadAutomaticRetryLimit) {
+      return false;
+    }
+    final latestModel = await repository.getModelById(model.modelId) ?? model;
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: latestModel.modelId,
+      eventType: 'model_download_retry_scheduled',
+      details:
+          'Retrying ${latestModel.displayName} automatically after a transient managed download failure.',
+      failureReason: failureReason ?? failureDetail,
+    );
+    try {
+      await _startManagedModelDownload(
+        latestModel,
+        retryAttempt: latestModel.downloadRetryCount + 1,
+      );
+      return true;
+    } catch (error) {
+      await repository.recordEvent(
+        deviceKey: deviceKey,
+        modelId: latestModel.modelId,
+        eventType: 'model_download_retry_failed',
+        details:
+            'Automatic retry could not restart ${latestModel.displayName}.',
+        failureReason: _redactedModelInstallFailure(error),
+      );
+      return false;
+    }
+  }
+
+  bool _isRetryableManagedDownloadFailure({
+    String? failureDetail,
+    String? failureReason,
+  }) {
+    final detail = failureDetail?.trim();
+    final reason = failureReason?.trim();
+    return detail == 'download_failed_http' ||
+        detail == 'download_failed_unknown' ||
+        detail == 'download_failed_cannot_resume' ||
+        detail == 'download_interrupted' ||
+        (detail == 'finishing_failed' &&
+            reason != null &&
+            reason.isNotEmpty &&
+            !reason.contains('insufficient_space'));
   }
 
   Future<String> _downloadManagedModel(AiManagedModel model) async {
@@ -5466,6 +5737,7 @@ class AiRuntimeManager
       downloadedBytes: const Value(0),
       downloadTaskId: const Value(null),
       downloadStagingPath: const Value(null),
+      downloadRetryCount: const Value(0),
     );
     await repository.recordEvent(
       deviceKey: deviceKey,
@@ -5509,6 +5781,7 @@ class AiRuntimeManager
         downloadTaskId: const Value(null),
         downloadStagingPath: const Value(null),
         downloadStatusDetail: const Value('finishing_setup'),
+        downloadRetryCount: const Value(0),
       );
       await repository.recordEvent(
         deviceKey: deviceKey,
@@ -5549,6 +5822,29 @@ class AiRuntimeManager
   Future<bool> _recoverCompletedManagedDownloadFromStaging(
     AiManagedModel model,
   ) async {
+    final existingFinalPath = await _expectedLocalModelPath(model.modelFileName);
+    if (await _matchesExpectedModelFile(
+      existingFinalPath,
+      model.expectedSizeBytes,
+    )) {
+      await _markManagedModelReady(
+        model,
+        installedPath: existingFinalPath,
+      );
+      return true;
+    }
+    final trustedFinalPath = await _trustedInstalledModelPath(model);
+    if (trustedFinalPath != null &&
+        await _matchesExpectedModelFile(
+          trustedFinalPath,
+          model.expectedSizeBytes,
+        )) {
+      await _markManagedModelReady(
+        model,
+        installedPath: trustedFinalPath,
+      );
+      return true;
+    }
     final stagedPath = model.downloadStagingPath?.trim();
     if (stagedPath == null || stagedPath.isEmpty) {
       return false;
@@ -5572,16 +5868,9 @@ class AiRuntimeManager
         model,
         stagedPath: stagedPath,
       );
-      await repository.setModelInstalled(
-        modelId: model.modelId,
-        installState: AiModelInstallState.ready,
+      await _markManagedModelReady(
+        model,
         installedPath: finalPath,
-        installedAt: DateTime.now(),
-        downloadedBytes: const Value(null),
-        downloadTotalBytes: const Value(null),
-        downloadTaskId: const Value(null),
-        downloadStagingPath: const Value(null),
-        downloadStatusDetail: const Value(null),
       );
       await repository.recordEvent(
         deviceKey: deviceKey,
@@ -5609,6 +5898,12 @@ class AiRuntimeManager
         eventType: 'model_download_failed',
         details:
             'Recovering a completed managed download failed for ${model.displayName}.',
+        failureReason: _redactedModelInstallFailure(error),
+      );
+      final failedModel = await repository.getModelById(model.modelId) ?? model;
+      await _maybeAutoRetryManagedDownload(
+        failedModel,
+        failureDetail: 'finishing_failed',
         failureReason: _redactedModelInstallFailure(error),
       );
       return true;
@@ -6128,6 +6423,28 @@ class AiRuntimeManager
     }
   }
 
+  Future<void> _deleteManagedDownloadArtifacts(
+    String modelFileName, {
+    int? downloadTaskId,
+    String? downloadStagingPath,
+  }) async {
+    final targetPath = await _expectedLocalModelPath(modelFileName);
+    final tempPath = _downloadTempPath(targetPath);
+    final bridge = _managedDownloadBridge;
+    if (bridge != null && downloadTaskId != null) {
+      await bridge.cancelDownload(
+        downloadId: downloadTaskId,
+        stagingPath: downloadStagingPath,
+      );
+    } else if (bridge != null && downloadStagingPath != null) {
+      await bridge.deleteStagingArtifact(downloadStagingPath);
+    }
+    final tempFile = File(tempPath);
+    if (await tempFile.exists()) {
+      await tempFile.delete();
+    }
+  }
+
   Future<String> _promoteManagedDownloadArtifact(
     AiManagedModel model, {
     required String stagedPath,
@@ -6156,6 +6473,24 @@ class AiRuntimeManager
       // Best effort cleanup only.
     }
     return p.normalize(targetPath);
+  }
+
+  Future<void> _markManagedModelReady(
+    AiManagedModel model, {
+    required String installedPath,
+  }) {
+    return repository.setModelInstalled(
+      modelId: model.modelId,
+      installState: AiModelInstallState.ready,
+      installedPath: installedPath,
+      installedAt: model.installedAt ?? DateTime.now(),
+      downloadedBytes: const Value(null),
+      downloadTotalBytes: const Value(null),
+      downloadTaskId: const Value(null),
+      downloadStagingPath: const Value(null),
+      downloadStatusDetail: const Value(null),
+      downloadRetryCount: const Value(0),
+    );
   }
 
   Future<void> _syncManagedDownloadPollingState() async {
@@ -6228,6 +6563,10 @@ class AiRuntimeManager
     String filePath,
     int expectedSize,
   ) async {
+    final matcherOverride = _modelFileMatcherOverride;
+    if (matcherOverride != null) {
+      return matcherOverride(filePath, expectedSize);
+    }
     final file = File(filePath);
     if (!await file.exists()) {
       return false;
@@ -6236,9 +6575,10 @@ class AiRuntimeManager
       return true;
     }
     final actualSize = await file.length();
-    return isAcceptedAiModelSize(
+    return matchesExpectedOrAcceptedAiModelSize(
       modelFileName: p.basename(filePath),
       actualSize: actualSize,
+      expectedSize: expectedSize,
     );
   }
 

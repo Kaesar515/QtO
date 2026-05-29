@@ -7,11 +7,13 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/label_codec.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 
 enum _TaskEditorPlacementChoice { today, tomorrow, week, specificDay }
+
 enum _TaskReminderChoice { none, atDueTime, oneHourBefore, custom }
 
 class TaskEditorDialog extends ConsumerStatefulWidget {
@@ -89,26 +91,48 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = appL10n(context);
     final theme = Theme.of(context);
     final dimColor = theme.colorScheme.onSurface.withValues(alpha: 0.32);
     final allLabels =
         ref.watch(allLabelRecordsProvider).asData?.value ?? const <AppLabel>[];
 
     return AppDialogShell(
-      title: _isEditing ? 'Edit Task' : 'New Task',
+      title: _isEditing
+          ? localizedText(
+              context,
+              en: 'Edit Task',
+              ar: 'تعديل المهمة',
+              de: 'Aufgabe bearbeiten',
+              ru: 'Изменить задачу',
+            )
+          : localizedText(
+              context,
+              en: 'New Task',
+              ar: 'مهمة جديدة',
+              de: 'Neue Aufgabe',
+              ru: 'Новая задача',
+            ),
       icon: Icons.check_circle_outline_rounded,
       maxWidth: 760,
       maxHeight: 760,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final textScale = MediaQuery.textScalerOf(context).scale(1);
-          final useWideLayout = constraints.maxWidth >= 680 && textScale <= 1.15;
+          final useWideLayout =
+              constraints.maxWidth >= 680 && textScale <= 1.15;
           final introFields = <Widget>[
             TextField(
               controller: _titleController,
               autofocus: !_isEditing,
               decoration: InputDecoration(
-                hintText: 'What needs to be done?',
+                hintText: localizedText(
+                  context,
+                  en: 'What needs to be done?',
+                  ar: 'ما الذي يجب إنجازه؟',
+                  de: 'Was muss erledigt werden?',
+                  ru: 'Что нужно сделать?',
+                ),
                 hintStyle: TextStyle(color: dimColor),
                 border: InputBorder.none,
               ),
@@ -119,7 +143,13 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
               controller: _detailsController,
               maxLines: 3,
               decoration: InputDecoration(
-                hintText: 'Task note',
+                hintText: localizedText(
+                  context,
+                  en: 'Task note',
+                  ar: 'ملاحظة المهمة',
+                  de: 'Aufgabennotiz',
+                  ru: 'Заметка к задаче',
+                ),
                 hintStyle: TextStyle(color: dimColor),
                 border: InputBorder.none,
               ),
@@ -128,7 +158,13 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           ];
           final leftColumn = <Widget>[
             Text(
-              'Labels',
+              localizedText(
+                context,
+                en: 'Labels',
+                ar: 'الوسوم',
+                de: 'Labels',
+                ru: 'Метки',
+              ),
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -142,7 +178,21 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   onPressed: _openLabelPicker,
                   icon: const Icon(Icons.label_outline_rounded, size: 16),
                   label: Text(
-                    _selectedLabels.isEmpty ? 'Add labels' : 'Edit labels',
+                    _selectedLabels.isEmpty
+                        ? localizedText(
+                            context,
+                            en: 'Add labels',
+                            ar: 'إضافة وسوم',
+                            de: 'Labels hinzufügen',
+                            ru: 'Добавить метки',
+                          )
+                        : localizedText(
+                            context,
+                            en: 'Edit labels',
+                            ar: 'تعديل الوسوم',
+                            de: 'Labels bearbeiten',
+                            ru: 'Изменить метки',
+                          ),
                   ),
                 ),
                 for (final label in _selectedLabels)
@@ -174,7 +224,13 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           ];
           final rightColumn = <Widget>[
             Text(
-              'Priority',
+              localizedText(
+                context,
+                en: 'Priority',
+                ar: 'الأولوية',
+                de: 'Priorität',
+                ru: 'Приоритет',
+              ),
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -186,7 +242,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
               children: [
                 for (final priority in TaskPriority.values)
                   ChoiceChip(
-                    label: Text(priority.label),
+                    label: Text(_priorityLabel(context, priority)),
                     selected: _priority == priority,
                     onSelected: (_) => setState(() => _priority = priority),
                     showCheckmark: false,
@@ -195,7 +251,13 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
             ),
             const SizedBox(height: 18),
             Text(
-              'Placement',
+              localizedText(
+                context,
+                en: 'Placement',
+                ar: 'الموضع',
+                de: 'Einordnung',
+                ru: 'Размещение',
+              ),
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -221,14 +283,26 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                 icon: const Icon(Icons.schedule_rounded, size: 18),
                 label: Text(
                   _dueAt == null
-                      ? 'Pick date & time'
+                      ? localizedText(
+                          context,
+                          en: 'Pick date & time',
+                          ar: 'اختر التاريخ والوقت',
+                          de: 'Datum und Uhrzeit wählen',
+                          ru: 'Выбрать дату и время',
+                        )
                       : _formatDateTimeLabel(context, _dueAt!),
                 ),
               ),
             ],
             const SizedBox(height: 18),
             Text(
-              'Reminder',
+              localizedText(
+                context,
+                en: 'Reminder',
+                ar: 'تذكير',
+                de: 'Erinnerung',
+                ru: 'Напоминание',
+              ),
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -250,7 +324,13 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
             if (_reminderAt != null) ...[
               const SizedBox(height: 10),
               Text(
-                'Reminder set for ${_formatDateTimeLabel(context, _reminderAt!)}',
+                localizedText(
+                  context,
+                  en: 'Reminder set for ${_formatDateTimeLabel(context, _reminderAt!)}',
+                  ar: 'تم ضبط التذكير على ${_formatDateTimeLabel(context, _reminderAt!)}',
+                  de: 'Erinnerung gesetzt für ${_formatDateTimeLabel(context, _reminderAt!)}',
+                  ru: 'Напоминание установлено на ${_formatDateTimeLabel(context, _reminderAt!)}',
+                ),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: AppTheme.mutedTextColor(context, opacity: 0.74),
                 ),
@@ -298,7 +378,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                     TextButton(
                       onPressed:
                           _isSaving ? null : () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
+                      child: Text(l10n.commonCancel),
                     ),
                     const Spacer(),
                     FilledButton(
@@ -313,7 +393,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                               height: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Save'),
+                          : Text(l10n.commonSave),
                     ),
                   ],
                 ),
@@ -328,26 +408,99 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   String _placementLabel(_TaskEditorPlacementChoice choice) {
     switch (choice) {
       case _TaskEditorPlacementChoice.today:
-        return 'Today';
+        return appL10n(context).taskScopeToday;
       case _TaskEditorPlacementChoice.tomorrow:
-        return 'Tomorrow';
+        return appL10n(context).taskScopeTomorrow;
       case _TaskEditorPlacementChoice.week:
-        return 'This week';
+        return localizedText(
+          context,
+          en: 'This week',
+          ar: 'هذا الأسبوع',
+          de: 'Diese Woche',
+          ru: 'На этой неделе',
+        );
       case _TaskEditorPlacementChoice.specificDay:
-        return 'Specific day';
+        return localizedText(
+          context,
+          en: 'Specific day',
+          ar: 'يوم محدد',
+          de: 'Bestimmter Tag',
+          ru: 'Определенный день',
+        );
     }
   }
 
   String _reminderLabel(_TaskReminderChoice choice) {
     switch (choice) {
       case _TaskReminderChoice.none:
-        return 'None';
+        return localizedText(
+          context,
+          en: 'None',
+          ar: 'بدون',
+          de: 'Keine',
+          ru: 'Нет',
+        );
       case _TaskReminderChoice.atDueTime:
-        return 'At due time';
+        return localizedText(
+          context,
+          en: 'At due time',
+          ar: 'وقت الاستحقاق',
+          de: 'Zum Fälligkeitszeitpunkt',
+          ru: 'Во время срока',
+        );
       case _TaskReminderChoice.oneHourBefore:
-        return '1 hour before';
+        return localizedText(
+          context,
+          en: '1 hour before',
+          ar: 'قبل ساعة',
+          de: '1 Stunde vorher',
+          ru: 'За 1 час',
+        );
       case _TaskReminderChoice.custom:
-        return 'Custom time';
+        return localizedText(
+          context,
+          en: 'Custom time',
+          ar: 'وقت مخصص',
+          de: 'Eigene Zeit',
+          ru: 'Свое время',
+        );
+    }
+  }
+
+  String _priorityLabel(BuildContext context, TaskPriority priority) {
+    switch (priority) {
+      case TaskPriority.mustDo:
+        return localizedText(
+          context,
+          en: 'Must Do',
+          ar: 'ضروري',
+          de: 'Muss',
+          ru: 'Срочно',
+        );
+      case TaskPriority.important:
+        return localizedText(
+          context,
+          en: 'Important',
+          ar: 'مهم',
+          de: 'Wichtig',
+          ru: 'Важно',
+        );
+      case TaskPriority.wantToDo:
+        return localizedText(
+          context,
+          en: 'Want To Do',
+          ar: 'أريده',
+          de: 'Will ich',
+          ru: 'Хочу',
+        );
+      case TaskPriority.lowPriority:
+        return localizedText(
+          context,
+          en: 'Low Priority',
+          ar: 'منخفض',
+          de: 'Niedrig',
+          ru: 'Низкий',
+        );
     }
   }
 

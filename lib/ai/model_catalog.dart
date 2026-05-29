@@ -20,6 +20,44 @@ const Map<String, int> aiModelExpectedSizes = {
   aiGemma31bLiteRtModelName: 584417280,
 };
 
+const Map<String, Set<int>> aiAcceptedLegacyModelSizes = {
+  aiGemma4LiteRtModelName: {
+    // Earlier official community export that shipped before the May 2026
+    // Hugging Face artifact refresh. Keep it valid so existing installs do
+    // not force a 2.5 GB redownload before text-only AI can run again.
+    2583085056,
+  },
+};
+
+bool isAcceptedAiModelSize({
+  required String modelFileName,
+  required int actualSize,
+}) {
+  final expectedSize = aiModelExpectedSizes[modelFileName];
+  if (expectedSize == null) {
+    return true;
+  }
+  if (actualSize == expectedSize) {
+    return true;
+  }
+  return aiAcceptedLegacyModelSizes[modelFileName]?.contains(actualSize) ??
+      false;
+}
+
+bool matchesExpectedOrAcceptedAiModelSize({
+  required String modelFileName,
+  required int actualSize,
+  int? expectedSize,
+}) {
+  if (expectedSize != null && expectedSize > 0 && actualSize == expectedSize) {
+    return true;
+  }
+  return isAcceptedAiModelSize(
+    modelFileName: modelFileName,
+    actualSize: actualSize,
+  );
+}
+
 const List<String> aiKnownModelNames = [
   aiGemma4GgufModelName,
   aiGemma4LiteRtModelName,

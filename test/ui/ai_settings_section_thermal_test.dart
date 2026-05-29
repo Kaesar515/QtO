@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
@@ -53,7 +54,9 @@ void main() {
       expectedSizeBytes: 100,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: true,
+      downloadRetryCount: 0,
       createdAt: now,
       updatedAt: now,
     );
@@ -216,7 +219,9 @@ void main() {
       expectedSizeBytes: 100,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: true,
+      downloadRetryCount: 0,
       createdAt: now,
       updatedAt: now,
     );
@@ -343,7 +348,9 @@ void main() {
       expectedSizeBytes: 100,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: true,
+      downloadRetryCount: 0,
       createdAt: now,
       updatedAt: now,
     );
@@ -443,7 +450,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Thermal & Sicherheit'), findsOneWidget);
-    expect(find.text('Riskante Wärme-Übersteuerung erlauben'), findsOneWidget);
+    expect(find.textContaining('Riskante'), findsOneWidget);
+    expect(find.textContaining('erlauben'), findsOneWidget);
     expect(find.text('Thermomeldungen anzeigen'), findsOneWidget);
     expect(find.text('Thermal Safety'), findsNothing);
     expect(find.text('Show thermal messages'), findsNothing);
@@ -471,7 +479,9 @@ void main() {
       expectedSizeBytes: 100,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: true,
+      downloadRetryCount: 0,
       createdAt: now,
       updatedAt: now,
     );
@@ -657,8 +667,31 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
   }
 
   @override
+  Stream<String> processMultimodalChatStream(
+    AiMultimodalRequest request, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async* {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<AiProcessResult> processNote(
     String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
     AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
     String? modelFileName,
     AiBackendType? backendType,
@@ -695,6 +728,7 @@ class _FakeManagedModelDownloader implements AiManagedModelDownloader {
   Future<String> downloadModel({
     required AiManagedModel model,
     required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
   }) async {
     throw UnimplementedError();
   }

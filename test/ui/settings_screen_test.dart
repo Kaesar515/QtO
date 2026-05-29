@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,8 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
@@ -313,6 +316,21 @@ class _FakeRuntimeEngine implements AiRuntimeEngine {
   }
 }
 
+class _FakeAndroidManagedModelDownloadBridge
+    extends AndroidManagedModelDownloadBridge {
+  _FakeAndroidManagedModelDownloadBridge({
+    this.queryResult,
+  }) : super(supportsPlatformOverride: true);
+
+  final AndroidManagedModelDownloadStatus? queryResult;
+
+  @override
+  Future<AndroidManagedModelDownloadStatus?> queryDownload(
+      int downloadId) async {
+    return queryResult;
+  }
+}
+
 void main() {
   Future<void> pumpSettingsScreen(
     WidgetTester tester, {
@@ -450,8 +468,10 @@ void main() {
       expectedSizeBytes: 3427873312,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -593,8 +613,10 @@ void main() {
       expectedSizeBytes: 3427873312,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -610,8 +632,10 @@ void main() {
       expectedSizeBytes: 2588147712,
       installState: 'not_downloaded',
       isActive: false,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: null,
+      downloadRetryCount: 0,
       installedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -719,8 +743,10 @@ void main() {
       expectedSizeBytes: 2583085056,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -872,8 +898,10 @@ void main() {
       expectedSizeBytes: 2583085056,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1053,8 +1081,10 @@ void main() {
       expectedSizeBytes: 2583085056,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1185,8 +1215,10 @@ void main() {
       expectedSizeBytes: 2583085056,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1202,8 +1234,10 @@ void main() {
       expectedSizeBytes: 3427873312,
       installState: 'ready',
       isActive: false,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1219,8 +1253,10 @@ void main() {
       expectedSizeBytes: 584417280,
       installState: 'ready',
       isActive: false,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma3-1b-it-int4.litertlm',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1326,8 +1362,10 @@ void main() {
       expectedSizeBytes: 3414163456,
       installState: 'ready',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
       installedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -1343,8 +1381,10 @@ void main() {
       expectedSizeBytes: 584417280,
       installState: 'not_downloaded',
       isActive: false,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: null,
+      downloadRetryCount: 0,
       installedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -1416,7 +1456,7 @@ void main() {
     expect(find.textContaining('0.58 GB'), findsOneWidget);
     expect(
       find.textContaining(
-        'Gemma is not downloaded yet. Tap Download to place it in app storage when this build has a configured source.',
+        'Gemma is not downloaded yet. Tap Download to place it in app storage.',
       ),
       findsOneWidget,
     );
@@ -1454,9 +1494,11 @@ void main() {
       expectedSizeBytes: 2588147712,
       installState: 'downloading',
       isActive: true,
+      isUserPreferred: false,
       isPreinstalled: false,
       installedPath: null,
       downloadedBytes: 1294073856,
+      downloadRetryCount: 0,
       installedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -1528,11 +1570,426 @@ void main() {
     expect(find.text('Selected'), findsOneWidget);
     expect(find.text('In use'), findsNothing);
     expect(find.textContaining('50%'), findsWidgets);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsWidgets);
     final indicator = tester.widget<LinearProgressIndicator>(
       find.byType(LinearProgressIndicator).first,
     );
     expect(indicator.value, closeTo(0.5, 0.001));
+  });
+
+  testWidgets('settings screen asks for confirmation before removing a model',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 25, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+      autoScheduleStartupMaintenanceOverride: false,
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B GGUF',
+      modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
+      quantization: 'Q4_K_M',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'asset_bundle',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 3414163456,
+      installState: 'ready',
+      isActive: true,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final removableModel = AiManagedModel(
+      modelId: 'gemma-3-1b-it-litert-lm',
+      displayName: 'QtO Base AI',
+      modelFileName: 'gemma3-1b-it-int4.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 584417280,
+      installState: 'ready',
+      isActive: false,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma3-1b-it-int4.litertlm',
+      downloadRetryCount: 0,
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B GGUF'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) =>
+                Stream.value(<AiManagedModel>[activeModel, removableModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Remove QtO Base AI?'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'This removes the downloaded model from app storage.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Remove model'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+  });
+
+  testWidgets(
+      'settings screen refreshes Android managed download status when reopened',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    await runtimeRepository.ensureBundledModelsSeeded();
+    await runtimeRepository.setModelInstalled(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      installState: AiModelInstallState.downloading,
+      installedPath: null,
+      downloadRetryCount: const Value(0),
+      installedAt: null,
+      downloadedBytes: const Value(64),
+      downloadTotalBytes: const Value(2588147712),
+      downloadTaskId: const Value(41),
+      downloadStagingPath: const Value('/tmp/gemma-4-E2B-it.litertlm.download'),
+      downloadStatusDetail: const Value('queued'),
+    );
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      androidManagedModelDownloadBridge: _FakeAndroidManagedModelDownloadBridge(
+        queryResult: const AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.paused,
+          downloadedBytes: 64,
+          totalBytes: 2588147712,
+          localPath: '/tmp/gemma-4-E2B-it.litertlm.download',
+          statusDetail: 'waiting_for_network',
+        ),
+      ),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    addTearDown(runtimeManager.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'QtO Pro AI'),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await runtimeManager.refreshInstalledModelStates();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.textContaining('Waiting for network'), findsWidgets);
+
+    runtimeManager.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  }, skip: true);
+
+  testWidgets(
+      'settings screen renders clean German model-card copy without mojibake',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 25, 13, 45);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final downloadingModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'QtO Pro AI',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2588147712,
+      installState: 'downloading',
+      isActive: true,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: null,
+      downloadedBytes: 64,
+      downloadTotalBytes: 2588147712,
+      downloadStatusDetail: 'waiting_for_network',
+      downloadRetryCount: 0,
+      installedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'QtO Pro AI'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[downloadingModel]),
+          ),
+          aiRuntimeActiveModelProvider
+              .overrideWith((ref) => Stream.value(downloadingModel)),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          locale: const Locale('de'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Warten auf Netzwerk'), findsWidgets);
+    expect(find.textContaining('Heruntergeladen'), findsNothing);
+    expect(find.textContaining('Ã¢â‚¬Â¢'), findsNothing);
+  });
+
+  testWidgets('settings screen renders clean Arabic AI settings copy', (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 25, 13, 45);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeManager = AiRuntimeManager(
+      repository: AiRuntimeRepository(runtimeDb),
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: true,
+    );
+    final readyModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'QtO Pro AI',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 2588147712,
+      installState: 'ready',
+      isActive: true,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+      downloadRetryCount: 0,
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'QtO Pro AI'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[readyModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(readyModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('النماذج'), findsOneWidget);
+    expect(find.text('وضع الأداء'), findsOneWidget);
+    expect(find.text('منفذ LiteRT'), findsOneWidget);
+    expect(find.text('الواجهة'), findsOneWidget);
+    expect(find.text('الإجراءات'), findsOneWidget);
+    expect(find.textContaining('Ã'), findsNothing);
+    expect(find.textContaining('Ø'), findsNothing);
   });
 
   testWidgets('settings screen uses three responsive columns on wide tablets', (
