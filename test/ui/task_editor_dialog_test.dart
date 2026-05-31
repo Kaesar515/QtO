@@ -40,14 +40,17 @@ void main() {
       TaskEditorDialog dialog = const TaskEditorDialog(),
       Size size = const Size(800, 1280),
       Locale? locale,
+      FakeViewPadding viewInsets = FakeViewPadding.zero,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = viewInsets;
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         addTearDown(() async {
           tester.view.resetPhysicalSize();
           tester.view.resetDevicePixelRatio();
+          tester.view.resetViewInsets();
           await cleanupDialog(tester);
         });
       }
@@ -187,6 +190,32 @@ void main() {
           (widget) => widget is EditableText && widget.focusNode.hasFocus,
         ),
         findsOneWidget,
+      );
+
+      await cleanupDialog(tester);
+    });
+
+    testWidgets('keeps the task editor body visible with the keyboard open',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        size: const Size(412, 915),
+      );
+      final baselineTop = tester.getTopLeft(find.text('New Task')).dy;
+
+      await pumpDialog(
+        tester,
+        size: const Size(412, 915),
+        viewInsets: const FakeViewPadding(bottom: 296),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('What needs to be done?'), findsOneWidget);
+      expect(find.text('Task note'), findsOneWidget);
+      expect(find.text('Labels'), findsOneWidget);
+      expect(
+        (tester.getTopLeft(find.text('New Task')).dy - baselineTop).abs(),
+        lessThan(120),
       );
 
       await cleanupDialog(tester);

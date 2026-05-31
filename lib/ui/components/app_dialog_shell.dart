@@ -30,7 +30,6 @@ class AppDialogShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final viewportSize = MediaQuery.sizeOf(context);
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final width = viewportSize.width;
     final insetPadding = responsiveDialogInsetPadding(width);
     final maxDialogWidth = math
@@ -46,63 +45,58 @@ class AppDialogShell extends StatelessWidget {
         )
         .toDouble();
 
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 70),
-      curve: Curves.easeOut,
-      padding: EdgeInsets.only(bottom: keyboardInset),
-      child: Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: insetPadding,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: maxDialogWidth,
-            maxHeight: maxDialogHeight,
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppTheme.panelSurfaceColor(context),
-              borderRadius: BorderRadius.circular(AppTheme.radiusDialog),
-              border: Border.all(
-                color: AppTheme.borderColorFor(context, opacity: 0.92),
-              ),
-              boxShadow: AppTheme.panelShadow(context),
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: insetPadding,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: maxDialogWidth,
+          maxHeight: maxDialogHeight,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppTheme.panelSurfaceColor(context),
+            borderRadius: BorderRadius.circular(AppTheme.radiusDialog),
+            border: Border.all(
+              color: AppTheme.borderColorFor(context, opacity: 0.92),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.max,
-              children: [
-                Padding(
-                  padding: headerPadding,
-                  child: Row(
-                    children: [
-                      if (icon != null) ...[
-                        Icon(icon, color: AppTheme.primary, size: 24),
-                        const SizedBox(width: 12),
-                      ],
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            letterSpacing: 2,
-                            fontWeight: FontWeight.w700,
-                          ),
+            boxShadow: AppTheme.panelShadow(context),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.max,
+            children: [
+              Padding(
+                padding: headerPadding,
+                child: Row(
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, color: AppTheme.primary, size: 24),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          letterSpacing: 2,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      ...actions,
-                    ],
-                  ),
+                    ),
+                    ...actions,
+                  ],
                 ),
-                Divider(
-                  height: 1,
-                  color: AppTheme.borderColorFor(context, opacity: 0.8),
+              ),
+              Divider(
+                height: 1,
+                color: AppTheme.borderColorFor(context, opacity: 0.8),
+              ),
+              Flexible(
+                child: Padding(
+                  padding: bodyPadding,
+                  child: child,
                 ),
-                Flexible(
-                  child: Padding(
-                    padding: bodyPadding,
-                    child: child,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

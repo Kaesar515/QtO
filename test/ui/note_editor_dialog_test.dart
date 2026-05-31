@@ -12,6 +12,7 @@ import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
 import 'package:path/path.dart' as p;
@@ -246,7 +247,12 @@ void main() {
     void registerCleanup(WidgetTester tester) {
       if (cleanupRegistered) return;
       cleanupRegistered = true;
-      addTearDown(() => cleanupEditor(tester));
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetViewInsets();
+        await cleanupEditor(tester);
+      });
     }
 
     Future<void> pumpEditor(
@@ -255,8 +261,13 @@ void main() {
       NoteEditorContentVersion initialContentVersion =
           NoteEditorContentVersion.refined,
       Locale? locale,
+      Size size = const Size(800, 1280),
+      FakeViewPadding viewInsets = FakeViewPadding.zero,
     }) async {
       registerCleanup(tester);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = viewInsets;
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container!,
@@ -289,6 +300,38 @@ void main() {
 
     Future<void> pumpNewEditor(WidgetTester tester, {Locale? locale}) async {
       registerCleanup(tester);
+      tester.view.physicalSize = const Size(800, 1280);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container!,
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: _DialogHost(
+              builder: (_) => const NoteEditorDialog(),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> pumpNewEditorWithViewport(
+      WidgetTester tester, {
+      Locale? locale,
+      Size size = const Size(800, 1280),
+      FakeViewPadding viewInsets = FakeViewPadding.zero,
+    }) async {
+      registerCleanup(tester);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = viewInsets;
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container!,
@@ -732,6 +775,83 @@ void main() {
         ),
         findsOneWidget,
       );
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('keeps the note editor body visible with the keyboard open',
+        (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditorWithViewport(
+        tester,
+        size: const Size(412, 915),
+      );
+
+      await pumpNewEditorWithViewport(
+        tester,
+        size: const Size(412, 915),
+        viewInsets: const FakeViewPadding(bottom: 296),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Title'), findsOneWidget);
+      expect(find.text('NEW NOTE'), findsOneWidget);
+      expect(find.text('Type your note...'), findsOneWidget);
+      const visibleBottom = 915 - 296;
+      expect(tester.getTopLeft(find.text('Title')).dy, greaterThanOrEqualTo(0));
+      expect(
+        tester.getBottomLeft(find.text('Type your note...')).dy,
+        lessThan(visibleBottom),
+      );
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('uses the shared dialog shell in normal note mode',
+        (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditor(tester);
+
+      expect(find.byType(AppDialogShell), findsOneWidget);
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('toolbar menus do not steal editor focus',
+        (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditor(tester);
+
+      Finder focusedEditor() => find.byWidgetPredicate(
+            (widget) => widget is EditableText && widget.focusNode.hasFocus,
+          );
+
+      expect(focusedEditor(), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.label_outline_rounded));
+      await pumpTestFrames(tester);
+      expect(focusedEditor(), findsOneWidget);
+
+      await tester.tapAt(const Offset(20, 20));
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.byIcon(Icons.palette_outlined));
+      await pumpTestFrames(tester);
+      expect(focusedEditor(), findsOneWidget);
+
+      await tester.tapAt(const Offset(20, 20));
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.byIcon(Icons.text_fields_rounded));
+      await pumpTestFrames(tester);
+      expect(focusedEditor(), findsOneWidget);
+
+      await tester.tapAt(const Offset(20, 20));
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.byIcon(Icons.image_outlined));
+      await pumpTestFrames(tester);
+      expect(focusedEditor(), findsOneWidget);
 
       await cleanupEditor(tester);
     });

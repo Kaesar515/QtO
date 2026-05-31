@@ -211,7 +211,6 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final labelColorDefaults =
         ref.watch(labelColorDefaultsProvider).asData?.value ??
             const <String, int>{};
@@ -224,52 +223,9 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
         AppTheme.noteSurfaceColor(context, resolvedColorIndex);
     final outerColor = AppTheme.panelSurfaceColor(context);
 
-    final content = Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: AppBar(
-        backgroundColor: backgroundColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: _dismissWithAutoSave,
-        ),
-        actions: [
-          if (_hasRefinedText)
-            _EditorActionButton(
-              icon: Icons.history_toggle_off_rounded,
-              active: _isShowingOriginal,
-              tooltip: _isShowingOriginal
-                  ? 'Show refined version'
-                  : 'Show original version',
-              onTap: _switchContentVersion,
-            ),
-          _EditorActionButton(
-            icon: _isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-            active: _isPinned,
-            onTap: () => setState(() => _isPinned = !_isPinned),
-          ),
-          _EditorActionButton(
-            icon: _isArchived ? Icons.archive : Icons.archive_outlined,
-            active: _isArchived,
-            onTap: () => setState(() => _isArchived = !_isArchived),
-          ),
-          _EditorActionButton(
-            icon: _isFullscreen
-                ? Icons.fullscreen_exit_rounded
-                : Icons.open_in_full_rounded,
-            onTap: () => setState(() => _isFullscreen = !_isFullscreen),
-          ),
-          const SizedBox(width: 8),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Divider(
-            height: 1,
-            color: AppTheme.borderColorFor(context, opacity: 0.88),
-          ),
-        ),
-      ),
-      body: Column(
+    final editorBody = DecoratedBox(
+      decoration: BoxDecoration(color: backgroundColor),
+      child: Column(
         children: [
           Expanded(
             child: SingleChildScrollView(
@@ -361,64 +317,132 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     );
 
     if (_isFullscreen) {
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 70),
-        curve: Curves.easeOut,
-        padding: EdgeInsets.only(bottom: keyboardInset),
-        child: PopScope<void>(
-          canPop: _allowRoutePop,
-          onPopInvokedWithResult: _handlePopInvoked,
-          child: Dialog.fullscreen(
+      return PopScope<void>(
+        canPop: _allowRoutePop,
+        onPopInvokedWithResult: _handlePopInvoked,
+        child: Dialog.fullscreen(
+          backgroundColor: backgroundColor,
+          child: Scaffold(
             backgroundColor: backgroundColor,
-            child: content,
+            appBar: _buildFullscreenAppBar(backgroundColor),
+            body: editorBody,
           ),
         ),
       );
     }
 
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 70),
-      curve: Curves.easeOut,
-      padding: EdgeInsets.only(bottom: keyboardInset),
-      child: PopScope<void>(
-        canPop: _allowRoutePop,
-        onPopInvokedWithResult: _handlePopInvoked,
-        child: Material(
-          type: MaterialType.transparency,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _dismissWithAutoSave,
-                ),
+    return PopScope<void>(
+      canPop: _allowRoutePop,
+      onPopInvokedWithResult: _handlePopInvoked,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _dismissWithAutoSave,
               ),
-              Center(
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 36, vertical: 54),
-                  child: Dialog(
-                    backgroundColor: outerColor,
-                    insetPadding: EdgeInsets.zero,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(32),
-                    ),
-                    child: ConstrainedBox(
-                      constraints:
-                          const BoxConstraints(maxWidth: 760, maxHeight: 560),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(32),
-                        child: content,
-                      ),
-                    ),
+            ),
+            AppDialogShell(
+              title: _dialogTitle(context),
+              icon: Icons.edit_note_rounded,
+              maxWidth: 760,
+              maxHeight: 560,
+              bodyPadding: EdgeInsets.zero,
+              actions: _buildNormalDialogActions(),
+              child: SizedBox.expand(
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(AppTheme.radiusDialog),
                   ),
+                  child: editorBody,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
+  }
+
+  String _dialogTitle(BuildContext context) {
+    return _isEditing
+        ? localizedText(
+            context,
+            en: 'Edit Note',
+            ar: 'تعديل الملاحظة',
+            de: 'Notiz bearbeiten',
+            ru: 'Изменить заметку',
+          )
+        : localizedText(
+            context,
+            en: 'New Note',
+            ar: 'ملاحظة جديدة',
+            de: 'Neue Notiz',
+            ru: 'Новая заметка',
+          );
+  }
+
+  PreferredSizeWidget _buildFullscreenAppBar(Color backgroundColor) {
+    return AppBar(
+      backgroundColor: backgroundColor,
+      elevation: 0,
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: _dismissWithAutoSave,
+      ),
+      actions: _buildHeaderActions(includeFullscreenToggle: true),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Divider(
+          height: 1,
+          color: AppTheme.borderColorFor(context, opacity: 0.88),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildNormalDialogActions() {
+    return <Widget>[
+      IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: _dismissWithAutoSave,
+      ),
+      ..._buildHeaderActions(includeFullscreenToggle: true),
+    ];
+  }
+
+  List<Widget> _buildHeaderActions({required bool includeFullscreenToggle}) {
+    return <Widget>[
+      if (_hasRefinedText)
+        _EditorActionButton(
+          icon: Icons.history_toggle_off_rounded,
+          active: _isShowingOriginal,
+          tooltip: _isShowingOriginal
+              ? 'Show refined version'
+              : 'Show original version',
+          onTap: _switchContentVersion,
+        ),
+      _EditorActionButton(
+        icon: _isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        active: _isPinned,
+        onTap: () => setState(() => _isPinned = !_isPinned),
+      ),
+      _EditorActionButton(
+        icon: _isArchived ? Icons.archive : Icons.archive_outlined,
+        active: _isArchived,
+        onTap: () => setState(() => _isArchived = !_isArchived),
+      ),
+      if (includeFullscreenToggle)
+        _EditorActionButton(
+          icon: _isFullscreen
+              ? Icons.fullscreen_exit_rounded
+              : Icons.open_in_full_rounded,
+          onTap: () => setState(() => _isFullscreen = !_isFullscreen),
+        ),
+      const SizedBox(width: 8),
+    ];
   }
 
   String _editorSubtitle() {
@@ -854,6 +878,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       barrierLabel: 'Quick labels',
       barrierDismissible: true,
       barrierColor: Colors.transparent,
+      requestFocus: false,
       pageBuilder: (dialogContext, _, __) {
         return StatefulBuilder(
           builder: (popupContext, setPopupState) {
@@ -1035,6 +1060,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       barrierLabel: 'Text tools',
       barrierDismissible: true,
       barrierColor: Colors.transparent,
+      requestFocus: false,
       pageBuilder: (dialogContext, _, __) {
         return Material(
           type: MaterialType.transparency,
@@ -1222,6 +1248,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
       barrierLabel: 'Note color',
       barrierDismissible: true,
       barrierColor: Colors.transparent,
+      requestFocus: false,
       pageBuilder: (dialogContext, _, __) {
         return Material(
           type: MaterialType.transparency,
@@ -1297,6 +1324,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   Future<void> _showAttachmentSourceSelector(BuildContext context) async {
     final source = await showDialog<ImageSource>(
       context: context,
+      requestFocus: false,
       builder: (dialogContext) => AppDialogShell(
         title: localizedText(
           context,
@@ -1686,23 +1714,28 @@ class _ToolbarAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      onPressed: onTap,
-      style: IconButton.styleFrom(
-        backgroundColor: active
-            ? AppTheme.primary.withValues(alpha: 0.16)
-            : Colors.transparent,
-        foregroundColor: onTap == null
-            ? AppTheme.mutedTextColor(context, opacity: 0.42)
-            : active
-                ? AppTheme.primary
-                : AppTheme.mutedTextColor(context, opacity: 0.92),
-        minimumSize: Size(compact ? 36 : 40, compact ? 36 : 40),
-        maximumSize: Size(compact ? 36 : 40, compact ? 36 : 40),
-        padding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      descendantsAreFocusable: false,
+      child: IconButton(
+        onPressed: onTap,
+        style: IconButton.styleFrom(
+          backgroundColor: active
+              ? AppTheme.primary.withValues(alpha: 0.16)
+              : Colors.transparent,
+          foregroundColor: onTap == null
+              ? AppTheme.mutedTextColor(context, opacity: 0.42)
+              : active
+                  ? AppTheme.primary
+                  : AppTheme.mutedTextColor(context, opacity: 0.92),
+          minimumSize: Size(compact ? 36 : 40, compact ? 36 : 40),
+          maximumSize: Size(compact ? 36 : 40, compact ? 36 : 40),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+        ),
+        icon: Icon(icon, size: compact ? 20 : 22),
       ),
-      icon: Icon(icon, size: compact ? 20 : 22),
     );
   }
 }
