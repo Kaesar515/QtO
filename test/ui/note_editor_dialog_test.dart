@@ -764,17 +764,20 @@ void main() {
       await cleanupEditor(tester);
     });
 
-    testWidgets('focuses the title field when creating a new note',
+    testWidgets('focuses the body field when creating a new note',
         (tester) async {
       createHarness(withDatabase: false);
       await pumpNewEditor(tester);
 
-      expect(
-        find.byWidgetPredicate(
-          (widget) => widget is EditableText && widget.focusNode.hasFocus,
-        ),
-        findsOneWidget,
+      final titleField = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Title'),
       );
+      final bodyField = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Type your note...'),
+      );
+
+      expect(titleField.focusNode?.hasFocus, isFalse);
+      expect(bodyField.focusNode?.hasFocus, isTrue);
 
       await cleanupEditor(tester);
     });

@@ -48,6 +48,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   final _StyledNoteTextController _contentController =
       _StyledNoteTextController();
   final FocusNode _titleFocusNode = FocusNode();
+  final FocusNode _contentFocusNode = FocusNode();
   final ImagePicker _imagePicker = ImagePicker();
   final List<TextEditingController> _checklistControllers =
       <TextEditingController>[];
@@ -187,7 +188,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     _selectedLabels = decodeStoredLabels(widget.note?.tags).toSet();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_isEditing && mounted) {
-        _titleFocusNode.requestFocus();
+        _contentFocusNode.requestFocus();
       }
       unawaited(_loadEditorState());
     });
@@ -197,6 +198,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
   void dispose() {
     _contentController.removeListener(_syncDraftFromController);
     _titleFocusNode.dispose();
+    _contentFocusNode.dispose();
     _titleController.dispose();
     _contentController.dispose();
     for (final controller in _checklistControllers) {
@@ -469,6 +471,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
     if (!_isChecklist) {
       return TextField(
         controller: _contentController,
+        focusNode: _contentFocusNode,
         maxLines: null,
         style: _contentTextStyle(theme),
         decoration: InputDecoration(
