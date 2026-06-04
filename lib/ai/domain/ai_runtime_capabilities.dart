@@ -19,13 +19,28 @@ class AiRuntimeCapabilities {
 }
 
 AiRuntimeCapabilities deriveAiRuntimeCapabilities(
-  Map<String, Object?> nativeRuntimeInfo,
-) {
+  Map<String, Object?> nativeRuntimeInfo, {
+  bool? visionProbePassedOverride,
+  bool? noteVisionProbePassedOverride,
+}) {
+  final supportsLiteRtLmRuntime =
+      nativeRuntimeInfo['supportsLiteRtLmRuntime'] == true;
+  final supportsMultimodalSymbols =
+      nativeRuntimeInfo['supportsMultimodalSymbols'] == true;
+  final visionProbePassed =
+      visionProbePassedOverride ?? nativeRuntimeInfo['visionProbePassed'] == true;
+  final noteVisionProbePassed = noteVisionProbePassedOverride == true;
+
   return AiRuntimeCapabilities(
     supportsTextChat: true,
     supportsTextNoteRefine: true,
-    supportsImageChat: nativeRuntimeInfo['supportsImageChat'] == true,
+    supportsImageChat:
+        supportsLiteRtLmRuntime &&
+        supportsMultimodalSymbols &&
+        visionProbePassed,
     supportsImageNoteRefine:
-        nativeRuntimeInfo['supportsImageNoteRefine'] == true,
+        supportsLiteRtLmRuntime &&
+        supportsMultimodalSymbols &&
+        noteVisionProbePassed,
   );
 }

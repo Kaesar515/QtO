@@ -82,6 +82,7 @@
   "aiInboxInactiveLabel": "AI Inactive",
   "aiInboxRetryableLabel": "retryable",
   "aiInboxLoadToContinuePendingWork": "Load AI to continue pending work.",
+  "aiChatBackgroundNotesWaitingCanLoadOnSend": "Background AI notes are waiting. Chat can still load AI when you send.",
   "aiInboxSectionActivityTitle": "AI Activity",
   "aiInboxSectionActivitySubtitle": "Queued work, retries, and failures.",
   "aiInboxSectionPendingTitle": "Pending Suggestions",

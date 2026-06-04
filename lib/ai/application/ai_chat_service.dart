@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
@@ -21,11 +21,26 @@ import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 typedef ChatPromptLoader = Future<String> Function();
 typedef ChatAttachmentTextLoader = Future<String?> Function(
     String attachmentPath);
+typedef ChatVisionReadinessChecker = Future<AiChatVisionReadinessResult>
+    Function();
 
 const aiChatPromptVersion = 'mindflow-chat-v4-gemma';
 const _chatPromptAsset = 'assets/prompts/ai_chat_system_prompt.txt';
 const _chatContextWindow = 6;
 const _maxPromptImageTextChars = 1200;
+const _ocrOnlyTextQuestionPhrases = <String>[
+  'what is written',
+  'what does it say',
+  'read the text',
+  'read this text',
+  'extract the text',
+  'transcribe',
+  'ocr',
+  'text in the image',
+  'text on the image',
+  'text in this image',
+  'text on this image',
+];
 final _thinkBlockPattern =
     RegExp(r'<think>[\s\S]*?(</think>|$)', caseSensitive: false);
 final _gemmaThoughtBlockPattern = RegExp(
@@ -44,6 +59,22 @@ const _assistantIdentityReply =
     "I'm QtO AI, running locally on $aiActiveModelLabel on your device.";
 const _chatProgressMinWriteInterval = Duration(milliseconds: 120);
 const _chatProgressMinNewChars = 32;
+const _chatAutoVisionRetryCooldown = Duration(minutes: 10);
+
+@immutable
+class AiChatVisionReadinessResult {
+  const AiChatVisionReadinessResult({
+    required this.runtimeCapabilities,
+    required this.probeAttempted,
+    this.failureClass,
+    this.skippedReason,
+  });
+
+  final AiRuntimeCapabilities runtimeCapabilities;
+  final bool probeAttempted;
+  final String? failureClass;
+  final String? skippedReason;
+}
 
 final chatConversationsProvider =
     StreamProvider.autoDispose<List<AiChatConversation>>((ref) {
@@ -55,7 +86,8 @@ final chatMessagesProvider = StreamProvider.autoDispose
   return ref.watch(aiChatRepositoryProvider).watchMessages(conversationId);
 });
 
-final aiChatServiceProvider = Provider<AiChatService>((ref) {
+final Provider<AiChatService> aiChatServiceProvider =
+    Provider<AiChatService>((ref) {
   final repository = ref.watch(aiChatRepositoryProvider);
   final orchestrator = ref.watch(chatInferenceProvider);
   final actionHandler = ref.watch(aiChatActionHandlerProvider);
@@ -70,6 +102,42 @@ final aiChatServiceProvider = Provider<AiChatService>((ref) {
     diagnostics: AppDiagnosticsService.instance,
     runtimeCapabilities: runtimeCapabilities,
     imageInputPreprocessor: imageInputPreprocessor,
+    imageVisionReadinessChecker: () async {
+      final currentCapabilities = ref.read(aiRuntimeCapabilitiesProvider);
+      if (currentCapabilities.supportsImageChat) {
+        return AiChatVisionReadinessResult(
+          runtimeCapabilities: currentCapabilities,
+          probeAttempted: false,
+        );
+      }
+
+      final latestProbe = await ref.read(aiRuntimeVisionProbeProvider.future);
+      if (latestProbe != null &&
+          !latestProbe.passed &&
+          DateTime.now().difference(latestProbe.checkedAt) <
+              _chatAutoVisionRetryCooldown) {
+        return AiChatVisionReadinessResult(
+          runtimeCapabilities: currentCapabilities,
+          probeAttempted: false,
+          failureClass: latestProbe.failureClass,
+          skippedReason: 'recent_probe_failure',
+        );
+      }
+
+      final noteVisionProbePassed =
+          ref.read(aiRuntimeNoteVisionProbeProvider).valueOrNull?.passed;
+      final runtimeManager = ref.read(aiRuntimeManagerProvider);
+      final result = await runtimeManager.runVisionProbeForActiveModel();
+      ref.invalidate(aiRuntimeVisionProbeProvider);
+      return AiChatVisionReadinessResult(
+        runtimeCapabilities: runtimeManager.runtimeCapabilities(
+          visionProbePassedOverride: result.passed,
+          noteVisionProbePassedOverride: noteVisionProbePassed,
+        ),
+        probeAttempted: true,
+        failureClass: result.failureClass,
+      );
+    },
     attachmentTextLoader: (attachmentPath) async {
       final extracted = await photoTextExtractor.extractTextFromImages(
         <String>[attachmentPath],
@@ -103,7 +171,9 @@ class AiChatService {
     required this.diagnostics,
     AiRuntimeCapabilities? runtimeCapabilities,
     this.imageInputPreprocessor,
+    this.imageVisionReadinessChecker,
     this.attachmentTextLoader,
+    Duration? imageVisionAutoRetryCooldown,
   })  : runtimeCapabilities = runtimeCapabilities ??
             const AiRuntimeCapabilities(
               supportsTextChat: true,
@@ -111,6 +181,8 @@ class AiChatService {
               supportsImageChat: false,
               supportsImageNoteRefine: false,
             ),
+        imageVisionAutoRetryCooldown =
+            imageVisionAutoRetryCooldown ?? _chatAutoVisionRetryCooldown,
         _attachmentTextCache = <String, Future<String?>>{};
 
   final AiChatRepository repository;
@@ -120,8 +192,11 @@ class AiChatService {
   final AppDiagnosticsService diagnostics;
   final AiRuntimeCapabilities runtimeCapabilities;
   final AiImageInputPreprocessor? imageInputPreprocessor;
+  final ChatVisionReadinessChecker? imageVisionReadinessChecker;
   final ChatAttachmentTextLoader? attachmentTextLoader;
+  final Duration imageVisionAutoRetryCooldown;
   final Map<String, Future<String?>> _attachmentTextCache;
+  DateTime? _lastFailedAutoVisionReadinessCheckAt;
 
   Future<int> createConversation() {
     return repository.createConversation();
@@ -228,17 +303,88 @@ class AiChatService {
         }
       }
 
+      var effectiveRuntimeCapabilities = runtimeCapabilities;
       final attachmentText = hasAttachment
           ? await _loadAttachmentText(normalizedAttachmentPath)
           : null;
-      final imageInput = hasAttachment && runtimeCapabilities.supportsImageChat
-          ? await imageInputPreprocessor?.prepare(normalizedAttachmentPath!)
-          : null;
+      AiChatVisionReadinessResult? visionReadinessResult;
+      var ocrOnlyImagePrompt =
+          hasAttachment && !effectiveRuntimeCapabilities.supportsImageChat
+              ? _buildOcrOnlyAttachmentPrompt(
+                  userText: trimmedText,
+                  attachmentText: attachmentText,
+                )
+              : null;
+      if (hasAttachment &&
+          !effectiveRuntimeCapabilities.supportsImageChat &&
+          ocrOnlyImagePrompt == null) {
+        visionReadinessResult = await _ensureImageVisionReadiness(
+          conversationId: conversationId,
+          assistantMessageId: assistantMessageId,
+        );
+        effectiveRuntimeCapabilities =
+            visionReadinessResult.runtimeCapabilities;
+        if (!effectiveRuntimeCapabilities.supportsImageChat) {
+          ocrOnlyImagePrompt = _buildOcrOnlyAttachmentPrompt(
+            userText: trimmedText,
+            attachmentText: attachmentText,
+          );
+        }
+      }
+      final imageInput =
+          hasAttachment && effectiveRuntimeCapabilities.supportsImageChat
+              ? await imageInputPreprocessor?.prepare(normalizedAttachmentPath!)
+              : null;
       final usedVision = imageInput != null;
+      final fallbackReason = hasAttachment
+          ? usedVision
+              ? null
+              : effectiveRuntimeCapabilities.supportsImageChat
+                  ? 'image_prepare_failed_or_empty'
+                  : visionReadinessResult?.probeAttempted == true
+                      ? 'vision_readiness_check_failed_or_unavailable'
+                      : 'runtime_ocr_only'
+          : null;
+      if (hasAttachment) {
+        _logAttachmentContextBuilt(
+          conversationId: conversationId,
+          assistantMessageId: assistantMessageId,
+          attachmentText: attachmentText,
+          usedVision: usedVision,
+          fallbackReason: fallbackReason,
+          imageInput: imageInput,
+          promptChars: ocrOnlyImagePrompt?.length ?? 0,
+        );
+      }
+      if (ocrOnlyImagePrompt == null && hasAttachment && !usedVision) {
+        final limitationReply = _ocrOnlyImageLimitationReply(
+          attachmentText: attachmentText,
+        );
+        await repository.updateAssistantMessage(
+          messageId: assistantMessageId,
+          text: limitationReply,
+        );
+        unawaited(
+          diagnostics.logEvent(
+            scope: 'ai.chat',
+            event: 'message_done',
+            data: <String, Object?>{
+              'conversationId': conversationId,
+              'assistantMessageId': assistantMessageId,
+              'elapsedMs': totalWatch.elapsedMilliseconds,
+              'chatOutcome': 'ocr_only_image_limitation',
+              'visibleResponseChars': limitationReply.length,
+              'ocrAvailable': attachmentText != null,
+            },
+          ),
+        );
+        return;
+      }
       final systemPrompt = (await promptLoader()).trim();
       final prompt = await _buildPrompt(
         conversationId: conversationId,
         systemPrompt: systemPrompt,
+        currentUserContentOverride: ocrOnlyImagePrompt,
       );
       final multimodalTextPayload = imageInput == null
           ? null
@@ -250,32 +396,6 @@ class AiChatService {
               attachmentMimeType: imageInput.mimeType,
             );
       final effectivePrompt = multimodalTextPayload ?? prompt;
-      if (hasAttachment) {
-        final fallbackReason = usedVision
-            ? null
-            : runtimeCapabilities.supportsImageChat
-                ? 'image_prepare_failed_or_empty'
-                : 'runtime_ocr_only';
-        unawaited(
-          diagnostics.logEvent(
-            scope: 'ai.chat',
-            event: 'attachment_context_built',
-            data: <String, Object?>{
-              'conversationId': conversationId,
-              'assistantMessageId': assistantMessageId,
-              'hasAttachment': true,
-              'attachmentPathPresent': true,
-              'ocrChars': attachmentText?.length ?? 0,
-              'ocrAvailable': attachmentText != null,
-              'usedVision': usedVision,
-              'fallbackReason': fallbackReason,
-              'imageInputCount': usedVision ? 1 : 0,
-              'imageBytes': imageInput?.bytes.length ?? 0,
-              'promptChars': effectivePrompt.length,
-            },
-          ),
-        );
-      }
       final multimodalRequest = imageInput == null
           ? null
           : AiMultimodalRequest(
@@ -284,11 +404,11 @@ class AiChatService {
             );
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
-        responseStream: multimodalRequest != null &&
-                orchestrator is MultimodalChatInference
-            ? (orchestrator as MultimodalChatInference)
-                .processMultimodalChatStream(multimodalRequest)
-            : orchestrator.processChatStream(prompt),
+        responseStream:
+            multimodalRequest != null && orchestrator is MultimodalChatInference
+                ? (orchestrator as MultimodalChatInference)
+                    .processMultimodalChatStream(multimodalRequest)
+                : orchestrator.processChatStream(prompt),
       );
       var response = streamResult.rawText;
       final responseError = _extractErrorFromJsonReply(response);
@@ -305,24 +425,25 @@ class AiChatService {
           userText: trimmedText,
           attachmentPath: normalizedAttachmentPath,
           attachmentText: attachmentText,
+          ocrOnlyAttachmentMode: ocrOnlyImagePrompt != null,
         );
         final retryStreamResult = await _streamAssistantReply(
           assistantMessageId: assistantMessageId,
-          responseStream: imageInput != null &&
-                  orchestrator is MultimodalChatInference
-              ? (orchestrator as MultimodalChatInference)
-                  .processMultimodalChatStream(
-                  AiMultimodalRequest(
-                    textPayload: _buildMultimodalChatTextPayload(
-                      systemPrompt: systemPrompt,
-                      userText: trimmedText,
-                      attachmentText: attachmentText,
-                      directReplyOnly: true,
-                    ),
-                    images: <AiImageInput>[imageInput],
-                  ),
-                )
-              : orchestrator.processChatStream(retryPrompt),
+          responseStream:
+              imageInput != null && orchestrator is MultimodalChatInference
+                  ? (orchestrator as MultimodalChatInference)
+                      .processMultimodalChatStream(
+                      AiMultimodalRequest(
+                        textPayload: _buildMultimodalChatTextPayload(
+                          systemPrompt: systemPrompt,
+                          userText: trimmedText,
+                          attachmentText: attachmentText,
+                          directReplyOnly: true,
+                        ),
+                        images: <AiImageInput>[imageInput],
+                      ),
+                    )
+                  : orchestrator.processChatStream(retryPrompt),
         );
         response = retryStreamResult.rawText;
         final retryResponseError = _extractErrorFromJsonReply(response);
@@ -370,6 +491,106 @@ class AiChatService {
             'error': '$error',
           },
         ),
+      );
+    }
+  }
+
+  Future<AiChatVisionReadinessResult> _ensureImageVisionReadiness({
+    required int conversationId,
+    required int assistantMessageId,
+  }) async {
+    if (imageVisionReadinessChecker == null) {
+      return AiChatVisionReadinessResult(
+        runtimeCapabilities: runtimeCapabilities,
+        probeAttempted: false,
+        skippedReason: 'checker_unavailable',
+      );
+    }
+    final lastFailedCheckAt = _lastFailedAutoVisionReadinessCheckAt;
+    if (lastFailedCheckAt != null &&
+        DateTime.now().difference(lastFailedCheckAt) <
+            imageVisionAutoRetryCooldown) {
+      final result = AiChatVisionReadinessResult(
+        runtimeCapabilities: runtimeCapabilities,
+        probeAttempted: false,
+        skippedReason: 'recent_auto_check_failure',
+      );
+      unawaited(
+        diagnostics.logEvent(
+          scope: 'ai.chat',
+          event: 'vision_readiness_check_result',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'autoProbe': true,
+            'capabilityBefore': runtimeCapabilities.supportsImageChat,
+            'capabilityAfter': result.runtimeCapabilities.supportsImageChat,
+            'probeAttempted': false,
+            'failureClass': null,
+            'skippedReason': result.skippedReason,
+          },
+        ),
+      );
+      return result;
+    }
+
+    unawaited(
+      diagnostics.logEvent(
+        scope: 'ai.chat',
+        event: 'vision_readiness_check_started',
+        data: <String, Object?>{
+          'conversationId': conversationId,
+          'assistantMessageId': assistantMessageId,
+          'autoProbe': true,
+          'capabilityBefore': runtimeCapabilities.supportsImageChat,
+        },
+      ),
+    );
+
+    try {
+      final result = await imageVisionReadinessChecker!();
+      if (result.probeAttempted &&
+          !result.runtimeCapabilities.supportsImageChat) {
+        _lastFailedAutoVisionReadinessCheckAt = DateTime.now();
+      } else if (result.runtimeCapabilities.supportsImageChat) {
+        _lastFailedAutoVisionReadinessCheckAt = null;
+      }
+      unawaited(
+        diagnostics.logEvent(
+          scope: 'ai.chat',
+          event: 'vision_readiness_check_result',
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'autoProbe': true,
+            'capabilityBefore': runtimeCapabilities.supportsImageChat,
+            'capabilityAfter': result.runtimeCapabilities.supportsImageChat,
+            'probeAttempted': result.probeAttempted,
+            'failureClass': result.failureClass,
+            'skippedReason': result.skippedReason,
+          },
+        ),
+      );
+      return result;
+    } catch (error, stackTrace) {
+      _lastFailedAutoVisionReadinessCheckAt = DateTime.now();
+      unawaited(
+        diagnostics.logError(
+          scope: 'ai.chat',
+          event: 'vision_readiness_check_failed',
+          error: error,
+          stackTrace: stackTrace,
+          data: <String, Object?>{
+            'conversationId': conversationId,
+            'assistantMessageId': assistantMessageId,
+            'autoProbe': true,
+          },
+        ),
+      );
+      return AiChatVisionReadinessResult(
+        runtimeCapabilities: runtimeCapabilities,
+        probeAttempted: true,
+        failureClass: 'vision_readiness_exception',
       );
     }
   }
@@ -478,15 +699,15 @@ class AiChatService {
     final now = DateTime.now();
     final enoughTimePassed =
         now.difference(lastPersistedAt) >= _chatProgressMinWriteInterval;
-    final enoughNewChars =
-        visibleReply.length - lastPersistedReply.length >=
-            _chatProgressMinNewChars;
+    final enoughNewChars = visibleReply.length - lastPersistedReply.length >=
+        _chatProgressMinNewChars;
     return enoughTimePassed || enoughNewChars;
   }
 
   Future<String> _buildPrompt({
     required int conversationId,
     required String systemPrompt,
+    String? currentUserContentOverride,
   }) async {
     final messages = await repository.getMessages(
       conversationId,
@@ -509,6 +730,13 @@ class AiChatService {
       });
     }
 
+    if (currentUserContentOverride != null && conversation.isNotEmpty) {
+      final lastMessage = conversation.last;
+      if (lastMessage['role'] == 'user') {
+        lastMessage['content'] = currentUserContentOverride;
+      }
+    }
+
     return _buildChatRequestPayload(
       systemPrompt: systemPrompt,
       conversation: conversation,
@@ -519,7 +747,27 @@ class AiChatService {
     required String userText,
     String? attachmentPath,
     String? attachmentText,
+    bool ocrOnlyAttachmentMode = false,
   }) {
+    if (ocrOnlyAttachmentMode) {
+      final ocrOnlyPrompt = _buildOcrOnlyAttachmentPrompt(
+        userText: userText,
+        attachmentText: attachmentText,
+        directReplyOnly: true,
+      );
+      if (ocrOnlyPrompt != null) {
+        return _buildChatRequestPayload(
+          systemPrompt:
+              'Answer with only the final reply in plain text. No <think>. One or two short sentences.',
+          conversation: <Map<String, String>>[
+            <String, String>{
+              'role': 'user',
+              'content': ocrOnlyPrompt,
+            },
+          ],
+        );
+      }
+    }
     final buffer = StringBuffer();
 
     final trimmedText = userText.trim();
@@ -556,6 +804,42 @@ class AiChatService {
     );
   }
 
+  String? _buildOcrOnlyAttachmentPrompt({
+    required String userText,
+    required String? attachmentText,
+    bool directReplyOnly = false,
+  }) {
+    final normalizedAttachmentText = _normalizeAttachmentText(attachmentText);
+    if (normalizedAttachmentText == null) {
+      return null;
+    }
+    if (!_looksLikeTextReadingQuestion(userText)) {
+      return null;
+    }
+    final buffer = StringBuffer()
+      ..writeln(
+        'Use only the OCR text below. Do not describe objects, scenes, people, colors, or layout.',
+      )
+      ..writeln(
+        'If the question needs image understanding beyond OCR, say image understanding is not enabled yet.',
+      );
+    if (directReplyOnly) {
+      buffer.writeln('Answer in plain text only.');
+    }
+    final trimmedText = userText.trim();
+    if (trimmedText.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln('User request:')
+        ..writeln(trimmedText);
+    }
+    buffer
+      ..writeln()
+      ..writeln('OCR text:')
+      ..write(normalizedAttachmentText);
+    return buffer.toString().trim();
+  }
+
   String _buildMultimodalChatTextPayload({
     required String systemPrompt,
     required String userText,
@@ -572,10 +856,13 @@ class AiChatService {
       'system_prompt': systemPrompt,
       'prompt_version': aiChatPromptVersion,
       'operation_mode': 'multimodal_chat',
-      'user_text':
-          trimmedText.isNotEmpty ? trimmedText : 'Describe the attached image briefly.',
-      if (normalizedAttachmentText != null) 'ocr_text': normalizedAttachmentText,
-      if (normalizedAttachmentPath != null && normalizedAttachmentPath.isNotEmpty)
+      'user_text': trimmedText.isNotEmpty
+          ? trimmedText
+          : 'Describe the attached image briefly.',
+      if (normalizedAttachmentText != null)
+        'ocr_text': normalizedAttachmentText,
+      if (normalizedAttachmentPath != null &&
+          normalizedAttachmentPath.isNotEmpty)
         'attachment_path': normalizedAttachmentPath,
       if (normalizedAttachmentMimeType != null &&
           normalizedAttachmentMimeType.isNotEmpty)
@@ -594,6 +881,53 @@ class AiChatService {
       'operation_mode': 'chat_reply',
       'conversation': conversation,
     });
+  }
+
+  void _logAttachmentContextBuilt({
+    required int conversationId,
+    required int assistantMessageId,
+    required String? attachmentText,
+    required bool usedVision,
+    required String? fallbackReason,
+    required AiImageInput? imageInput,
+    required int promptChars,
+  }) {
+    unawaited(
+      diagnostics.logEvent(
+        scope: 'ai.chat',
+        event: 'attachment_context_built',
+        data: <String, Object?>{
+          'conversationId': conversationId,
+          'assistantMessageId': assistantMessageId,
+          'hasAttachment': true,
+          'attachmentPathPresent': true,
+          'ocrChars': attachmentText?.length ?? 0,
+          'ocrAvailable': attachmentText != null,
+          'usedVision': usedVision,
+          'fallbackReason': fallbackReason,
+          'imageInputCount': usedVision ? 1 : 0,
+          'imageBytes': imageInput?.bytes.length ?? 0,
+          'promptChars': promptChars,
+        },
+      ),
+    );
+  }
+
+  bool _looksLikeTextReadingQuestion(String userText) {
+    final normalized = userText.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return false;
+    }
+    return _ocrOnlyTextQuestionPhrases.any(normalized.contains);
+  }
+
+  String _ocrOnlyImageLimitationReply({
+    required String? attachmentText,
+  }) {
+    if (_normalizeAttachmentText(attachmentText) == null) {
+      return "I can't inspect images yet on this build. I can only help with text OCR when the image contains readable text.";
+    }
+    return "I can't inspect the image itself yet. I can only use any text OCR can read from it. Ask me what is written if you want help with that text.";
   }
 
   _NormalizedAssistantReply _normalizeAssistantReply(String raw) {

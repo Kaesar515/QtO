@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <mutex>
+#include <utility>
 #include <vector>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -77,24 +78,31 @@ std::string escape_json_text(const std::string& input) {
     return output;
 }
 
-std::vector<std::string> copy_image_inputs(
+std::vector<LiteRtLmImageInput> copy_image_inputs(
     const ai_image_input_t* images,
     size_t image_count
 ) {
-    std::vector<std::string> copied;
+    std::vector<LiteRtLmImageInput> copied;
     if (images == nullptr || image_count == 0) {
         return copied;
     }
     copied.reserve(image_count);
     for (size_t index = 0; index < image_count; ++index) {
         const auto& image = images[index];
-        if (image.bytes == nullptr || image.byte_count == 0) {
+        LiteRtLmImageInput copied_image;
+        if (image.path != nullptr && image.path[0] != '\0') {
+            copied_image.path = image.path;
+        }
+        if (image.bytes != nullptr && image.byte_count > 0) {
+            copied_image.bytes.assign(
+                reinterpret_cast<const char*>(image.bytes),
+                image.byte_count
+            );
+        }
+        if (copied_image.path.empty() && copied_image.bytes.empty()) {
             continue;
         }
-        copied.emplace_back(
-            reinterpret_cast<const char*>(image.bytes),
-            image.byte_count
-        );
+        copied.push_back(std::move(copied_image));
     }
     return copied;
 }
@@ -177,6 +185,7 @@ AI_API const char* ai_runtime_info(void) {
     std::string litert_unavailable_reason;
     const bool supports_litert_lm_runtime =
         litert_lm_runtime_available(&litert_unavailable_reason);
+    const bool supports_multimodal_symbols = supports_litert_lm_runtime;
     static std::string payload;
     payload =
         std::string("{")
@@ -185,16 +194,18 @@ AI_API const char* ai_runtime_info(void) {
         + "\"vendoredLiteRtLmTag\":\"" MINDFLOW_VENDORED_LITERT_LM_TAG "\","
         + "\"compiledDate\":\"" + __DATE__ + "\","
         + "\"compiledTime\":\"" + __TIME__ + "\","
-        + "\"nativeAbiVersion\":1,"
+        + "\"nativeAbiVersion\":2,"
         + "\"gemma4TurnRenderer\":true,"
         + "\"gemma4GenerationPrompt\":\"model_turn_only\","
         + "\"gemma4AddsThoughtChannel\":false,"
         + "\"androidVulkanBf16ShadersEnabled\":" + k_android_vulkan_bf16_shaders_enabled + ","
         + "\"supportsLiteRtLmRuntime\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
+        + "\"supportsMultimodalSymbols\":" + (supports_multimodal_symbols ? "true" : "false") + ","
+        + "\"visionProbePassed\":false,"
         + "\"liteRtLmRuntimeUnavailableReason\":\"" + escape_json_text(litert_unavailable_reason) + "\","
         + "\"supportsBackendProfile\":true,"
-        + "\"supportsImageChat\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
-        + "\"supportsImageNoteRefine\":" + (supports_litert_lm_runtime ? "true" : "false") + ","
+        + "\"supportsImageChat\":false,"
+        + "\"supportsImageNoteRefine\":false,"
         + "\"supportsStreamingChat\":true,"
         + "\"supportsBackendProbe\":true,"
         + "\"supportsBackendBenchmark\":true,"
@@ -286,9 +297,9 @@ AI_API int ai_process_note_with_images(
 ) {
     if (!handle || !input_text || !output_json) return -1;
     auto engine = static_cast<MindFlowAiEngine*>(handle);
-    std::vector<std::string> image_bytes =
+    std::vector<LiteRtLmImageInput> image_inputs =
         copy_image_inputs(images, image_count);
-    std::string result = engine->infer_note_with_images(input_text, image_bytes);
+    std::string result = engine->infer_note_with_images(input_text, image_inputs);
     *output_json = strdup(result.c_str());
     return 0;
 }
@@ -314,9 +325,9 @@ AI_API int ai_process_chat_with_images(
 ) {
     if (!handle || !prompt_text || !output_text) return -1;
     auto engine = static_cast<MindFlowAiEngine*>(handle);
-    std::vector<std::string> image_bytes =
+    std::vector<LiteRtLmImageInput> image_inputs =
         copy_image_inputs(images, image_count);
-    std::string result = engine->infer_chat_with_images(prompt_text, image_bytes);
+    std::string result = engine->infer_chat_with_images(prompt_text, image_inputs);
     *output_text = strdup(result.c_str());
     return 0;
 }
@@ -353,11 +364,11 @@ AI_API int ai_process_chat_stream_with_images(
 ) {
     if (!handle || !prompt_text || !output_text) return -1;
     auto engine = static_cast<MindFlowAiEngine*>(handle);
-    std::vector<std::string> image_bytes =
+    std::vector<LiteRtLmImageInput> image_inputs =
         copy_image_inputs(images, image_count);
     std::string result = engine->infer_chat_stream_with_images(
         prompt_text,
-        image_bytes,
+        image_inputs,
         [callback, user_data](const std::string& piece) {
             if (callback) {
                 callback(piece.c_str(), user_data);

@@ -820,8 +820,24 @@ void main() {
       await cleanupEditor(tester);
     });
 
-    testWidgets('toolbar menus do not steal editor focus',
+    testWidgets('hides the redundant header title in normal note mode',
         (tester) async {
+      createHarness(withDatabase: false);
+      await pumpNewEditorWithViewport(
+        tester,
+        size: const Size(412, 915),
+      );
+
+      expect(find.byType(AppDialogShell), findsOneWidget);
+      expect(find.text('New Note'), findsNothing);
+      expect(find.text('Edit Note'), findsNothing);
+      expect(find.text('NEW NOTE'), findsOneWidget);
+      expect(find.text('Title'), findsOneWidget);
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('toolbar menus do not steal editor focus', (tester) async {
       createHarness(withDatabase: false);
       await pumpNewEditor(tester);
 

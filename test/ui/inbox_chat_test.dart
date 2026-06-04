@@ -17,12 +17,15 @@ import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/ai/model_presentation.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -1239,8 +1242,17 @@ void main() {
 
   testWidgets('inbox shows chat FAB and opens chat sheet with history button',
       (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final runtimeRepository = AiRuntimeRepository(db);
+    await runtimeRepository.ensureBundledModelsSeeded();
+    await runtimeRepository.setModelInstalled(
+      modelId: qtoBaseModelId,
+      installState: AiModelInstallState.ready,
+      installedAt: DateTime(2026, 6, 1, 15),
+    );
     final container = ProviderContainer(
       overrides: [
+        databaseProvider.overrideWithValue(db),
         chatInferenceProvider.overrideWithValue(_NoopChatInference()),
         createAiChatConversationProvider.overrideWithValue(() async => 42),
         aiChatSheetBuilderProvider.overrideWithValue(
@@ -1253,7 +1265,7 @@ void main() {
         ..._aiStatusOverrides(),
       ],
     );
-    final cleanup = _registerWidgetCleanup(tester, container);
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -2121,6 +2133,63 @@ void main() {
 
     expect(find.textContaining('queued 2'), findsOneWidget);
     expect(find.text('View flow'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('chat shows chat-specific unload guidance when note work is queued',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 84;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Queued chat',
+    );
+    const queuedStatus = AiNoteQueueStatus(
+      queuedCount: 2,
+      activeCount: 0,
+      maxQueuedCount: 32,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(const <AiChatMessage>[]),
+        ),
+        aiNoteQueueStatusProvider.overrideWith(
+          (ref) => Stream.value(queuedStatus),
+        ),
+        aiRuntimeWorkStatusProvider.overrideWith(
+          (ref) => Stream.value(_idleWorkStatus),
+        ),
+        aiRuntimeControlStatusProvider.overrideWith(
+          (ref) => Stream.value(_unloadedRuntimeControlStatus),
+        ),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.text('Background AI notes are waiting. Chat can still load AI when you send.'),
+      findsOneWidget,
+    );
+    expect(find.text('Load AI to continue pending work.'), findsNothing);
 
     await cleanup();
   });

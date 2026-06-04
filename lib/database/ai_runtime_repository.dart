@@ -31,6 +31,30 @@ class AiNoteRoutePolicyRecord {
   final DateTime updatedAt;
 }
 
+class AiVisionProbeRecord {
+  const AiVisionProbeRecord({
+    required this.passed,
+    required this.runtimeCompatibilityVersion,
+    required this.selectedBackend,
+    required this.selectedRuntimeExecutor,
+    required this.runtimeProfile,
+    required this.checkedAt,
+    this.failureClass,
+    this.failureReason,
+    this.responsePreview,
+  });
+
+  final bool passed;
+  final String runtimeCompatibilityVersion;
+  final AiBackendType selectedBackend;
+  final String? selectedRuntimeExecutor;
+  final String runtimeProfile;
+  final DateTime checkedAt;
+  final String? failureClass;
+  final String? failureReason;
+  final String? responsePreview;
+}
+
 class AiRuntimeRepository {
   AiRuntimeRepository(this.db);
 
@@ -506,6 +530,158 @@ class AiRuntimeRepository {
         );
   }
 
+  Future<AiVisionProbeRecord?> getLatestVisionProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+  }) async {
+    return _getLatestProbe(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+      selectedBackend: selectedBackend,
+      runtimeProfile: runtimeProfile,
+      successEventType: 'vision_probe_passed',
+      failureEventType: 'vision_probe_failed',
+    );
+  }
+
+  Future<AiVisionProbeRecord?> getLatestNoteVisionProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+  }) async {
+    return _getLatestProbe(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+      selectedBackend: selectedBackend,
+      runtimeProfile: runtimeProfile,
+      successEventType: 'note_vision_probe_passed',
+      failureEventType: 'note_vision_probe_failed',
+    );
+  }
+
+  Stream<AiVisionProbeRecord?> watchLatestVisionProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+  }) {
+    return _watchLatestProbe(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+      selectedBackend: selectedBackend,
+      runtimeProfile: runtimeProfile,
+      successEventType: 'vision_probe_passed',
+      failureEventType: 'vision_probe_failed',
+    );
+  }
+
+  Stream<AiVisionProbeRecord?> watchLatestNoteVisionProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+  }) {
+    return _watchLatestProbe(
+      deviceKey: deviceKey,
+      modelId: modelId,
+      runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+      selectedBackend: selectedBackend,
+      runtimeProfile: runtimeProfile,
+      successEventType: 'note_vision_probe_passed',
+      failureEventType: 'note_vision_probe_failed',
+    );
+  }
+
+  Future<AiVisionProbeRecord?> _getLatestProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+    required String successEventType,
+    required String failureEventType,
+  }) async {
+    final events = await (db.select(db.aiRuntimeEvents)
+          ..where(
+            (t) =>
+                t.deviceKey.equals(deviceKey) &
+                t.modelId.equals(modelId) &
+                t.eventType.isIn(<String>[
+                  successEventType,
+                  failureEventType,
+                ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+        .get();
+    for (final event in events) {
+      final decoded = _decodeVisionProbeEvent(
+        event,
+        runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+        selectedBackend: selectedBackend,
+        runtimeProfile: runtimeProfile,
+      );
+      if (decoded != null) {
+        return decoded;
+      }
+    }
+    return null;
+  }
+
+  Stream<AiVisionProbeRecord?> _watchLatestProbe({
+    required String deviceKey,
+    required String modelId,
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+    required String successEventType,
+    required String failureEventType,
+  }) {
+    return (db.select(db.aiRuntimeEvents)
+          ..where(
+            (t) =>
+                t.deviceKey.equals(deviceKey) &
+                t.modelId.equals(modelId) &
+                t.eventType.isIn(<String>[
+                  successEventType,
+                  failureEventType,
+                ]),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+        .watch()
+        .map(
+          (events) {
+            for (final event in events) {
+              final decoded = _decodeVisionProbeEvent(
+                event,
+                runtimeCompatibilityVersion: runtimeCompatibilityVersion,
+                selectedBackend: selectedBackend,
+                runtimeProfile: runtimeProfile,
+              );
+              if (decoded != null) {
+                return decoded;
+              }
+            }
+            return null;
+          },
+        );
+  }
+
   Future<AiNoteRoutePolicyRecord?> getLatestNoteRoutePolicy({
     required String deviceKey,
     required String modelId,
@@ -718,5 +894,61 @@ class AiRuntimeRepository {
       reason: payload['reason']!,
       updatedAt: event.createdAt,
     );
+  }
+
+  AiVisionProbeRecord? _decodeVisionProbeEvent(
+    AiRuntimeEventRecord event, {
+    required String runtimeCompatibilityVersion,
+    required AiBackendType selectedBackend,
+    required String runtimeProfile,
+  }) {
+    try {
+      final decoded = jsonDecode(event.details);
+      if (decoded is! Map<String, dynamic>) {
+        return null;
+      }
+      final payloadRuntimeCompatibilityVersion =
+          decoded['runtimeCompatibilityVersion']?.toString().trim();
+      final payloadSelectedBackend = AiBackendType.tryFromValue(
+        decoded['selectedBackend'],
+      );
+      final payloadRuntimeProfile =
+          decoded['runtimeProfile']?.toString().trim() ?? '';
+      if (payloadRuntimeCompatibilityVersion == null ||
+          payloadRuntimeCompatibilityVersion.isEmpty ||
+          payloadRuntimeCompatibilityVersion != runtimeCompatibilityVersion ||
+          payloadSelectedBackend != selectedBackend ||
+          payloadRuntimeProfile.isEmpty ||
+          payloadRuntimeProfile != runtimeProfile) {
+        return null;
+      }
+      final passed = decoded['passed'] == true;
+      final selectedRuntimeExecutor =
+          decoded['selectedRuntimeExecutor']?.toString().trim();
+      final failureClass = decoded['failureClass']?.toString().trim();
+      final responsePreview = decoded['responsePreview']?.toString().trim();
+      return AiVisionProbeRecord(
+        passed: passed,
+        runtimeCompatibilityVersion: payloadRuntimeCompatibilityVersion,
+        selectedBackend: payloadSelectedBackend!,
+        selectedRuntimeExecutor: selectedRuntimeExecutor == null ||
+                selectedRuntimeExecutor.isEmpty
+            ? null
+            : selectedRuntimeExecutor,
+        runtimeProfile: payloadRuntimeProfile,
+        checkedAt: event.createdAt,
+        failureClass:
+            failureClass == null || failureClass.isEmpty ? null : failureClass,
+        failureReason: event.failureReason?.trim().isEmpty == true
+            ? null
+            : event.failureReason?.trim(),
+        responsePreview:
+            responsePreview == null || responsePreview.isEmpty
+                ? null
+                : responsePreview,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }

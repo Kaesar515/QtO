@@ -49,6 +49,11 @@ const _maxSoftSuggestionsInternal = 6;
 const String _operationModeRefineOnly = 'refine_only_note';
 const String _operationModeActionExtract = 'extract_actions';
 const String _operationModeExplicitCommand = 'execute_command';
+const String _noteSourceModeTextOnly = 'text_only';
+const String _noteSourceModeTextPlusImageEvidence = 'text_plus_image_evidence';
+const String _noteSourceModeImageEvidenceOnly = 'image_evidence_only';
+const String _noteSourceModeImageOnly = 'image_only';
+const String _noteSourceModeAttachmentOnly = 'attachment_only';
 const Duration _refineOnlyWatchdog = Duration(seconds: 45);
 const Duration _largeRefineOnlyWatchdog = Duration(seconds: 90);
 const Duration _actionExtractWatchdog = Duration(seconds: 35);
@@ -62,6 +67,57 @@ const Duration _actionExtractPressureWatchdogBonus = Duration(seconds: 5);
 const Duration _memoryPressureWatchdogBonus = Duration(seconds: 10);
 const Duration _queueDiagnosticsMinInterval = Duration(milliseconds: 750);
 const Duration _defaultBackgroundDrainMaxDuration = Duration(seconds: 75);
+final RegExp _imageEvidenceDateOrTimePattern = RegExp(
+  r'\b('
+  r'\d{1,2}[:.]\d{2}|'
+  r'\d{1,2}\s*-\s*\d{1,2}|'
+  r'today|tomorrow|tonight|'
+  r'mon(day)?|tue(s|sday)?|wed(nesday)?|thu(rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?|'
+  r'montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|'
+  r'jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|'
+  r'januar|februar|marz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember|'
+  r'uhr'
+  r')\b',
+  caseSensitive: false,
+);
+const Set<String> _imageEvidenceKeywords = <String>{
+  'upload',
+  'submit',
+  'bring',
+  'call',
+  'email',
+  'review',
+  'meeting',
+  'appointment',
+  'deadline',
+  'due',
+  'exam',
+  'exercise',
+  'sheet',
+  'solution',
+  'class',
+  'lecture',
+  'seminar',
+  'room',
+  'hall',
+  'doctor',
+  'clinic',
+  'passport',
+  'visa',
+  'invoice',
+  'auftrag',
+  'abgabe',
+  'losung',
+  'loesung',
+  'bringe',
+  'anrufen',
+  'treffen',
+  'raum',
+  'uhr',
+  'klausur',
+  'vorlesung',
+  'blatt',
+};
 typedef AiBackgroundDrainModeChanged = Future<void> Function(
     bool active, String reason);
 
@@ -129,6 +185,15 @@ String _defaultCurrentLanguageCodeResolver() {
   return PlatformDispatcher.instance.locale.languageCode.toLowerCase();
 }
 
+AiRuntimeCapabilities _defaultRuntimeCapabilitiesResolver() {
+  return const AiRuntimeCapabilities(
+    supportsTextChat: true,
+    supportsTextNoteRefine: true,
+    supportsImageChat: false,
+    supportsImageNoteRefine: false,
+  );
+}
+
 final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
   final aiRepository = ref.watch(aiRepositoryProvider);
   final runtimeManager = ref.watch(aiRuntimeManagerProvider);
@@ -140,7 +205,7 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     hybridSafePolicy: const HybridSafePolicy(),
     photoTextExtractor: ref.watch(notePhotoTextExtractorProvider),
     imageInputPreprocessor: ref.watch(aiImageInputPreprocessorProvider),
-    runtimeCapabilities: ref.watch(aiRuntimeCapabilitiesProvider),
+    runtimeCapabilitiesResolver: () => ref.read(aiRuntimeCapabilitiesProvider),
     activeModelFileNameResolver: runtimeManager.getActiveModelFileName,
     requestActiveInferenceCancel:
         runtimeManager.requestBackgroundRefinementYield,
@@ -288,7 +353,7 @@ class AiNoteProcessor {
   final HybridSafePolicy hybridSafePolicy;
   final NotePhotoTextExtractor photoTextExtractor;
   final AiImageInputPreprocessor? imageInputPreprocessor;
-  final AiRuntimeCapabilities runtimeCapabilities;
+  final AiRuntimeCapabilities Function() runtimeCapabilitiesResolver;
   final Future<String> Function() activeModelFileNameResolver;
   final String Function() currentLanguageCodeResolver;
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
@@ -302,6 +367,8 @@ class AiNoteProcessor {
     required int requestPayloadChars,
   })? watchdogTimeoutResolver;
   final AiNoteRuntimePressureConfig runtimePressureConfig;
+  final Duration cancelDrainGraceOverride;
+  final Duration watchdogResultSettleGraceOverride;
   final AiBackgroundDrainPolicy _backgroundDrainPolicy =
       const AiBackgroundDrainPolicy();
   final ListQueue<int> _queuedNoteOrder = ListQueue<int>();
@@ -311,6 +378,8 @@ class AiNoteProcessor {
       StreamController<AiNoteQueueStatus>.broadcast();
   _QueuedNoteWork? _activeWork;
   int? _activeNoteId;
+  Future<void>? _nativeNoteDrainFuture;
+  int? _nativeNoteDrainNoteId;
   bool _isDrainingQueue = false;
   DateTime? _lastQueueDiagnosticsAt;
   String? _lastQueueDiagnosticsSignature;
@@ -333,6 +402,7 @@ class AiNoteProcessor {
   bool get _isBackgroundDrainPaused =>
       _backgroundDrainMode &&
       _activeNoteId == null &&
+      _nativeNoteDrainFuture == null &&
       _queuedNoteOrder.isNotEmpty &&
       !_backgroundDrainDecision().allowNextHiddenStart;
 
@@ -346,7 +416,7 @@ class AiNoteProcessor {
     required this.hybridSafePolicy,
     NotePhotoTextExtractor? photoTextExtractor,
     this.imageInputPreprocessor,
-    AiRuntimeCapabilities? runtimeCapabilities,
+    AiRuntimeCapabilities Function()? runtimeCapabilitiesResolver,
     Future<String> Function()? activeModelFileNameResolver,
     String Function()? currentLanguageCodeResolver,
     this.requestActiveInferenceCancel,
@@ -354,20 +424,21 @@ class AiNoteProcessor {
     this.onBackgroundDrainModeChanged,
     this.releaseBackgroundRuntimeResources,
     this.watchdogTimeoutResolver,
+    Duration? cancelDrainGraceOverride,
+    Duration? watchdogResultSettleGraceOverride,
     this.runtimePressureConfig = const AiNoteRuntimePressureConfig(),
   })  : photoTextExtractor =
             photoTextExtractor ?? const NotePhotoTextExtractor(),
-        runtimeCapabilities = runtimeCapabilities ??
-            const AiRuntimeCapabilities(
-              supportsTextChat: true,
-              supportsTextNoteRefine: true,
-              supportsImageChat: false,
-              supportsImageNoteRefine: false,
-            ),
+        runtimeCapabilitiesResolver =
+            runtimeCapabilitiesResolver ?? _defaultRuntimeCapabilitiesResolver,
         activeModelFileNameResolver =
             activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver,
         currentLanguageCodeResolver =
-            currentLanguageCodeResolver ?? _defaultCurrentLanguageCodeResolver;
+            currentLanguageCodeResolver ?? _defaultCurrentLanguageCodeResolver,
+        cancelDrainGraceOverride =
+            cancelDrainGraceOverride ?? _cancelDrainGrace,
+        watchdogResultSettleGraceOverride =
+            watchdogResultSettleGraceOverride ?? _watchdogResultSettleGrace;
 
   AiBackgroundDrainSession? get backgroundDrainSession =>
       _backgroundDrainSession;
@@ -766,6 +837,7 @@ class AiNoteProcessor {
       operationMode: _operationModeExplicitCommand,
       text: normalizedContent,
       imageTextContext: const <ExtractedNotePhotoText>[],
+      noteSourceMode: _noteSourceModeTextOnly,
       commandIntent: commandIntent,
       analysis: commandAnalysis,
       requestedTitle: requestedTitle,
@@ -1018,6 +1090,7 @@ class AiNoteProcessor {
     _isDrainingQueue = true;
     try {
       while (_queuedNoteOrder.isNotEmpty) {
+        await _waitForPendingNativeNoteDrainIfNeeded();
         await _waitForRuntimeCooldownIfNeeded();
         if (_isQueueDrainBlocked) {
           await _applyBackgroundDrainPauseIfNeeded();
@@ -1151,6 +1224,7 @@ class AiNoteProcessor {
     if (!_backgroundDrainMode ||
         _backgroundRuntimeReleased ||
         _activeNoteId != null ||
+        _nativeNoteDrainFuture != null ||
         (_queuedNoteOrder.isNotEmpty && !_isBackgroundDrainPaused)) {
       return;
     }
@@ -1347,7 +1421,9 @@ class AiNoteProcessor {
   Future<void> _releaseRuntimeResourcesForCooldownIfNeeded({
     required String reason,
   }) async {
-    if (_runtimeCooldownRuntimeReleased || _activeNoteId != null) {
+    if (_runtimeCooldownRuntimeReleased ||
+        _activeNoteId != null ||
+        _nativeNoteDrainFuture != null) {
       return;
     }
     _runtimeCooldownRuntimeReleased = true;
@@ -1362,7 +1438,8 @@ class AiNoteProcessor {
   Future<void> _prepareRuntimeResourcesForNextNoteIfNeeded() async {
     if (_runtimePressureLevel <= 0 ||
         _runtimeResourcesPreparedForNextNote ||
-        _activeNoteId != null) {
+        _activeNoteId != null ||
+        _nativeNoteDrainFuture != null) {
       return;
     }
     if (!_shouldReleaseRuntimeResourcesBeforeNextNote()) {
@@ -1382,7 +1459,9 @@ class AiNoteProcessor {
     required String reason,
     required String stage,
   }) async {
-    if (releaseBackgroundRuntimeResources == null || _activeNoteId != null) {
+    if (releaseBackgroundRuntimeResources == null ||
+        _activeNoteId != null ||
+        _nativeNoteDrainFuture != null) {
       return;
     }
     await _releaseRuntimeResourcesBeforeNextNoteIfNeeded(
@@ -1413,7 +1492,8 @@ class AiNoteProcessor {
   }) async {
     if (_runtimeResourcesPreparedForNextNote ||
         releaseBackgroundRuntimeResources == null ||
-        _activeNoteId != null) {
+        _activeNoteId != null ||
+        _nativeNoteDrainFuture != null) {
       return;
     }
     _runtimeResourcesPreparedForNextNote = true;
@@ -1614,11 +1694,62 @@ class AiNoteProcessor {
   }
 
   void _releaseRuntimeCooldownPauseHandleIfIdle() {
-    if (_queuedNoteOrder.isEmpty && _activeNoteId == null) {
+    if (_queuedNoteOrder.isEmpty &&
+        _activeNoteId == null &&
+        _nativeNoteDrainFuture == null) {
       _memoryPressureBackoffActive = false;
       _clearRuntimeCooldownState(clearPressure: false);
       _emitQueueStatus();
     }
+  }
+
+  void _trackNativeNoteDrainFuture({
+    required int noteId,
+    required Future<AiProcessResult> inferenceFuture,
+  }) {
+    final drainFuture = inferenceFuture.then<void>(
+      (_) {},
+      onError: (_, __) {},
+    );
+    _nativeNoteDrainFuture = drainFuture;
+    _nativeNoteDrainNoteId = noteId;
+    drainFuture.whenComplete(() {
+      if (!identical(_nativeNoteDrainFuture, drainFuture)) {
+        return;
+      }
+      _nativeNoteDrainFuture = null;
+      _nativeNoteDrainNoteId = null;
+      _emitQueueStatus();
+      _logQueueStateChanged(noteId: noteId);
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'native_drain_settled',
+          data: <String, Object?>{
+            'noteId': noteId,
+          },
+        ),
+      );
+    });
+  }
+
+  Future<void> _waitForPendingNativeNoteDrainIfNeeded() async {
+    final drainFuture = _nativeNoteDrainFuture;
+    final drainingNoteId = _nativeNoteDrainNoteId;
+    if (drainFuture == null) {
+      return;
+    }
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'native_drain_wait_started',
+        data: <String, Object?>{
+          'noteId': drainingNoteId,
+          'queueDepth': _queuedNoteOrder.length,
+        },
+      ),
+    );
+    await drainFuture;
   }
 
   Duration _retryDelayFor(AiProcessResult result) {
@@ -1689,6 +1820,7 @@ class AiNoteProcessor {
   Future<List<AiImageInput>> _prepareImageInputs(
     Iterable<String> attachmentPaths,
   ) async {
+    final runtimeCapabilities = runtimeCapabilitiesResolver();
     if (!runtimeCapabilities.supportsImageNoteRefine ||
         imageInputPreprocessor == null) {
       return const <AiImageInput>[];
@@ -1724,9 +1856,15 @@ class AiNoteProcessor {
     );
     final rawImageTextContext = await _extractImageTextContext(attachmentPaths);
     final preparedImageInputs = await _prepareImageInputs(attachmentPaths);
-    final imageTextContext = _distinctImageTextContext(
+    final imageTextContext = _curateImageTextContext(_distinctImageTextContext(
       primaryContent: primaryContent,
       extractedImages: rawImageTextContext,
+    ));
+    final noteSourceMode = _resolveNoteSourceMode(
+      primaryContent: primaryContent,
+      imageTextContext: imageTextContext,
+      hasAttachments: attachmentPaths.isNotEmpty,
+      hasPreparedImages: preparedImageInputs.isNotEmpty,
     );
     final supportingImageContent = _composeSupportingImageText(
       imageTextContext,
@@ -1770,6 +1908,7 @@ class AiNoteProcessor {
         operationMode: _operationModeExplicitCommand,
         text: primaryContent,
         imageTextContext: imageTextContext,
+        noteSourceMode: noteSourceMode,
         commandIntent: commandIntent,
         analysis: analysis,
         requestedTitle: queued.note.title,
@@ -1801,6 +1940,7 @@ class AiNoteProcessor {
           operationMode: _operationModeExplicitCommand,
           text: primaryContent,
           imageTextContext: imageTextContext,
+          noteSourceMode: noteSourceMode,
           commandIntent: commandIntent,
           analysis: analysis,
           requestedTitle: queued.note.title,
@@ -1903,6 +2043,7 @@ class AiNoteProcessor {
       operationMode: _operationModeRefineOnly,
       text: primaryContent,
       imageTextContext: imageTextContext,
+      noteSourceMode: noteSourceMode,
       commandIntent: commandIntent,
       analysis: analysis,
       requestedTitle: queued.note.title,
@@ -1934,6 +2075,7 @@ class AiNoteProcessor {
         operationMode: _operationModeRefineOnly,
         text: primaryContent,
         imageTextContext: imageTextContext,
+        noteSourceMode: noteSourceMode,
         commandIntent: commandIntent,
         analysis: analysis,
         requestedTitle: queued.note.title,
@@ -2125,6 +2267,7 @@ class AiNoteProcessor {
     var preparedExtractPayload = _prepareActionExtractPayload(
       refinedText: extractionSourceText,
       imageTextContext: imageTextContext,
+      noteSourceMode: noteSourceMode,
       commandIntent: commandIntent,
       analysis: routingAnalysis,
       refineResult: normalizedRefineResult,
@@ -2156,6 +2299,7 @@ class AiNoteProcessor {
       preparedExtractPayload = _prepareActionExtractPayload(
         refinedText: extractionSourceText,
         imageTextContext: imageTextContext,
+        noteSourceMode: noteSourceMode,
         commandIntent: commandIntent,
         analysis: routingAnalysis,
         refineResult: normalizedRefineResult,
@@ -2564,6 +2708,7 @@ class AiNoteProcessor {
     required String operationMode,
     required String text,
     required List<ExtractedNotePhotoText> imageTextContext,
+    required String noteSourceMode,
     required AiCommandIntent commandIntent,
     required HybridSafeAnalysis analysis,
     required String requestedTitle,
@@ -2592,6 +2737,7 @@ class AiNoteProcessor {
                 maxChars: budget.maxImageContextChars,
               )
             : imageTextContext,
+        noteSourceMode: noteSourceMode,
         commandIntent: commandIntent,
         analysis: analysis,
         requestedTitle: requestedTitle,
@@ -2604,6 +2750,7 @@ class AiNoteProcessor {
   _PreparedAiPayload _prepareActionExtractPayload({
     required String refinedText,
     required List<ExtractedNotePhotoText> imageTextContext,
+    required String noteSourceMode,
     required AiCommandIntent commandIntent,
     required HybridSafeAnalysis analysis,
     required AiProcessResult refineResult,
@@ -2631,6 +2778,7 @@ class AiNoteProcessor {
                 maxChars: budget.maxImageContextChars,
               )
             : imageTextContext,
+        noteSourceMode: noteSourceMode,
         commandIntent: commandIntent,
         analysis: analysis,
         refineResult: refineResult,
@@ -2747,6 +2895,7 @@ class AiNoteProcessor {
     required String operationMode,
     required String text,
     required List<ExtractedNotePhotoText> imageTextContext,
+    required String noteSourceMode,
     required AiCommandIntent commandIntent,
     required HybridSafeAnalysis analysis,
     required String requestedTitle,
@@ -2760,13 +2909,18 @@ class AiNoteProcessor {
       'prompt_version': promptVersion ?? aiPromptVersion,
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
       'now_iso': DateTime.now().toIso8601String(),
+      'note_source_mode': noteSourceMode,
     };
     final ocrText = imageTextContext
         .map((item) => item.text.trim())
         .where((item) => item.isNotEmpty)
         .join('\n');
+    final imageEvidenceSummary = _buildImageEvidenceSummary(imageTextContext);
     if (ocrText.isNotEmpty) {
       payload['ocr_text'] = ocrText;
+    }
+    if (imageEvidenceSummary != null) {
+      payload['image_evidence_summary'] = imageEvidenceSummary;
     }
 
     switch (operationMode) {
@@ -2796,6 +2950,7 @@ class AiNoteProcessor {
   String _buildActionExtractPayload({
     required String refinedText,
     required List<ExtractedNotePhotoText> imageTextContext,
+    required String noteSourceMode,
     required AiCommandIntent commandIntent,
     required HybridSafeAnalysis analysis,
     required AiProcessResult refineResult,
@@ -2812,6 +2967,7 @@ class AiNoteProcessor {
       'prompt_version': aiPromptVersion,
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
       'now_iso': DateTime.now().toIso8601String(),
+      'note_source_mode': noteSourceMode,
       'refined_text': refinedText,
       'allowed_kinds': _effectiveAllowedKinds(
         analysis: analysis,
@@ -2827,8 +2983,12 @@ class AiNoteProcessor {
         .map((item) => item.text.trim())
         .where((item) => item.isNotEmpty)
         .join('\n');
+    final imageEvidenceSummary = _buildImageEvidenceSummary(imageTextContext);
     if (ocrText.isNotEmpty) {
       payload['ocr_text'] = ocrText;
+    }
+    if (imageEvidenceSummary != null) {
+      payload['image_evidence_summary'] = imageEvidenceSummary;
     }
     return jsonEncode(payload);
   }
@@ -3100,11 +3260,16 @@ class AiNoteProcessor {
       multimodalRequest: multimodalRequest,
       fallbackCommandIntent: fallbackCommandIntent,
       requestTimeout: timeout,
-      cancelDrainTimeout: _cancelDrainGrace,
+      cancelDrainTimeout: cancelDrainGraceOverride,
+    );
+    _trackNativeNoteDrainFuture(
+      noteId: queued.note.id,
+      inferenceFuture: inferenceFuture,
     );
     try {
-      final hardTimeout =
-          timeout + _cancelDrainGrace + _watchdogResultSettleGrace;
+      final hardTimeout = timeout +
+          cancelDrainGraceOverride +
+          watchdogResultSettleGraceOverride;
       final result = await inferenceFuture.timeout(hardTimeout);
       if (!watchdogElapsed) {
         return result;
@@ -3143,11 +3308,13 @@ class AiNoteProcessor {
             'attempt': attempt,
             'operationMode': operationMode,
             'timeoutMs': timeout.inMilliseconds,
-            'cancelDrainGraceMs': _cancelDrainGrace.inMilliseconds,
-            'resultSettleGraceMs': _watchdogResultSettleGrace.inMilliseconds,
-            'hardTimeoutMs':
-                (timeout + _cancelDrainGrace + _watchdogResultSettleGrace)
-                    .inMilliseconds,
+            'cancelDrainGraceMs': cancelDrainGraceOverride.inMilliseconds,
+            'resultSettleGraceMs':
+                watchdogResultSettleGraceOverride.inMilliseconds,
+            'hardTimeoutMs': (timeout +
+                    cancelDrainGraceOverride +
+                    watchdogResultSettleGraceOverride)
+                .inMilliseconds,
             'requestPayloadChars': requestPayload.length,
             'cancelRequested': cancelRequested,
           },
@@ -3534,6 +3701,162 @@ class AiNoteProcessor {
         .map((item) => item.text.trim())
         .where((item) => item.isNotEmpty)
         .join('\n');
+  }
+
+  String _resolveNoteSourceMode({
+    required String primaryContent,
+    required List<ExtractedNotePhotoText> imageTextContext,
+    required bool hasAttachments,
+    required bool hasPreparedImages,
+  }) {
+    final hasPrimaryContent = primaryContent.trim().isNotEmpty;
+    final hasImageEvidence = imageTextContext.any(
+      (item) => item.text.trim().isNotEmpty,
+    );
+    if (hasPrimaryContent && hasImageEvidence) {
+      return _noteSourceModeTextPlusImageEvidence;
+    }
+    if (hasPrimaryContent) {
+      return _noteSourceModeTextOnly;
+    }
+    if (hasImageEvidence) {
+      return _noteSourceModeImageEvidenceOnly;
+    }
+    if (hasPreparedImages) {
+      return _noteSourceModeImageOnly;
+    }
+    if (hasAttachments) {
+      return _noteSourceModeAttachmentOnly;
+    }
+    return _noteSourceModeTextOnly;
+  }
+
+  String? _buildImageEvidenceSummary(
+    List<ExtractedNotePhotoText> imageTextContext,
+  ) {
+    final lines = <String>[];
+    final seen = <String>{};
+    for (final item in imageTextContext) {
+      for (final rawLine in const LineSplitter().convert(item.text)) {
+        final line = rawLine.trim();
+        if (line.isEmpty) {
+          continue;
+        }
+        final normalized = _normalize(line);
+        if (normalized.isEmpty || !seen.add(normalized)) {
+          continue;
+        }
+        if (_isStructuredImageEvidenceLine(line)) {
+          lines.add(line);
+        }
+      }
+    }
+    if (lines.isEmpty) {
+      for (final item in imageTextContext) {
+        for (final rawLine in const LineSplitter().convert(item.text)) {
+          final line = rawLine.trim();
+          final normalized = _normalize(line);
+          if (line.isEmpty || normalized.isEmpty || !seen.add(normalized)) {
+            continue;
+          }
+          if (!_looksLikeNoiseImageTextLine(line)) {
+            lines.add(line);
+          }
+        }
+      }
+    }
+    if (lines.isEmpty) {
+      return null;
+    }
+    return _truncateForPrompt(
+      lines.take(4).join(' | '),
+      maxChars: 280,
+    );
+  }
+
+  List<ExtractedNotePhotoText> _curateImageTextContext(
+    List<ExtractedNotePhotoText> extractedImages,
+  ) {
+    if (extractedImages.isEmpty) {
+      return extractedImages;
+    }
+    final curated = <ExtractedNotePhotoText>[];
+    var remainingChars = _maxPromptImageCharsTotal;
+    for (final item in extractedImages) {
+      if (remainingChars <= 0) {
+        break;
+      }
+      final allLines = const LineSplitter()
+          .convert(item.text)
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .where((line) => !_looksLikeNoiseImageTextLine(line))
+          .toList(growable: false);
+      if (allLines.isEmpty) {
+        continue;
+      }
+      final prioritizedLines =
+          allLines.where(_isNoteWorthyImageTextLine).toList(growable: false);
+      final selectedSource = prioritizedLines.isNotEmpty
+          ? prioritizedLines
+          : allLines.where((line) => line.length >= 12).toList(growable: false);
+      final selectedLines = (selectedSource.isNotEmpty
+              ? selectedSource
+              : allLines.take(1).toList(growable: false))
+          .take(4)
+          .toList(growable: false);
+      final joined = _truncateForPrompt(
+        selectedLines.join('\n'),
+        maxChars: remainingChars < _maxPromptImageCharsPerAttachment
+            ? remainingChars
+            : _maxPromptImageCharsPerAttachment,
+      );
+      if (joined.isEmpty) {
+        continue;
+      }
+      curated.add(
+        ExtractedNotePhotoText(
+          filePath: item.filePath,
+          fileName: item.fileName,
+          text: joined,
+        ),
+      );
+      remainingChars -= joined.length;
+    }
+    return curated;
+  }
+
+  bool _isNoteWorthyImageTextLine(String line) {
+    if (_looksLikeNoiseImageTextLine(line)) {
+      return false;
+    }
+    if (_isStructuredImageEvidenceLine(line)) {
+      return true;
+    }
+    final words = _tokenizeMeaningfulWords(line);
+    return line.length >= 14 && words.length >= 2;
+  }
+
+  bool _isStructuredImageEvidenceLine(String line) {
+    if (_imageEvidenceDateOrTimePattern.hasMatch(line)) {
+      return true;
+    }
+    final normalized = _normalize(line);
+    return _imageEvidenceKeywords.any(normalized.contains);
+  }
+
+  bool _looksLikeNoiseImageTextLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) {
+      return true;
+    }
+    final alphaNumericChars = RegExp(
+      r'[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF\u0600-\u06FF]',
+    ).allMatches(trimmed).length;
+    if (alphaNumericChars == 0) {
+      return true;
+    }
+    return trimmed.length >= 4 && alphaNumericChars * 2 < trimmed.length;
   }
 
   List<ExtractedNotePhotoText> _distinctImageTextContext({

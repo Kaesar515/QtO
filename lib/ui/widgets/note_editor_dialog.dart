@@ -348,6 +348,7 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
             ),
             AppDialogShell(
               title: _dialogTitle(context),
+              showTitle: false,
               icon: Icons.edit_note_rounded,
               maxWidth: 760,
               maxHeight: 560,

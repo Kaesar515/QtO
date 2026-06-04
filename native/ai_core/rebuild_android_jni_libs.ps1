@@ -2,6 +2,7 @@ param(
     [string[]]$Abi = @("arm64-v8a", "x86_64"),
     [switch]$Incremental,
     [switch]$EnableLiteRtLm,
+    [switch]$DisableHexagon,
     [string]$LiteRtLmRoot = ""
 )
 
@@ -87,6 +88,9 @@ foreach ($abiName in $Abi) {
         if (-not [string]::IsNullOrWhiteSpace($LiteRtLmRoot)) {
             $args += @("-LiteRtLmRoot", $LiteRtLmRoot)
         }
+    }
+    if ($DisableHexagon) {
+        $args += "-DisableHexagon"
     }
 
     Write-Host ""

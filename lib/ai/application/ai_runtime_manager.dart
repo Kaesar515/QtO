@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
@@ -71,6 +72,8 @@ const _runtimeUnloadOperation = 'runtime.unload_ai';
 const _runtimeNoteOperation = 'runtime.process_note';
 const _runtimeChatOperation = 'runtime.process_chat';
 const _runtimeChatStreamOperation = 'runtime.process_chat_stream';
+const _runtimeVisionProbeOperation = 'runtime.vision_probe';
+const _runtimeNoteVisionProbeOperation = 'runtime.note_vision_probe';
 const _defaultStartupMaintenanceInitialDelay = Duration(seconds: 12);
 const _defaultStartupMaintenancePollDelay = Duration(seconds: 3);
 const _defaultStartupMaintenanceInteractionQuietPeriod = Duration(seconds: 10);
@@ -79,6 +82,12 @@ const _managedDownloadPollInterval = Duration(seconds: 1);
 const _isFlutterTestEnvironment = bool.fromEnvironment('FLUTTER_TEST');
 final _isLikelyFlutterTestProcess = _isFlutterTestEnvironment ||
     Platform.environment.containsKey('FLUTTER_TEST');
+const _visionProbeAssetPath = 'assets/logo/qto_logo_icon_on_black_compact.png';
+const _visionProbeFileName = 'vision_probe.png';
+const _visionProbePrompt =
+    'Answer with exactly one word: brain, house, tree, or car. What is the main icon category in this image?';
+const _visionProbeExpectedAnswer = 'brain';
+const _noteVisionProbeTitle = 'Vision Probe Note';
 
 class AiThermalBlockedException implements Exception {
   const AiThermalBlockedException({
@@ -99,6 +108,26 @@ class AiThermalBlockedException implements Exception {
         blockedUntil == null ? '' : ' until ${blockedUntil!.toIso8601String()}';
     return 'AiThermalBlockedException: $message$until';
   }
+}
+
+class AiRuntimeVisionProbeResult {
+  const AiRuntimeVisionProbeResult({
+    required this.passed,
+    required this.runtimeProfile,
+    required this.selectedBackend,
+    this.selectedRuntimeExecutor,
+    this.failureClass,
+    this.failureReason,
+    this.responsePreview,
+  });
+
+  final bool passed;
+  final String runtimeProfile;
+  final AiBackendType selectedBackend;
+  final String? selectedRuntimeExecutor;
+  final String? failureClass;
+  final String? failureReason;
+  final String? responsePreview;
 }
 
 enum AiAndroidGpuFamily { unknown, adreno, xclipse, mali, powervr, other }
@@ -1617,7 +1646,7 @@ final currentAiModelLabelProvider = Provider<String>((ref) {
 });
 
 final aiRuntimeSelectionProvider =
-    StreamProvider.autoDispose<AiRuntimeSelectionRecord?>((ref) async* {
+    StreamProvider<AiRuntimeSelectionRecord?>((ref) async* {
   final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
   if (activeModel == null) {
     yield null;
@@ -1776,8 +1805,81 @@ final aiRuntimeAndroidBackendPlanProvider =
   return ref.watch(aiRuntimeManagerProvider).describeActiveAndroidBackendPlan();
 });
 
+final aiRuntimeVisionProbeProvider =
+    StreamProvider.autoDispose<AiVisionProbeRecord?>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield null;
+    return;
+  }
+  final selection = await ref.watch(aiRuntimeSelectionProvider.future);
+  if (selection == null) {
+    yield null;
+    return;
+  }
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  final runtimeProfile = manager.visionProbeRuntimeProfileForSelection(
+    activeModel: activeModel,
+    selection: selection,
+  );
+  final selectedBackend = manager.visionProbeBackendForSelection(
+    activeModel: activeModel,
+    selection: selection,
+  );
+  if (runtimeProfile == null || selectedBackend == null) {
+    yield null;
+    return;
+  }
+  yield* ref.watch(aiRuntimeRepositoryProvider).watchLatestVisionProbe(
+        deviceKey: manager.deviceKey,
+        modelId: activeModel.modelId,
+        runtimeCompatibilityVersion: activeModel.runtimeCompatibilityVersion,
+        selectedBackend: selectedBackend,
+        runtimeProfile: runtimeProfile,
+      );
+});
+
+final aiRuntimeNoteVisionProbeProvider =
+    StreamProvider.autoDispose<AiVisionProbeRecord?>((ref) async* {
+  final activeModel = await ref.watch(aiRuntimeActiveModelProvider.future);
+  if (activeModel == null) {
+    yield null;
+    return;
+  }
+  final selection = await ref.watch(aiRuntimeSelectionProvider.future);
+  if (selection == null) {
+    yield null;
+    return;
+  }
+  final manager = ref.watch(aiRuntimeManagerProvider);
+  final runtimeProfile = manager.noteVisionProbeRuntimeProfileForSelection(
+    activeModel: activeModel,
+    selection: selection,
+  );
+  final selectedBackend = manager.visionProbeBackendForSelection(
+    activeModel: activeModel,
+    selection: selection,
+  );
+  if (runtimeProfile == null || selectedBackend == null) {
+    yield null;
+    return;
+  }
+  yield* ref.watch(aiRuntimeRepositoryProvider).watchLatestNoteVisionProbe(
+        deviceKey: manager.deviceKey,
+        modelId: activeModel.modelId,
+        runtimeCompatibilityVersion: activeModel.runtimeCompatibilityVersion,
+        selectedBackend: selectedBackend,
+        runtimeProfile: runtimeProfile,
+      );
+});
+
 final aiRuntimeCapabilitiesProvider = Provider<AiRuntimeCapabilities>((ref) {
-  return ref.watch(aiRuntimeManagerProvider).runtimeCapabilities();
+  final probeAsync = ref.watch(aiRuntimeVisionProbeProvider);
+  final noteProbeAsync = ref.watch(aiRuntimeNoteVisionProbeProvider);
+  return ref.watch(aiRuntimeManagerProvider).runtimeCapabilities(
+        visionProbePassedOverride: probeAsync.valueOrNull?.passed,
+        noteVisionProbePassedOverride: noteProbeAsync.valueOrNull?.passed,
+      );
 });
 
 final aiRuntimeWorkStatusProvider =
@@ -1821,6 +1923,7 @@ class AiRuntimeManager
     AiThermalGuard? thermalGuard,
     AiRuntimeEngine? backgroundOrchestrator,
     Future<String?> Function(AiManagedModel model)? manualLocalModelDetector,
+    Future<AiMultimodalRequest> Function()? visionProbeRequestBuilderOverride,
     Future<bool> Function(String filePath, int expectedSize)?
         modelFileMatcherOverride,
     Map<String, Object?>? nativeRuntimeInfoOverride,
@@ -1845,6 +1948,8 @@ class AiRuntimeManager
         _readThermalOverrideEnabled =
             readThermalOverrideEnabled ?? (() => false),
         _manualLocalModelDetector = manualLocalModelDetector,
+        _visionProbeRequestBuilder = visionProbeRequestBuilderOverride ??
+            _buildDefaultVisionProbeRequest,
         _modelFileMatcherOverride = modelFileMatcherOverride,
         _nativeRuntimeInfo = Map<String, Object?>.unmodifiable(
           nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
@@ -1880,6 +1985,7 @@ class AiRuntimeManager
   final bool Function() _readThermalOverrideEnabled;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
+  final Future<AiMultimodalRequest> Function() _visionProbeRequestBuilder;
   final Future<bool> Function(String filePath, int expectedSize)?
       _modelFileMatcherOverride;
   final Map<String, Object?> _nativeRuntimeInfo;
@@ -1985,8 +2091,58 @@ class AiRuntimeManager
     return _nativeRuntimeInfo;
   }
 
-  AiRuntimeCapabilities runtimeCapabilities() {
-    return deriveAiRuntimeCapabilities(_nativeRuntimeInfo);
+  AiRuntimeCapabilities runtimeCapabilities({
+    bool? visionProbePassedOverride,
+    bool? noteVisionProbePassedOverride,
+  }) {
+    return deriveAiRuntimeCapabilities(
+      _nativeRuntimeInfo,
+      visionProbePassedOverride: visionProbePassedOverride,
+      noteVisionProbePassedOverride: noteVisionProbePassedOverride,
+    );
+  }
+
+  AiBackendType? visionProbeBackendForSelection({
+    required AiManagedModel activeModel,
+    required AiRuntimeSelectionRecord selection,
+  }) {
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      return null;
+    }
+    return effectiveSelectedBackendForCurrentRuntime(
+      modelId: activeModel.modelId,
+      selection: selection,
+      currentProfileCount: 0,
+      nativeRuntimeInfo: _nativeRuntimeInfo,
+    );
+  }
+
+  String? visionProbeRuntimeProfileForSelection({
+    required AiManagedModel activeModel,
+    required AiRuntimeSelectionRecord selection,
+  }) {
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      return null;
+    }
+    return _buildRuntimeProfileForRequest(
+      baseProfile: _standardRuntimeProfile,
+      modelFileName: activeModel.modelFileName,
+      selection: selection,
+    );
+  }
+
+  String? noteVisionProbeRuntimeProfileForSelection({
+    required AiManagedModel activeModel,
+    required AiRuntimeSelectionRecord selection,
+  }) {
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      return null;
+    }
+    return _buildRuntimeProfileForRequest(
+      baseProfile: _backgroundLowImpactRuntimeProfile,
+      modelFileName: activeModel.modelFileName,
+      selection: selection,
+    );
   }
 
   Map<String, Object?> currentPerformanceDiagnostics() {
@@ -2032,6 +2188,323 @@ class AiRuntimeManager
       'hiddenBackgroundDrainActive': _hiddenBackgroundDrainActive,
       'hiddenBackgroundDrainReason': _hiddenBackgroundDrainReason,
     };
+  }
+
+  Future<AiRuntimeVisionProbeResult> runVisionProbeForActiveModel() async {
+    final activeModel = await repository.getActiveModel();
+    if (activeModel == null) {
+      throw StateError('No active AI model is selected.');
+    }
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      throw StateError(
+        'Vision check is available only for LiteRT-LM models in this build.',
+      );
+    }
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final runtimeProfile = visionProbeRuntimeProfileForSelection(
+      activeModel: activeModel,
+      selection: selection,
+    );
+    final selectedBackend = visionProbeBackendForSelection(
+      activeModel: activeModel,
+      selection: selection,
+    );
+    if (runtimeProfile == null || selectedBackend == null) {
+      throw StateError(
+          'Vision check could not resolve the active LiteRT route.');
+    }
+    final selectedRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+      selection.selectedRuntimeExecutor,
+    );
+    final request = await _visionProbeRequestBuilder();
+    if (!request.hasImages) {
+      throw StateError('Vision check requires at least one probe image.');
+    }
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: selectedBackend,
+      eventType: 'vision_probe_started',
+      details: jsonEncode(<String, Object?>{
+        'runtimeCompatibilityVersion': activeModel.runtimeCompatibilityVersion,
+        'selectedBackend': selectedBackend.value,
+        'selectedRuntimeExecutor': selectedRuntimeExecutor,
+        'runtimeProfile': runtimeProfile,
+      }),
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'vision_probe_started',
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'imageCount': request.images.length,
+        },
+      ),
+    );
+
+    final responseBuffer = StringBuffer();
+    String? failureClass;
+    String? failureReason;
+    var passed = false;
+    try {
+      await _withDangerousOperationMarker<void>(
+        operation: _runtimeVisionProbeOperation,
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'imageCount': request.images.length,
+        },
+        run: () async {
+          await for (final chunk in processMultimodalChatStream(
+            request,
+            modelFileName: activeModel.modelFileName,
+            backendType: selectedBackend,
+            runtimeProfileOverride: runtimeProfile,
+          )) {
+            responseBuffer.write(chunk);
+          }
+        },
+      );
+      final response = responseBuffer.toString().trim();
+      if (response.isEmpty) {
+        failureClass = 'empty_response';
+        failureReason = 'Vision probe returned an empty reply.';
+      } else if (_visionProbeReplyMatches(response)) {
+        passed = true;
+      } else {
+        failureClass = 'answer_mismatch';
+        failureReason = 'Vision probe reply did not match the expected answer.';
+      }
+    } catch (error, stackTrace) {
+      failureClass = _classifyVisionProbeError('$error');
+      failureReason = '$error';
+      unawaited(
+        _diagnostics.logError(
+          scope: 'ai.runtime',
+          event: 'vision_probe_failed',
+          error: error,
+          stackTrace: stackTrace,
+          data: <String, Object?>{
+            'modelId': activeModel.modelId,
+            'selectedBackend': selectedBackend.value,
+            'selectedRuntimeExecutor': selectedRuntimeExecutor,
+            'runtimeProfile': runtimeProfile,
+          },
+        ),
+      );
+    }
+
+    final responsePreview = _truncateVisionProbeResponse(
+      responseBuffer.toString(),
+    );
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: selectedBackend,
+      eventType: passed ? 'vision_probe_passed' : 'vision_probe_failed',
+      details: jsonEncode(<String, Object?>{
+        'runtimeCompatibilityVersion': activeModel.runtimeCompatibilityVersion,
+        'selectedBackend': selectedBackend.value,
+        'selectedRuntimeExecutor': selectedRuntimeExecutor,
+        'runtimeProfile': runtimeProfile,
+        'passed': passed,
+        'failureClass': failureClass,
+        'responsePreview': responsePreview,
+      }),
+      failureReason: failureReason,
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: passed ? 'vision_probe_passed' : 'vision_probe_failed',
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'passed': passed,
+          'failureClass': failureClass,
+          'responsePreview': responsePreview,
+        },
+      ),
+    );
+
+    return AiRuntimeVisionProbeResult(
+      passed: passed,
+      runtimeProfile: runtimeProfile,
+      selectedBackend: selectedBackend,
+      selectedRuntimeExecutor: selectedRuntimeExecutor,
+      failureClass: failureClass,
+      failureReason: failureReason,
+      responsePreview: responsePreview,
+    );
+  }
+
+  Future<AiRuntimeVisionProbeResult> runNoteVisionProbeForActiveModel() async {
+    final activeModel = await repository.getActiveModel();
+    if (activeModel == null) {
+      throw StateError('No active AI model is selected.');
+    }
+    if (!_isLiteRtModelId(activeModel.modelId)) {
+      throw StateError(
+        'Note image check is available only for LiteRT-LM models in this build.',
+      );
+    }
+    final selection = await _getOrCreateSelection(activeModel.modelId);
+    final runtimeProfile = noteVisionProbeRuntimeProfileForSelection(
+      activeModel: activeModel,
+      selection: selection,
+    );
+    final selectedBackend = visionProbeBackendForSelection(
+      activeModel: activeModel,
+      selection: selection,
+    );
+    if (runtimeProfile == null || selectedBackend == null) {
+      throw StateError(
+        'Note image check could not resolve the active LiteRT route.',
+      );
+    }
+    final selectedRuntimeExecutor = normalizeLiteRtRuntimeExecutor(
+      selection.selectedRuntimeExecutor,
+    );
+    final request = await _visionProbeRequestBuilder();
+    if (!request.hasImages) {
+      throw StateError('Note image check requires at least one probe image.');
+    }
+    final multimodalRequest = AiMultimodalRequest(
+      textPayload: _buildNoteVisionProbePayload(),
+      images: request.images,
+    );
+
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: selectedBackend,
+      eventType: 'note_vision_probe_started',
+      details: jsonEncode(<String, Object?>{
+        'runtimeCompatibilityVersion': activeModel.runtimeCompatibilityVersion,
+        'selectedBackend': selectedBackend.value,
+        'selectedRuntimeExecutor': selectedRuntimeExecutor,
+        'runtimeProfile': runtimeProfile,
+      }),
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'note_vision_probe_started',
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'imageCount': multimodalRequest.images.length,
+        },
+      ),
+    );
+
+    AiProcessResult? result;
+    String? failureClass;
+    String? failureReason;
+    var passed = false;
+    try {
+      result = await _withDangerousOperationMarker<AiProcessResult>(
+        operation: _runtimeNoteVisionProbeOperation,
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'imageCount': multimodalRequest.images.length,
+        },
+        run: () => processMultimodalNote(
+          multimodalRequest,
+          modelFileName: activeModel.modelFileName,
+          backendType: selectedBackend,
+          runtimeProfileOverride: runtimeProfile,
+        ),
+      );
+      if (!result.isSuccess) {
+        failureClass = _classifyNoteVisionProbeFailure(result);
+        failureReason = result.error ??
+            'Note image check did not return a valid note result.';
+      } else if (_noteVisionProbeReplyMatches(result.refinedText ?? '')) {
+        passed = true;
+      } else {
+        failureClass = 'answer_mismatch';
+        failureReason =
+            'Note image check returned a valid note result, but it did not reflect the expected visual content.';
+      }
+    } catch (error, stackTrace) {
+      failureClass = _classifyVisionProbeError('$error');
+      failureReason = '$error';
+      unawaited(
+        _diagnostics.logError(
+          scope: 'ai.runtime',
+          event: 'note_vision_probe_failed',
+          error: error,
+          stackTrace: stackTrace,
+          data: <String, Object?>{
+            'modelId': activeModel.modelId,
+            'selectedBackend': selectedBackend.value,
+            'selectedRuntimeExecutor': selectedRuntimeExecutor,
+            'runtimeProfile': runtimeProfile,
+          },
+        ),
+      );
+    }
+
+    final responsePreview = _truncateVisionProbeResponse(
+      result?.refinedText ?? result?.rawResponse ?? '',
+    );
+    await repository.recordEvent(
+      deviceKey: deviceKey,
+      modelId: activeModel.modelId,
+      backendType: selectedBackend,
+      eventType:
+          passed ? 'note_vision_probe_passed' : 'note_vision_probe_failed',
+      details: jsonEncode(<String, Object?>{
+        'runtimeCompatibilityVersion': activeModel.runtimeCompatibilityVersion,
+        'selectedBackend': selectedBackend.value,
+        'selectedRuntimeExecutor': selectedRuntimeExecutor,
+        'runtimeProfile': runtimeProfile,
+        'passed': passed,
+        'failureClass': failureClass,
+        'responsePreview': responsePreview,
+      }),
+      failureReason: failureReason,
+    );
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: passed ? 'note_vision_probe_passed' : 'note_vision_probe_failed',
+        data: <String, Object?>{
+          'modelId': activeModel.modelId,
+          'selectedBackend': selectedBackend.value,
+          'selectedRuntimeExecutor': selectedRuntimeExecutor,
+          'runtimeProfile': runtimeProfile,
+          'passed': passed,
+          'failureClass': failureClass,
+          'responsePreview': responsePreview,
+        },
+      ),
+    );
+
+    return AiRuntimeVisionProbeResult(
+      passed: passed,
+      runtimeProfile: runtimeProfile,
+      selectedBackend: selectedBackend,
+      selectedRuntimeExecutor: selectedRuntimeExecutor,
+      failureClass: failureClass,
+      failureReason: failureReason,
+      responsePreview: responsePreview,
+    );
   }
 
   AiBackgroundPauseHandle pauseBackgroundRefinement(String reason) {
@@ -2488,6 +2961,12 @@ class AiRuntimeManager
 
   void recordUserInteraction({required String reason}) {
     _lastUserInteractionAt = DateTime.now();
+    if (_hiddenBackgroundDrainActive &&
+        _hiddenBackgroundDrainReason == 'app_hidden') {
+      unawaited(
+        setHiddenBackgroundDrainActive(false, 'foreground:$reason'),
+      );
+    }
     unawaited(
       _diagnostics.logEvent(
         scope: 'ai.runtime',
@@ -4462,6 +4941,22 @@ class AiRuntimeManager
     if (!_hiddenBackgroundDrainActive) {
       return;
     }
+    if (_hiddenBackgroundDrainReason == 'app_hidden' &&
+        _activeBackgroundInferenceCount == 0) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'hidden_background_drain_stale_state_cleared',
+          data: <String, Object?>{
+            'actionLabel': actionLabel,
+            'reason': _hiddenBackgroundDrainReason,
+          },
+        ),
+      );
+      _hiddenBackgroundDrainActive = false;
+      _hiddenBackgroundDrainReason = null;
+      return;
+    }
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.runtime',
@@ -5822,7 +6317,8 @@ class AiRuntimeManager
   Future<bool> _recoverCompletedManagedDownloadFromStaging(
     AiManagedModel model,
   ) async {
-    final existingFinalPath = await _expectedLocalModelPath(model.modelFileName);
+    final existingFinalPath =
+        await _expectedLocalModelPath(model.modelFileName);
     if (await _matchesExpectedModelFile(
       existingFinalPath,
       model.expectedSizeBytes,
@@ -8903,6 +9399,101 @@ class AiRuntimeManager
       return true;
     }
     return !_workScheduler.isParallelSupported;
+  }
+
+  static Future<AiMultimodalRequest> _buildDefaultVisionProbeRequest() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final probeDir = Directory(p.join(supportDir.path, 'ai', 'probes'));
+    await probeDir.create(recursive: true);
+    final probePath = p.join(probeDir.path, _visionProbeFileName);
+    final probeFile = File(probePath);
+    if (!await probeFile.exists()) {
+      final assetBytes = await rootBundle.load(_visionProbeAssetPath);
+      await probeFile.writeAsBytes(
+        assetBytes.buffer.asUint8List(),
+        flush: true,
+      );
+    }
+    return AiMultimodalRequest(
+      textPayload: _visionProbePrompt,
+      images: <AiImageInput>[
+        AiImageInput(
+          path: probePath,
+          bytes: await probeFile.readAsBytes(),
+          mimeType: 'image/png',
+          width: 0,
+          height: 0,
+        ),
+      ],
+    );
+  }
+
+  String _buildNoteVisionProbePayload() {
+    return jsonEncode(<String, Object?>{
+      'operation_mode': 'refine_only_note',
+      'command_intent': 'none',
+      'note_intent_class': 'passive_note',
+      'note_source_mode': 'image_only',
+      'requested_title': _noteVisionProbeTitle,
+      'prompt_version': aiPromptVersion,
+      'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+      'now_iso': DateTime.now().toIso8601String(),
+      'input_text':
+          'Write one compact note sentence that names only the main icon category visible in the image.',
+    });
+  }
+
+  bool _visionProbeReplyMatches(String response) {
+    final normalized = response.trim().toLowerCase();
+    if (normalized == _visionProbeExpectedAnswer) {
+      return true;
+    }
+    return normalized.startsWith('$_visionProbeExpectedAnswer ');
+  }
+
+  bool _noteVisionProbeReplyMatches(String response) {
+    final normalized = response.trim().toLowerCase();
+    return normalized.contains(_visionProbeExpectedAnswer);
+  }
+
+  String _classifyVisionProbeError(String rawError) {
+    final normalized = rawError.toLowerCase();
+    if (normalized.contains('code 13') ||
+        normalized.contains('code=13') ||
+        normalized.contains('generate_content')) {
+      return 'generate_content_failed';
+    }
+    if (normalized.contains('code 12') || normalized.contains('code=12')) {
+      return 'image_schema_rejected';
+    }
+    if (normalized.contains('multimodal') ||
+        normalized.contains('image') ||
+        normalized.contains('vision')) {
+      return 'multimodal_runtime_error';
+    }
+    return 'runtime_error';
+  }
+
+  String _classifyNoteVisionProbeFailure(AiProcessResult result) {
+    if (result.stage == 'parse') {
+      return 'parse_failure';
+    }
+    final error = result.error;
+    if (error == null || error.trim().isEmpty) {
+      return 'invalid_note_result';
+    }
+    return _classifyVisionProbeError(error);
+  }
+
+  String? _truncateVisionProbeResponse(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    if (trimmed.length <= 80) {
+      return trimmed;
+    }
+    return '${trimmed.substring(0, 80)}...';
   }
 
   void _armNoteIdleReleaseIfNeeded({required String reason}) {

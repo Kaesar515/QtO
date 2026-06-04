@@ -10,6 +10,7 @@ class AppDialogShell extends StatelessWidget {
     required this.title,
     required this.child,
     this.icon,
+    this.showTitle = true,
     this.actions = const <Widget>[],
     this.maxWidth = 960,
     this.maxHeight = 720,
@@ -19,6 +20,7 @@ class AppDialogShell extends StatelessWidget {
 
   final String title;
   final IconData? icon;
+  final bool showTitle;
   final List<Widget> actions;
   final Widget child;
   final double maxWidth;
@@ -73,15 +75,18 @@ class AppDialogShell extends StatelessWidget {
                       Icon(icon, color: AppTheme.primary, size: 24),
                       const SizedBox(width: 12),
                     ],
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          letterSpacing: 2,
-                          fontWeight: FontWeight.w700,
+                    if (showTitle)
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            letterSpacing: 2,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                    ),
+                      )
+                    else
+                      const Spacer(),
                     ...actions,
                   ],
                 ),

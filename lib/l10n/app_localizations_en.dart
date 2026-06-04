@@ -238,6 +238,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Load AI to continue pending work.';
 
   @override
+  String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
+      'Background AI notes are waiting. Chat can still load AI when you send.';
+
+  @override
   String get aiInboxSectionActivityTitle => 'AI Activity';
 
   @override

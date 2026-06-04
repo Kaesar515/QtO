@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -19,6 +20,7 @@ import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
+import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
@@ -1773,6 +1775,54 @@ void main() {
     });
 
     test(
+        'app resume clears stale hidden drain state before a manual load action',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_hidden_drain_resume_recovery_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 5, 5, 12),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+
+      await manager.setHiddenBackgroundDrainActive(true, 'app_hidden');
+      manager.recordUserInteraction(reason: 'app_resumed');
+      await manager.loadRuntimeNow();
+
+      expect(
+        manager.currentPerformanceDiagnostics()['hiddenBackgroundDrainActive'],
+        isFalse,
+      );
+      expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
+    });
+
+    test(
         'currentPerformanceDiagnostics exposes note attribution fields at rest',
         () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -2824,6 +2874,89 @@ void main() {
       addTearDown(manager.dispose);
 
       await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.downloadTaskId, isNull);
+      expect(model.installedPath, finalFile.path);
+    });
+
+    test(
+        'initialize recovers an already promoted final file before waiting for download',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_initialize_promoted_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final expectedDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}models',
+      )..createSync(recursive: true);
+      final finalFile = File(
+        '${expectedDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      final writer = await finalFile.open(mode: FileMode.writeOnly);
+      try {
+        await writer.truncate(4096);
+        await writer.flush();
+      } finally {
+        await writer.close();
+      }
+
+      final missingStagedPath =
+          '${tempDir.path}${Platform.pathSeparator}managed_models${Platform.pathSeparator}gemma-4-E2B-it.litertlm.download';
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.downloading,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(4096),
+        downloadTotalBytes: const Value(4096),
+        downloadTaskId: const Value(41),
+        downloadStagingPath: Value(missingStagedPath),
+        downloadStatusDetail: const Value('download_complete'),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      await (db.update(db.aiModelLibrary)
+            ..where((t) => t.modelId.equals('gemma-4-e2b-it-litert-lm')))
+          .write(
+        const AiModelLibraryCompanion(
+          expectedSizeBytes: Value(4096),
+        ),
+      );
+
+      final bridge = _FakeAndroidManagedModelDownloadBridge(
+        queryResult: AndroidManagedModelDownloadStatus(
+          state: AndroidManagedModelDownloadState.successful,
+          downloadedBytes: 4096,
+          totalBytes: 4096,
+          localPath: missingStagedPath,
+        ),
+      );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine()..localModelAvailable = true,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        androidManagedModelDownloadBridge: bridge,
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      addTearDown(manager.dispose);
+
+      await manager.initialize();
 
       final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(model, isNotNull);
@@ -4935,6 +5068,101 @@ void main() {
   });
 
   group('AiRuntimeRepository note route policy', () {
+    test('reads the latest matching persisted vision probe record', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.recordEvent(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        backendType: AiBackendType.androidLiteRtLm,
+        eventType: 'vision_probe_failed',
+        details: jsonEncode(<String, Object?>{
+          'runtimeCompatibilityVersion': aiRuntimeCompatibilityVersion,
+          'selectedBackend': AiBackendType.androidLiteRtLm.value,
+          'selectedRuntimeExecutor': 'cpu',
+          'runtimeProfile': 'standard;litert_executor=cpu',
+          'passed': false,
+          'failureClass': 'answer_mismatch',
+        }),
+      );
+      await repository.recordEvent(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        backendType: AiBackendType.androidLiteRtLm,
+        eventType: 'vision_probe_passed',
+        details: jsonEncode(<String, Object?>{
+          'runtimeCompatibilityVersion': aiRuntimeCompatibilityVersion,
+          'selectedBackend': AiBackendType.androidLiteRtLm.value,
+          'selectedRuntimeExecutor': 'gpu',
+          'runtimeProfile': 'standard;litert_executor=gpu',
+          'passed': true,
+        }),
+      );
+
+      final probe = await repository.getLatestVisionProbe(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        runtimeProfile: 'standard;litert_executor=gpu',
+      );
+
+      expect(probe, isNotNull);
+      expect(probe!.passed, isTrue);
+      expect(probe.selectedRuntimeExecutor, 'gpu');
+      expect(probe.runtimeProfile, 'standard;litert_executor=gpu');
+    });
+
+    test('reads the latest matching persisted note vision probe record',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+
+      await repository.recordEvent(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        backendType: AiBackendType.androidLiteRtLm,
+        eventType: 'note_vision_probe_failed',
+        details: jsonEncode(<String, Object?>{
+          'runtimeCompatibilityVersion': aiRuntimeCompatibilityVersion,
+          'selectedBackend': AiBackendType.androidLiteRtLm.value,
+          'selectedRuntimeExecutor': 'cpu',
+          'runtimeProfile': 'background_low_impact;litert_executor=cpu',
+          'passed': false,
+          'failureClass': 'parse_failure',
+        }),
+      );
+      await repository.recordEvent(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        backendType: AiBackendType.androidLiteRtLm,
+        eventType: 'note_vision_probe_passed',
+        details: jsonEncode(<String, Object?>{
+          'runtimeCompatibilityVersion': aiRuntimeCompatibilityVersion,
+          'selectedBackend': AiBackendType.androidLiteRtLm.value,
+          'selectedRuntimeExecutor': 'gpu',
+          'runtimeProfile': 'background_low_impact;litert_executor=cpu',
+          'passed': true,
+        }),
+      );
+
+      final probe = await repository.getLatestNoteVisionProbe(
+        deviceKey: 'device',
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        runtimeProfile: 'background_low_impact;litert_executor=cpu',
+      );
+
+      expect(probe, isNotNull);
+      expect(probe!.passed, isTrue);
+      expect(probe.selectedRuntimeExecutor, 'gpu');
+      expect(probe.runtimeProfile, 'background_low_impact;litert_executor=cpu');
+    });
+
     test('keeps chat selection while a note route override is persisted',
         () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -5137,6 +5365,171 @@ void main() {
       expect(after!.modelId, before!.modelId);
     });
   });
+
+  group('AiRuntimeManager vision probe', () {
+    test('runVisionProbeForActiveModel persists a matching passing probe',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_vision_probe_pass_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 6, 1, 23),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..multimodalChatChunks.add('brain');
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+          'supportsMultimodalSymbols': true,
+          'visionProbePassed': false,
+        },
+        isAndroidRuntimeOverride: true,
+        visionProbeRequestBuilderOverride: _visionProbeRequestForTesting,
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[AiBackendType.androidLiteRtLm],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+        selectedRuntimeExecutor: AiLiteRtExecutorPreference.gpu,
+      );
+
+      final result = await manager.runVisionProbeForActiveModel();
+      final persisted = await repository.getLatestVisionProbe(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        runtimeProfile: 'standard;litert_executor=gpu',
+      );
+
+      expect(result.passed, isTrue);
+      expect(result.failureClass, isNull);
+      expect(engine.lastMultimodalChatRequest, isNotNull);
+      expect(engine.lastMultimodalChatRequest!.images, hasLength(1));
+      expect(engine.lastProcessMultimodalChatRuntimeProfile,
+          'standard;litert_executor=gpu');
+      expect(persisted, isNotNull);
+      expect(persisted!.passed, isTrue);
+      expect(persisted.selectedRuntimeExecutor, 'gpu');
+      expect(persisted.runtimeProfile, 'standard;litert_executor=gpu');
+    });
+
+    test('runNoteVisionProbeForActiveModel persists a matching passing probe',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_litert_note_vision_probe_pass_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 6, 1, 23),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..processNoteResult = AiProcessResult.success(
+          refinedText: 'Brain icon on a dark background.',
+          refinedTitle: 'Vision Probe Note',
+        );
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+          'supportsMultimodalSymbols': true,
+          'visionProbePassed': false,
+        },
+        isAndroidRuntimeOverride: true,
+        visionProbeRequestBuilderOverride: _visionProbeRequestForTesting,
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[AiBackendType.androidLiteRtLm],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+        selectedRuntimeExecutor: AiLiteRtExecutorPreference.gpu,
+      );
+
+      final result = await manager.runNoteVisionProbeForActiveModel();
+      final persisted = await repository.getLatestNoteVisionProbe(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        runtimeCompatibilityVersion: aiRuntimeCompatibilityVersion,
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        runtimeProfile: 'background_low_impact;litert_executor=cpu',
+      );
+
+      expect(result.passed, isTrue);
+      expect(result.failureClass, isNull);
+      expect(engine.multimodalNoteCallCount, greaterThanOrEqualTo(1));
+      expect(engine.lastMultimodalNoteRequest, isNotNull);
+      expect(engine.lastMultimodalNoteRequest!.images, hasLength(1));
+      final payload = jsonDecode(engine.lastMultimodalNoteRequest!.textPayload)
+          as Map<String, dynamic>;
+      expect(payload['note_intent_class'], 'passive_note');
+      expect(payload['note_source_mode'], 'image_only');
+      expect(
+        payload['input_text'],
+        contains('main icon category'),
+      );
+      expect(
+        engine.lastProcessMultimodalNoteRuntimeProfile,
+        'background_low_impact;litert_executor=cpu',
+      );
+      expect(persisted, isNotNull);
+      expect(persisted!.passed, isTrue);
+      expect(persisted.selectedRuntimeExecutor, 'gpu');
+      expect(
+        persisted.runtimeProfile,
+        'background_low_impact;litert_executor=cpu',
+      );
+    });
+  });
 }
 
 AiRuntimeSelectionRecord _runtimeSelection({
@@ -5228,6 +5621,10 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   String? lastProcessNoteRuntimeProfile;
   AiBackendType? lastProcessChatStreamBackendType;
   String? lastProcessChatStreamModelFileName;
+  AiMultimodalRequest? lastMultimodalChatRequest;
+  AiMultimodalRequest? lastMultimodalNoteRequest;
+  String? lastProcessMultimodalChatRuntimeProfile;
+  String? lastProcessMultimodalNoteRuntimeProfile;
   AiBackendType? lastWarmBackendType;
   String? lastWarmModelFileName;
   AiBackendType? lastProbeBackendType;
@@ -5243,9 +5640,12 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
   Object? processChatError;
   final Map<AiBackendType?, Object?> processChatErrorByBackend =
       <AiBackendType?, Object?>{};
+  Object? processMultimodalChatError;
   Object? processNoteError;
   AiProcessResult? processNoteResult;
   final List<AiProcessResult> processNoteResults = <AiProcessResult>[];
+  final List<String> multimodalChatChunks = <String>[];
+  int multimodalNoteCallCount = 0;
 
   @override
   Future<String> ensureModelIsLocal(String modelFileName) async {
@@ -5310,13 +5710,25 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     String? modelFileName,
     AiBackendType? backendType,
     String? runtimeProfileOverride,
-  }) {
-    return processChatStream(
-      request.textPayload,
-      modelFileName: modelFileName,
-      backendType: backendType,
-      runtimeProfileOverride: runtimeProfileOverride,
-    );
+  }) async* {
+    lastMultimodalChatRequest = request;
+    lastProcessMultimodalChatRuntimeProfile = runtimeProfileOverride;
+    final error = processMultimodalChatError;
+    if (error != null) {
+      throw error;
+    }
+    if (multimodalChatChunks.isEmpty) {
+      yield* processChatStream(
+        request.textPayload,
+        modelFileName: modelFileName,
+        backendType: backendType,
+        runtimeProfileOverride: runtimeProfileOverride,
+      );
+      return;
+    }
+    for (final chunk in multimodalChatChunks) {
+      yield chunk;
+    }
   }
 
   @override
@@ -5353,6 +5765,9 @@ class _RetryingLocalModelEngine implements AiRuntimeEngine {
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) {
+    multimodalNoteCallCount++;
+    lastMultimodalNoteRequest = request;
+    lastProcessMultimodalNoteRuntimeProfile = runtimeProfileOverride;
     return processNote(
       request.textPayload,
       fallbackCommandIntent: fallbackCommandIntent,
@@ -5599,4 +6014,20 @@ class _FakePathProviderPlatform extends PathProviderPlatform {
 
   @override
   Future<String?> getApplicationSupportPath() async => path;
+}
+
+Future<AiMultimodalRequest> _visionProbeRequestForTesting() async {
+  return AiMultimodalRequest(
+    textPayload:
+        'Answer with exactly one word: brain, house, tree, or car. What is the main icon category in this image?',
+    images: <AiImageInput>[
+      AiImageInput(
+        path: '/tmp/vision_probe.png',
+        bytes: Uint8List.fromList(const <int>[137, 80, 78, 71]),
+        mimeType: 'image/png',
+        width: 96,
+        height: 96,
+      ),
+    ],
+  );
 }

@@ -1,1 +1,1 @@
-const aiPromptVersion = 'mindflow-v9-output-invariants';
+const aiPromptVersion = 'mindflow-v10-note-image-evidence';

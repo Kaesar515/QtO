@@ -2,19 +2,31 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
+import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
+import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
+import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
+import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_status.dart';
+import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
+import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
+import 'package:mind_flow/ai/model_install_state.dart';
+import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 
 class _FakeChatInference implements ChatInference, MultimodalChatInference {
   _FakeChatInference({
@@ -103,6 +115,78 @@ class _FakeChatInference implements ChatInference, MultimodalChatInference {
       runtimeProfileOverride: runtimeProfileOverride,
     );
   }
+}
+
+class _FakeRuntimeEngine extends _FakeChatInference implements AiRuntimeEngine {
+  _FakeRuntimeEngine({
+    super.responses,
+  });
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AiProcessResult> processMultimodalNote(
+    AiMultimodalRequest request, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<String> ensureModelIsLocal(String modelFileName) async =>
+      modelFileName;
+
+  @override
+  Future<bool> removeLocalModelCopy(String modelFileName) async => true;
+
+  @override
+  Future<bool> warmModel({
+    String modelFileName = aiActiveModelName,
+    AiBackendType backendType = AiBackendType.llamaCpu,
+    String? runtimeProfileOverride,
+  }) async =>
+      true;
+
+  @override
+  Future<Map<String, dynamic>> probeBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String? runtimeProfileOverride,
+  }) async =>
+      <String, dynamic>{};
+
+  @override
+  Future<Map<String, dynamic>> benchmarkBackend({
+    String modelFileName = aiActiveModelName,
+    required AiBackendType backendType,
+    String operationMode = 'chat',
+    required String prompt,
+    required int maxGenTokens,
+    String? runtimeProfileOverride,
+  }) async =>
+      <String, dynamic>{};
+
+  @override
+  Future<bool> setRuntimeProfile(String runtimeProfile) async => true;
+
+  @override
+  Future<void> unloadCurrentModel() async {}
 }
 
 class _NoopChatActionHandler implements ChatActionHandler {
@@ -230,9 +314,9 @@ class _RecordingAiChatRepository extends AiChatRepository {
   }) async {
     progressWrites.add(text);
     await super.updateAssistantMessageProgress(
-        messageId: messageId,
-        text: text,
-      );
+      messageId: messageId,
+      text: text,
+    );
   }
 
   @override
@@ -287,6 +371,28 @@ class _FakeImageInputPreprocessor implements AiImageInputPreprocessor {
       }
     }
     return prepared;
+  }
+}
+
+class _FakeNotePhotoTextExtractor extends NotePhotoTextExtractor {
+  const _FakeNotePhotoTextExtractor();
+
+  @override
+  Future<List<ExtractedNotePhotoText>> extractTextFromImages(
+    Iterable<String> filePaths,
+  ) async {
+    return const <ExtractedNotePhotoText>[];
+  }
+}
+
+class _NoopManagedModelDownloader implements AiManagedModelDownloader {
+  @override
+  Future<String> downloadModel({
+    required AiManagedModel model,
+    required String targetPath,
+    AiManagedModelDownloadProgressCallback? onProgress,
+  }) {
+    throw UnimplementedError();
   }
 }
 
@@ -370,7 +476,8 @@ void main() {
       expect(messages.last.error, contains('chat failed'));
     });
 
-    test('includes attachment marker in the prompt and persists attachment',
+    test(
+        'returns a limitation reply for attachment-only chats without OCR when vision is unavailable',
         () async {
       final inference =
           _FakeChatInference(response: 'Please describe the photo.');
@@ -392,11 +499,14 @@ void main() {
       final messages = await repository.getMessages(conversationId);
 
       expect(messages.first.attachmentPath, r'C:\photos\test_image.png');
-      expect(
-          inference.lastPrompt, contains('[Image attached: test_image.png]'));
+      expect(inference.callCount, 0);
+      expect(inference.lastPrompt, isNull);
+      expect(messages.last.content, contains("can't inspect images yet"));
     });
 
-    test('includes OCR text for attached chat images in the prompt', () async {
+    test(
+        'uses an OCR-only prompt for attached chat images when the user asks to read text',
+        () async {
       final inference = _FakeChatInference(response: 'Meeting noted.');
       var attachmentLoaderCalls = 0;
       final service = AiChatService(
@@ -415,7 +525,7 @@ void main() {
 
       await service.sendMessage(
         conversationId: conversationId,
-        text: 'What is in this image?',
+        text: 'What is written in this image?',
         attachmentPath: r'C:\photos\meeting.png',
       );
 
@@ -424,13 +534,19 @@ void main() {
           .cast<Map<String, dynamic>>();
       expect(
         conversation.single['content'],
-        contains('[Image text OCR]\nBoard says client sync tomorrow 14:00'),
+        contains('Use only the OCR text below.'),
       );
+      expect(
+        conversation.single['content'],
+        contains('Board says client sync tomorrow 14:00'),
+      );
+      expect(
+          conversation.single['content'], isNot(contains('[Image attached:')));
       expect(attachmentLoaderCalls, 1);
     });
 
     test(
-        'builds an image-only chat prompt with OCR text when no typed text exists',
+        'blocks empty OCR-only image chats when no text-reading request exists',
         () async {
       final inference =
           _FakeChatInference(response: 'Looks like a meeting board.');
@@ -453,19 +569,11 @@ void main() {
         attachmentPath: r'C:\photos\whiteboard.png',
       );
 
-      final payload = jsonDecode(inference.lastPrompt!) as Map<String, dynamic>;
-      final conversation = (payload['conversation'] as List<dynamic>)
-          .cast<Map<String, dynamic>>();
+      final messages = await repository.getMessages(conversationId);
 
-      expect(
-        conversation.single['content'],
-        contains('[Image attached: whiteboard.png]'),
-      );
-      expect(
-        conversation.single['content'],
-        contains(
-            '[Image text OCR]\nShip review Friday 11:00 and email the final agenda'),
-      );
+      expect(inference.callCount, 0);
+      expect(messages.last.content, contains("can't inspect the image itself"));
+      expect(messages.last.content, contains('what is written'));
     });
 
     test('strips think tags from chat replies', () async {
@@ -666,7 +774,8 @@ void main() {
       expect(doneEvent.data?['actionStatus'], 'executed');
     });
 
-    test('attachment messages skip the text-only action handler and log attachment context',
+    test(
+        'attachment messages skip the text-only action handler and log attachment context',
         () async {
       final inference = _FakeChatInference(response: 'OCR-aware reply');
       final actionHandler = _FakeChatActionHandler(
@@ -693,11 +802,11 @@ void main() {
         attachmentPath: '/tmp/note-photo.jpg',
       );
 
+      final messages = await repository.getMessages(conversationId);
       expect(actionHandler.callCount, 0);
-      expect(inference.callCount, 1);
-      expect(inference.lastPrompt, contains('[Image attached: note-photo.jpg]'));
-      expect(inference.lastPrompt, contains('[Image text OCR]'));
-      expect(inference.lastPrompt, contains('milk eggs bread'));
+      expect(inference.callCount, 0);
+      expect(inference.lastPrompt, isNull);
+      expect(messages.last.content, contains("can't inspect the image itself"));
 
       final attachmentEvent = diagnostics.entries
           .where((entry) =>
@@ -713,7 +822,319 @@ void main() {
       expect(attachmentEvent.data?['promptChars'], isA<int>());
     });
 
-    test('logs vision usage when runtime capabilities say image chat is supported',
+    test(
+        'does not call the model for OCR-only image chats that ask for visual understanding',
+        () async {
+      final inference = _FakeChatInference(response: 'This should not run');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        attachmentTextLoader: (attachmentPath) async => null,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what can you see',
+        attachmentPath: r'C:\photos\ceiling.png',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      final doneEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_done')
+          .single;
+
+      expect(inference.callCount, 0);
+      expect(messages.last.content, contains("can't inspect images yet"));
+      expect(messages.last.content, contains('text OCR'));
+      expect(doneEvent.data?['chatOutcome'], 'ocr_only_image_limitation');
+    });
+
+    test(
+        'uses an OCR-only prompt for text-reading image questions when vision is unavailable',
+        () async {
+      final inference =
+          _FakeChatInference(response: 'The screen says Welcome.');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        attachmentTextLoader: (attachmentPath) async => 'Welcome\nOpen File...',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what is written',
+        attachmentPath: r'C:\photos\screen.png',
+      );
+
+      expect(inference.callCount, 1);
+      expect(inference.lastPrompt, isNot(contains('[Image attached:')));
+      expect(inference.lastPrompt, contains('Use only the OCR text below.'));
+      expect(inference.lastPrompt, contains('Do not describe objects, scenes'));
+      expect(inference.lastPrompt, contains('Welcome\\nOpen File...'));
+    });
+
+    test(
+        'does not use OCR text to answer visual image questions when vision is unavailable',
+        () async {
+      final inference = _FakeChatInference(response: 'This should not run');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        attachmentTextLoader: (attachmentPath) async => 'QtO dashboard',
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what is that',
+        attachmentPath: r'C:\photos\mug.png',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(inference.callCount, 0);
+      expect(messages.last.content, contains("can't inspect the image itself"));
+      expect(messages.last.content, contains('OCR can read'));
+    });
+
+    test(
+        'auto-runs a vision readiness check and reuses the same image chat when it passes',
+        () async {
+      final inference = _FakeChatInference(response: 'I see a dark mug.');
+      final imagePreprocessor = _FakeImageInputPreprocessor(
+        AiImageInput(
+          path: '/tmp/mug.jpg',
+          bytes: Uint8List.fromList(const <int>[9, 8, 7]),
+          mimeType: 'image/jpeg',
+          width: 0,
+          height: 0,
+        ),
+      );
+      var readinessCalls = 0;
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: false,
+          supportsImageNoteRefine: false,
+        ),
+        imageVisionReadinessChecker: () async {
+          readinessCalls += 1;
+          return const AiChatVisionReadinessResult(
+            runtimeCapabilities: AiRuntimeCapabilities(
+              supportsTextChat: true,
+              supportsTextNoteRefine: true,
+              supportsImageChat: true,
+              supportsImageNoteRefine: false,
+            ),
+            probeAttempted: true,
+          );
+        },
+        imageInputPreprocessor: imagePreprocessor,
+        attachmentTextLoader: (attachmentPath) async => null,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what can you see',
+        attachmentPath: r'C:\photos\mug.png',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      final readinessStarted = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'vision_readiness_check_started')
+          .single;
+      final readinessResult = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'vision_readiness_check_result')
+          .single;
+      final attachmentEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'attachment_context_built')
+          .single;
+
+      expect(readinessCalls, 1);
+      expect(imagePreprocessor.callCount, 1);
+      expect(inference.multimodalCallCount, 1);
+      expect(messages.last.content, 'I see a dark mug.');
+      expect(readinessStarted.data?['capabilityBefore'], false);
+      expect(readinessResult.data?['capabilityAfter'], true);
+      expect(readinessResult.data?['probeAttempted'], true);
+      expect(attachmentEvent.data?['usedVision'], true);
+      expect(attachmentEvent.data?['fallbackReason'], isNull);
+      expect(attachmentEvent.data?['imageInputCount'], 1);
+    });
+
+    test(
+        'does not rerun the automatic vision readiness check immediately after a failed attempt',
+        () async {
+      final inference = _FakeChatInference(response: 'This should not run');
+      var readinessCalls = 0;
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: false,
+          supportsImageNoteRefine: false,
+        ),
+        imageVisionReadinessChecker: () async {
+          readinessCalls += 1;
+          return const AiChatVisionReadinessResult(
+            runtimeCapabilities: AiRuntimeCapabilities(
+              supportsTextChat: true,
+              supportsTextNoteRefine: true,
+              supportsImageChat: false,
+              supportsImageNoteRefine: false,
+            ),
+            probeAttempted: true,
+            failureClass: 'probe_failed',
+          );
+        },
+        attachmentTextLoader: (attachmentPath) async => null,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what is that',
+        attachmentPath: r'C:\photos\first.png',
+      );
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'what is that',
+        attachmentPath: r'C:\photos\second.png',
+      );
+
+      final readinessResults = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' &&
+              entry.event == 'vision_readiness_check_result')
+          .toList(growable: false);
+
+      expect(readinessCalls, 1);
+      expect(inference.callCount, 0);
+      expect(inference.multimodalCallCount, 0);
+      expect(readinessResults, hasLength(2));
+      expect(readinessResults.first.data?['probeAttempted'], true);
+      expect(readinessResults[1].data?['probeAttempted'], false);
+      expect(
+        readinessResults[1].data?['skippedReason'],
+        'recent_auto_check_failure',
+      );
+    });
+
+    test(
+        'provider-backed auto vision readiness check does not invalidate itself',
+        () async {
+      final runtimeRepository = AiRuntimeRepository(db);
+      await runtimeRepository.ensureBundledModelsSeeded();
+      await runtimeRepository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: '/tmp/gemma-4-E2B-it.litertlm',
+        installedAt: DateTime(2026, 6, 3, 23, 30),
+      );
+      await runtimeRepository.setActiveModel('gemma-4-e2b-it-litert-lm');
+
+      final inference = _FakeRuntimeEngine(
+        responses: const <String>['brain', 'I see a dark mug.'],
+      );
+      final manager = AiRuntimeManager(
+        repository: runtimeRepository,
+        orchestrator: inference,
+        managedModelDownloader: _NoopManagedModelDownloader(),
+        visionProbeRequestBuilderOverride: () async => AiMultimodalRequest(
+          textPayload: '{"input_text":"What icon category is shown?"}',
+          images: <AiImageInput>[
+            AiImageInput(
+              path: '/tmp/probe.png',
+              bytes: Uint8List.fromList(const <int>[1, 2, 3]),
+              mimeType: 'image/png',
+              width: 0,
+              height: 0,
+            ),
+          ],
+        ),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+          'supportsMultimodalSymbols': true,
+          'visionProbePassed': false,
+        },
+        isAndroidRuntimeOverride: true,
+      );
+      await runtimeRepository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[AiBackendType.androidLiteRtLm],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+        selectedRuntimeExecutor: AiLiteRtExecutorPreference.gpu,
+      );
+
+      final imagePreprocessor = _FakeImageInputPreprocessor(
+        AiImageInput(
+          path: '/tmp/chat.png',
+          bytes: Uint8List.fromList(const <int>[9, 8, 7]),
+          mimeType: 'image/png',
+          width: 0,
+          height: 0,
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          aiRuntimeManagerProvider.overrideWithValue(manager),
+          chatInferenceProvider.overrideWithValue(inference),
+          aiChatActionHandlerProvider.overrideWithValue(
+            _NoopChatActionHandler(),
+          ),
+          aiImageInputPreprocessorProvider.overrideWithValue(imagePreprocessor),
+          notePhotoTextExtractorProvider.overrideWithValue(
+            const _FakeNotePhotoTextExtractor(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(aiChatServiceProvider);
+      final readinessResult = await service.imageVisionReadinessChecker!();
+
+      expect(readinessResult.probeAttempted, isTrue);
+      expect(container.read(aiChatServiceProvider), isA<AiChatService>());
+    });
+
+    test(
+        'logs vision usage when runtime capabilities say image chat is supported',
         () async {
       final inference = _FakeChatInference(response: 'Vision-aware reply');
       final imagePreprocessor = _FakeImageInputPreprocessor(
@@ -772,10 +1193,12 @@ void main() {
       expect(payload['attachment_mime_type'], 'image/jpeg');
     });
 
-    test('marks assistant message as failed when multimodal runtime returns error json',
+    test(
+        'marks assistant message as failed when multimodal runtime returns error json',
         () async {
       final inference = _FakeChatInference(
-        response: '{"error":"LiteRT-LM stream generation failed to start with code 13."}',
+        response:
+            '{"error":"LiteRT-LM stream generation failed to start with code 13."}',
       );
       final imagePreprocessor = _FakeImageInputPreprocessor(
         AiImageInput(

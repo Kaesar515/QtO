@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
@@ -90,6 +91,7 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
     final androidBackendPlanAsync = ref.watch(
       aiRuntimeAndroidBackendPlanProvider,
     );
+    final runtimeCapabilities = ref.watch(aiRuntimeCapabilitiesProvider);
     final runtimeManager = ref.watch(aiRuntimeManagerProvider);
 
     return modelsAsync.when(
@@ -208,6 +210,7 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
               activeModelId: activeModel?.modelId,
               currentRuntimeVersion: aiRuntimeCalibrationVersion,
               nativeRuntimeInfo: nativeRuntimeInfo,
+              runtimeCapabilities: runtimeCapabilities,
               deviceKey: runtimeManager.deviceKey,
               osVersion: runtimeManager.osVersion,
               latestBenchmarkLabel: latestBenchmarkEvent == null
@@ -863,6 +866,83 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
                           ),
                         ),
                       ),
+                      if (activeRuntimeFamily == aiRuntimeFamilyLiteRtLm)
+                        OutlinedButton.icon(
+                          onPressed: () => _runAction(
+                            context,
+                            () async {
+                              await ref
+                                  .read(aiRuntimeManagerProvider)
+                                  .runVisionProbeForActiveModel();
+                              ref.invalidate(aiRuntimeVisionProbeProvider);
+                              ref.invalidate(aiRuntimeCapabilitiesProvider);
+                              ref.invalidate(aiChatServiceProvider);
+                            },
+                            pendingMessage: localizedText(
+                              context,
+                              en: 'Running the vision check on the active LiteRT model...',
+                              ar: 'جارٍ تشغيل فحص الرؤية على نموذج LiteRT النشط...',
+                              de: 'Die Sichtprüfung wird mit dem aktiven LiteRT-Modell ausgeführt...',
+                              ru: 'Проверка зрения выполняется на активной модели LiteRT...',
+                            ),
+                            successMessage: localizedText(
+                              context,
+                              en: 'Vision check finished. Image-chat capability was refreshed below.',
+                              ar: 'اكتمل فحص الرؤية. تم تحديث حالة فهم الصور أدناه.',
+                              de: 'Sichtprüfung abgeschlossen. Die Bild-Chat-Fähigkeit unten wurde aktualisiert.',
+                              ru: 'Проверка зрения завершена. Возможность работы с изображениями ниже обновлена.',
+                            ),
+                            allowDismissWhileRunning: true,
+                          ),
+                          icon: const Icon(Icons.image_search_rounded),
+                          label: Text(
+                            localizedText(
+                              context,
+                              en: 'Run vision check',
+                              ar: 'تشغيل فحص الرؤية',
+                              de: 'Sichtprüfung ausführen',
+                              ru: 'Запустить проверку зрения',
+                            ),
+                          ),
+                        ),
+                      if (activeRuntimeFamily == aiRuntimeFamilyLiteRtLm)
+                        OutlinedButton.icon(
+                          onPressed: () => _runAction(
+                            context,
+                            () async {
+                              await ref
+                                  .read(aiRuntimeManagerProvider)
+                                  .runNoteVisionProbeForActiveModel();
+                              ref.invalidate(aiRuntimeNoteVisionProbeProvider);
+                              ref.invalidate(aiRuntimeCapabilitiesProvider);
+                            },
+                            pendingMessage: localizedText(
+                              context,
+                              en: 'Running the note image check on the active LiteRT model...',
+                              ar: 'جارٍ تشغيل فحص صور الملاحظات على نموذج LiteRT النشط...',
+                              de: 'Die Notizbild-Prüfung wird mit dem aktiven LiteRT-Modell ausgeführt...',
+                              ru: 'Проверка изображений заметок выполняется на активной модели LiteRT...',
+                            ),
+                            successMessage: localizedText(
+                              context,
+                              en: 'Note image check finished. Note-image capability was refreshed below.',
+                              ar: 'اكتمل فحص صور الملاحظات. تم تحديث حالة فهم صور الملاحظات أدناه.',
+                              de: 'Notizbild-Prüfung abgeschlossen. Die Notizbild-Fähigkeit unten wurde aktualisiert.',
+                              ru: 'Проверка изображений заметок завершена. Возможность работы с изображениями заметок ниже обновлена.',
+                            ),
+                            allowDismissWhileRunning: true,
+                          ),
+                          icon: const Icon(Icons.note_alt_outlined),
+                          label: Text(
+                            localizedText(
+                              context,
+                              en: 'Run note image check',
+                              ar: 'تشغيل فحص صور الملاحظات',
+                              de: 'Notizbild-Prüfung ausführen',
+                              ru: 'Запустить проверку изображений заметок',
+                            ),
+                          ),
+                        ),
                       OutlinedButton.icon(
                         onPressed: liteRtDeepBenchmarkDisabled
                             ? null
@@ -1678,6 +1758,7 @@ class _StatusCard extends StatelessWidget {
     required this.activeModelId,
     required this.currentRuntimeVersion,
     required this.nativeRuntimeInfo,
+    required this.runtimeCapabilities,
     required this.deviceKey,
     required this.osVersion,
     required this.latestBenchmarkLabel,
@@ -1696,6 +1777,7 @@ class _StatusCard extends StatelessWidget {
   final String? activeModelId;
   final String currentRuntimeVersion;
   final Map<String, Object?> nativeRuntimeInfo;
+  final AiRuntimeCapabilities runtimeCapabilities;
   final String deviceKey;
   final String osVersion;
   final String? latestBenchmarkLabel;
@@ -2064,11 +2146,11 @@ class _StatusCard extends StatelessWidget {
                 const Text('Prompt contract: $aiPromptVersion'),
                 const SizedBox(height: 4),
                 Text(
-                  'Chat image understanding: ${deriveAiRuntimeCapabilities(nativeRuntimeInfo).supportsImageChat ? 'Vision enabled' : 'OCR only'}',
+                  'Chat image understanding: ${runtimeCapabilities.supportsImageChat ? 'Vision enabled' : 'OCR only until vision probe passes'}',
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Note image understanding: ${deriveAiRuntimeCapabilities(nativeRuntimeInfo).supportsImageNoteRefine ? 'Vision enabled' : 'OCR only'}',
+                  'Note image understanding: ${runtimeCapabilities.supportsImageNoteRefine ? 'Vision enabled' : 'OCR only until note image check passes'}',
                 ),
                 if (activeModel != null) ...[
                   const SizedBox(height: 4),

@@ -11,6 +11,11 @@ class LiteRtLmAdapter;
 bool litert_lm_runtime_available(std::string* unavailable_reason = nullptr);
 const char* litert_lm_runtime_unavailable_reason();
 
+struct LiteRtLmImageInput {
+    std::string path;
+    std::string bytes;
+};
+
 LiteRtLmAdapter* create_litert_lm_adapter();
 void destroy_litert_lm_adapter(LiteRtLmAdapter* adapter);
 
@@ -35,7 +40,7 @@ std::string litert_lm_adapter_infer_note(
 std::string litert_lm_adapter_infer_note_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& input_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 );
 
 std::string litert_lm_adapter_infer_chat(
@@ -45,7 +50,7 @@ std::string litert_lm_adapter_infer_chat(
 std::string litert_lm_adapter_infer_chat_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 );
 
 std::string litert_lm_adapter_infer_chat_stream(
@@ -56,7 +61,7 @@ std::string litert_lm_adapter_infer_chat_stream(
 std::string litert_lm_adapter_infer_chat_stream_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     const std::function<void(const std::string&)>& on_chunk
 );
 

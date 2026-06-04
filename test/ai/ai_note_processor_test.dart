@@ -436,6 +436,105 @@ void main() {
       expect(note.aiStatus, 'succeeded');
     });
 
+    test('uses a note-oriented image-only source mode when the note body is empty',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mindflow_image_only_note',
+      );
+      addTearDown(() async {
+        if (await tempDirectory.exists()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final sourceImage = File(p.join(tempDirectory.path, 'object.jpg'));
+      await sourceImage.writeAsBytes(const <int>[9, 8, 7, 6]);
+
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        '',
+        attachmentSourcePaths: <String>[sourceImage.path],
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Photo attached.'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        photoTextExtractor: const _FakeNotePhotoTextExtractor(text: ''),
+        runtimeCapabilities: const AiRuntimeCapabilities(
+          supportsTextChat: true,
+          supportsTextNoteRefine: true,
+          supportsImageChat: false,
+          supportsImageNoteRefine: true,
+        ),
+        imageInputPreprocessor: _FakeAiImageInputPreprocessor(
+          image: AiImageInput(
+            path: '/tmp/object.jpg',
+            bytes: Uint8List.fromList(const <int>[9, 8, 7, 6]),
+            mimeType: 'image/jpeg',
+            width: 0,
+            height: 0,
+          ),
+        ),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final payload = jsonDecode(inference.lastMultimodalRequest!.textPayload)
+          as Map<String, dynamic>;
+      expect(payload['input_text'], isEmpty);
+      expect(payload['note_source_mode'], 'image_only');
+    });
+
+    test('filters noisy OCR into compact note evidence before prompting',
+        () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mindflow_ocr_evidence_filter',
+      );
+      addTearDown(() async {
+        if (await tempDirectory.exists()) {
+          await tempDirectory.delete(recursive: true);
+        }
+      });
+      final sourceImage = File(p.join(tempDirectory.path, 'worksheet.jpg'));
+      await sourceImage.writeAsBytes(const <int>[4, 2, 4, 2]);
+
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        '',
+        attachmentSourcePaths: <String>[sourceImage.path],
+      );
+      final inference = _CapturingNoteInference(
+        AiProcessResult.success(refinedText: 'Distributed Systems exercise note'),
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        photoTextExtractor: const _FakeNotePhotoTextExtractor(
+          text:
+              'Distributed Systems\nExercise Sheet 5\nTuesday 11:45 - 13:15\n!! @@ ##\n2nd Assessed Exercise\nDistributed Systems',
+        ),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final payload =
+          jsonDecode(inference.requestPayloads.first) as Map<String, dynamic>;
+      expect(payload['note_source_mode'], 'image_evidence_only');
+      expect(payload['ocr_text'], contains('Distributed Systems'));
+      expect(payload['ocr_text'], contains('Tuesday 11:45 - 13:15'));
+      expect(payload['ocr_text'], isNot(contains('!! @@ ##')));
+      expect(payload['image_evidence_summary'], isNotNull);
+      expect(
+        payload['image_evidence_summary'],
+        contains('Tuesday 11:45 - 13:15'),
+      );
+    });
+
     test('uses multimodal note inference when image note capability is enabled',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(

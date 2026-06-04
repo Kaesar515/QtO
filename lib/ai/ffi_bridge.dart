@@ -81,10 +81,37 @@ typedef AiStreamCallbackNative = Void Function(
 );
 
 final class AiImageInputNative extends Struct {
+  external Pointer<Utf8> path;
+
   external Pointer<Uint8> bytes;
 
   @IntPtr()
   external int byteCount;
+}
+
+@immutable
+class NativeImagePayloadSnapshot {
+  const NativeImagePayloadSnapshot({
+    required this.path,
+    required this.byteCount,
+  });
+
+  final String path;
+  final int byteCount;
+}
+
+@visibleForTesting
+List<NativeImagePayloadSnapshot> buildNativeImagePayloadsForTesting(
+  List<AiImageInput> images,
+) {
+  return images
+      .map(
+        (image) => NativeImagePayloadSnapshot(
+          path: image.path,
+          byteCount: image.bytes.length,
+        ),
+      )
+      .toList(growable: false);
 }
 
 typedef AiProcessNoteWithImagesNative = Int32 Function(
@@ -1074,18 +1101,25 @@ class FfiBridge {
     }
 
     final nativeImages = calloc<AiImageInputNative>(images.length);
+    final allocatedPaths = <Pointer<Utf8>>[];
     final allocatedBytes = <Pointer<Uint8>>[];
     try {
       for (var index = 0; index < images.length; index++) {
         final image = images[index];
+        final pathPtr = image.path.toNativeUtf8();
+        allocatedPaths.add(pathPtr);
         final bytesPtr = calloc<Uint8>(image.bytes.length);
         allocatedBytes.add(bytesPtr);
         bytesPtr.asTypedList(image.bytes.length).setAll(0, image.bytes);
+        nativeImages[index].path = pathPtr;
         nativeImages[index].bytes = bytesPtr;
         nativeImages[index].byteCount = image.bytes.length;
       }
       return run(nativeImages, images.length);
     } finally {
+      for (final pathPtr in allocatedPaths) {
+        calloc.free(pathPtr);
+      }
       for (final bytesPtr in allocatedBytes) {
         calloc.free(bytesPtr);
       }

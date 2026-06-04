@@ -534,6 +534,12 @@ abstract class AppLocalizations {
   /// **'Load AI to continue pending work.'**
   String get aiInboxLoadToContinuePendingWork;
 
+  /// No description provided for @aiChatBackgroundNotesWaitingCanLoadOnSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Background AI notes are waiting. Chat can still load AI when you send.'**
+  String get aiChatBackgroundNotesWaitingCanLoadOnSend;
+
   /// No description provided for @aiInboxSectionActivityTitle.
   ///
   /// In en, this message translates to:

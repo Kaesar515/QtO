@@ -82,6 +82,7 @@
   "aiInboxInactiveLabel": "KI inaktiv",
   "aiInboxRetryableLabel": "erneut möglich",
   "aiInboxLoadToContinuePendingWork": "KI laden, um ausstehende Arbeit fortzusetzen.",
+  "aiChatBackgroundNotesWaitingCanLoadOnSend": "KI-Notizen warten im Hintergrund. Der Chat kann die KI beim Senden trotzdem laden.",
   "aiInboxSectionActivityTitle": "KI-Aktivität",
   "aiInboxSectionActivitySubtitle": "Warteschlange, Wiederholungen und Fehler.",
   "aiInboxSectionPendingTitle": "Ausstehende Vorschläge",

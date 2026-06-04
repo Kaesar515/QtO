@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ffi/ffi.dart';
+import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/ffi_bridge.dart';
 
@@ -183,6 +186,29 @@ void main() {
       );
 
       expect(loadCalls, 2);
+    });
+  });
+
+  group('multimodal image payload helpers', () {
+    test('preserves image path and bytes for native payloads', () {
+      final payloads = buildNativeImagePayloadsForTesting(
+        <AiImageInput>[
+          AiImageInput(
+            path: '/data/user/0/com.mindflow.mind_flow/files/receipt.jpg',
+            bytes: Uint8List.fromList(const <int>[1, 2, 3, 4]),
+            mimeType: 'image/jpeg',
+            width: 120,
+            height: 80,
+          ),
+        ],
+      );
+
+      expect(payloads, hasLength(1));
+      expect(
+        payloads.single.path,
+        '/data/user/0/com.mindflow.mind_flow/files/receipt.jpg',
+      );
+      expect(payloads.single.byteCount, 4);
     });
   });
 }

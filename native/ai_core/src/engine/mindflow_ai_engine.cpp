@@ -188,7 +188,7 @@ std::string MindFlowAiEngine::infer_note(const std::string& input_text) {
 
 std::string MindFlowAiEngine::infer_note_with_images(
     const std::string& input_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     switch (active_runtime_) {
         case ActiveRuntime::llama:
@@ -204,7 +204,7 @@ std::string MindFlowAiEngine::infer_note_with_images(
             const std::string result = litert_lm_adapter_infer_note_with_images(
                 litert_lm_,
                 input_text,
-                image_bytes
+                images
             );
             const char* error = litert_lm_adapter_last_error(litert_lm_);
             last_error_ = error != nullptr ? error : "";
@@ -250,7 +250,7 @@ std::string MindFlowAiEngine::infer_chat(const std::string& prompt_text) {
 
 std::string MindFlowAiEngine::infer_chat_with_images(
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     switch (active_runtime_) {
         case ActiveRuntime::llama:
@@ -266,7 +266,7 @@ std::string MindFlowAiEngine::infer_chat_with_images(
             const std::string result = litert_lm_adapter_infer_chat_with_images(
                 litert_lm_,
                 prompt_text,
-                image_bytes
+                images
             );
             const char* error = litert_lm_adapter_last_error(litert_lm_);
             last_error_ = error != nullptr ? error : "";
@@ -323,7 +323,7 @@ std::string MindFlowAiEngine::infer_chat_stream(
 
 std::string MindFlowAiEngine::infer_chat_stream_with_images(
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     const std::function<void(const std::string&)>& on_chunk
 ) {
     switch (active_runtime_) {
@@ -341,7 +341,7 @@ std::string MindFlowAiEngine::infer_chat_stream_with_images(
                 litert_lm_adapter_infer_chat_stream_with_images(
                     litert_lm_,
                     prompt_text,
-                    image_bytes,
+                    images,
                     on_chunk
                 );
             const char* error = litert_lm_adapter_last_error(litert_lm_);

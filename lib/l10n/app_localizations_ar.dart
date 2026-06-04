@@ -240,6 +240,10 @@ class AppLocalizationsAr extends AppLocalizations {
       'حمّل الذكاء لمتابعة العمل المعلّق.';
 
   @override
+  String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
+      'Background AI notes are waiting. Chat can still load AI when you send.';
+
+  @override
   String get aiInboxSectionActivityTitle => 'نشاط الذكاء';
 
   @override

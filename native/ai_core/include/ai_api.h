@@ -15,6 +15,7 @@ typedef void* ai_handle_t;
 typedef void (*ai_stream_callback_t)(const char* chunk_text, void* user_data);
 
 typedef struct ai_image_input_t {
+    const char* path;
     const unsigned char* bytes;
     size_t byte_count;
 } ai_image_input_t;

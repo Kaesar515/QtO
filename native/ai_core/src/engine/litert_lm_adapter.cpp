@@ -810,6 +810,13 @@ std::string build_note_prompt(
            JSON_RESPONSE_PREFIX;
 }
 
+std::string build_note_conversation_user_text(const std::string& input_text) {
+    return std::string("User JSON:\n") +
+           input_text +
+           PROMPT_SUFFIX +
+           JSON_RESPONSE_PREFIX;
+}
+
 std::string build_chat_prompt(
     const std::string& input_text,
     const std::string& model_name
@@ -1548,18 +1555,18 @@ void stream_collect_callback(
 
 std::vector<LiteRtLmInputData> build_input_data_entries(
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     std::vector<LiteRtLmInputData> input_data_entries;
-    input_data_entries.reserve((image_bytes.size() * 2) + 1);
-    for (const auto& image : image_bytes) {
-        if (image.empty()) {
+    input_data_entries.reserve((images.size() * 2) + 1);
+    for (const auto& image : images) {
+        if (image.bytes.empty()) {
             continue;
         }
         input_data_entries.push_back(LiteRtLmInputData{
             kLiteRtLmInputDataTypeImage,
-            image.data(),
-            image.size(),
+            image.bytes.data(),
+            image.bytes.size(),
         });
         input_data_entries.push_back(LiteRtLmInputData{
             kLiteRtLmInputDataTypeImageEnd,
@@ -1635,182 +1642,73 @@ std::string build_conversation_system_message_json(
 std::vector<std::pair<std::string, std::string>>
 build_conversation_user_message_json_candidates(
     const ParsedMultimodalChatPayload& payload,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     const std::string user_text = trim_copy(payload.user_text).empty()
         ? "Describe the attached image briefly."
         : trim_copy(payload.user_text);
     const std::string attachment_path = trim_copy(payload.attachment_path);
-    const std::string attachment_mime_type =
-        trim_copy(payload.attachment_mime_type).empty()
-        ? "image/jpeg"
-        : trim_copy(payload.attachment_mime_type);
 
-    json array_content = json::array();
-    json array_parts = json::array();
-    json camel_content = json::array();
-    json camel_parts = json::array();
     std::vector<std::pair<std::string, std::string>> candidates;
 
+    json official_path_content = json::array({
+        {
+            {"type", "text"},
+            {"text", user_text}
+        }
+    });
+    const auto append_path_part = [&](const std::string& path_value) {
+        official_path_content.push_back({
+            {"type", "image"},
+            {"path", path_value}
+        });
+    };
     if (!attachment_path.empty() && file_exists(attachment_path)) {
-        json file_array_content = json::array({
-            {
-                {"type", "image_file"},
-                {"file_path", attachment_path}
-            },
-            {
-                {"type", "text"},
-                {"text", user_text}
-            }
-        });
-        json file_camel_content = json::array({
-            {
-                {"imageFile", {
-                    {"filePath", attachment_path}
-                }}
-            },
-            {
-                {"text", user_text}
-            }
-        });
-        json file_camel_content_alt = json::array({
-            {
-                {"imageFile", {
-                    {"file_path", attachment_path}
-                }}
-            },
-            {
-                {"text", user_text}
-            }
-        });
-        candidates.push_back({
-            "role_content_array_image_file_path",
-            json{
-                {"role", "user"},
-                {"content", file_array_content}
-            }.dump()
-        });
-        candidates.push_back({
-            "role_content_array_image_filePath",
-            json{
-                {"role", "user"},
-                {"content", json::array({
-                    {
-                        {"type", "image_file"},
-                        {"filePath", attachment_path}
-                    },
-                    {
-                        {"type", "text"},
-                        {"text", user_text}
-                    }
-                })}
-            }.dump()
-        });
-        candidates.push_back({
-            "role_content_imageFile_camel_filePath",
-            json{
-                {"role", "user"},
-                {"content", file_camel_content}
-            }.dump()
-        });
-        candidates.push_back({
-            "role_content_imageFile_camel_file_path",
-            json{
-                {"role", "user"},
-                {"content", file_camel_content_alt}
-            }.dump()
-        });
+        append_path_part(attachment_path);
     }
-
-    for (const auto& image : image_bytes) {
-        if (image.empty()) {
+    for (const auto& image : images) {
+        if (image.path.empty() || image.path == attachment_path) {
             continue;
         }
-        const std::string encoded = base64_encode(image);
-        array_content.push_back({
-            {"type", "image_bytes"},
-            {"mime_type", attachment_mime_type},
-            {"data", encoded}
-        });
-        array_parts.push_back({
-            {"inline_data", {
-                {"mime_type", attachment_mime_type},
-                {"data", encoded}
-            }}
-        });
-        camel_content.push_back({
-            {"imageBytes", {
-                {"mimeType", attachment_mime_type},
-                {"data", encoded}
-            }}
-        });
-        camel_parts.push_back({
-            {"inlineData", {
-                {"mimeType", attachment_mime_type},
-                {"data", encoded}
-            }}
+        if (!file_exists(image.path)) {
+            continue;
+        }
+        append_path_part(image.path);
+    }
+    if (official_path_content.size() > 1) {
+        candidates.push_back({
+            "official_path",
+            json{
+                {"role", "user"},
+                {"content", official_path_content}
+            }.dump()
         });
     }
-    array_content.push_back({
-        {"type", "text"},
-        {"text", user_text}
-    });
-    array_parts.push_back({
-        {"text", user_text}
-    });
-    camel_content.push_back({
-        {"text", user_text}
-    });
-    camel_parts.push_back({
-        {"text", user_text}
-    });
 
-    candidates.push_back({
-        "role_content_array",
-        json{
-            {"role", "user"},
-            {"content", array_content}
-        }.dump()
+    json official_blob_content = json::array({
+        {
+            {"type", "text"},
+            {"text", user_text}
+        }
     });
-    candidates.push_back({
-        "role_parts_inline_data",
-        json{
-            {"role", "user"},
-            {"parts", array_parts}
-        }.dump()
-    });
-    candidates.push_back({
-        "role_content_parts_object",
-        json{
-            {"role", "user"},
-            {"content", {
-                {"parts", array_parts}
-            }}
-        }.dump()
-    });
-    candidates.push_back({
-        "role_content_imageBytes_camel",
-        json{
-            {"role", "user"},
-            {"content", camel_content}
-        }.dump()
-    });
-    candidates.push_back({
-        "role_parts_inlineData_camel",
-        json{
-            {"role", "user"},
-            {"parts", camel_parts}
-        }.dump()
-    });
-    candidates.push_back({
-        "role_content_parts_inlineData_camel",
-        json{
-            {"role", "user"},
-            {"content", {
-                {"parts", camel_parts}
-            }}
-        }.dump()
-    });
+    for (const auto& image : images) {
+        if (image.bytes.empty()) {
+            continue;
+        }
+        official_blob_content.push_back({
+            {"type", "image"},
+            {"blob", base64_encode(image.bytes)}
+        });
+    }
+    if (official_blob_content.size() > 1) {
+        candidates.push_back({
+            "official_blob",
+            json{
+                {"role", "user"},
+                {"content", official_blob_content}
+            }.dump()
+        });
+    }
     return candidates;
 }
 
@@ -1981,7 +1879,7 @@ GenerationResult run_generation_stream_collect(
         return result;
     }
 
-    const std::vector<std::string> no_images;
+    const std::vector<LiteRtLmImageInput> no_images;
     const std::vector<LiteRtLmInputData> input_data_entries =
         build_input_data_entries(prompt_text, no_images);
 
@@ -2043,7 +1941,7 @@ GenerationResult run_generation_stream_collect(
 GenerationResult run_generation_stream_collect(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     int max_output_tokens,
     const LiteRtLmSamplerParams& sampler_params,
     const std::string& runtime_profile
@@ -2071,7 +1969,7 @@ GenerationResult run_generation_stream_collect(
     }
 
     const std::vector<LiteRtLmInputData> input_data_entries =
-        build_input_data_entries(prompt_text, image_bytes);
+        build_input_data_entries(prompt_text, images);
 
     StreamCollectState state;
     const auto started_at = std::chrono::steady_clock::now();
@@ -2131,7 +2029,7 @@ GenerationResult run_generation_stream_collect(
 GenerationResult run_conversation_multimodal_chat_stream_collect(
     LiteRtLmEngine* engine,
     const ParsedMultimodalChatPayload& payload,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     int max_output_tokens,
     const LiteRtLmSamplerParams& sampler_params,
     const std::string& runtime_profile
@@ -2184,7 +2082,7 @@ GenerationResult run_conversation_multimodal_chat_stream_collect(
 
     const auto candidates = build_conversation_user_message_json_candidates(
         payload,
-        image_bytes
+        images
     );
     std::string message_json;
     std::string selected_schema;
@@ -2218,6 +2116,10 @@ GenerationResult run_conversation_multimodal_chat_stream_collect(
 
     ai_core_info(
         "LiteRT-LM conversation render ok schema=" + selected_schema +
+        " path_present=" +
+        (selected_schema == "official_path" ? "true" : "false") +
+        " blob_fallback=" +
+        (selected_schema == "official_blob" ? "true" : "false") +
         " rendered_chars=" + std::to_string(rendered.size())
     );
 
@@ -2276,7 +2178,7 @@ GenerationResult run_conversation_multimodal_chat_stream_collect(
     ActiveConversationScope active_scope(conversation.get());
     ai_core_info(
         "LiteRT-LM conversation multimodal chat start image_count=" +
-        std::to_string(image_bytes.size()) +
+        std::to_string(images.size()) +
         " message_json_chars=" + std::to_string(message_json.size()) +
         " rendered_chars=" + std::to_string(rendered.size())
     );
@@ -2349,7 +2251,7 @@ GenerationResult run_generation(
         return result;
     }
 
-    const std::vector<std::string> no_images;
+    const std::vector<LiteRtLmImageInput> no_images;
     const std::vector<LiteRtLmInputData> input_data_entries =
         build_input_data_entries(prompt_text, no_images);
 
@@ -2449,7 +2351,7 @@ GenerationResult run_generation(
 GenerationResult run_generation(
     LiteRtLmEngine* engine,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     int max_output_tokens,
     const LiteRtLmSamplerParams& sampler_params,
     const std::string& runtime_profile
@@ -2468,7 +2370,7 @@ GenerationResult run_generation(
     }
 
     const std::vector<LiteRtLmInputData> input_data_entries =
-        build_input_data_entries(prompt_text, image_bytes);
+        build_input_data_entries(prompt_text, images);
 
     bool use_stream_fallback = false;
 
@@ -2531,13 +2433,13 @@ GenerationResult run_generation(
             "Retrying with stream fallback after releasing primary session "
             "prompt_chars=" +
             std::to_string(prompt_text.size()) +
-            " image_count=" + std::to_string(image_bytes.size()) +
+            " image_count=" + std::to_string(images.size()) +
             " max_output_tokens=" + std::to_string(max_output_tokens)
         );
         return run_generation_stream_collect(
             engine,
             prompt_text,
-            image_bytes,
+            images,
             max_output_tokens,
             sampler_params,
             runtime_profile
@@ -3001,7 +2903,7 @@ public:
 
     std::string infer_note_with_images(
         const std::string& input_text,
-        const std::vector<std::string>& image_bytes
+        const std::vector<LiteRtLmImageInput>& images
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         if (!ensure_loaded_model_for_request(
@@ -3021,8 +2923,10 @@ public:
 
         const std::string operation_mode =
             note_operation_mode_from_payload(input_text);
-        const std::string prompt =
-            build_note_prompt(input_text, operation_mode);
+        ParsedMultimodalChatPayload payload;
+        payload.system_prompt =
+            note_system_prompt_body_for_operation(operation_mode);
+        payload.user_text = build_note_conversation_user_text(input_text);
         const int max_output_tokens =
             note_max_gen_for_operation(operation_mode);
         const LiteRtLmSamplerParams primary_sampler =
@@ -3035,15 +2939,16 @@ public:
             loaded_model_basename_ +
             " text_backend=" + loaded_executor_backend_ +
             " vision_backend=" + loaded_vision_executor_backend_ +
-            " prompt_template=enabled" 
+            " route=conversation_api prompt_template=enabled"
             " operation=" + operation_mode +
-            " image_count=" + std::to_string(image_bytes.size()) +
-            " prompt_chars=" + std::to_string(prompt.size())
+            " image_count=" + std::to_string(images.size()) +
+            " prompt_chars=" + std::to_string(payload.user_text.size())
         );
-        GenerationResult result = run_generation(
+        GenerationResult result =
+            run_conversation_multimodal_chat_stream_collect(
             engine_,
-            prompt,
-            image_bytes,
+            payload,
+            images,
             max_output_tokens,
             primary_sampler,
             loaded_runtime_profile_
@@ -3059,7 +2964,7 @@ public:
         return ensure_note_json_prefix(result.text);
 #else
         (void)input_text;
-        (void)image_bytes;
+        (void)images;
         last_error_ = kLiteRtLmUnavailableReason;
         return unavailable_error_json();
 #endif
@@ -3113,7 +3018,7 @@ public:
 
     std::string infer_chat_with_images(
         const std::string& prompt_text,
-        const std::vector<std::string>& image_bytes
+        const std::vector<LiteRtLmImageInput>& images
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         if (!ensure_loaded_model_for_request(
@@ -3143,7 +3048,7 @@ public:
             " text_backend=" + loaded_executor_backend_ +
             " vision_backend=" + loaded_vision_executor_backend_ +
             " route=conversation_api prompt_template=enabled" +
-            " image_count=" + std::to_string(image_bytes.size()) +
+            " image_count=" + std::to_string(images.size()) +
             " prompt_chars=" + std::to_string(prompt_text.size()) +
             " user_text_chars=" + std::to_string(user_text.size())
         );
@@ -3151,7 +3056,7 @@ public:
             run_conversation_multimodal_chat_stream_collect(
             engine_,
             payload,
-            image_bytes,
+            images,
             chat_max_output_tokens_for_model(loaded_model_basename_),
             sampler_for_chat_model(loaded_model_basename_),
             loaded_runtime_profile_
@@ -3177,7 +3082,7 @@ public:
         );
 #else
         (void)prompt_text;
-        (void)image_bytes;
+        (void)images;
         last_error_ = kLiteRtLmUnavailableReason;
         return unavailable_error_json();
 #endif
@@ -3203,19 +3108,19 @@ public:
 
     std::string infer_chat_stream_with_images(
         const std::string& prompt_text,
-        const std::vector<std::string>& image_bytes,
+        const std::vector<LiteRtLmImageInput>& images,
         const std::function<void(const std::string&)>& on_chunk
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
         const std::string result =
-            infer_chat_with_images(prompt_text, image_bytes);
+            infer_chat_with_images(prompt_text, images);
         if (last_error_.empty() && on_chunk) {
             on_chunk(result);
         }
         return result;
 #else
         (void)prompt_text;
-        (void)image_bytes;
+        (void)images;
         (void)on_chunk;
         last_error_ = kLiteRtLmUnavailableReason;
         return unavailable_error_json();
@@ -3545,11 +3450,11 @@ std::string litert_lm_adapter_infer_note(
 std::string litert_lm_adapter_infer_note_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& input_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     return adapter == nullptr
         ? unavailable_error_json()
-        : adapter->infer_note_with_images(input_text, image_bytes);
+        : adapter->infer_note_with_images(input_text, images);
 }
 
 std::string litert_lm_adapter_infer_chat(
@@ -3564,11 +3469,11 @@ std::string litert_lm_adapter_infer_chat(
 std::string litert_lm_adapter_infer_chat_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes
+    const std::vector<LiteRtLmImageInput>& images
 ) {
     return adapter == nullptr
         ? unavailable_error_json()
-        : adapter->infer_chat_with_images(prompt_text, image_bytes);
+        : adapter->infer_chat_with_images(prompt_text, images);
 }
 
 std::string litert_lm_adapter_infer_chat_stream(
@@ -3584,14 +3489,14 @@ std::string litert_lm_adapter_infer_chat_stream(
 std::string litert_lm_adapter_infer_chat_stream_with_images(
     LiteRtLmAdapter* adapter,
     const std::string& prompt_text,
-    const std::vector<std::string>& image_bytes,
+    const std::vector<LiteRtLmImageInput>& images,
     const std::function<void(const std::string&)>& on_chunk
 ) {
     return adapter == nullptr
         ? unavailable_error_json()
         : adapter->infer_chat_stream_with_images(
               prompt_text,
-              image_bytes,
+              images,
               on_chunk
           );
 }

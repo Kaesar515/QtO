@@ -241,6 +241,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'KI laden, um ausstehende Arbeit fortzusetzen.';
 
   @override
+  String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
+      'KI-Notizen warten im Hintergrund. Der Chat kann die KI beim Senden trotzdem laden.';
+
+  @override
   String get aiInboxSectionActivityTitle => 'KI-Aktivität';
 
   @override

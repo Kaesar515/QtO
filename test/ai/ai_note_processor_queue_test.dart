@@ -103,7 +103,8 @@ class _ThermalPauseThenSuccessNoteInference implements NoteInference {
     callCount++;
     if (callCount == 1) {
       throw AiThermalBlockedException(
-        message: 'Device is cooling down until ${blockedUntil.toIso8601String()}.',
+        message:
+            'Device is cooling down until ${blockedUntil.toIso8601String()}.',
         blockedUntil: blockedUntil,
         pauseReason: 'thermal_cooldown',
       );
@@ -142,6 +143,47 @@ class _YieldingNoteInference implements NoteInference {
   void cancel() {
     if (!cancelGate.isCompleted) {
       cancelGate.complete();
+    }
+  }
+}
+
+class _LateCancelTailNoteInference implements NoteInference {
+  final Completer<void> _cancelRequested = Completer<void>();
+  final Completer<void> firstSettled = Completer<void>();
+  final Completer<void> secondStarted = Completer<void>();
+  int callCount = 0;
+
+  @override
+  Future<AiProcessResult> processNote(
+    String text, {
+    AiCommandIntent fallbackCommandIntent = AiCommandIntent.none,
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+    Duration? requestTimeout,
+    Duration? cancelDrainTimeout,
+  }) async {
+    callCount++;
+    if (callCount == 1) {
+      await _cancelRequested.future;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (!firstSettled.isCompleted) {
+        firstSettled.complete();
+      }
+      return AiProcessResult.failure(
+        stage: 'cancelled',
+        error: 'Inference cancelled after late native drain tail.',
+      );
+    }
+    if (!secondStarted.isCompleted) {
+      secondStarted.complete();
+    }
+    return AiProcessResult.success(refinedText: 'Second note completed');
+  }
+
+  void requestCancel() {
+    if (!_cancelRequested.isCompleted) {
+      _cancelRequested.complete();
     }
   }
 }
@@ -364,6 +406,73 @@ void main() {
       );
     });
 
+    test(
+        'does not start the next note until a watchdog-cancelled native note settles',
+        () async {
+      final inference = _LateCancelTailNoteInference();
+      final cancelReasons = <String>[];
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        requestActiveInferenceCancel: (reason) async {
+          cancelReasons.add(reason);
+          inference.requestCancel();
+          return true;
+        },
+        watchdogTimeoutResolver: ({
+          required String operationMode,
+          required int inputChars,
+          required int requestPayloadChars,
+        }) =>
+            const Duration(milliseconds: 20),
+        cancelDrainGraceOverride: const Duration(milliseconds: 20),
+        watchdogResultSettleGraceOverride: const Duration(milliseconds: 10),
+        runtimePressureConfig: const AiNoteRuntimePressureConfig(
+          baseRetryDelay: Duration(milliseconds: 1),
+          elevatedRetryDelay: Duration(milliseconds: 2),
+          runtimeFailureRetryDelay: Duration(milliseconds: 3),
+          runtimeFailureCooldown: Duration(milliseconds: 4),
+        ),
+      );
+
+      final firstNoteId = await notesRepository.addNote('First', 'first task');
+      final secondNoteId =
+          await notesRepository.addNote('Second', 'second task');
+
+      final firstFuture =
+          processor.queueAndProcess(firstNoteId, waitForCompletion: true);
+      final secondFuture =
+          processor.queueAndProcess(secondNoteId, waitForCompletion: true);
+
+      await _waitForCondition(
+        () => cancelReasons.isNotEmpty,
+        timeout: const Duration(milliseconds: 400),
+      );
+
+      expect(cancelReasons, contains('note_watchdog_timeout'));
+      expect(inference.callCount, 1);
+      expect(inference.secondStarted.isCompleted, isFalse);
+
+      await inference.firstSettled.future;
+      await _waitForCondition(
+        () => inference.callCount == 2,
+        timeout: const Duration(milliseconds: 250),
+      );
+      await inference.secondStarted.future;
+      await Future.wait<void>(<Future<void>>[firstFuture, secondFuture]);
+
+      final firstNote = await notesRepository.getNoteById(firstNoteId);
+      final secondNote = await notesRepository.getNoteById(secondNoteId);
+
+      expect(firstNote, isNotNull);
+      expect(secondNote, isNotNull);
+      expect(firstNote!.aiStatus, AiNoteStatus.failed);
+      expect(secondNote!.aiStatus, AiNoteStatus.succeeded);
+    });
+
     test('coalesces an older queued retry for the same note', () async {
       final blockerNoteId =
           await notesRepository.addNote('Blocker', 'block me');
@@ -455,7 +564,8 @@ void main() {
       await allowQueueToAdvance();
     });
 
-    test('keeps deeply queued notes alive instead of pushing them to manual retry',
+    test(
+        'keeps deeply queued notes alive instead of pushing them to manual retry',
         () async {
       final blockerNoteId =
           await notesRepository.addNote('Blocker', 'block me');
@@ -555,7 +665,8 @@ void main() {
       expect(job.errorStage, 'scheduler_exception');
     });
 
-    test('pauses a thermally blocked note and resumes the same queued job later',
+    test(
+        'pauses a thermally blocked note and resumes the same queued job later',
         () async {
       final blockedUntil =
           DateTime.now().add(const Duration(milliseconds: 700));
@@ -715,7 +826,8 @@ void main() {
       expect(note!.aiStatus, AiNoteStatus.succeeded);
     });
 
-    test('yields an active note for runtime unload and keeps it queued', () async {
+    test('yields an active note for runtime unload and keeps it queued',
+        () async {
       final yieldingInference = _YieldingNoteInference();
       processor = AiNoteProcessor(
         aiRepository: aiRepository,
@@ -888,7 +1000,8 @@ void main() {
       expect(processor.backgroundDrainSession!.remainingAdditionalStarts, 2);
     });
 
-    test('hidden drain without an active note keeps 3 remaining starts', () async {
+    test('hidden drain without an active note keeps 3 remaining starts',
+        () async {
       await processor.enterBackgroundDrainMode(
         reason: 'test_background',
         maxTotalBackgroundNotes: 3,
@@ -934,7 +1047,8 @@ void main() {
       );
 
       expect(inference.requestPayloads, hasLength(1));
-      expect(processor.currentQueueStatus.queuedNoteIds, contains(secondNoteId));
+      expect(
+          processor.currentQueueStatus.queuedNoteIds, contains(secondNoteId));
       expect(processor.currentQueueStatus.isPaused, isTrue);
       expect(
         processor.currentQueueStatus.pauseReason,
@@ -973,7 +1087,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
 
       expect(inference.requestPayloads, hasLength(1));
-      expect(processor.currentQueueStatus.queuedNoteIds, contains(secondNoteId));
+      expect(
+          processor.currentQueueStatus.queuedNoteIds, contains(secondNoteId));
       expect(processor.currentQueueStatus.isPaused, isTrue);
       expect(
         processor.currentQueueStatus.pauseReason,
@@ -1150,7 +1265,8 @@ void main() {
       );
     });
 
-    test('does not release runtime resources before every pressured sequential note',
+    test(
+        'does not release runtime resources before every pressured sequential note',
         () async {
       final delayedInference = _DelayedSuccessNoteInference(<Duration>[
         const Duration(milliseconds: 30),
@@ -1242,7 +1358,8 @@ void main() {
       expect(recoveredNote!.aiStatus, AiNoteStatus.succeeded);
     });
 
-    test('memory pressure pauses queued follow-up note starts until cooldown ends',
+    test(
+        'memory pressure pauses queued follow-up note starts until cooldown ends',
         () async {
       final delayedInference = _BlockingNoteInference();
       final releasedReasons = <String>[];
@@ -1293,7 +1410,8 @@ void main() {
       await allowQueueToAdvance();
     });
 
-    test('runtime resting failures retry the active note before queued follow-up notes continue',
+    test(
+        'runtime resting failures retry the active note before queued follow-up notes continue',
         () async {
       final restingInference = _RuntimeRestThenSuccessNoteInference();
       processor = AiNoteProcessor(

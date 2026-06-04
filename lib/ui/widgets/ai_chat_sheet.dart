@@ -1498,7 +1498,7 @@ class _ChatAiWorkStatus extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = appL10n(context);
     final statusText = runtimeUnloaded && (queued > 0 || active > 0)
-        ? l10n.aiInboxLoadToContinuePendingWork
+        ? l10n.aiChatBackgroundNotesWaitingCanLoadOnSend
         : localizedAiCoolingMessage(context, coolingStatus) ??
             (paused
                 ? l10n.aiChatStatusPaused(active, queued)

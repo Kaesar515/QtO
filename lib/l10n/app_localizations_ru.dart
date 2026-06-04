@@ -242,6 +242,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Загрузите ИИ, чтобы продолжить ожидающую работу.';
 
   @override
+  String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
+      'Background AI notes are waiting. Chat can still load AI when you send.';
+
+  @override
   String get aiInboxSectionActivityTitle => 'Активность ИИ';
 
   @override

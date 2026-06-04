@@ -4,10 +4,11 @@
 #include <string>
 #include <vector>
 
+#include "litert_lm_adapter.h"
+
 namespace ai_core {
 
 class LlamaAdapter;
-class LiteRtLmAdapter;
 
 class MindFlowAiEngine {
 public:
@@ -26,12 +27,12 @@ public:
     std::string infer_note(const std::string& input_text);
     std::string infer_note_with_images(
         const std::string& input_text,
-        const std::vector<std::string>& image_bytes
+        const std::vector<LiteRtLmImageInput>& images
     );
     std::string infer_chat(const std::string& prompt_text);
     std::string infer_chat_with_images(
         const std::string& prompt_text,
-        const std::vector<std::string>& image_bytes
+        const std::vector<LiteRtLmImageInput>& images
     );
     std::string infer_chat_stream(
         const std::string& prompt_text,
@@ -39,7 +40,7 @@ public:
     );
     std::string infer_chat_stream_with_images(
         const std::string& prompt_text,
-        const std::vector<std::string>& image_bytes,
+        const std::vector<LiteRtLmImageInput>& images,
         const std::function<void(const std::string&)>& on_chunk
     );
 
