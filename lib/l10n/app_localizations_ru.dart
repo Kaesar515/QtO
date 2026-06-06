@@ -409,7 +409,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get panelTrashTitle => 'Корзина';
 
   @override
-  String get panelTrashSubtitle => 'Удалённые заметки';
+  String get panelTrashSubtitle => 'Удалённые элементы';
 
   @override
   String get panelArchiveTitle => 'Архив';

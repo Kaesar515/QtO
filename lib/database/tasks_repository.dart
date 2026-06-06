@@ -32,10 +32,20 @@ class TasksRepository {
 
   Stream<List<Task>> watchArchivedTasks() {
     return (db.select(db.tasks)
-          ..where((t) => t.archivedAt.isNotNull())
+          ..where((t) => t.archivedAt.isNotNull() & t.trashedAt.isNull())
           ..orderBy([
             (t) => OrderingTerm.desc(t.archivedAt),
             (t) => OrderingTerm.asc(t.dueAt),
+            (t) => OrderingTerm.asc(t.title),
+          ]))
+        .watch();
+  }
+
+  Stream<List<Task>> watchTrashedTasks() {
+    return (db.select(db.tasks)
+          ..where((t) => t.trashedAt.isNotNull())
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.trashedAt),
             (t) => OrderingTerm.asc(t.title),
           ]))
         .watch();
@@ -181,6 +191,7 @@ class TasksRepository {
           ..where(
             (t) =>
                 t.archivedAt.isNull() &
+                t.trashedAt.isNull() &
                 t.placement.equals(TaskPlacement.today.value) &
                 t.dueAt.isSmallerThanValue(startOfToday),
           ))
@@ -226,13 +237,40 @@ class TasksRepository {
     });
   }
 
-  Future<int> deleteTask(int id) {
+  Future<int> deleteTask(int id) => moveTaskToTrash(id);
+
+  Future<int> moveTaskToTrash(int id, {DateTime? now}) async {
+    final timestamp = now ?? DateTime.now();
+    return (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+      TasksCompanion(
+        trashedAt: Value(timestamp),
+      ),
+    );
+  }
+
+  Future<bool> restoreTaskFromTrash(int id) async {
+    final updated = await (db.update(db.tasks)..where((t) => t.id.equals(id)))
+        .write(const TasksCompanion(trashedAt: Value(null)));
+    return updated > 0;
+  }
+
+  Future<int> permanentlyDeleteTask(int id) {
     return (db.delete(db.tasks)..where((t) => t.id.equals(id))).go();
+  }
+
+  Future<int> purgeTrashedTasksBefore(DateTime cutoff) {
+    return (db.delete(db.tasks)
+          ..where(
+            (t) =>
+                t.trashedAt.isNotNull() &
+                t.trashedAt.isSmallerThanValue(cutoff),
+          ))
+        .go();
   }
 
   SimpleSelectStatement<$TasksTable, Task> _orderedActiveTasksQuery() {
     return db.select(db.tasks)
-      ..where((t) => t.archivedAt.isNull())
+      ..where((t) => t.archivedAt.isNull() & t.trashedAt.isNull())
       ..orderBy(_defaultOrderingTerms);
   }
 

@@ -80,6 +80,10 @@ void main() {
         repeatDaysCsv: '1,2,3,4,5',
         reminderMinutes: 7 * 60 + 30,
       );
+      await (db.update(db.routineItems)..where((t) => t.id.equals(routineId)))
+          .write(
+        RoutineItemsCompanion(trashedAt: Value(DateTime.utc(2026, 6, 1, 10))),
+      );
 
       await tasksRepository.addTask(
         sourceNoteId: noteId,
@@ -88,6 +92,9 @@ void main() {
         category: 'Work',
         dueAt: DateTime(2026, 3, 24, 15, 0),
         reminderAt: DateTime(2026, 3, 24, 14, 0),
+      );
+      await (db.update(db.tasks)..where((t) => t.title.equals('Follow up'))).write(
+        TasksCompanion(trashedAt: Value(DateTime.utc(2026, 6, 1, 9))),
       );
 
       final jobId = await db.into(db.aiJobs).insert(
@@ -106,6 +113,8 @@ void main() {
               title: 'Follow up',
               status: const Value('pending'),
               category: const Value('Work'),
+              trashedAt: Value(DateTime.utc(2026, 6, 1, 11)),
+              trashedWithSourceNote: const Value(false),
             ),
           );
       await db.into(db.routineLogs).insert(
@@ -141,7 +150,26 @@ void main() {
       expect(restoredSuggestions, hasLength(1));
       expect(restoredJobs.single.id, jobId);
       expect(restoredTasks.single.reminderAt, DateTime(2026, 3, 24, 14, 0));
+      expect(
+        restoredTasks.single.trashedAt!.isAtSameMomentAs(
+          DateTime.utc(2026, 6, 1, 9),
+        ),
+        isTrue,
+      );
       expect(restoredRoutines.single.reminderMinutes, 7 * 60 + 30);
+      expect(
+        restoredRoutines.single.trashedAt!.isAtSameMomentAs(
+          DateTime.utc(2026, 6, 1, 10),
+        ),
+        isTrue,
+      );
+      expect(
+        restoredSuggestions.single.trashedAt!.isAtSameMomentAs(
+          DateTime.utc(2026, 6, 1, 11),
+        ),
+        isTrue,
+      );
+      expect(restoredSuggestions.single.trashedWithSourceNote, isFalse);
       expect(restoredAttachments, hasLength(1));
       expect(File(restoredAttachments.single.filePath).existsSync(), isTrue);
       expect(

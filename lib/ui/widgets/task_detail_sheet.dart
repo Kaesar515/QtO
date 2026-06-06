@@ -8,6 +8,7 @@ import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
 import 'package:mind_flow/ui/widgets/task_editor_dialog.dart';
 
@@ -290,6 +291,17 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
                           .read(tasksRepositoryProvider)
                           .deleteTask(widget.task.id);
                       if (!mounted) return;
+                      AppTopNotification.show(
+                        context,
+                        message: 'Task moved to Trash.',
+                        tone: AppTopNotificationTone.info,
+                        actionLabel: 'Undo',
+                        onActionPressed: () {
+                          ref
+                              .read(tasksRepositoryProvider)
+                              .restoreTaskFromTrash(widget.task.id);
+                        },
+                      );
                       navigator.pop();
                     },
                   ),

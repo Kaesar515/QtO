@@ -404,7 +404,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get panelTrashTitle => 'Trash';
 
   @override
-  String get panelTrashSubtitle => 'Deleted notes';
+  String get panelTrashSubtitle => 'Deleted items';
 
   @override
   String get panelArchiveTitle => 'Archive';

@@ -4597,6 +4597,7 @@ class AiRuntimeManager
       _activeInferenceCount++;
       _activeInteractiveInferenceCount++;
       final rawBuffer = StringBuffer();
+      var runtimeChunkCount = 0;
       int? firstChunkMs;
       final shouldGuardExperimentalGpu = _shouldGuardRiskyGemmaBackend(
         modelId: route.modelId,
@@ -4623,6 +4624,7 @@ class AiRuntimeManager
             runtimeProfileOverride: standardRuntimeProfile,
           )) {
             firstChunkMs ??= watch.elapsedMilliseconds;
+            runtimeChunkCount += 1;
             rawBuffer.write(chunk);
             yield chunk;
           }
@@ -4650,6 +4652,7 @@ class AiRuntimeManager
               'backend': route.backendType.value,
               'elapsedMs': watch.elapsedMilliseconds,
               'firstChunkMs': firstChunkMs,
+              'runtimeStreamChunkCount': runtimeChunkCount,
               'responseChars': rawBuffer.length,
             },
           ),

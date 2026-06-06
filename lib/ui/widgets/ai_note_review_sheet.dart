@@ -767,7 +767,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
     if (dismissRest && rejectedSuggestionIds.isNotEmpty) {
       await ref
           .read(aiRepositoryProvider)
-          .rejectSuggestions(rejectedSuggestionIds);
+          .trashSuggestions(rejectedSuggestionIds);
     }
 
     if (!mounted) return;
@@ -808,7 +808,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
         },
       ),
     );
-    await ref.read(aiRepositoryProvider).rejectSuggestions(ids);
+    await ref.read(aiRepositoryProvider).trashSuggestions(ids);
     if (!mounted) return;
     setState(() {
       _selectedIds.removeAll(ids);
@@ -817,6 +817,18 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       context,
       message: appL10n(context).aiReviewSuggestionsRejected,
       tone: AppTopNotificationTone.info,
+      actionLabel: localizedText(
+        context,
+        en: 'Undo',
+        ar: 'تراجع',
+        de: 'Rückgängig',
+        ru: 'Отменить',
+      ),
+      onActionPressed: () {
+        for (final id in ids) {
+          ref.read(aiRepositoryProvider).restoreTrashedSuggestion(id);
+        }
+      },
     );
   }
 

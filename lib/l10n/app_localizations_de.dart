@@ -411,7 +411,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get panelTrashTitle => 'Papierkorb';
 
   @override
-  String get panelTrashSubtitle => 'Gelöschte Notizen';
+  String get panelTrashSubtitle => 'Gelöschte Elemente';
 
   @override
   String get panelArchiveTitle => 'Archiv';

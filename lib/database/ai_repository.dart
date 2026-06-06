@@ -53,6 +53,7 @@ class AiRepository {
     ])
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
             db.notes.trashedAt.isNull(),
       )
       ..orderBy([
@@ -76,7 +77,8 @@ class AiRepository {
             (t) =>
                 t.sourceNoteId.equals(noteId) &
                 t.noteRevision.equals(noteRevision) &
-                t.status.equals(AiSuggestionStatus.pending.value),
+                t.status.equals(AiSuggestionStatus.pending.value) &
+                t.trashedAt.isNull(),
           )
           ..orderBy([
             (t) => OrderingTerm.asc(t.id),
@@ -95,6 +97,7 @@ class AiRepository {
       ..addColumns([db.aiSuggestions.sourceNoteId, countExpr])
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
             db.notes.trashedAt.isNull(),
       )
       ..groupBy([db.aiSuggestions.sourceNoteId]);
@@ -119,6 +122,7 @@ class AiRepository {
       ..where(
         db.aiSuggestions.sourceNoteId.equals(noteId) &
             db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
             db.notes.trashedAt.isNull(),
       );
 
@@ -136,6 +140,7 @@ class AiRepository {
       ..addColumns([countExpr])
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
             db.notes.trashedAt.isNull(),
       );
 
@@ -784,6 +789,62 @@ class AiRepository {
         updatedAt: Value(DateTime.now()),
       ),
     );
+  }
+
+  Future<void> trashSuggestions(
+    Iterable<int> ids, {
+    DateTime? now,
+  }) async {
+    final values = ids.toList(growable: false);
+    if (values.isEmpty) return;
+    final timestamp = now ?? DateTime.now();
+    await (db.update(db.aiSuggestions)..where((t) => t.id.isIn(values))).write(
+      AiSuggestionsCompanion(
+        trashedAt: Value(timestamp),
+        trashedWithSourceNote: const Value(false),
+        updatedAt: Value(timestamp),
+      ),
+    );
+  }
+
+  Stream<List<AiSuggestionEntry>> watchDirectlyTrashedSuggestions() {
+    return (db.select(db.aiSuggestions)
+          ..where(
+            (t) => t.trashedAt.isNotNull() & t.trashedWithSourceNote.equals(false),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.trashedAt),
+            (t) => OrderingTerm.desc(t.updatedAt),
+          ]))
+        .watch();
+  }
+
+  Future<bool> restoreTrashedSuggestion(int suggestionId) async {
+    final updated = await (db.update(db.aiSuggestions)
+          ..where((t) => t.id.equals(suggestionId)))
+        .write(
+      AiSuggestionsCompanion(
+        trashedAt: const Value(null),
+        trashedWithSourceNote: const Value(false),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return updated > 0;
+  }
+
+  Future<int> permanentlyDeleteSuggestion(int suggestionId) {
+    return (db.delete(db.aiSuggestions)..where((t) => t.id.equals(suggestionId)))
+        .go();
+  }
+
+  Future<int> purgeTrashedSuggestionsBefore(DateTime cutoff) {
+    return (db.delete(db.aiSuggestions)
+          ..where(
+            (t) =>
+                t.trashedAt.isNotNull() &
+                t.trashedAt.isSmallerThanValue(cutoff),
+          ))
+        .go();
   }
 
   Future<bool> dismissNoteActivity({

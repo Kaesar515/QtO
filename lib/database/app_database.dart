@@ -62,6 +62,7 @@ class Tasks extends Table {
   TextColumn get placement => text().withDefault(const Constant('backlog'))();
   TextColumn get priority => text().withDefault(const Constant('important'))();
   DateTimeColumn get archivedAt => dateTime().nullable()();
+  DateTimeColumn get trashedAt => dateTime().nullable()();
   IntColumn get manualOrder => integer().withDefault(const Constant(0))();
 }
 
@@ -78,6 +79,7 @@ class RoutineItems extends Table {
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   IntColumn get manualOrder => integer().withDefault(const Constant(0))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get trashedAt => dateTime().nullable()();
 }
 
 @DataClassName('RoutineLog')
@@ -145,6 +147,9 @@ class AiSuggestions extends Table {
   TextColumn get surfaceState => text().withDefault(const Constant('inbox'))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get trashedAt => dateTime().nullable()();
+  BoolColumn get trashedWithSourceNote =>
+      boolean().withDefault(const Constant(false))();
 }
 
 @DataClassName('AiChatConversation')
@@ -290,13 +295,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 32;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
           await _ensureNotesSurfaceIndexes();
+          await _ensureTrashIndexes();
           await _ensureAiRuntimeIndexes();
           await _createCustomTablesIfNeeded();
         },
@@ -752,6 +758,36 @@ class AppDatabase extends _$AppDatabase {
               );
             }
           }
+          if (from < 32) {
+            if (!await _hasColumn('tasks', 'trashed_at')) {
+              await m.addColumn(
+                tasks,
+                tasks.trashedAt as GeneratedColumn<Object>,
+              );
+            }
+            if (!await _hasColumn('routine_items', 'trashed_at')) {
+              await m.addColumn(
+                routineItems,
+                routineItems.trashedAt as GeneratedColumn<Object>,
+              );
+            }
+            if (!await _hasColumn('ai_suggestions', 'trashed_at')) {
+              await m.addColumn(
+                aiSuggestions,
+                aiSuggestions.trashedAt as GeneratedColumn<Object>,
+              );
+            }
+            if (!await _hasColumn(
+              'ai_suggestions',
+              'trashed_with_source_note',
+            )) {
+              await m.addColumn(
+                aiSuggestions,
+                aiSuggestions.trashedWithSourceNote as GeneratedColumn<Object>,
+              );
+            }
+            await _ensureTrashIndexes();
+          }
         },
       );
 
@@ -801,6 +837,45 @@ class AppDatabase extends _$AppDatabase {
       '''
       CREATE INDEX IF NOT EXISTS idx_ai_runtime_events_lookup
       ON ai_runtime_events (device_key, model_id, created_at DESC)
+      ''',
+    );
+  }
+
+  Future<void> _ensureTrashIndexes() async {
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_tasks_active_order
+      ON tasks (archived_at, trashed_at, manual_order, due_at, title)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_tasks_trash
+      ON tasks (trashed_at DESC, id DESC)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_routine_items_active_order
+      ON routine_items (archived, trashed_at, manual_order, created_at)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_routine_items_trash
+      ON routine_items (trashed_at DESC, id DESC)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_ai_suggestions_visible_pending
+      ON ai_suggestions (status, trashed_at, source_note_id, note_revision)
+      ''',
+    );
+    await customStatement(
+      '''
+      CREATE INDEX IF NOT EXISTS idx_ai_suggestions_trash
+      ON ai_suggestions (trashed_at DESC, trashed_with_source_note, id DESC)
       ''',
     );
   }

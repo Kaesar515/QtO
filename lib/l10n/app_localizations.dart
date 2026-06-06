@@ -826,7 +826,7 @@ abstract class AppLocalizations {
   /// No description provided for @panelTrashSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Deleted notes'**
+  /// **'Deleted items'**
   String get panelTrashSubtitle;
 
   /// No description provided for @panelArchiveTitle.

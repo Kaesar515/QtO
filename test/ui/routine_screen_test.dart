@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/native.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/database/routines_repository.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_header_metric_badge.dart';
@@ -162,7 +164,8 @@ void main() {
       await cleanupRoutineScreen(tester);
     });
 
-    testWidgets('routine header uses inline count text instead of the pill badge',
+    testWidgets(
+        'routine header uses inline count text instead of the pill badge',
         (tester) async {
       await pumpRoutineScreen(tester);
 
@@ -187,7 +190,8 @@ void main() {
       await cleanupRoutineScreen(tester);
     });
 
-    testWidgets('switching routine days does not flash a central loading spinner',
+    testWidgets(
+        'switching routine days does not flash a central loading spinner',
         (tester) async {
       await pumpRoutineScreen(tester);
 
@@ -199,7 +203,8 @@ void main() {
       await cleanupRoutineScreen(tester);
     });
 
-    testWidgets('completed routines fall below unfinished routines after toggle',
+    testWidgets(
+        'completed routines fall below unfinished routines after toggle',
         (tester) async {
       final selectedDate = DateTime(2026, 5, 12);
       routines = <RoutineItem>[
@@ -291,6 +296,56 @@ void main() {
       expect(find.text('Edit routine'), findsNothing);
 
       await cleanupRoutineScreen(tester);
+    });
+
+    testWidgets('routine delete shows undo and restores from trash',
+        (tester) async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final repository = RoutinesRepository(db);
+      final routineId = await repository.addRoutine(title: 'Morning stretch');
+      final routine = await repository.getRoutineById(routineId);
+      routines = <RoutineItem>[routine!];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            routinesRepositoryProvider.overrideWithValue(repository),
+            activeRoutinesProvider.overrideWith(
+              (ref) => Stream.value(routines),
+            ),
+            archivedRoutinesProvider.overrideWith(
+              (ref) => Stream.value(const <RoutineItem>[]),
+            ),
+            selectedRoutineLogsProvider.overrideWith(
+              (ref) => Stream.value(const <RoutineLog>[]),
+            ),
+          ],
+          child: MaterialApp(
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            theme: AppTheme.darkTheme,
+            home: const RoutineScreen(),
+          ),
+        ),
+      );
+      await pumpTestFrames(tester);
+
+      await tester.longPress(find.text('Morning stretch'));
+      await pumpTestFrames(tester);
+      await tester.tap(find.text('Delete routine'));
+      await pumpTestFrames(tester);
+
+      var stored = await repository.getRoutineById(routineId);
+      expect(stored!.trashedAt, isNotNull);
+      expect(find.text('Routine moved to Trash.'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await pumpTestFrames(tester);
+
+      stored = await repository.getRoutineById(routineId);
+      expect(stored!.trashedAt, isNull);
+
+      await cleanupWidgetTest(tester, dispose: db.close);
     });
   });
 }

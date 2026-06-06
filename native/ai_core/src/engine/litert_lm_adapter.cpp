@@ -1530,6 +1530,18 @@ struct StreamCollectState {
     std::string error;
 };
 
+struct StreamForwardState {
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool done = false;
+    std::string text;
+    std::string error;
+    std::vector<std::string> pending_chunks;
+    int chunk_count = 0;
+    int first_chunk_ms = -1;
+    std::chrono::steady_clock::time_point started_at;
+};
+
 void stream_collect_callback(
     void* callback_data,
     const char* chunk,
@@ -1551,6 +1563,44 @@ void stream_collect_callback(
         state->done = true;
         state->condition.notify_all();
     }
+}
+
+void stream_forward_callback(
+    void* callback_data,
+    const char* chunk,
+    bool is_final,
+    const char* error_msg
+) {
+    if (callback_data == nullptr) {
+        return;
+    }
+
+    auto* state = static_cast<StreamForwardState*>(callback_data);
+    std::lock_guard<std::mutex> lock(state->mutex);
+
+    if (chunk != nullptr && chunk[0] != '\0') {
+        if (state->chunk_count == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            state->first_chunk_ms = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - state->started_at
+                ).count()
+            );
+        }
+        state->chunk_count += 1;
+        state->text += chunk;
+        state->pending_chunks.emplace_back(chunk);
+    }
+
+    if (error_msg != nullptr && error_msg[0] != '\0') {
+        state->error = error_msg;
+    }
+
+    if (is_final) {
+        state->done = true;
+    }
+
+    state->condition.notify_all();
 }
 
 std::vector<LiteRtLmInputData> build_input_data_entries(
@@ -1935,6 +1985,145 @@ GenerationResult run_generation_stream_collect(
 
     result.success = true;
     result.text = state.text;
+    return result;
+}
+
+GenerationResult run_generation_stream_forward(
+    LiteRtLmEngine* engine,
+    const std::string& prompt_text,
+    int max_output_tokens,
+    const LiteRtLmSamplerParams& sampler_params,
+    const std::string& runtime_profile,
+    const std::function<void(const std::string&)>& on_chunk,
+    int* forwarded_chunk_count,
+    int* first_forwarded_chunk_ms
+) {
+    GenerationResult result;
+    if (engine == nullptr) {
+        result.error = "LiteRT-LM engine is not initialized.";
+        return result;
+    }
+
+    SessionConfigPtr config =
+        create_text_session_config(max_output_tokens, sampler_params);
+    if (!config) {
+        result.error = "Failed to create LiteRT-LM session config.";
+        return result;
+    }
+
+    SessionPtr session(
+        litert_lm_engine_create_session(engine, config.get()),
+        litert_lm_session_delete
+    );
+    if (!session) {
+        result.error = "Failed to create LiteRT-LM session.";
+        return result;
+    }
+
+    const std::vector<LiteRtLmImageInput> no_images;
+    const std::vector<LiteRtLmInputData> input_data_entries =
+        build_input_data_entries(prompt_text, no_images);
+
+    StreamForwardState state;
+    state.started_at = std::chrono::steady_clock::now();
+    ActiveSessionScope active_scope(session.get());
+
+    const int start_result = litert_lm_session_generate_content_stream(
+        session.get(),
+        input_data_entries.data(),
+        input_data_entries.size(),
+        &stream_forward_callback,
+        &state
+    );
+    if (start_result != 0) {
+        result.error = "LiteRT-LM stream generation failed to start with code " +
+            std::to_string(start_result) + ".";
+        return result;
+    }
+
+    const int timeout_ms =
+        stream_timeout_ms_for_runtime_profile(runtime_profile, 90000);
+    int forwarded_count = 0;
+
+    for (;;) {
+        std::vector<std::string> chunks;
+        bool finished = false;
+        {
+            std::unique_lock<std::mutex> lock(state.mutex);
+            const bool ready = state.condition.wait_for(
+                lock,
+                std::chrono::milliseconds(timeout_ms),
+                [&state]() {
+                    return !state.pending_chunks.empty() || state.done;
+                }
+            );
+            if (!ready) {
+                result.error = "LiteRT-LM stream generation timed out.";
+                return result;
+            }
+            chunks.swap(state.pending_chunks);
+            finished = state.done && chunks.empty();
+        }
+
+        for (const auto& piece : chunks) {
+            if (on_chunk && !piece.empty()) {
+                on_chunk(piece);
+            }
+            forwarded_count += 1;
+        }
+
+        if (finished) {
+            break;
+        }
+    }
+
+    const auto finished_at = std::chrono::steady_clock::now();
+    const int elapsed_ms = static_cast<int>(std::chrono::duration_cast<
+        std::chrono::milliseconds>(finished_at - state.started_at).count());
+    result.metrics = benchmark_metrics_from_session(session.get(), elapsed_ms);
+
+    std::string final_text;
+    std::string final_error;
+    int native_chunk_count = 0;
+    int native_first_chunk_ms = -1;
+    {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        final_text = state.text;
+        final_error = state.error;
+        native_chunk_count = state.chunk_count;
+        native_first_chunk_ms = state.first_chunk_ms;
+    }
+
+    if (forwarded_chunk_count != nullptr) {
+        *forwarded_chunk_count = forwarded_count;
+    }
+    if (first_forwarded_chunk_ms != nullptr) {
+        *first_forwarded_chunk_ms = native_first_chunk_ms;
+    }
+
+    if (final_text.empty()) {
+        result.error = final_error.empty()
+            ? "LiteRT-LM stream generation produced no response."
+            : final_error;
+        return result;
+    }
+
+    if (!final_error.empty()) {
+        ai_core_warn(
+            "LiteRT-LM stream completed with trailing error: " + final_error
+        );
+    }
+
+    ai_core_info(
+        "LiteRT-LM stream forward completed native_chunks=" +
+        std::to_string(native_chunk_count) +
+        " forwarded_chunks=" + std::to_string(forwarded_count) +
+        " first_chunk_ms=" + std::to_string(native_first_chunk_ms) +
+        " response_chars=" + std::to_string(final_text.size())
+    );
+
+    result.success = true;
+    result.text = final_text;
     return result;
 }
 
@@ -3093,11 +3282,51 @@ public:
         const std::function<void(const std::string&)>& on_chunk
     ) {
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
-        const std::string result = infer_chat(prompt_text);
-        if (last_error_.empty() && on_chunk) {
-            on_chunk(result);
+        if (engine_ == nullptr) {
+            last_error_ = "LiteRT-LM engine is not initialized.";
+            return "{\"error\":\"Engine not initialized\"}";
         }
-        return result;
+        const std::string built_prompt =
+            build_chat_prompt(prompt_text, loaded_model_basename_);
+        int forwarded_chunk_count = 0;
+        int first_forwarded_chunk_ms = -1;
+        GenerationResult result = run_generation_stream_forward(
+            engine_,
+            built_prompt,
+            chat_max_output_tokens_for_model(loaded_model_basename_),
+            sampler_for_chat_model(loaded_model_basename_),
+            loaded_runtime_profile_,
+            on_chunk,
+            &forwarded_chunk_count,
+            &first_forwarded_chunk_ms
+        );
+        if (!result.success) {
+            last_error_ = result.error;
+            ai_core_warn(
+                "LiteRT-LM infer_chat_stream failed file=" +
+                loaded_model_basename_ +
+                " executor=" + loaded_executor_backend_ +
+                " error=" + last_error_
+            );
+            return std::string("{\"error\":\"") +
+                escape_json(last_error_) +
+                "\"}";
+        }
+
+        last_error_.clear();
+        ai_core_info(
+            "LiteRT-LM infer_chat_stream ok file=" +
+            loaded_model_basename_ +
+            " executor=" + loaded_executor_backend_ +
+            " forwarded_chunks=" + std::to_string(forwarded_chunk_count) +
+            " first_chunk_ms=" + std::to_string(first_forwarded_chunk_ms) +
+            " response_chars=" + std::to_string(result.text.size())
+        );
+        return sanitize_chat_response(
+            loaded_model_basename_,
+            prompt_text,
+            result.text
+        );
 #else
         (void)prompt_text;
         (void)on_chunk;

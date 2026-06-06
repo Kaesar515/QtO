@@ -1377,6 +1377,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
   late final GeneratedColumn<DateTime> archivedAt = GeneratedColumn<DateTime>(
       'archived_at', aliasedName, true,
       type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _trashedAtMeta =
+      const VerificationMeta('trashedAt');
+  @override
+  late final GeneratedColumn<DateTime> trashedAt = GeneratedColumn<DateTime>(
+      'trashed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _manualOrderMeta =
       const VerificationMeta('manualOrder');
   @override
@@ -1398,6 +1404,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         placement,
         priority,
         archivedAt,
+        trashedAt,
         manualOrder
       ];
   @override
@@ -1461,6 +1468,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           archivedAt.isAcceptableOrUnknown(
               data['archived_at']!, _archivedAtMeta));
     }
+    if (data.containsKey('trashed_at')) {
+      context.handle(_trashedAtMeta,
+          trashedAt.isAcceptableOrUnknown(data['trashed_at']!, _trashedAtMeta));
+    }
     if (data.containsKey('manual_order')) {
       context.handle(
           _manualOrderMeta,
@@ -1498,6 +1509,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.string, data['${effectivePrefix}priority'])!,
       archivedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}archived_at']),
+      trashedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}trashed_at']),
       manualOrder: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}manual_order'])!,
     );
@@ -1521,6 +1534,7 @@ class Task extends DataClass implements Insertable<Task> {
   final String placement;
   final String priority;
   final DateTime? archivedAt;
+  final DateTime? trashedAt;
   final int manualOrder;
   const Task(
       {required this.id,
@@ -1534,6 +1548,7 @@ class Task extends DataClass implements Insertable<Task> {
       required this.placement,
       required this.priority,
       this.archivedAt,
+      this.trashedAt,
       required this.manualOrder});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1560,6 +1575,9 @@ class Task extends DataClass implements Insertable<Task> {
     map['priority'] = Variable<String>(priority);
     if (!nullToAbsent || archivedAt != null) {
       map['archived_at'] = Variable<DateTime>(archivedAt);
+    }
+    if (!nullToAbsent || trashedAt != null) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt);
     }
     map['manual_order'] = Variable<int>(manualOrder);
     return map;
@@ -1589,6 +1607,9 @@ class Task extends DataClass implements Insertable<Task> {
       archivedAt: archivedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(archivedAt),
+      trashedAt: trashedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(trashedAt),
       manualOrder: Value(manualOrder),
     );
   }
@@ -1608,6 +1629,7 @@ class Task extends DataClass implements Insertable<Task> {
       placement: serializer.fromJson<String>(json['placement']),
       priority: serializer.fromJson<String>(json['priority']),
       archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
+      trashedAt: serializer.fromJson<DateTime?>(json['trashedAt']),
       manualOrder: serializer.fromJson<int>(json['manualOrder']),
     );
   }
@@ -1626,6 +1648,7 @@ class Task extends DataClass implements Insertable<Task> {
       'placement': serializer.toJson<String>(placement),
       'priority': serializer.toJson<String>(priority),
       'archivedAt': serializer.toJson<DateTime?>(archivedAt),
+      'trashedAt': serializer.toJson<DateTime?>(trashedAt),
       'manualOrder': serializer.toJson<int>(manualOrder),
     };
   }
@@ -1642,6 +1665,7 @@ class Task extends DataClass implements Insertable<Task> {
           String? placement,
           String? priority,
           Value<DateTime?> archivedAt = const Value.absent(),
+          Value<DateTime?> trashedAt = const Value.absent(),
           int? manualOrder}) =>
       Task(
         id: id ?? this.id,
@@ -1656,6 +1680,7 @@ class Task extends DataClass implements Insertable<Task> {
         placement: placement ?? this.placement,
         priority: priority ?? this.priority,
         archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
+        trashedAt: trashedAt.present ? trashedAt.value : this.trashedAt,
         manualOrder: manualOrder ?? this.manualOrder,
       );
   Task copyWithCompanion(TasksCompanion data) {
@@ -1675,6 +1700,7 @@ class Task extends DataClass implements Insertable<Task> {
       priority: data.priority.present ? data.priority.value : this.priority,
       archivedAt:
           data.archivedAt.present ? data.archivedAt.value : this.archivedAt,
+      trashedAt: data.trashedAt.present ? data.trashedAt.value : this.trashedAt,
       manualOrder:
           data.manualOrder.present ? data.manualOrder.value : this.manualOrder,
     );
@@ -1694,6 +1720,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('placement: $placement, ')
           ..write('priority: $priority, ')
           ..write('archivedAt: $archivedAt, ')
+          ..write('trashedAt: $trashedAt, ')
           ..write('manualOrder: $manualOrder')
           ..write(')'))
         .toString();
@@ -1712,6 +1739,7 @@ class Task extends DataClass implements Insertable<Task> {
       placement,
       priority,
       archivedAt,
+      trashedAt,
       manualOrder);
   @override
   bool operator ==(Object other) =>
@@ -1728,6 +1756,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.placement == this.placement &&
           other.priority == this.priority &&
           other.archivedAt == this.archivedAt &&
+          other.trashedAt == this.trashedAt &&
           other.manualOrder == this.manualOrder);
 }
 
@@ -1743,6 +1772,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String> placement;
   final Value<String> priority;
   final Value<DateTime?> archivedAt;
+  final Value<DateTime?> trashedAt;
   final Value<int> manualOrder;
   const TasksCompanion({
     this.id = const Value.absent(),
@@ -1756,6 +1786,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.placement = const Value.absent(),
     this.priority = const Value.absent(),
     this.archivedAt = const Value.absent(),
+    this.trashedAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
   });
   TasksCompanion.insert({
@@ -1770,6 +1801,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.placement = const Value.absent(),
     this.priority = const Value.absent(),
     this.archivedAt = const Value.absent(),
+    this.trashedAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
   }) : title = Value(title);
   static Insertable<Task> custom({
@@ -1784,6 +1816,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? placement,
     Expression<String>? priority,
     Expression<DateTime>? archivedAt,
+    Expression<DateTime>? trashedAt,
     Expression<int>? manualOrder,
   }) {
     return RawValuesInsertable({
@@ -1798,6 +1831,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (placement != null) 'placement': placement,
       if (priority != null) 'priority': priority,
       if (archivedAt != null) 'archived_at': archivedAt,
+      if (trashedAt != null) 'trashed_at': trashedAt,
       if (manualOrder != null) 'manual_order': manualOrder,
     });
   }
@@ -1814,6 +1848,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<String>? placement,
       Value<String>? priority,
       Value<DateTime?>? archivedAt,
+      Value<DateTime?>? trashedAt,
       Value<int>? manualOrder}) {
     return TasksCompanion(
       id: id ?? this.id,
@@ -1827,6 +1862,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       placement: placement ?? this.placement,
       priority: priority ?? this.priority,
       archivedAt: archivedAt ?? this.archivedAt,
+      trashedAt: trashedAt ?? this.trashedAt,
       manualOrder: manualOrder ?? this.manualOrder,
     );
   }
@@ -1867,6 +1903,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (archivedAt.present) {
       map['archived_at'] = Variable<DateTime>(archivedAt.value);
     }
+    if (trashedAt.present) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt.value);
+    }
     if (manualOrder.present) {
       map['manual_order'] = Variable<int>(manualOrder.value);
     }
@@ -1887,6 +1926,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('placement: $placement, ')
           ..write('priority: $priority, ')
           ..write('archivedAt: $archivedAt, ')
+          ..write('trashedAt: $trashedAt, ')
           ..write('manualOrder: $manualOrder')
           ..write(')'))
         .toString();
@@ -1977,6 +2017,12 @@ class $RoutineItemsTable extends RoutineItems
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("archived" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _trashedAtMeta =
+      const VerificationMeta('trashedAt');
+  @override
+  late final GeneratedColumn<DateTime> trashedAt = GeneratedColumn<DateTime>(
+      'trashed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -1989,7 +2035,8 @@ class $RoutineItemsTable extends RoutineItems
         reminderMinutes,
         createdAt,
         manualOrder,
-        archived
+        archived,
+        trashedAt
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2058,6 +2105,10 @@ class $RoutineItemsTable extends RoutineItems
       context.handle(_archivedMeta,
           archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta));
     }
+    if (data.containsKey('trashed_at')) {
+      context.handle(_trashedAtMeta,
+          trashedAt.isAcceptableOrUnknown(data['trashed_at']!, _trashedAtMeta));
+    }
     return context;
   }
 
@@ -2089,6 +2140,8 @@ class $RoutineItemsTable extends RoutineItems
           .read(DriftSqlType.int, data['${effectivePrefix}manual_order'])!,
       archived: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}archived'])!,
+      trashedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}trashed_at']),
     );
   }
 
@@ -2110,6 +2163,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
   final DateTime createdAt;
   final int manualOrder;
   final bool archived;
+  final DateTime? trashedAt;
   const RoutineItem(
       {required this.id,
       this.sourceNoteId,
@@ -2121,7 +2175,8 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       this.reminderMinutes,
       required this.createdAt,
       required this.manualOrder,
-      required this.archived});
+      required this.archived,
+      this.trashedAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2146,6 +2201,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
     map['created_at'] = Variable<DateTime>(createdAt);
     map['manual_order'] = Variable<int>(manualOrder);
     map['archived'] = Variable<bool>(archived);
+    if (!nullToAbsent || trashedAt != null) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt);
+    }
     return map;
   }
 
@@ -2172,6 +2230,9 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       createdAt: Value(createdAt),
       manualOrder: Value(manualOrder),
       archived: Value(archived),
+      trashedAt: trashedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(trashedAt),
     );
   }
 
@@ -2190,6 +2251,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       manualOrder: serializer.fromJson<int>(json['manualOrder']),
       archived: serializer.fromJson<bool>(json['archived']),
+      trashedAt: serializer.fromJson<DateTime?>(json['trashedAt']),
     );
   }
   @override
@@ -2207,6 +2269,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'manualOrder': serializer.toJson<int>(manualOrder),
       'archived': serializer.toJson<bool>(archived),
+      'trashedAt': serializer.toJson<DateTime?>(trashedAt),
     };
   }
 
@@ -2221,7 +2284,8 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           Value<int?> reminderMinutes = const Value.absent(),
           DateTime? createdAt,
           int? manualOrder,
-          bool? archived}) =>
+          bool? archived,
+          Value<DateTime?> trashedAt = const Value.absent()}) =>
       RoutineItem(
         id: id ?? this.id,
         sourceNoteId:
@@ -2240,6 +2304,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
         createdAt: createdAt ?? this.createdAt,
         manualOrder: manualOrder ?? this.manualOrder,
         archived: archived ?? this.archived,
+        trashedAt: trashedAt.present ? trashedAt.value : this.trashedAt,
       );
   RoutineItem copyWithCompanion(RoutineItemsCompanion data) {
     return RoutineItem(
@@ -2265,6 +2330,7 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       manualOrder:
           data.manualOrder.present ? data.manualOrder.value : this.manualOrder,
       archived: data.archived.present ? data.archived.value : this.archived,
+      trashedAt: data.trashedAt.present ? data.trashedAt.value : this.trashedAt,
     );
   }
 
@@ -2281,7 +2347,8 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('manualOrder: $manualOrder, ')
-          ..write('archived: $archived')
+          ..write('archived: $archived, ')
+          ..write('trashedAt: $trashedAt')
           ..write(')'))
         .toString();
   }
@@ -2298,7 +2365,8 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
       reminderMinutes,
       createdAt,
       manualOrder,
-      archived);
+      archived,
+      trashedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2313,7 +2381,8 @@ class RoutineItem extends DataClass implements Insertable<RoutineItem> {
           other.reminderMinutes == this.reminderMinutes &&
           other.createdAt == this.createdAt &&
           other.manualOrder == this.manualOrder &&
-          other.archived == this.archived);
+          other.archived == this.archived &&
+          other.trashedAt == this.trashedAt);
 }
 
 class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
@@ -2328,6 +2397,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
   final Value<DateTime> createdAt;
   final Value<int> manualOrder;
   final Value<bool> archived;
+  final Value<DateTime?> trashedAt;
   const RoutineItemsCompanion({
     this.id = const Value.absent(),
     this.sourceNoteId = const Value.absent(),
@@ -2340,6 +2410,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     this.createdAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
     this.archived = const Value.absent(),
+    this.trashedAt = const Value.absent(),
   });
   RoutineItemsCompanion.insert({
     this.id = const Value.absent(),
@@ -2353,6 +2424,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     this.createdAt = const Value.absent(),
     this.manualOrder = const Value.absent(),
     this.archived = const Value.absent(),
+    this.trashedAt = const Value.absent(),
   }) : title = Value(title);
   static Insertable<RoutineItem> custom({
     Expression<int>? id,
@@ -2366,6 +2438,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     Expression<DateTime>? createdAt,
     Expression<int>? manualOrder,
     Expression<bool>? archived,
+    Expression<DateTime>? trashedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2379,6 +2452,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       if (createdAt != null) 'created_at': createdAt,
       if (manualOrder != null) 'manual_order': manualOrder,
       if (archived != null) 'archived': archived,
+      if (trashedAt != null) 'trashed_at': trashedAt,
     });
   }
 
@@ -2393,7 +2467,8 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       Value<int?>? reminderMinutes,
       Value<DateTime>? createdAt,
       Value<int>? manualOrder,
-      Value<bool>? archived}) {
+      Value<bool>? archived,
+      Value<DateTime?>? trashedAt}) {
     return RoutineItemsCompanion(
       id: id ?? this.id,
       sourceNoteId: sourceNoteId ?? this.sourceNoteId,
@@ -2406,6 +2481,7 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
       createdAt: createdAt ?? this.createdAt,
       manualOrder: manualOrder ?? this.manualOrder,
       archived: archived ?? this.archived,
+      trashedAt: trashedAt ?? this.trashedAt,
     );
   }
 
@@ -2445,6 +2521,9 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
     if (archived.present) {
       map['archived'] = Variable<bool>(archived.value);
     }
+    if (trashedAt.present) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt.value);
+    }
     return map;
   }
 
@@ -2461,7 +2540,8 @@ class RoutineItemsCompanion extends UpdateCompanion<RoutineItem> {
           ..write('reminderMinutes: $reminderMinutes, ')
           ..write('createdAt: $createdAt, ')
           ..write('manualOrder: $manualOrder, ')
-          ..write('archived: $archived')
+          ..write('archived: $archived, ')
+          ..write('trashedAt: $trashedAt')
           ..write(')'))
         .toString();
   }
@@ -3855,6 +3935,22 @@ class $AiSuggestionsTable extends AiSuggestions
       type: DriftSqlType.dateTime,
       requiredDuringInsert: false,
       defaultValue: currentDateAndTime);
+  static const VerificationMeta _trashedAtMeta =
+      const VerificationMeta('trashedAt');
+  @override
+  late final GeneratedColumn<DateTime> trashedAt = GeneratedColumn<DateTime>(
+      'trashed_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _trashedWithSourceNoteMeta =
+      const VerificationMeta('trashedWithSourceNote');
+  @override
+  late final GeneratedColumn<bool> trashedWithSourceNote =
+      GeneratedColumn<bool>('trashed_with_source_note', aliasedName, false,
+          type: DriftSqlType.bool,
+          requiredDuringInsert: false,
+          defaultConstraints: GeneratedColumn.constraintIsAlways(
+              'CHECK ("trashed_with_source_note" IN (0, 1))'),
+          defaultValue: const Constant(false));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -3880,7 +3976,9 @@ class $AiSuggestionsTable extends AiSuggestions
         strength,
         surfaceState,
         createdAt,
-        updatedAt
+        updatedAt,
+        trashedAt,
+        trashedWithSourceNote
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4019,6 +4117,16 @@ class $AiSuggestionsTable extends AiSuggestions
       context.handle(_updatedAtMeta,
           updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
     }
+    if (data.containsKey('trashed_at')) {
+      context.handle(_trashedAtMeta,
+          trashedAt.isAcceptableOrUnknown(data['trashed_at']!, _trashedAtMeta));
+    }
+    if (data.containsKey('trashed_with_source_note')) {
+      context.handle(
+          _trashedWithSourceNoteMeta,
+          trashedWithSourceNote.isAcceptableOrUnknown(
+              data['trashed_with_source_note']!, _trashedWithSourceNoteMeta));
+    }
     return context;
   }
 
@@ -4076,6 +4184,11 @@ class $AiSuggestionsTable extends AiSuggestions
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      trashedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}trashed_at']),
+      trashedWithSourceNote: attachedDatabase.typeMapping.read(
+          DriftSqlType.bool,
+          data['${effectivePrefix}trashed_with_source_note'])!,
     );
   }
 
@@ -4111,6 +4224,8 @@ class AiSuggestionEntry extends DataClass
   final String surfaceState;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final DateTime? trashedAt;
+  final bool trashedWithSourceNote;
   const AiSuggestionEntry(
       {required this.id,
       required this.sourceNoteId,
@@ -4135,7 +4250,9 @@ class AiSuggestionEntry extends DataClass
       required this.strength,
       required this.surfaceState,
       required this.createdAt,
-      required this.updatedAt});
+      required this.updatedAt,
+      this.trashedAt,
+      required this.trashedWithSourceNote});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -4191,6 +4308,10 @@ class AiSuggestionEntry extends DataClass
     map['surface_state'] = Variable<String>(surfaceState);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || trashedAt != null) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt);
+    }
+    map['trashed_with_source_note'] = Variable<bool>(trashedWithSourceNote);
     return map;
   }
 
@@ -4246,6 +4367,10 @@ class AiSuggestionEntry extends DataClass
       surfaceState: Value(surfaceState),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
+      trashedAt: trashedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(trashedAt),
+      trashedWithSourceNote: Value(trashedWithSourceNote),
     );
   }
 
@@ -4279,6 +4404,9 @@ class AiSuggestionEntry extends DataClass
       surfaceState: serializer.fromJson<String>(json['surfaceState']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      trashedAt: serializer.fromJson<DateTime?>(json['trashedAt']),
+      trashedWithSourceNote:
+          serializer.fromJson<bool>(json['trashedWithSourceNote']),
     );
   }
   @override
@@ -4309,6 +4437,8 @@ class AiSuggestionEntry extends DataClass
       'surfaceState': serializer.toJson<String>(surfaceState),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'trashedAt': serializer.toJson<DateTime?>(trashedAt),
+      'trashedWithSourceNote': serializer.toJson<bool>(trashedWithSourceNote),
     };
   }
 
@@ -4336,7 +4466,9 @@ class AiSuggestionEntry extends DataClass
           String? strength,
           String? surfaceState,
           DateTime? createdAt,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          Value<DateTime?> trashedAt = const Value.absent(),
+          bool? trashedWithSourceNote}) =>
       AiSuggestionEntry(
         id: id ?? this.id,
         sourceNoteId: sourceNoteId ?? this.sourceNoteId,
@@ -4372,6 +4504,9 @@ class AiSuggestionEntry extends DataClass
         surfaceState: surfaceState ?? this.surfaceState,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
+        trashedAt: trashedAt.present ? trashedAt.value : this.trashedAt,
+        trashedWithSourceNote:
+            trashedWithSourceNote ?? this.trashedWithSourceNote,
       );
   AiSuggestionEntry copyWithCompanion(AiSuggestionsCompanion data) {
     return AiSuggestionEntry(
@@ -4421,6 +4556,10 @@ class AiSuggestionEntry extends DataClass
           : this.surfaceState,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      trashedAt: data.trashedAt.present ? data.trashedAt.value : this.trashedAt,
+      trashedWithSourceNote: data.trashedWithSourceNote.present
+          ? data.trashedWithSourceNote.value
+          : this.trashedWithSourceNote,
     );
   }
 
@@ -4450,7 +4589,9 @@ class AiSuggestionEntry extends DataClass
           ..write('strength: $strength, ')
           ..write('surfaceState: $surfaceState, ')
           ..write('createdAt: $createdAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('trashedAt: $trashedAt, ')
+          ..write('trashedWithSourceNote: $trashedWithSourceNote')
           ..write(')'))
         .toString();
   }
@@ -4480,7 +4621,9 @@ class AiSuggestionEntry extends DataClass
         strength,
         surfaceState,
         createdAt,
-        updatedAt
+        updatedAt,
+        trashedAt,
+        trashedWithSourceNote
       ]);
   @override
   bool operator ==(Object other) =>
@@ -4509,7 +4652,9 @@ class AiSuggestionEntry extends DataClass
           other.strength == this.strength &&
           other.surfaceState == this.surfaceState &&
           other.createdAt == this.createdAt &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.trashedAt == this.trashedAt &&
+          other.trashedWithSourceNote == this.trashedWithSourceNote);
 }
 
 class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
@@ -4537,6 +4682,8 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
   final Value<String> surfaceState;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
+  final Value<DateTime?> trashedAt;
+  final Value<bool> trashedWithSourceNote;
   const AiSuggestionsCompanion({
     this.id = const Value.absent(),
     this.sourceNoteId = const Value.absent(),
@@ -4562,6 +4709,8 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
     this.surfaceState = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.trashedAt = const Value.absent(),
+    this.trashedWithSourceNote = const Value.absent(),
   });
   AiSuggestionsCompanion.insert({
     this.id = const Value.absent(),
@@ -4588,6 +4737,8 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
     this.surfaceState = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.trashedAt = const Value.absent(),
+    this.trashedWithSourceNote = const Value.absent(),
   })  : sourceNoteId = Value(sourceNoteId),
         noteRevision = Value(noteRevision),
         kind = Value(kind),
@@ -4617,6 +4768,8 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
     Expression<String>? surfaceState,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
+    Expression<DateTime>? trashedAt,
+    Expression<bool>? trashedWithSourceNote,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -4644,6 +4797,9 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
       if (surfaceState != null) 'surface_state': surfaceState,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (trashedAt != null) 'trashed_at': trashedAt,
+      if (trashedWithSourceNote != null)
+        'trashed_with_source_note': trashedWithSourceNote,
     });
   }
 
@@ -4671,7 +4827,9 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
       Value<String>? strength,
       Value<String>? surfaceState,
       Value<DateTime>? createdAt,
-      Value<DateTime>? updatedAt}) {
+      Value<DateTime>? updatedAt,
+      Value<DateTime?>? trashedAt,
+      Value<bool>? trashedWithSourceNote}) {
     return AiSuggestionsCompanion(
       id: id ?? this.id,
       sourceNoteId: sourceNoteId ?? this.sourceNoteId,
@@ -4697,6 +4855,9 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
       surfaceState: surfaceState ?? this.surfaceState,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      trashedAt: trashedAt ?? this.trashedAt,
+      trashedWithSourceNote:
+          trashedWithSourceNote ?? this.trashedWithSourceNote,
     );
   }
 
@@ -4776,6 +4937,13 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (trashedAt.present) {
+      map['trashed_at'] = Variable<DateTime>(trashedAt.value);
+    }
+    if (trashedWithSourceNote.present) {
+      map['trashed_with_source_note'] =
+          Variable<bool>(trashedWithSourceNote.value);
+    }
     return map;
   }
 
@@ -4805,7 +4973,9 @@ class AiSuggestionsCompanion extends UpdateCompanion<AiSuggestionEntry> {
           ..write('strength: $strength, ')
           ..write('surfaceState: $surfaceState, ')
           ..write('createdAt: $createdAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('trashedAt: $trashedAt, ')
+          ..write('trashedWithSourceNote: $trashedWithSourceNote')
           ..write(')'))
         .toString();
   }
@@ -10537,6 +10707,7 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   Value<String> placement,
   Value<String> priority,
   Value<DateTime?> archivedAt,
+  Value<DateTime?> trashedAt,
   Value<int> manualOrder,
 });
 typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
@@ -10551,6 +10722,7 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<String> placement,
   Value<String> priority,
   Value<DateTime?> archivedAt,
+  Value<DateTime?> trashedAt,
   Value<int> manualOrder,
 });
 
@@ -10594,6 +10766,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<DateTime> get archivedAt => $composableBuilder(
       column: $table.archivedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get manualOrder => $composableBuilder(
       column: $table.manualOrder, builder: (column) => ColumnFilters(column));
@@ -10642,6 +10817,9 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<DateTime> get archivedAt => $composableBuilder(
       column: $table.archivedAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get manualOrder => $composableBuilder(
       column: $table.manualOrder, builder: (column) => ColumnOrderings(column));
 }
@@ -10688,6 +10866,9 @@ class $$TasksTableAnnotationComposer
   GeneratedColumn<DateTime> get archivedAt => $composableBuilder(
       column: $table.archivedAt, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get trashedAt =>
+      $composableBuilder(column: $table.trashedAt, builder: (column) => column);
+
   GeneratedColumn<int> get manualOrder => $composableBuilder(
       column: $table.manualOrder, builder: (column) => column);
 }
@@ -10726,6 +10907,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> placement = const Value.absent(),
             Value<String> priority = const Value.absent(),
             Value<DateTime?> archivedAt = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
           }) =>
               TasksCompanion(
@@ -10740,6 +10922,7 @@ class $$TasksTableTableManager extends RootTableManager<
             placement: placement,
             priority: priority,
             archivedAt: archivedAt,
+            trashedAt: trashedAt,
             manualOrder: manualOrder,
           ),
           createCompanionCallback: ({
@@ -10754,6 +10937,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> placement = const Value.absent(),
             Value<String> priority = const Value.absent(),
             Value<DateTime?> archivedAt = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
           }) =>
               TasksCompanion.insert(
@@ -10768,6 +10952,7 @@ class $$TasksTableTableManager extends RootTableManager<
             placement: placement,
             priority: priority,
             archivedAt: archivedAt,
+            trashedAt: trashedAt,
             manualOrder: manualOrder,
           ),
           withReferenceMapper: (p0) => p0
@@ -10802,6 +10987,7 @@ typedef $$RoutineItemsTableCreateCompanionBuilder = RoutineItemsCompanion
   Value<DateTime> createdAt,
   Value<int> manualOrder,
   Value<bool> archived,
+  Value<DateTime?> trashedAt,
 });
 typedef $$RoutineItemsTableUpdateCompanionBuilder = RoutineItemsCompanion
     Function({
@@ -10816,6 +11002,7 @@ typedef $$RoutineItemsTableUpdateCompanionBuilder = RoutineItemsCompanion
   Value<DateTime> createdAt,
   Value<int> manualOrder,
   Value<bool> archived,
+  Value<DateTime?> trashedAt,
 });
 
 final class $$RoutineItemsTableReferences
@@ -10881,6 +11068,9 @@ class $$RoutineItemsTableFilterComposer
 
   ColumnFilters<bool> get archived => $composableBuilder(
       column: $table.archived, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnFilters(column));
 
   Expression<bool> routineLogsRefs(
       Expression<bool> Function($$RoutineLogsTableFilterComposer f) f) {
@@ -10950,6 +11140,9 @@ class $$RoutineItemsTableOrderingComposer
 
   ColumnOrderings<bool> get archived => $composableBuilder(
       column: $table.archived, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnOrderings(column));
 }
 
 class $$RoutineItemsTableAnnotationComposer
@@ -10993,6 +11186,9 @@ class $$RoutineItemsTableAnnotationComposer
 
   GeneratedColumn<bool> get archived =>
       $composableBuilder(column: $table.archived, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get trashedAt =>
+      $composableBuilder(column: $table.trashedAt, builder: (column) => column);
 
   Expression<T> routineLogsRefs<T extends Object>(
       Expression<T> Function($$RoutineLogsTableAnnotationComposer a) f) {
@@ -11050,6 +11246,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             Value<DateTime> createdAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
             Value<bool> archived = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
           }) =>
               RoutineItemsCompanion(
             id: id,
@@ -11063,6 +11260,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             createdAt: createdAt,
             manualOrder: manualOrder,
             archived: archived,
+            trashedAt: trashedAt,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -11076,6 +11274,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             Value<DateTime> createdAt = const Value.absent(),
             Value<int> manualOrder = const Value.absent(),
             Value<bool> archived = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
           }) =>
               RoutineItemsCompanion.insert(
             id: id,
@@ -11089,6 +11288,7 @@ class $$RoutineItemsTableTableManager extends RootTableManager<
             createdAt: createdAt,
             manualOrder: manualOrder,
             archived: archived,
+            trashedAt: trashedAt,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
@@ -12075,6 +12275,8 @@ typedef $$AiSuggestionsTableCreateCompanionBuilder = AiSuggestionsCompanion
   Value<String> surfaceState,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
+  Value<DateTime?> trashedAt,
+  Value<bool> trashedWithSourceNote,
 });
 typedef $$AiSuggestionsTableUpdateCompanionBuilder = AiSuggestionsCompanion
     Function({
@@ -12102,6 +12304,8 @@ typedef $$AiSuggestionsTableUpdateCompanionBuilder = AiSuggestionsCompanion
   Value<String> surfaceState,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
+  Value<DateTime?> trashedAt,
+  Value<bool> trashedWithSourceNote,
 });
 
 final class $$AiSuggestionsTableReferences extends BaseReferences<_$AppDatabase,
@@ -12205,6 +12409,13 @@ class $$AiSuggestionsTableFilterComposer
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get trashedWithSourceNote => $composableBuilder(
+      column: $table.trashedWithSourceNote,
+      builder: (column) => ColumnFilters(column));
 
   $$NotesTableFilterComposer get sourceNoteId {
     final $$NotesTableFilterComposer composer = $composerBuilder(
@@ -12314,6 +12525,13 @@ class $$AiSuggestionsTableOrderingComposer
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get trashedAt => $composableBuilder(
+      column: $table.trashedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get trashedWithSourceNote => $composableBuilder(
+      column: $table.trashedWithSourceNote,
+      builder: (column) => ColumnOrderings(column));
+
   $$NotesTableOrderingComposer get sourceNoteId {
     final $$NotesTableOrderingComposer composer = $composerBuilder(
         composer: this,
@@ -12413,6 +12631,12 @@ class $$AiSuggestionsTableAnnotationComposer
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get trashedAt =>
+      $composableBuilder(column: $table.trashedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get trashedWithSourceNote => $composableBuilder(
+      column: $table.trashedWithSourceNote, builder: (column) => column);
+
   $$NotesTableAnnotationComposer get sourceNoteId {
     final $$NotesTableAnnotationComposer composer = $composerBuilder(
         composer: this,
@@ -12481,6 +12705,8 @@ class $$AiSuggestionsTableTableManager extends RootTableManager<
             Value<String> surfaceState = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
+            Value<bool> trashedWithSourceNote = const Value.absent(),
           }) =>
               AiSuggestionsCompanion(
             id: id,
@@ -12507,6 +12733,8 @@ class $$AiSuggestionsTableTableManager extends RootTableManager<
             surfaceState: surfaceState,
             createdAt: createdAt,
             updatedAt: updatedAt,
+            trashedAt: trashedAt,
+            trashedWithSourceNote: trashedWithSourceNote,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -12533,6 +12761,8 @@ class $$AiSuggestionsTableTableManager extends RootTableManager<
             Value<String> surfaceState = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<DateTime?> trashedAt = const Value.absent(),
+            Value<bool> trashedWithSourceNote = const Value.absent(),
           }) =>
               AiSuggestionsCompanion.insert(
             id: id,
@@ -12559,6 +12789,8 @@ class $$AiSuggestionsTableTableManager extends RootTableManager<
             surfaceState: surfaceState,
             createdAt: createdAt,
             updatedAt: updatedAt,
+            trashedAt: trashedAt,
+            trashedWithSourceNote: trashedWithSourceNote,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (

@@ -5,6 +5,17 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/tasks_repository.dart';
 
 void main() {
+  test('tasks table exposes trashed_at for soft delete', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(() => db.close());
+
+    final rows = await db.customSelect(
+      "PRAGMA table_info(tasks)",
+    ).get();
+    final names = rows.map((row) => row.read<String>('name')).toSet();
+    expect(names, contains('trashed_at'));
+  });
+
   group('TasksRepository carryForwardUnfinishedTodayTasks', () {
     late AppDatabase db;
     late TasksRepository repository;
@@ -134,6 +145,78 @@ void main() {
       final tasks = await repository.watchTasksByDate(nextWeek).first;
 
       expect(tasks.map((task) => task.title), isNot(contains('Weekly focus')));
+    });
+  });
+
+  group('TasksRepository trash', () {
+    late AppDatabase db;
+    late TasksRepository repository;
+
+    setUp(() {
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      repository = TasksRepository(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('deleteTask moves task to trash and hides it from active tasks',
+        () async {
+      final taskId = await repository.addTask(title: 'Pay rent');
+
+      final deleted = await repository.deleteTask(taskId);
+
+      final active = await repository.watchAllTasks().first;
+      final trashed = await repository.watchTrashedTasks().first;
+      final task = await repository.getTaskById(taskId);
+
+      expect(deleted, 1);
+      expect(active.map((item) => item.id), isNot(contains(taskId)));
+      expect(trashed.map((item) => item.id), contains(taskId));
+      expect(task!.trashedAt, isNotNull);
+    });
+
+    test('restoreTaskFromTrash restores active task without changing content',
+        () async {
+      final taskId = await repository.addTask(
+        title: 'Call pharmacy',
+        details: 'Ask about refill',
+      );
+      await repository.deleteTask(taskId);
+
+      final restored = await repository.restoreTaskFromTrash(taskId);
+
+      final active = await repository.watchAllTasks().first;
+      final task = await repository.getTaskById(taskId);
+      expect(restored, isTrue);
+      expect(active.map((item) => item.id), contains(taskId));
+      expect(task!.title, 'Call pharmacy');
+      expect(task.details, 'Ask about refill');
+      expect(task.trashedAt, isNull);
+    });
+
+    test('restoreTaskFromTrash preserves archived state', () async {
+      final taskId = await repository.addTask(title: 'Archived task');
+      await repository.archiveTask(taskId);
+      await repository.deleteTask(taskId);
+
+      await repository.restoreTaskFromTrash(taskId);
+
+      final active = await repository.watchAllTasks().first;
+      final archived = await repository.watchArchivedTasks().first;
+      expect(active.map((item) => item.id), isNot(contains(taskId)));
+      expect(archived.map((item) => item.id), contains(taskId));
+    });
+
+    test('permanentlyDeleteTask removes the row', () async {
+      final taskId = await repository.addTask(title: 'Remove forever');
+      await repository.deleteTask(taskId);
+
+      final removed = await repository.permanentlyDeleteTask(taskId);
+
+      expect(removed, 1);
+      expect(await repository.getTaskById(taskId), isNull);
     });
   });
 }

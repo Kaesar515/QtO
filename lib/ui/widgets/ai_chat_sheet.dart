@@ -43,6 +43,8 @@ class AiChatSheet extends ConsumerStatefulWidget {
 }
 
 class _AiChatSheetState extends ConsumerState<AiChatSheet> {
+  static const double _autoScrollBottomTolerance = 96;
+
   final TextEditingController _composerController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
@@ -56,6 +58,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   bool _sendInFlight = false;
   bool _speechAttempted = false;
   int _lastMessageCount = 0;
+  String _lastScrollSignature = '';
+  bool _autoFollowLatestMessage = true;
+  bool _scrollFrameScheduled = false;
   int _sendSequence = 0;
   AiBackgroundPauseHandle? _backgroundPauseHandle;
 
@@ -136,21 +141,24 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
             Expanded(
               child: messagesAsync.when(
                 data: (messages) {
-                  _scheduleScroll(messages.length);
+                  _scheduleScroll(messages);
                   if (messages.isEmpty) {
                     return _EmptyChatState(
                       onPromptTap: (text) => unawaited(_seedPrompt(text)),
                     );
                   }
-                  return ListView.separated(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.only(bottom: 12),
-                    itemCount: messages.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final message = messages[index];
-                      return _MessageBubble(message: message);
-                    },
+                  return NotificationListener<ScrollNotification>(
+                    onNotification: _handleChatScrollNotification,
+                    child: ListView.separated(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.only(bottom: 12),
+                      itemCount: messages.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        final message = messages[index];
+                        return _MessageBubble(message: message);
+                      },
+                    ),
                   );
                 },
                 loading: () => const Center(
@@ -181,12 +189,57 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     );
   }
 
-  void _scheduleScroll(int messageCount) {
-    if (messageCount == _lastMessageCount) return;
-    _lastMessageCount = messageCount;
+  void _scheduleScroll(List<AiChatMessage> messages) {
+    if (messages.isEmpty) {
+      _lastMessageCount = 0;
+      _lastScrollSignature = '';
+      return;
+    }
+
+    final lastMessage = messages.last;
+    final signature = [
+      messages.length,
+      lastMessage.id,
+      lastMessage.status,
+      lastMessage.content.length,
+    ].join(':');
+    if (signature == _lastScrollSignature) return;
+
+    final messageCountChanged = messages.length != _lastMessageCount;
+    _lastScrollSignature = signature;
+    _lastMessageCount = messages.length;
+
+    if (messageCountChanged) {
+      _autoFollowLatestMessage = true;
+    }
+    if (!_autoFollowLatestMessage) return;
+
+    _scheduleScrollToBottom(animated: messageCountChanged);
+  }
+
+  void _scheduleScrollToBottom({required bool animated}) {
+    if (_scrollFrameScheduled) return;
+    _scrollFrameScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToBottom(animated: true);
+      _scrollFrameScheduled = false;
+      _scrollToBottom(animated: animated);
     });
+  }
+
+  bool _handleChatScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0 || !_scrollController.hasClients) {
+      return false;
+    }
+    if (notification is! ScrollUpdateNotification &&
+        notification is! UserScrollNotification) {
+      return false;
+    }
+
+    final distanceFromBottom =
+        notification.metrics.maxScrollExtent - notification.metrics.pixels;
+    _autoFollowLatestMessage =
+        distanceFromBottom <= _autoScrollBottomTolerance;
+    return false;
   }
 
   void _scrollToBottom({required bool animated}) {
@@ -481,6 +534,8 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     setState(() {
       _conversationId = selectedConversationId;
       _lastMessageCount = 0;
+      _lastScrollSignature = '';
+      _autoFollowLatestMessage = true;
     });
     ref.read(lastActiveChatConversationIdProvider.notifier).state =
         selectedConversationId;
@@ -493,6 +548,8 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     setState(() {
       _conversationId = conversationId;
       _lastMessageCount = 0;
+      _lastScrollSignature = '';
+      _autoFollowLatestMessage = true;
     });
     ref.read(lastActiveChatConversationIdProvider.notifier).state =
         conversationId;
@@ -629,39 +686,18 @@ class _MessageBubble extends ConsumerStatefulWidget {
   ConsumerState<_MessageBubble> createState() => _MessageBubbleState();
 }
 
-class _MessageBubbleState extends ConsumerState<_MessageBubble>
-    with SingleTickerProviderStateMixin {
-  static final RegExp _wordChunkPattern = RegExp(r'\S+\s*');
-
-  late final AnimationController _revealController;
-  VoidCallback? _revealListener;
-  List<String> _revealChunks = const <String>[];
-  int _revealStep = 1;
+class _MessageBubbleState extends ConsumerState<_MessageBubble> {
   String _visibleContent = '';
-  bool _isRevealRunning = false;
 
   @override
   void initState() {
     super.initState();
-    _revealController = AnimationController(vsync: this);
     _syncFromMessage(initial: true);
   }
 
   @override
   void didUpdateWidget(covariant _MessageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldStatus = AiChatMessageStatus.fromValue(oldWidget.message.status);
-    final newStatus = AiChatMessageStatus.fromValue(widget.message.status);
-    final hadVisiblePendingContent = _isAssistantMessage(oldWidget.message) &&
-        oldStatus == AiChatMessageStatus.pending &&
-        oldWidget.message.content.trim().isNotEmpty;
-    final replyJustFinished = _isAssistantMessage(widget.message) &&
-        oldStatus == AiChatMessageStatus.pending &&
-        newStatus == AiChatMessageStatus.sent;
-    if (replyJustFinished && !hadVisiblePendingContent) {
-      _startReveal(widget.message.content);
-      return;
-    }
     if (oldWidget.message.content != widget.message.content ||
         oldWidget.message.status != widget.message.status ||
         oldWidget.message.id != widget.message.id) {
@@ -671,10 +707,6 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
 
   @override
   void dispose() {
-    if (_revealListener != null) {
-      _revealController.removeListener(_revealListener!);
-    }
-    _revealController.dispose();
     super.dispose();
   }
 
@@ -773,9 +805,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
                 ],
               ),
             ),
-            if (status == AiChatMessageStatus.sent &&
-                hasSavableContent &&
-                !_isRevealRunning) ...[
+            if (status == AiChatMessageStatus.sent && hasSavableContent) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -821,82 +851,10 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
   }
 
   void _syncFromMessage({bool initial = false}) {
-    _stopRevealAnimation();
     _visibleContent = widget.message.content;
-    _isRevealRunning = false;
     if (!initial && mounted) {
       setState(() {});
     }
-  }
-
-  void _startReveal(String content) {
-    _stopRevealAnimation();
-    final chunks = _wordChunkPattern
-        .allMatches(content)
-        .map((match) => match.group(0)!)
-        .toList(growable: false);
-    if (chunks.isEmpty) {
-      setState(() {
-        _visibleContent = content;
-        _isRevealRunning = false;
-      });
-      return;
-    }
-
-    final step = chunks.length > 80
-        ? 3
-        : chunks.length > 36
-            ? 2
-            : 1;
-    final intervalMs = chunks.length > 80
-        ? 16
-        : chunks.length > 36
-            ? 24
-            : 36;
-    final totalGroups = ((chunks.length + step) - 1) ~/ step;
-    const initialGroups = 1;
-    final initialChunkCount = step > chunks.length ? chunks.length : step;
-    _revealChunks = chunks;
-    _revealStep = step;
-    setState(() {
-      _visibleContent = chunks.take(initialChunkCount).join();
-      _isRevealRunning = initialChunkCount < chunks.length;
-    });
-
-    if (initialChunkCount >= chunks.length) {
-      return;
-    }
-
-    _revealController.duration =
-        Duration(milliseconds: totalGroups * intervalMs);
-    _revealListener = () {
-      final progress = _revealController.value;
-      final revealedGroups =
-          initialGroups + ((totalGroups - initialGroups) * progress).ceil();
-      final chunkCount = (revealedGroups * _revealStep) > _revealChunks.length
-          ? _revealChunks.length
-          : revealedGroups * _revealStep;
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _visibleContent = _revealChunks.take(chunkCount).join();
-        _isRevealRunning = chunkCount < _revealChunks.length;
-      });
-    };
-    _revealController.addListener(_revealListener!);
-    _revealController.forward(from: 0);
-  }
-
-  void _stopRevealAnimation() {
-    _revealController.stop();
-    _revealController.reset();
-    if (_revealListener != null) {
-      _revealController.removeListener(_revealListener!);
-      _revealListener = null;
-    }
-    _revealChunks = const <String>[];
-    _revealStep = 1;
   }
 
   bool _isAssistantMessage(AiChatMessage message) {
@@ -907,7 +865,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble>
   String _displayContentFor(AiChatMessage message) {
     final status = AiChatMessageStatus.fromValue(message.status);
     if (_isAssistantMessage(message) && _visibleContent.trim().isNotEmpty) {
-      if (status == AiChatMessageStatus.pending || _isRevealRunning) {
+      if (status == AiChatMessageStatus.pending) {
         return '${_visibleContent.trimRight()} |';
       }
       return _visibleContent;

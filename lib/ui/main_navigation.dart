@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/database/trash_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/theme/app_theme.dart';
@@ -81,6 +82,9 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
     if (_diagnosticsEnabled) {
       _frameSampler.addListener(_handleFrameSamples);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_purgeExpiredTrash());
+    });
     registerAppShellCallbacks(
       open: _openDrawer,
       close: _closeDrawer,
@@ -114,6 +118,37 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
       return;
     }
     widget.navigationShell.goBranch(index);
+  }
+
+  Future<void> _purgeExpiredTrash() async {
+    try {
+      final result = await ref.read(trashRepositoryProvider).purgeExpiredTrash();
+      if (result.total == 0) {
+        return;
+      }
+      unawaited(
+        ref.read(appDiagnosticsServiceProvider).logEvent(
+          scope: 'trash',
+          event: 'expired_trash_purged',
+          data: <String, Object?>{
+            'notes': result.notes,
+            'tasks': result.tasks,
+            'routines': result.routines,
+            'suggestions': result.suggestions,
+          },
+        ),
+      );
+    } catch (error) {
+      unawaited(
+        ref.read(appDiagnosticsServiceProvider).logEvent(
+          scope: 'trash',
+          event: 'expired_trash_purge_failed',
+          data: <String, Object?>{
+            'errorType': error.runtimeType.toString(),
+          },
+        ),
+      );
+    }
   }
 
   @override
@@ -655,7 +690,7 @@ class _SettingsPanel extends ConsumerWidget {
                     subtitle: l10n.panelTrashSubtitle,
                     onTap: () => _showDialogFromPanel(
                       context,
-                      const TrashNotesDialog(),
+                      const TrashDialog(),
                     ),
                   ),
                   _PanelTile(

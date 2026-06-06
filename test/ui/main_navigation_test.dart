@@ -12,6 +12,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/main_navigation.dart';
 import 'package:mind_flow/ui/main_navigation_performance_probe.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
+import 'package:mind_flow/ui/screens/trash_screen.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 
@@ -458,6 +459,42 @@ void main() {
       expect(find.text('Settings'), findsWidgets);
       expect(find.text('Thermal & Performance'), findsNothing);
       expect(find.text('Security & Privacy'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'settings drawer trash opens the sectioned trash dialog',
+    (tester) async {
+      await pumpNavigationShell(
+        tester,
+        size: const Size(800, 1280),
+        locale: const Locale('en'),
+        overrides: <Override>[
+          trashedNotesProvider
+              .overrideWith((ref) => Stream.value(const <Note>[])),
+          trashedTasksProvider
+              .overrideWith((ref) => Stream.value(const <Task>[])),
+          trashedRoutinesProvider.overrideWith(
+            (ref) => Stream.value(const <RoutineItem>[]),
+          ),
+          trashedSuggestionsProvider.overrideWith(
+            (ref) => Stream.value(const <AiSuggestionEntry>[]),
+          ),
+        ],
+      );
+
+      openAppShellSettingsPanel();
+      await pumpTestFrames(tester);
+
+      await tester.tap(find.text('Trash').first);
+      await pumpTestFrames(tester);
+
+      expect(find.text('Notes'), findsOneWidget);
+      expect(find.text('Tasks'), findsOneWidget);
+      expect(find.text('Routines'), findsOneWidget);
+      expect(find.text('Suggestions'), findsOneWidget);
+      expect(find.textContaining('30 days'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -127,7 +127,13 @@ class AiChatRepository {
     String? thinking,
   }) async {
     final conversationId = await _conversationIdForMessage(messageId);
-    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+    final updated = await (db.update(db.aiChatMessages)
+          ..where(
+            (t) =>
+                t.id.equals(messageId) &
+                t.role.equals(AiChatMessageRole.assistant.value) &
+                t.status.equals(AiChatMessageStatus.pending.value),
+          ))
         .write(
       AiChatMessagesCompanion(
         content: Value(text),
@@ -136,22 +142,40 @@ class AiChatRepository {
         error: const Value(null),
       ),
     );
+    if (updated == 0) {
+      return;
+    }
     if (conversationId != null) {
       await _touchConversation(conversationId);
     }
   }
 
-  Future<void> updateAssistantMessageProgress({
+  Future<bool> updateAssistantMessageProgress({
     required int messageId,
     required String text,
   }) {
-    return (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+    return (db.update(db.aiChatMessages)
+          ..where(
+            (t) =>
+                t.id.equals(messageId) &
+                t.role.equals(AiChatMessageRole.assistant.value) &
+                t.status.equals(AiChatMessageStatus.pending.value),
+          ))
         .write(
       AiChatMessagesCompanion(
         content: Value(text),
         status: Value(AiChatMessageStatus.pending.value),
         error: const Value(null),
       ),
+    ).then((updated) => updated > 0);
+  }
+
+  Future<bool> resetAssistantMessageProgress({
+    required int messageId,
+  }) {
+    return updateAssistantMessageProgress(
+      messageId: messageId,
+      text: '',
     );
   }
 
@@ -160,13 +184,22 @@ class AiChatRepository {
     required String error,
   }) async {
     final conversationId = await _conversationIdForMessage(messageId);
-    await (db.update(db.aiChatMessages)..where((t) => t.id.equals(messageId)))
+    final updated = await (db.update(db.aiChatMessages)
+          ..where(
+            (t) =>
+                t.id.equals(messageId) &
+                t.role.equals(AiChatMessageRole.assistant.value) &
+                t.status.equals(AiChatMessageStatus.pending.value),
+          ))
         .write(
       AiChatMessagesCompanion(
         status: Value(AiChatMessageStatus.failed.value),
         error: Value(error),
       ),
     );
+    if (updated == 0) {
+      return;
+    }
     if (conversationId != null) {
       await _touchConversation(conversationId);
     }

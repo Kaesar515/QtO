@@ -21,7 +21,9 @@ AiManagedModel _model({
     expectedSizeBytes: expectedSizeBytes,
     installState: installState,
     isActive: false,
+    isUserPreferred: false,
     isPreinstalled: false,
+    downloadRetryCount: 0,
     createdAt: now,
     updatedAt: now,
   );

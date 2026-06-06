@@ -468,6 +468,8 @@ AiSuggestionEntry _testSuggestion({
     surfaceState: 'note_only',
     createdAt: now,
     updatedAt: now,
+    trashedAt: null,
+    trashedWithSourceNote: false,
   );
 }
 
@@ -1906,6 +1908,165 @@ void main() {
 
     expect(find.textContaining('Hello there'), findsOneWidget);
     expect(find.text('AI is replying...'), findsNothing);
+
+    await cleanup();
+  });
+
+  testWidgets('chat follows pending assistant growth while streaming',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 83;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Streaming autoscroll',
+    );
+    final messagesController = StreamController<List<AiChatMessage>>();
+    addTearDown(messagesController.close);
+
+    final history = List<AiChatMessage>.generate(10, (index) {
+      return _testChatMessage(
+        id: index + 1,
+        conversationId: conversationId,
+        role: index.isEven
+            ? AiChatMessageRole.user
+            : AiChatMessageRole.assistant,
+        text: 'Previous chat item ${index + 1}\nSecond line for height.',
+      );
+    });
+    final pendingShort = _testChatMessage(
+      id: 50,
+      conversationId: conversationId,
+      role: AiChatMessageRole.assistant,
+      text: 'Line 1',
+      status: AiChatMessageStatus.pending,
+    );
+    final pendingLong = _testChatMessage(
+      id: 50,
+      conversationId: conversationId,
+      role: AiChatMessageRole.assistant,
+      text: List<String>.generate(18, (index) => 'Live line ${index + 1}')
+          .join('\n'),
+      status: AiChatMessageStatus.pending,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => messagesController.stream,
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+
+    messagesController.add([...history, pendingShort]);
+    await tester.pump();
+
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pump();
+
+    messagesController.add([...history, pendingLong]);
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Live line 18'), findsOneWidget);
+    expect(
+      scrollable.position.pixels,
+      closeTo(scrollable.position.maxScrollExtent, 1),
+    );
+
+    await cleanup();
+  });
+
+  // This test intentionally bypasses AiChatService. The chat UI must render
+  // streamed progress from watched message rows, not from direct runtime callbacks.
+  testWidgets(
+      'assistant bubble uses watched pending content instead of fake final reveal',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 82;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Streaming transition',
+    );
+    final pendingEmpty = _testChatMessage(
+      id: 1,
+      conversationId: conversationId,
+      role: AiChatMessageRole.assistant,
+      text: '',
+      status: AiChatMessageStatus.pending,
+    );
+    final sentFinal = _testChatMessage(
+      id: 1,
+      conversationId: conversationId,
+      role: AiChatMessageRole.assistant,
+      text: 'Hello there',
+      status: AiChatMessageStatus.sent,
+    );
+    Stream<List<AiChatMessage>> messageStream() async* {
+      yield [pendingEmpty];
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      yield [sentFinal];
+    }
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => messageStream(),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    expect(find.textContaining('Hello'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.textContaining('Hello there'), findsOneWidget);
+    expect(find.text('Hello |'), findsNothing);
 
     await cleanup();
   });

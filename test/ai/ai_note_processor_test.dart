@@ -463,7 +463,7 @@ void main() {
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
         photoTextExtractor: const _FakeNotePhotoTextExtractor(text: ''),
-        runtimeCapabilities: const AiRuntimeCapabilities(
+        runtimeCapabilitiesResolver: () => const AiRuntimeCapabilities(
           supportsTextChat: true,
           supportsTextNoteRefine: true,
           supportsImageChat: false,
@@ -562,7 +562,7 @@ void main() {
         commandDetector: CommandDetector(),
         hybridSafePolicy: const HybridSafePolicy(),
         photoTextExtractor: const _FakeNotePhotoTextExtractor(text: ''),
-        runtimeCapabilities: const AiRuntimeCapabilities(
+        runtimeCapabilitiesResolver: () => const AiRuntimeCapabilities(
           supportsTextChat: true,
           supportsTextNoteRefine: true,
           supportsImageChat: false,

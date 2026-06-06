@@ -375,5 +375,71 @@ void main() {
         expect(aiSuggestions, isEmpty);
       },
     );
+
+    test('moveToTrash keeps pending suggestions in trash with the note',
+        () async {
+      final noteId = await repository.addNote(
+        'Linked note',
+        'Buy milk and stretch',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Buy milk',
+              status: const Value('pending'),
+            ),
+          );
+
+      await repository.moveToTrash(noteId);
+
+      final note = await repository.getNoteById(noteId);
+      final suggestions = await (db.select(db.aiSuggestions)
+            ..where((t) => t.sourceNoteId.equals(noteId)))
+          .get();
+
+      expect(note, isNotNull);
+      expect(note!.trashedAt, isNotNull);
+      expect(suggestions, hasLength(1));
+      expect(suggestions.single.status, 'pending');
+      expect(suggestions.single.trashedAt, isNotNull);
+      expect(suggestions.single.trashedWithSourceNote, isTrue);
+    });
+
+    test('restoreFromTrash restores note-owned pending suggestions', () async {
+      final noteId = await repository.addNote(
+        'Linked note',
+        'Buy milk and stretch',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Buy milk',
+              status: const Value('pending'),
+            ),
+          );
+      await repository.moveToTrash(noteId);
+
+      final trashedNote = await repository.getNoteById(noteId);
+      await repository.restoreFromTrash(noteId);
+
+      final restoredNote = await repository.getNoteById(noteId);
+      final suggestions = await (db.select(db.aiSuggestions)
+            ..where((t) => t.sourceNoteId.equals(noteId)))
+          .get();
+
+      expect(restoredNote, isNotNull);
+      expect(restoredNote!.trashedAt, isNull);
+      expect(suggestions, hasLength(1));
+      expect(suggestions.single.status, 'pending');
+      expect(suggestions.single.trashedAt, isNull);
+      expect(suggestions.single.trashedWithSourceNote, isFalse);
+      expect(suggestions.single.noteRevision, trashedNote!.aiRevision);
+    });
   });
 }

@@ -853,6 +853,7 @@ class NotesRepository {
   Future<void> moveToTrash(int id) async {
     final note = await getNoteById(id);
     if (note == null) return;
+    final now = DateTime.now();
     await db.update(db.notes).replace(
           note.copyWith(
             aiRevision: note.aiRevision + 1,
@@ -865,8 +866,8 @@ class NotesRepository {
             aiDecisionReason: const Value(null),
             lastAiProcessedAt: const Value(null),
             isArchived: false,
-            trashedAt: Value(DateTime.now()),
-            updatedAt: DateTime.now(),
+            trashedAt: Value(now),
+            updatedAt: now,
           ),
         );
     await (db.update(db.aiSuggestions)
@@ -875,8 +876,9 @@ class NotesRepository {
           ))
         .write(
       AiSuggestionsCompanion(
-        status: const Value('superseded'),
-        updatedAt: Value(DateTime.now()),
+        trashedAt: Value(now),
+        trashedWithSourceNote: const Value(true),
+        updatedAt: Value(now),
       ),
     );
   }
@@ -884,12 +886,30 @@ class NotesRepository {
   Future<void> restoreFromTrash(int id) async {
     final note = await getNoteById(id);
     if (note == null) return;
-    await db.update(db.notes).replace(
-          note.copyWith(
-            trashedAt: const Value(null),
-            updatedAt: DateTime.now(),
-          ),
-        );
+    final now = DateTime.now();
+    await db.transaction(() async {
+      await db.update(db.notes).replace(
+            note.copyWith(
+              trashedAt: const Value(null),
+              updatedAt: now,
+            ),
+          );
+      await (db.update(db.aiSuggestions)
+            ..where(
+              (t) =>
+                  t.sourceNoteId.equals(id) &
+                  t.status.equals('pending') &
+                  t.trashedWithSourceNote.equals(true),
+            ))
+          .write(
+        AiSuggestionsCompanion(
+          noteRevision: Value(note.aiRevision),
+          trashedAt: const Value(null),
+          trashedWithSourceNote: const Value(false),
+          updatedAt: Value(now),
+        ),
+      );
+    });
   }
 
   Future<int> permanentlyDeleteNote(int id, {bool deleteFiles = true}) async {

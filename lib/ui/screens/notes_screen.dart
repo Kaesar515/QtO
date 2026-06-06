@@ -692,6 +692,30 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         .read(aiNoteProcessorProvider)
         .cancelQueuedNoteIds(<int>{note.id}, reason: 'note_trashed');
     await ref.read(notesRepositoryProvider).moveToTrash(note.id);
+    if (!mounted) {
+      return;
+    }
+    AppTopNotification.show(
+      context,
+      message: localizedText(
+        context,
+        en: 'Note moved to Trash.',
+        ar: 'تم نقل الملاحظة إلى سلة المهملات.',
+        de: 'Notiz in den Papierkorb verschoben.',
+        ru: 'Заметка перемещена в корзину.',
+      ),
+      tone: AppTopNotificationTone.info,
+      actionLabel: localizedText(
+        context,
+        en: 'Undo',
+        ar: 'تراجع',
+        de: 'Rückgängig',
+        ru: 'Отменить',
+      ),
+      onActionPressed: () {
+        ref.read(notesRepositoryProvider).restoreFromTrash(note.id);
+      },
+    );
   }
 
   void _ensureRebuildWindow(AiNoteQueueStatus? status) {

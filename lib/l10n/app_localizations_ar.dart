@@ -404,7 +404,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get panelTrashTitle => 'المهملات';
 
   @override
-  String get panelTrashSubtitle => 'الملاحظات المحذوفة';
+  String get panelTrashSubtitle => 'العناصر المحذوفة';
 
   @override
   String get panelArchiveTitle => 'الأرشيف';

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_search_bar.dart';
@@ -15,6 +18,20 @@ final archivedNotesProvider = StreamProvider.autoDispose<List<Note>>((ref) {
   return ref.watch(notesRepositoryProvider).watchArchivedNotes();
 });
 
+final trashedTasksProvider = StreamProvider.autoDispose<List<Task>>((ref) {
+  return ref.watch(tasksRepositoryProvider).watchTrashedTasks();
+});
+
+final trashedRoutinesProvider =
+    StreamProvider.autoDispose<List<RoutineItem>>((ref) {
+  return ref.watch(routinesRepositoryProvider).watchTrashedRoutines();
+});
+
+final trashedSuggestionsProvider =
+    StreamProvider.autoDispose<List<AiSuggestionEntry>>((ref) {
+  return ref.watch(aiRepositoryProvider).watchDirectlyTrashedSuggestions();
+});
+
 class TrashScreen extends ConsumerStatefulWidget {
   const TrashScreen({super.key});
 
@@ -23,64 +40,22 @@ class TrashScreen extends ConsumerStatefulWidget {
 }
 
 class _TrashScreenState extends ConsumerState<TrashScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.pageBackgroundColor(context),
-      body: SafeArea(
+      body: const SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: _StoredNotesBody(
-            searchController: _searchController,
-            query: _query,
-            onQueryChanged: (value) => setState(() => _query = value.trim()),
-            title: 'TRASH',
-            icon: Icons.delete_outline_rounded,
-            notesAsync: ref.watch(trashedNotesProvider),
-            emptyTitle: 'Trash is empty',
-            emptySubtitle:
-                'Notes moved to trash will stay here until you permanently remove them.',
-            dateForNote: (note) => note.trashedAt ?? note.updatedAt,
-            primaryActionLabel: 'Restore',
-            onPrimaryAction: (note) =>
-                ref.read(notesRepositoryProvider).restoreFromTrash(note.id),
-            onSecondaryAction: (note) async {
-              await ref
-                  .read(notesRepositoryProvider)
-                  .permanentlyDeleteNote(note.id);
-            },
-          ),
+          padding: EdgeInsets.all(20),
+          child: _TrashSectionsBody(),
         ),
       ),
     );
   }
 }
 
-class TrashNotesDialog extends ConsumerStatefulWidget {
-  const TrashNotesDialog({super.key});
-
-  @override
-  ConsumerState<TrashNotesDialog> createState() => _TrashNotesDialogState();
-}
-
-class _TrashNotesDialogState extends ConsumerState<TrashNotesDialog> {
-  final TextEditingController _searchController = TextEditingController();
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
+class TrashDialog extends StatelessWidget {
+  const TrashDialog({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -95,27 +70,237 @@ class _TrashNotesDialogState extends ConsumerState<TrashNotesDialog> {
           icon: const Icon(Icons.close_rounded),
         ),
       ],
-      child: _StoredNotesBody(
-        searchController: _searchController,
-        query: _query,
-        onQueryChanged: (value) => setState(() => _query = value.trim()),
-        title: 'TRASH',
+      child: const _TrashSectionsBody(),
+    );
+  }
+}
+
+class _TrashSectionsBody extends ConsumerStatefulWidget {
+  const _TrashSectionsBody();
+
+  @override
+  ConsumerState<_TrashSectionsBody> createState() => _TrashSectionsBodyState();
+}
+
+class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        AppSearchBar(
+          controller: _searchController,
+          hintText: 'Search trash...',
+          onChanged: (value) => setState(() => _query = value.trim()),
+        ),
+        const SizedBox(height: 20),
+        Expanded(
+          child: DefaultTabController(
+            length: 4,
+            child: Column(
+              children: [
+                const TabBar(
+                  tabs: [
+                    Tab(text: 'Notes'),
+                    Tab(text: 'Tasks'),
+                    Tab(text: 'Routines'),
+                    Tab(text: 'Suggestions'),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Items in Trash are permanently deleted after 30 days.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.mutedTextColor(context, opacity: 0.9),
+                      ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      _buildNotesTrash(context),
+                      _buildTasksTrash(context),
+                      _buildRoutinesTrash(context),
+                      _buildSuggestionsTrash(context),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNotesTrash(BuildContext context) {
+    return _StoredNotesBody(
+      searchController: _searchController,
+      query: _query,
+      onQueryChanged: (value) => setState(() => _query = value.trim()),
+      showSearch: false,
+      title: 'TRASH',
+      icon: Icons.delete_outline_rounded,
+      notesAsync: ref.watch(trashedNotesProvider),
+      emptyTitle: 'Trash is empty',
+      emptySubtitle:
+          'Notes moved to trash will stay here until you permanently remove them.',
+      dateForNote: (note) => note.trashedAt ?? note.updatedAt,
+      primaryActionLabel: 'Restore',
+      secondaryActionLabel: 'Delete forever',
+      onPrimaryAction: (note) =>
+          ref.read(notesRepositoryProvider).restoreFromTrash(note.id),
+      onSecondaryAction: (note) async {
+        if (!await _confirmDeleteForeverDialog(context)) return;
+        await ref.read(notesRepositoryProvider).permanentlyDeleteNote(note.id);
+      },
+    );
+  }
+
+  Widget _buildTasksTrash(BuildContext context) {
+    return ref.watch(trashedTasksProvider).when(
+          data: (tasks) => _buildEntityList<Task>(
+            context,
+            items: tasks,
+            titleFor: (task) => task.title,
+            subtitleFor: (task) => task.details ?? '',
+            dateFor: (task) => task.trashedAt,
+            onRestore: (task) =>
+                ref.read(tasksRepositoryProvider).restoreTaskFromTrash(task.id),
+            onDeleteForever: (task) async {
+              if (!await _confirmDeleteForever(context)) return;
+              await ref
+                  .read(tasksRepositoryProvider)
+                  .permanentlyDeleteTask(task.id);
+            },
+          ),
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppTheme.primary),
+          ),
+          error: (error, _) => Center(child: Text('Error: $error')),
+        );
+  }
+
+  Widget _buildRoutinesTrash(BuildContext context) {
+    return ref.watch(trashedRoutinesProvider).when(
+          data: (routines) => _buildEntityList<RoutineItem>(
+            context,
+            items: routines,
+            titleFor: (routine) => routine.title,
+            subtitleFor: (routine) => routine.details ?? '',
+            dateFor: (routine) => routine.trashedAt,
+            onRestore: (routine) => ref
+                .read(routinesRepositoryProvider)
+                .restoreRoutineFromTrash(routine.id),
+            onDeleteForever: (routine) async {
+              if (!await _confirmDeleteForever(context)) return;
+              await ref
+                  .read(routinesRepositoryProvider)
+                  .permanentlyDeleteRoutine(routine.id);
+            },
+          ),
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppTheme.primary),
+          ),
+          error: (error, _) => Center(child: Text('Error: $error')),
+        );
+  }
+
+  Widget _buildSuggestionsTrash(BuildContext context) {
+    return ref.watch(trashedSuggestionsProvider).when(
+          data: (suggestions) => _buildEntityList<AiSuggestionEntry>(
+            context,
+            items: suggestions,
+            titleFor: (suggestion) => suggestion.title,
+            subtitleFor: (suggestion) => suggestion.details ?? suggestion.kind,
+            dateFor: (suggestion) => suggestion.trashedAt,
+            onRestore: (suggestion) => ref
+                .read(aiRepositoryProvider)
+                .restoreTrashedSuggestion(suggestion.id),
+            onDeleteForever: (suggestion) async {
+              if (!await _confirmDeleteForever(context)) return;
+              await ref
+                  .read(aiRepositoryProvider)
+                  .permanentlyDeleteSuggestion(suggestion.id);
+            },
+          ),
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppTheme.primary),
+          ),
+          error: (error, _) => Center(child: Text('Error: $error')),
+        );
+  }
+
+  Widget _buildEntityList<T>(
+    BuildContext context, {
+    required List<T> items,
+    required String Function(T item) titleFor,
+    required String Function(T item) subtitleFor,
+    required DateTime? Function(T item) dateFor,
+    required Future<void> Function(T item) onRestore,
+    required Future<void> Function(T item) onDeleteForever,
+  }) {
+    final filtered = items.where((item) {
+      final q = _query.toLowerCase();
+      if (q.isEmpty) return true;
+      return titleFor(item).toLowerCase().contains(q) ||
+          subtitleFor(item).toLowerCase().contains(q);
+    }).toList(growable: false);
+
+    if (filtered.isEmpty) {
+      return const _StoredNotesEmptyState(
+        title: 'Nothing here',
+        subtitle:
+            'Deleted items will appear here until you restore or remove them forever.',
         icon: Icons.delete_outline_rounded,
-        notesAsync: ref.watch(trashedNotesProvider),
-        emptyTitle: 'Trash is empty',
-        emptySubtitle:
-            'Notes moved to trash will stay here until you permanently remove them.',
-        dateForNote: (note) => note.trashedAt ?? note.updatedAt,
-        primaryActionLabel: 'Restore',
-        onPrimaryAction: (note) =>
-            ref.read(notesRepositoryProvider).restoreFromTrash(note.id),
-        onSecondaryAction: (note) async {
-          await ref
-              .read(notesRepositoryProvider)
-              .permanentlyDeleteNote(note.id);
-        },
+      );
+    }
+
+    return ListView.separated(
+      itemCount: filtered.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final item = filtered[index];
+        return _TrashEntityRow(
+          title: titleFor(item),
+          subtitle: subtitleFor(item),
+          dateText:
+              DateFormat('yyyy-MM-dd').format(dateFor(item) ?? DateTime.now()),
+          onRestore: () => onRestore(item),
+          onDeleteForever: () => onDeleteForever(item),
+        );
+      },
+    );
+  }
+
+  Future<bool> _confirmDeleteForever(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete forever?'),
+        content:
+            const Text('This permanently removes the item from this device.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete forever'),
+          ),
+        ],
       ),
     );
+    return confirmed == true;
   }
 }
 
@@ -176,6 +361,7 @@ class _StoredNotesBody extends StatelessWidget {
     required this.searchController,
     required this.query,
     required this.onQueryChanged,
+    this.showSearch = true,
     required this.title,
     required this.icon,
     required this.notesAsync,
@@ -191,6 +377,7 @@ class _StoredNotesBody extends StatelessWidget {
   final TextEditingController searchController;
   final String query;
   final ValueChanged<String> onQueryChanged;
+  final bool showSearch;
   final String title;
   final IconData icon;
   final AsyncValue<List<Note>> notesAsync;
@@ -206,12 +393,14 @@ class _StoredNotesBody extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        AppSearchBar(
-          controller: searchController,
-          hintText: 'Search ${title.toLowerCase()}...',
-          onChanged: onQueryChanged,
-        ),
-        const SizedBox(height: 20),
+        if (showSearch) ...[
+          AppSearchBar(
+            controller: searchController,
+            hintText: 'Search ${title.toLowerCase()}...',
+            onChanged: onQueryChanged,
+          ),
+          const SizedBox(height: 20),
+        ],
         Expanded(
           child: notesAsync.when(
             data: (notes) {
@@ -349,7 +538,8 @@ class _StoredNoteRow extends StatelessWidget {
                   TextButton(
                     onPressed: () => onSecondaryAction(),
                     style: TextButton.styleFrom(
-                      foregroundColor: secondaryActionLabel == 'Delete'
+                      foregroundColor: secondaryActionLabel == 'Delete' ||
+                              secondaryActionLabel == 'Delete forever'
                           ? Colors.redAccent
                           : AppTheme.mutedTextColor(context, opacity: 0.94),
                     ),
@@ -359,6 +549,107 @@ class _StoredNoteRow extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<bool> _confirmDeleteForeverDialog(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Delete forever?'),
+      content:
+          const Text('This permanently removes the item from this device.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Delete forever'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
+class _TrashEntityRow extends StatelessWidget {
+  const _TrashEntityRow({
+    required this.title,
+    required this.subtitle,
+    required this.dateText,
+    required this.onRestore,
+    required this.onDeleteForever,
+  });
+
+  final String title;
+  final String subtitle;
+  final String dateText;
+  final Future<void> Function() onRestore;
+  final Future<void> Function() onDeleteForever;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppTheme.cardSurfaceColor(context),
+      borderRadius: BorderRadius.circular(22),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: AppTheme.borderColorFor(context, opacity: 0.8),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(dateText),
+              ],
+            ),
+            if (subtitle.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: () => onRestore(),
+                  child: const Text('Restore'),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => onDeleteForever(),
+                  child: const Text(
+                    'Delete forever',
+                    style: TextStyle(color: Colors.redAccent),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

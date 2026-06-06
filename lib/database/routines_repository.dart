@@ -15,7 +15,7 @@ class RoutinesRepository {
 
   Stream<List<RoutineItem>> watchAllActiveRoutines() {
     return (db.select(db.routineItems)
-          ..where((t) => t.archived.equals(false))
+          ..where((t) => t.archived.equals(false) & t.trashedAt.isNull())
           ..orderBy([
             (t) => OrderingTerm.asc(t.manualOrder),
             (t) => OrderingTerm.asc(t.createdAt),
@@ -25,10 +25,20 @@ class RoutinesRepository {
 
   Stream<List<RoutineItem>> watchArchivedRoutines() {
     return (db.select(db.routineItems)
-          ..where((t) => t.archived.equals(true))
+          ..where((t) => t.archived.equals(true) & t.trashedAt.isNull())
           ..orderBy([
             (t) => OrderingTerm.asc(t.manualOrder),
             (t) => OrderingTerm.desc(t.createdAt),
+          ]))
+        .watch();
+  }
+
+  Stream<List<RoutineItem>> watchTrashedRoutines() {
+    return (db.select(db.routineItems)
+          ..where((t) => t.trashedAt.isNotNull())
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.trashedAt),
+            (t) => OrderingTerm.asc(t.title),
           ]))
         .watch();
   }
@@ -93,10 +103,41 @@ class RoutinesRepository {
         .write(const RoutineItemsCompanion(archived: Value(false)));
   }
 
-  Future<int> deleteRoutine(int id) {
-    // Delete logs first to maintain integrity
-    (db.delete(db.routineLogs)..where((l) => l.routineItemId.equals(id))).go();
-    return (db.delete(db.routineItems)..where((t) => t.id.equals(id))).go();
+  Future<int> deleteRoutine(int id) => moveRoutineToTrash(id);
+
+  Future<int> moveRoutineToTrash(int id, {DateTime? now}) {
+    return (db.update(db.routineItems)..where((t) => t.id.equals(id))).write(
+      RoutineItemsCompanion(
+        trashedAt: Value(now ?? DateTime.now()),
+      ),
+    );
+  }
+
+  Future<int> restoreRoutineFromTrash(int id) {
+    return (db.update(db.routineItems)..where((t) => t.id.equals(id))).write(
+      const RoutineItemsCompanion(trashedAt: Value(null)),
+    );
+  }
+
+  Future<int> permanentlyDeleteRoutine(int id) async {
+    var removed = 0;
+    await db.transaction(() async {
+      await (db.delete(db.routineLogs)..where((l) => l.routineItemId.equals(id)))
+          .go();
+      removed =
+          await (db.delete(db.routineItems)..where((t) => t.id.equals(id))).go();
+    });
+    return removed;
+  }
+
+  Future<int> purgeTrashedRoutinesBefore(DateTime cutoff) {
+    return (db.delete(db.routineItems)
+          ..where(
+            (t) =>
+                t.trashedAt.isNotNull() &
+                t.trashedAt.isSmallerThanValue(cutoff),
+          ))
+        .go();
   }
 
   Future<void> replaceManualOrder(List<int> orderedIds) async {

@@ -9,6 +9,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/components/app_menu_option_row.dart';
+import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/custom_checkbox.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/components/header_title_count.dart';
@@ -476,6 +477,10 @@ class RoutineScreen extends ConsumerWidget {
                           await ref
                               .read(routinesRepositoryProvider)
                               .deleteRoutine(routine.id);
+                          if (!context.mounted) {
+                            return;
+                          }
+                          _showRoutineTrashUndo(context, ref, routine.id);
                         }),
                       ),
                     ],
@@ -591,6 +596,10 @@ class RoutineScreen extends ConsumerWidget {
                                 return;
                               }
                               Navigator.of(dialogContext).pop();
+                              if (!context.mounted) {
+                                return;
+                              }
+                              _showRoutineTrashUndo(context, ref, routine.id);
                             },
                             child: Text(
                               localizedText(
@@ -610,6 +619,34 @@ class RoutineScreen extends ConsumerWidget {
                 },
               ),
       ),
+    );
+  }
+
+  void _showRoutineTrashUndo(
+    BuildContext context,
+    WidgetRef ref,
+    int routineId,
+  ) {
+    AppTopNotification.show(
+      context,
+      message: localizedText(
+        context,
+        en: 'Routine moved to Trash.',
+        ar: 'تم نقل الروتين إلى سلة المهملات.',
+        de: 'Routine in den Papierkorb verschoben.',
+        ru: 'Рутина перемещена в корзину.',
+      ),
+      tone: AppTopNotificationTone.info,
+      actionLabel: localizedText(
+        context,
+        en: 'Undo',
+        ar: 'تراجع',
+        de: 'Rückgängig',
+        ru: 'Отменить',
+      ),
+      onActionPressed: () {
+        ref.read(routinesRepositoryProvider).restoreRoutineFromTrash(routineId);
+      },
     );
   }
 
@@ -1012,7 +1049,7 @@ String? _formatRoutineMetaLabel(BuildContext context, RoutineItem routine) {
   if (parts.isEmpty) {
     return null;
   }
-  return parts.join(' � ');
+  return parts.join(' · ');
 }
 
 String _formatRoutineMinutes(BuildContext context, int minutes) {

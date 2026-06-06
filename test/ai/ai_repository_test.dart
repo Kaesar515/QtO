@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' hide isNotNull;
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +24,15 @@ void main() {
 
     tearDown(() async {
       await db.close();
+    });
+
+    test('ai_suggestions table exposes trash metadata columns', () async {
+      final rows = await db.customSelect(
+        "PRAGMA table_info(ai_suggestions)",
+      ).get();
+      final names = rows.map((row) => row.read<String>('name')).toSet();
+      expect(names, contains('trashed_at'));
+      expect(names, contains('trashed_with_source_note'));
     });
 
     test('watchPendingSuggestions includes fresh note-only suggestions immediately', () async {
@@ -77,6 +86,95 @@ void main() {
       expect(visible.map((item) => item.title), contains('Explicit task'));
       expect(visible.map((item) => item.title), contains('Old soft event'));
       expect(visible.map((item) => item.title), contains('Fresh soft event'));
+    });
+
+    test('watchPendingSuggestions excludes directly trashed suggestions',
+        () async {
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'meeting tomorrow at 10',
+            ),
+          );
+      final now = DateTime.now();
+
+      final visibleId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Visible task',
+              createdAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+      final trashedId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Hidden task',
+              createdAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+      await repository.trashSuggestions([trashedId], now: now);
+
+      final visible = await repository.watchPendingSuggestions().first;
+
+      expect(visible.map((item) => item.id), contains(visibleId));
+      expect(visible.map((item) => item.id), isNot(contains(trashedId)));
+    });
+
+    test('directly trashed suggestions can be watched and restored', () async {
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'meeting tomorrow at 10',
+            ),
+          );
+      final suggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Hidden task',
+            ),
+          );
+
+      await repository.trashSuggestions([suggestionId]);
+      var trashed = await repository.watchDirectlyTrashedSuggestions().first;
+      expect(trashed.map((item) => item.id), contains(suggestionId));
+
+      await repository.restoreTrashedSuggestion(suggestionId);
+      trashed = await repository.watchDirectlyTrashedSuggestions().first;
+      expect(trashed.map((item) => item.id), isNot(contains(suggestionId)));
+    });
+
+    test('permanentlyDeleteSuggestion removes trashed suggestion', () async {
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Test',
+              originalText: 'meeting tomorrow at 10',
+            ),
+          );
+      final suggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'task',
+              title: 'Delete me',
+            ),
+          );
+      await repository.trashSuggestions([suggestionId]);
+
+      final removed = await repository.permanentlyDeleteSuggestion(suggestionId);
+      final row = await (db.select(db.aiSuggestions)
+            ..where((t) => t.id.equals(suggestionId)))
+          .getSingleOrNull();
+
+      expect(removed, 1);
+      expect(row, isNull);
     });
 
     test('persistSuccess applies AI note color only when note has no manual color',

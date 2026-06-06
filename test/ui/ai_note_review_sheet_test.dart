@@ -26,10 +26,19 @@ class _RecordingAiRepository extends AiRepository {
   _RecordingAiRepository(super.db);
 
   final List<List<int>> rejectedCalls = <List<int>>[];
+  final List<List<int>> trashedCalls = <List<int>>[];
 
   @override
   Future<void> rejectSuggestions(Iterable<int> suggestionIds) async {
     rejectedCalls.add(List<int>.from(suggestionIds));
+  }
+
+  @override
+  Future<void> trashSuggestions(
+    Iterable<int> suggestionIds, {
+    DateTime? now,
+  }) async {
+    trashedCalls.add(List<int>.from(suggestionIds));
   }
 }
 
@@ -687,8 +696,8 @@ void main() {
     await pumpTestFrames(tester);
 
     expect(executor.appliedSuggestionIds, <int>[2]);
-    expect(aiRepository.rejectedCalls, hasLength(1));
-    expect(aiRepository.rejectedCalls.single, <int>[1, 3]);
+    expect(aiRepository.trashedCalls, hasLength(1));
+    expect(aiRepository.trashedCalls.single, <int>[1, 3]);
 
     await cleanupWidgetTest(tester);
   });
@@ -742,5 +751,7 @@ AiSuggestionEntry _testSuggestion({
     surfaceState: 'note_only',
     createdAt: now,
     updatedAt: now,
+    trashedAt: null,
+    trashedWithSourceNote: false,
   );
 }

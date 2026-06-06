@@ -1902,6 +1902,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ru: 'Задача "${task.title}" удалена',
           ),
           tone: AppTopNotificationTone.info,
+          actionLabel: localizedText(
+            context,
+            en: 'Undo',
+            ar: 'تراجع',
+            de: 'Rückgängig',
+            ru: 'Отменить',
+          ),
+          onActionPressed: () {
+            ref.read(tasksRepositoryProvider).restoreTaskFromTrash(task.id);
+          },
         );
         return;
     }

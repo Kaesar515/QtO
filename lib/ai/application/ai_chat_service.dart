@@ -57,8 +57,8 @@ final _gemmaControlTokenPattern = RegExp(
 );
 const _assistantIdentityReply =
     "I'm QtO AI, running locally on $aiActiveModelLabel on your device.";
-const _chatProgressMinWriteInterval = Duration(milliseconds: 120);
-const _chatProgressMinNewChars = 32;
+const _chatProgressMinWriteInterval = Duration(milliseconds: 80);
+const _chatProgressMinNewChars = 12;
 const _chatAutoVisionRetryCooldown = Duration(minutes: 10);
 
 @immutable
@@ -411,15 +411,15 @@ class AiChatService {
                 : orchestrator.processChatStream(prompt),
       );
       var response = streamResult.rawText;
+      _ChatStreamResult? retryStreamResult;
       final responseError = _extractErrorFromJsonReply(response);
       if (responseError != null) {
         throw Exception(responseError);
       }
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
-        await repository.updateAssistantMessageProgress(
+        await repository.resetAssistantMessageProgress(
           messageId: assistantMessageId,
-          text: '',
         );
         final retryPrompt = _buildDirectRetryPrompt(
           userText: trimmedText,
@@ -427,7 +427,7 @@ class AiChatService {
           attachmentText: attachmentText,
           ocrOnlyAttachmentMode: ocrOnlyImagePrompt != null,
         );
-        final retryStreamResult = await _streamAssistantReply(
+        retryStreamResult = await _streamAssistantReply(
           assistantMessageId: assistantMessageId,
           responseStream:
               imageInput != null && orchestrator is MultimodalChatInference
@@ -472,6 +472,13 @@ class AiChatService {
             'rawResponseChars': response.length,
             'visibleResponseChars': normalized.text.length,
             'firstChunkMs': streamResult.firstChunkMs,
+            'streamChunkCount': streamResult.chunkCount,
+            'streamProgressWriteCount': streamResult.progressWriteCount,
+            if (retryStreamResult != null) ...<String, Object?>{
+              'retryStreamChunkCount': retryStreamResult.chunkCount,
+              'retryStreamProgressWriteCount':
+                  retryStreamResult.progressWriteCount,
+            },
           },
         ),
       );
@@ -644,6 +651,8 @@ class AiChatService {
     var lastVisibleReply = '';
     var lastPersistedReply = '';
     var lastPersistedAt = DateTime.fromMillisecondsSinceEpoch(0);
+    var chunkCount = 0;
+    var progressWriteCount = 0;
     int? firstChunkMs;
 
     await for (final chunk in responseStream) {
@@ -651,6 +660,7 @@ class AiChatService {
         continue;
       }
       firstChunkMs ??= watch.elapsedMilliseconds;
+      chunkCount += 1;
       rawBuffer.write(chunk);
       final visibleReply = _normalizeStreamingReply(rawBuffer.toString());
       if (visibleReply == lastVisibleReply) {
@@ -666,22 +676,30 @@ class AiChatService {
       }
       lastPersistedReply = visibleReply;
       lastPersistedAt = DateTime.now();
-      await repository.updateAssistantMessageProgress(
+      final accepted = await repository.updateAssistantMessageProgress(
         messageId: assistantMessageId,
         text: visibleReply,
       );
+      if (accepted) {
+        progressWriteCount += 1;
+      }
     }
 
     final finalVisibleReply = _normalizeStreamingReply(rawBuffer.toString());
     if (finalVisibleReply != lastPersistedReply) {
-      await repository.updateAssistantMessageProgress(
+      final accepted = await repository.updateAssistantMessageProgress(
         messageId: assistantMessageId,
         text: finalVisibleReply,
       );
+      if (accepted) {
+        progressWriteCount += 1;
+      }
     }
     return _ChatStreamResult(
       rawText: rawBuffer.toString(),
       firstChunkMs: firstChunkMs,
+      chunkCount: chunkCount,
+      progressWriteCount: progressWriteCount,
     );
   }
 
@@ -957,7 +975,10 @@ class AiChatService {
   }
 
   String _normalizeStreamingReply(String raw) {
-    final visible = _cleanAssistantReplyArtifacts(raw).trimLeft();
+    var visible = _cleanAssistantReplyArtifacts(raw).trimLeft();
+    if (visible.startsWith('Assistant:')) {
+      visible = visible.substring('Assistant:'.length).trimLeft();
+    }
     if (_looksLikeReasoningLeak(visible)) {
       return '';
     }
@@ -1125,10 +1146,14 @@ class _ChatStreamResult {
   const _ChatStreamResult({
     required this.rawText,
     required this.firstChunkMs,
+    required this.chunkCount,
+    required this.progressWriteCount,
   });
 
   final String rawText;
   final int? firstChunkMs;
+  final int chunkCount;
+  final int progressWriteCount;
 }
 
 class AiChatBusyException implements Exception {

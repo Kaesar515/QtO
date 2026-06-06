@@ -237,7 +237,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                 onConfirmSuggestion: (suggestion) =>
                     _confirmSuggestion(context, ref, suggestion),
                 onRejectSuggestion: (suggestion) =>
-                    _rejectSuggestion(ref, suggestion),
+                    _rejectSuggestion(context, ref, suggestion),
                 onActivityBuildReported: _recordActivityCardBuild,
                 onSuggestionBuildReported: _recordSuggestionRowBuild,
               ),
@@ -432,10 +432,33 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   }
 
   Future<void> _rejectSuggestion(
+    BuildContext context,
     WidgetRef ref,
     AiSuggestionEntry suggestion,
   ) async {
-    await ref.read(aiRepositoryProvider).rejectSuggestions([suggestion.id]);
+    await ref.read(aiRepositoryProvider).trashSuggestions([suggestion.id]);
+    if (!context.mounted) return;
+    AppTopNotification.show(
+      context,
+      message: localizedText(
+        context,
+        en: 'Suggestion moved to Trash.',
+        ar: 'تم نقل الاقتراح إلى سلة المهملات.',
+        de: 'Vorschlag in den Papierkorb verschoben.',
+        ru: 'Предложение перемещено в корзину.',
+      ),
+      tone: AppTopNotificationTone.info,
+      actionLabel: localizedText(
+        context,
+        en: 'Undo',
+        ar: 'تراجع',
+        de: 'Rückgängig',
+        ru: 'Отменить',
+      ),
+      onActionPressed: () {
+        ref.read(aiRepositoryProvider).restoreTrashedSuggestion(suggestion.id);
+      },
+    );
   }
 
   Future<void> _retryNoteAi(

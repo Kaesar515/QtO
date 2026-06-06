@@ -189,5 +189,88 @@ void main() {
         throwsA(isA<AiChatTurnConflictException>()),
       );
     });
+
+    test('progress writes update only pending assistant messages', () async {
+      final conversationId = await repository.createConversation();
+      final assistantMessageId = await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: 'hello',
+      );
+
+      final accepted = await repository.updateAssistantMessageProgress(
+        messageId: assistantMessageId,
+        text: 'Hel',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(accepted, isTrue);
+      expect(messages.last.content, 'Hel');
+      expect(messages.last.status, AiChatMessageStatus.pending.value);
+    });
+
+    test('progress writes are ignored after assistant message is finalized',
+        () async {
+      final conversationId = await repository.createConversation();
+      final assistantMessageId = await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: 'hello',
+      );
+      await repository.updateAssistantMessage(
+        messageId: assistantMessageId,
+        text: 'Final answer',
+      );
+
+      final accepted = await repository.updateAssistantMessageProgress(
+        messageId: assistantMessageId,
+        text: 'Late chunk',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(accepted, isFalse);
+      expect(messages.last.content, 'Final answer');
+      expect(messages.last.status, AiChatMessageStatus.sent.value);
+    });
+
+    test('progress writes are ignored for user messages', () async {
+      final conversationId = await repository.createConversation();
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'I am not an assistant row',
+      );
+      final messages = await repository.getMessages(conversationId);
+      final userMessageId = messages.single.id;
+
+      final accepted = await repository.updateAssistantMessageProgress(
+        messageId: userMessageId,
+        text: 'Wrong write',
+      );
+
+      final after = await repository.getMessages(conversationId);
+      expect(accepted, isFalse);
+      expect(after.single.content, 'I am not an assistant row');
+    });
+
+    test('resetAssistantMessageProgress clears only pending assistant messages',
+        () async {
+      final conversationId = await repository.createConversation();
+      final assistantMessageId = await repository.startUserTurn(
+        conversationId: conversationId,
+        userText: 'hello',
+      );
+      await repository.updateAssistantMessageProgress(
+        messageId: assistantMessageId,
+        text: 'Bad partial',
+      );
+
+      final reset = await repository.resetAssistantMessageProgress(
+        messageId: assistantMessageId,
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(reset, isTrue);
+      expect(messages.last.content, isEmpty);
+      expect(messages.last.status, AiChatMessageStatus.pending.value);
+    });
   });
 }

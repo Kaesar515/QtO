@@ -514,6 +514,7 @@ class BackupService {
               placement: Value(row['placement'] as String? ?? 'backlog'),
               priority: Value(row['priority'] as String? ?? 'important'),
               archivedAt: Value(_decodeDateTime(row['archivedAt'])),
+              trashedAt: Value(_decodeDateTime(row['trashedAt'])),
               manualOrder: Value((row['manualOrder'] as num?)?.toInt() ?? 0),
             ),
           );
@@ -535,6 +536,7 @@ class BackupService {
                   Value(_decodeDateTime(row['createdAt']) ?? DateTime.now()),
               manualOrder: Value((row['manualOrder'] as num?)?.toInt() ?? 0),
               archived: Value(row['archived'] as bool? ?? false),
+              trashedAt: Value(_decodeDateTime(row['trashedAt'])),
             ),
           );
     }
@@ -620,6 +622,9 @@ class BackupService {
               metadataJson: Value(row['metadataJson'] as String?),
               strength: Value(row['strength'] as String? ?? 'explicit'),
               surfaceState: Value(row['surfaceState'] as String? ?? 'inbox'),
+              trashedAt: Value(_decodeDateTime(row['trashedAt'])),
+              trashedWithSourceNote:
+                  Value(row['trashedWithSourceNote'] as bool? ?? false),
               createdAt:
                   Value(_decodeDateTime(row['createdAt']) ?? DateTime.now()),
               updatedAt:
@@ -881,6 +886,7 @@ class BackupService {
       'placement': task.placement,
       'priority': task.priority,
       'archivedAt': _encodeDateTime(task.archivedAt),
+      'trashedAt': _encodeDateTime(task.trashedAt),
       'manualOrder': task.manualOrder,
     };
   }
@@ -897,6 +903,7 @@ class BackupService {
       'createdAt': _encodeDateTime(routine.createdAt),
       'manualOrder': routine.manualOrder,
       'archived': routine.archived,
+      'trashedAt': _encodeDateTime(routine.trashedAt),
     };
   }
 
@@ -961,6 +968,8 @@ class BackupService {
       'metadataJson': suggestion.metadataJson,
       'strength': suggestion.strength,
       'surfaceState': suggestion.surfaceState,
+      'trashedAt': _encodeDateTime(suggestion.trashedAt),
+      'trashedWithSourceNote': suggestion.trashedWithSourceNote,
       'createdAt': _encodeDateTime(suggestion.createdAt),
       'updatedAt': _encodeDateTime(suggestion.updatedAt),
     };

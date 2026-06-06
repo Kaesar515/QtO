@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -189,6 +190,36 @@ class _FakeRuntimeEngine extends _FakeChatInference implements AiRuntimeEngine {
   Future<void> unloadCurrentModel() async {}
 }
 
+class _ControlledStreamChatInference implements ChatInference {
+  final StreamController<String> controller = StreamController<String>();
+  String? lastPrompt;
+  int callCount = 0;
+
+  @override
+  Future<String> processChat(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) async {
+    throw UnimplementedError('This test uses processChatStream.');
+  }
+
+  @override
+  Stream<String> processChatStream(
+    String prompt, {
+    String? modelFileName,
+    AiBackendType? backendType,
+    String? runtimeProfileOverride,
+  }) {
+    callCount += 1;
+    lastPrompt = prompt;
+    return controller.stream;
+  }
+
+  Future<void> close() => controller.close();
+}
+
 class _NoopChatActionHandler implements ChatActionHandler {
   @override
   Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
@@ -308,12 +339,12 @@ class _RecordingAiChatRepository extends AiChatRepository {
   int startUserTurnCalls = 0;
 
   @override
-  Future<void> updateAssistantMessageProgress({
+  Future<bool> updateAssistantMessageProgress({
     required int messageId,
     required String text,
   }) async {
     progressWrites.add(text);
-    await super.updateAssistantMessageProgress(
+    return super.updateAssistantMessageProgress(
       messageId: messageId,
       text: text,
     );
@@ -1271,6 +1302,106 @@ void main() {
 
       expect(messages.last.content, 'Hello there');
       expect(messages.last.status, AiChatMessageStatus.sent.value);
+      final doneEvent = diagnostics.entries
+          .where((entry) =>
+              entry.scope == 'ai.chat' && entry.event == 'message_done')
+          .single;
+      expect(doneEvent.data?['streamChunkCount'], 3);
+      expect(doneEvent.data?['streamProgressWriteCount'], greaterThanOrEqualTo(1));
+      expect(doneEvent.data?.containsKey('rawChunkText'), isFalse);
+    });
+
+    test('strips leading assistant role label while streaming', () async {
+      final inference = _FakeChatInference(
+        streamResponses: const <List<String>>[
+          <String>['Assistant: Hel', 'lo'],
+        ],
+      );
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'say hello',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(messages.last.content, 'Hello');
+      expect(messages.last.content.startsWith('Assistant:'), isFalse);
+    });
+
+    test('persists visible streamed text before sendMessage completes',
+        () async {
+      final inference = _ControlledStreamChatInference();
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      final sendFuture = service.sendMessage(
+        conversationId: conversationId,
+        text: 'write live',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      inference.controller.add('Hel');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      var messages = await repository.getMessages(conversationId);
+      expect(messages.last.status, AiChatMessageStatus.pending.value);
+      expect(messages.last.content, 'Hel');
+
+      inference.controller.add('lo there');
+      await inference.close();
+      await sendFuture;
+
+      messages = await repository.getMessages(conversationId);
+      expect(messages.last.status, AiChatMessageStatus.sent.value);
+      expect(messages.last.content, 'Hello there');
+    });
+
+    test('late stream chunks cannot overwrite a finalized assistant row',
+        () async {
+      final inference = _ControlledStreamChatInference();
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+      );
+      final conversationId = await service.createConversation();
+
+      final sendFuture = service.sendMessage(
+        conversationId: conversationId,
+        text: 'write live',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final messages = await repository.getMessages(conversationId);
+      final assistantMessageId = messages.last.id;
+      await repository.updateAssistantMessage(
+        messageId: assistantMessageId,
+        text: 'External final text',
+      );
+
+      inference.controller.add('Late partial');
+      await inference.close();
+      await sendFuture;
+
+      final after = await repository.getMessages(conversationId);
+      expect(after.last.content, 'External final text');
+      expect(after.last.status, AiChatMessageStatus.sent.value);
     });
 
     test('records rejected chat actions distinctly from plain replies',
