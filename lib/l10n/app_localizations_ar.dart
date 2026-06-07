@@ -241,7 +241,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
-      'Background AI notes are waiting. Chat can still load AI when you send.';
+      'ملاحظات الذكاء الخلفية تنتظر. ما زال بإمكان الدردشة تحميل الذكاء عند الإرسال.';
 
   @override
   String get aiInboxSectionActivityTitle => 'نشاط الذكاء';
@@ -842,6 +842,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get aiChatSavedAsRoutine => 'تم الحفظ كروتين.';
+
+  @override
+  String get aiChatThinking => 'جارٍ التفكير...';
+
+  @override
+  String get aiChatAnalyzingImage => 'جارٍ تحليل الصورة...';
 
   @override
   String get aiChatWaitingForFirstWords => 'في انتظار الكلمات الأولى';

@@ -8,6 +8,7 @@ import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/ai_disabled_exception.dart';
 import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
@@ -17,6 +18,7 @@ import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 
 typedef ChatPromptLoader = Future<String> Function();
 typedef ChatAttachmentTextLoader = Future<String?> Function(
@@ -102,6 +104,7 @@ final Provider<AiChatService> aiChatServiceProvider =
     diagnostics: AppDiagnosticsService.instance,
     runtimeCapabilities: runtimeCapabilities,
     imageInputPreprocessor: imageInputPreprocessor,
+    aiEnabledResolver: () => ref.read(aiWorkAllowedProvider),
     imageVisionReadinessChecker: () async {
       final currentCapabilities = ref.read(aiRuntimeCapabilitiesProvider);
       if (currentCapabilities.supportsImageChat) {
@@ -171,6 +174,7 @@ class AiChatService {
     required this.diagnostics,
     AiRuntimeCapabilities? runtimeCapabilities,
     this.imageInputPreprocessor,
+    bool Function()? aiEnabledResolver,
     this.imageVisionReadinessChecker,
     this.attachmentTextLoader,
     Duration? imageVisionAutoRetryCooldown,
@@ -183,6 +187,7 @@ class AiChatService {
             ),
         imageVisionAutoRetryCooldown =
             imageVisionAutoRetryCooldown ?? _chatAutoVisionRetryCooldown,
+        _aiEnabledResolver = aiEnabledResolver ?? (() => true),
         _attachmentTextCache = <String, Future<String?>>{};
 
   final AiChatRepository repository;
@@ -192,13 +197,36 @@ class AiChatService {
   final AppDiagnosticsService diagnostics;
   final AiRuntimeCapabilities runtimeCapabilities;
   final AiImageInputPreprocessor? imageInputPreprocessor;
+  final bool Function() _aiEnabledResolver;
   final ChatVisionReadinessChecker? imageVisionReadinessChecker;
   final ChatAttachmentTextLoader? attachmentTextLoader;
   final Duration imageVisionAutoRetryCooldown;
   final Map<String, Future<String?>> _attachmentTextCache;
   DateTime? _lastFailedAutoVisionReadinessCheckAt;
 
+  void _throwIfAiDisabled() {
+    if (!_aiEnabledResolver()) {
+      throw const AiDisabledException();
+    }
+  }
+
+  Future<void> _failAssistantForDisabledMode(int messageId) {
+    return repository.markAssistantMessageFailed(
+      messageId: messageId,
+      error: 'Local AI was disabled before the reply completed.',
+    );
+  }
+
+  Future<void> _ensureAiStillEnabled(int messageId) async {
+    if (_aiEnabledResolver()) {
+      return;
+    }
+    await _failAssistantForDisabledMode(messageId);
+    throw const AiDisabledException();
+  }
+
   Future<int> createConversation() {
+    _throwIfAiDisabled();
     return repository.createConversation();
   }
 
@@ -207,6 +235,7 @@ class AiChatService {
     required String text,
     String? attachmentPath,
   }) async {
+    _throwIfAiDisabled();
     final totalWatch = Stopwatch()..start();
     final trimmedText = text.trim();
     final normalizedAttachmentPath = attachmentPath?.trim();
@@ -252,8 +281,10 @@ class AiChatService {
     );
 
     try {
+      await _ensureAiStillEnabled(assistantMessageId);
       final identityReply = _identityReplyFor(trimmedText);
       if (identityReply != null) {
+        await _ensureAiStillEnabled(assistantMessageId);
         await repository.updateAssistantMessage(
           messageId: assistantMessageId,
           text: identityReply,
@@ -278,6 +309,7 @@ class AiChatService {
         final actionResult =
             await actionHandler.tryHandleActionRequest(trimmedText);
         if (actionResult != null) {
+          await _ensureAiStillEnabled(assistantMessageId);
           await repository.updateAssistantMessage(
             messageId: assistantMessageId,
             text: actionResult.message,
@@ -307,6 +339,7 @@ class AiChatService {
       final attachmentText = hasAttachment
           ? await _loadAttachmentText(normalizedAttachmentPath)
           : null;
+      await _ensureAiStillEnabled(assistantMessageId);
       AiChatVisionReadinessResult? visionReadinessResult;
       var ocrOnlyImagePrompt =
           hasAttachment && !effectiveRuntimeCapabilities.supportsImageChat
@@ -322,6 +355,7 @@ class AiChatService {
           conversationId: conversationId,
           assistantMessageId: assistantMessageId,
         );
+        await _ensureAiStillEnabled(assistantMessageId);
         effectiveRuntimeCapabilities =
             visionReadinessResult.runtimeCapabilities;
         if (!effectiveRuntimeCapabilities.supportsImageChat) {
@@ -357,6 +391,7 @@ class AiChatService {
         );
       }
       if (ocrOnlyImagePrompt == null && hasAttachment && !usedVision) {
+        await _ensureAiStillEnabled(assistantMessageId);
         final limitationReply = _ocrOnlyImageLimitationReply(
           attachmentText: attachmentText,
         );
@@ -380,7 +415,9 @@ class AiChatService {
         );
         return;
       }
+      await _ensureAiStillEnabled(assistantMessageId);
       final systemPrompt = (await promptLoader()).trim();
+      await _ensureAiStillEnabled(assistantMessageId);
       final prompt = await _buildPrompt(
         conversationId: conversationId,
         systemPrompt: systemPrompt,
@@ -402,6 +439,7 @@ class AiChatService {
               textPayload: multimodalTextPayload!,
               images: <AiImageInput>[imageInput],
             );
+      await _ensureAiStillEnabled(assistantMessageId);
       final streamResult = await _streamAssistantReply(
         assistantMessageId: assistantMessageId,
         responseStream:
@@ -418,6 +456,7 @@ class AiChatService {
       }
       var normalized = _normalizeAssistantReply(response);
       if (normalized.needsRetry) {
+        await _ensureAiStillEnabled(assistantMessageId);
         await repository.resetAssistantMessageProgress(
           messageId: assistantMessageId,
         );
@@ -455,6 +494,7 @@ class AiChatService {
       if (normalized.text.isEmpty) {
         throw Exception('AI returned an empty reply.');
       }
+      await _ensureAiStillEnabled(assistantMessageId);
       await repository.updateAssistantMessage(
         messageId: assistantMessageId,
         text: normalized.text,

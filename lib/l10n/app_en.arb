@@ -377,6 +377,8 @@
   },
   "aiChatSavedAsTask": "Saved as a task.",
   "aiChatSavedAsRoutine": "Saved as a routine.",
+  "aiChatThinking": "Thinking...",
+  "aiChatAnalyzingImage": "Analyzing image...",
   "aiChatWaitingForFirstWords": "Waiting for first words",
   "aiChatChooseNoteTarget": "Choose which note should receive this chat content.",
   "aiChatNoNotesAvailable": "No notes available yet. Use \"Save note\" first.",

@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mind_flow/ai/application/ai_mode_transition_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/ai/model_presentation.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 
 final aiModelInstallPromptOpenProvider = StateProvider<bool>((ref) => false);
 
@@ -14,6 +19,16 @@ Future<bool> promptForAiModelInstallIfNeeded(
   WidgetRef ref, {
   required String source,
 }) async {
+  if (!ref.read(aiWorkAllowedProvider)) {
+    unawaited(
+      ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'ai.model_install_prompt',
+        event: 'prompt_skipped',
+        data: const <String, Object?>{'reason': 'ai_disabled'},
+      ),
+    );
+    return false;
+  }
   if (ref.read(aiModelInstallPromptOpenProvider)) {
     return false;
   }
@@ -48,6 +63,20 @@ Future<bool> promptForAiModelInstallIfNeeded(
     if (action == null || action == _InstallChoice.later || !context.mounted) {
       return false;
     }
+    if (action == _InstallChoice.disableAi) {
+      try {
+        await ref.read(aiModeTransitionServiceProvider).disableAi();
+      } catch (_) {
+        if (context.mounted) {
+          AppTopNotification.show(
+            context,
+            message: 'Could not turn off Local AI right now.',
+            tone: AppTopNotificationTone.error,
+          );
+        }
+      }
+      return false;
+    }
 
     final runtimeManager = ref.read(aiRuntimeManagerProvider);
     return switch (action) {
@@ -72,6 +101,7 @@ Future<bool> promptForAiModelInstallIfNeeded(
         proModel: proModel,
         baseModel: baseModel,
       ),
+      _InstallChoice.disableAi => false,
       _InstallChoice.later => false,
     };
   } finally {
@@ -168,7 +198,7 @@ Future<bool> _installBothModels(
   return proReady || baseReady;
 }
 
-enum _InstallChoice { pro, base, both, later }
+enum _InstallChoice { pro, base, both, disableAi, later }
 
 class _AiModelInstallPromptDialog extends StatelessWidget {
   const _AiModelInstallPromptDialog({
@@ -216,6 +246,11 @@ class _AiModelInstallPromptDialog extends StatelessWidget {
             runSpacing: 12,
             alignment: WrapAlignment.end,
             children: [
+              TextButton(
+                onPressed: () =>
+                    Navigator.of(context).pop(_InstallChoice.disableAi),
+                child: const Text('Use app without AI'),
+              ),
               OutlinedButton(
                 onPressed: () => Navigator.of(context).pop(_InstallChoice.later),
                 child: const Text('Later'),

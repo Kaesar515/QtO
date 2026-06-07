@@ -12,6 +12,7 @@ void main() {
       shouldEnterBackgroundDrainForLifecycle(
         AppLifecycleState.inactive,
         alreadyEntered: false,
+        aiWorkAllowed: true,
       ),
       isFalse,
     );
@@ -19,6 +20,7 @@ void main() {
       shouldEnterBackgroundDrainForLifecycle(
         AppLifecycleState.paused,
         alreadyEntered: false,
+        aiWorkAllowed: true,
       ),
       isTrue,
     );
@@ -26,6 +28,15 @@ void main() {
       shouldEnterBackgroundDrainForLifecycle(
         AppLifecycleState.hidden,
         alreadyEntered: true,
+        aiWorkAllowed: true,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldEnterBackgroundDrainForLifecycle(
+        AppLifecycleState.paused,
+        alreadyEntered: false,
+        aiWorkAllowed: false,
       ),
       isFalse,
     );

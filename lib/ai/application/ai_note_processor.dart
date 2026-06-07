@@ -33,6 +33,7 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 
 export 'package:mind_flow/ai/application/ai_prompt_versions.dart'
@@ -177,6 +178,16 @@ class AiNoteRuntimePressureConfig {
   final Duration sequentialRuntimeReleaseMinGap;
 }
 
+class DisabledAiModeEntry {
+  const DisabledAiModeEntry({
+    required this.immediateOwnedNoteIds,
+    required this.settledOwnedNoteIds,
+  });
+
+  final Set<int> immediateOwnedNoteIds;
+  final Future<Set<int>> settledOwnedNoteIds;
+}
+
 Future<String> _defaultActiveModelFileNameResolver() async {
   return aiActiveModelName;
 }
@@ -197,7 +208,6 @@ AiRuntimeCapabilities _defaultRuntimeCapabilitiesResolver() {
 final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
   final aiRepository = ref.watch(aiRepositoryProvider);
   final runtimeManager = ref.watch(aiRuntimeManagerProvider);
-  final appLocale = ref.watch(appLocaleProvider);
   return AiNoteProcessor(
     aiRepository: aiRepository,
     orchestrator: runtimeManager,
@@ -213,8 +223,9 @@ final aiNoteProcessorProvider = Provider<AiNoteProcessor>((ref) {
     onBackgroundDrainModeChanged: runtimeManager.setHiddenBackgroundDrainActive,
     releaseBackgroundRuntimeResources:
         runtimeManager.releaseBackgroundResources,
+    aiEnabledResolver: () => ref.read(aiWorkAllowedProvider),
     currentLanguageCodeResolver: () =>
-        (appLocale ?? PlatformDispatcher.instance.locale)
+        (ref.read(appLocaleProvider) ?? PlatformDispatcher.instance.locale)
             .languageCode
             .toLowerCase(),
   );
@@ -356,6 +367,7 @@ class AiNoteProcessor {
   final AiRuntimeCapabilities Function() runtimeCapabilitiesResolver;
   final Future<String> Function() activeModelFileNameResolver;
   final String Function() currentLanguageCodeResolver;
+  final bool Function() aiEnabledResolver;
   final Future<bool> Function(String reason)? requestActiveInferenceCancel;
   final AiBackgroundPauseHandle Function(String reason)?
       pauseBackgroundRefinement;
@@ -398,6 +410,12 @@ class AiNoteProcessor {
   DateTime? _lastRuntimePressureResourceReleaseAt;
   bool _manualRuntimeProcessingBlocked = false;
   String? _manualRuntimeProcessingBlockReason;
+  bool _aiModeDisabled = false;
+  int _aiModeGeneration = 0;
+  int _activeAdmissions = 0;
+  Completer<void>? _admissionSettledCompleter;
+  Set<int> _admissionObservedNoteIds = <int>{};
+  Future<Set<int>>? _disabledAiModeSettleFuture;
 
   bool get _isBackgroundDrainPaused =>
       _backgroundDrainMode &&
@@ -419,6 +437,7 @@ class AiNoteProcessor {
     AiRuntimeCapabilities Function()? runtimeCapabilitiesResolver,
     Future<String> Function()? activeModelFileNameResolver,
     String Function()? currentLanguageCodeResolver,
+    bool Function()? aiEnabledResolver,
     this.requestActiveInferenceCancel,
     this.pauseBackgroundRefinement,
     this.onBackgroundDrainModeChanged,
@@ -435,6 +454,7 @@ class AiNoteProcessor {
             activeModelFileNameResolver ?? _defaultActiveModelFileNameResolver,
         currentLanguageCodeResolver =
             currentLanguageCodeResolver ?? _defaultCurrentLanguageCodeResolver,
+        aiEnabledResolver = aiEnabledResolver ?? (() => true),
         cancelDrainGraceOverride =
             cancelDrainGraceOverride ?? _cancelDrainGrace,
         watchdogResultSettleGraceOverride =
@@ -442,6 +462,64 @@ class AiNoteProcessor {
 
   AiBackgroundDrainSession? get backgroundDrainSession =>
       _backgroundDrainSession;
+
+  DisabledAiModeEntry enterDisabledAiMode({
+    String reason = 'ai_disabled_by_user',
+  }) {
+    final immediateOwnedNoteIds = <int>{
+      ..._queuedWorkByNoteId.keys,
+      ..._queuedNoteOrder,
+      ..._admissionObservedNoteIds,
+      if (_activeNoteId != null) _activeNoteId!,
+    };
+    if (_aiModeDisabled && _disabledAiModeSettleFuture != null) {
+      return DisabledAiModeEntry(
+        immediateOwnedNoteIds: immediateOwnedNoteIds,
+        settledOwnedNoteIds: _disabledAiModeSettleFuture!,
+      );
+    }
+
+    _aiModeDisabled = true;
+    _aiModeGeneration += 1;
+    _activeWork?.requestNoRequeue();
+    final cancelFuture = _activeWork == null
+        ? Future<bool>.value(false)
+        : requestActiveInferenceCancel?.call(reason) ?? Future<bool>.value(false);
+
+    final queuedWork = _queuedWorkByNoteId.values.toList(growable: false);
+    _queuedWorkByNoteId.clear();
+    _queuedNoteOrder.clear();
+    for (final work in queuedWork) {
+      unawaited(
+        aiRepository.discardQueuedJob(
+          work.queued.jobId,
+          reason: reason,
+        ),
+      );
+      work.complete();
+    }
+
+    _emitQueueStatus();
+    _disabledAiModeSettleFuture = _settleDisabledAiMode(
+      immediateOwnedNoteIds,
+      cancelFuture: cancelFuture,
+      reason: reason,
+    );
+    return DisabledAiModeEntry(
+      immediateOwnedNoteIds: immediateOwnedNoteIds,
+      settledOwnedNoteIds: _disabledAiModeSettleFuture!,
+    );
+  }
+
+  void exitDisabledAiMode() {
+    _aiModeDisabled = false;
+    _aiModeGeneration += 1;
+    _disabledAiModeSettleFuture = null;
+    _admissionObservedNoteIds = <int>{};
+    if (_queuedNoteOrder.isNotEmpty) {
+      _scheduleQueueDrain();
+    }
+  }
 
   AiNoteQueueStatus get currentQueueStatus {
     final activeWork = _activeWork;
@@ -500,6 +578,19 @@ class AiNoteProcessor {
   Future<void> recoverInterruptedNoteWork({
     String reason = 'app_resume',
   }) async {
+    if (_aiModeDisabled || !aiEnabledResolver()) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'recovery_skipped',
+          data: <String, Object?>{
+            'reason': reason,
+            'skipReason': 'ai_disabled',
+          },
+        ),
+      );
+      return;
+    }
     if (_activeNoteId != null || _queuedNoteOrder.isNotEmpty) {
       unawaited(
         AppDiagnosticsService.instance.logEvent(
@@ -515,10 +606,18 @@ class AiNoteProcessor {
       return;
     }
 
+    final generation = _aiModeGeneration;
     final recoveredNoteIds = await aiRepository.recoverInterruptedNoteJobs(
       reason: reason,
     );
     if (recoveredNoteIds.isEmpty) {
+      return;
+    }
+    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+      await aiRepository.dismissPendingNoteWorkForDisabledAi(
+        forcedNoteIds: recoveredNoteIds.toSet(),
+        reason: 'ai_disabled_by_user',
+      );
       return;
     }
     final previousAppSession =
@@ -558,6 +657,13 @@ class AiNoteProcessor {
       ),
     );
     for (final noteId in recoveredNoteIds) {
+      if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+        await aiRepository.dismissPendingNoteWorkForDisabledAi(
+          forcedNoteIds: recoveredNoteIds.toSet(),
+          reason: 'ai_disabled_by_user',
+        );
+        return;
+      }
       await queueAndProcess(noteId);
     }
   }
@@ -873,6 +979,26 @@ class AiNoteProcessor {
     int noteId, {
     required bool waitForCompletion,
   }) async {
+    final generation = _aiModeGeneration;
+    _beginAdmission(noteId);
+    try {
+      if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+        await aiRepository.dismissNoteWorkForDisabledAi(
+          noteId: noteId,
+          reason: 'ai_disabled_queue_guard',
+        );
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.note',
+            event: 'queue_skipped',
+            data: <String, Object?>{
+              'noteId': noteId,
+              'reason': 'ai_disabled',
+            },
+          ),
+        );
+        return;
+      }
     final activeWork = _activeWork;
     if (activeWork != null && _activeNoteId == noteId) {
       unawaited(
@@ -913,6 +1039,13 @@ class AiNoteProcessor {
     }
 
     final activeModelFileName = await activeModelFileNameResolver();
+    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+      await aiRepository.dismissNoteWorkForDisabledAi(
+        noteId: noteId,
+        reason: 'ai_disabled_queue_guard',
+      );
+      return;
+    }
     final queued = await _queueNoteJob(
       noteId,
       modelFileName: activeModelFileName,
@@ -924,6 +1057,13 @@ class AiNoteProcessor {
           event: 'queue_skipped',
           data: <String, Object?>{'noteId': noteId, 'reason': 'note_not_found'},
         ),
+      );
+      return;
+    }
+    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+      await aiRepository.dismissNoteWorkForDisabledAi(
+        noteId: noteId,
+        reason: 'ai_disabled_queue_guard',
       );
       return;
     }
@@ -950,6 +1090,9 @@ class AiNoteProcessor {
     await _enqueueQueuedWork(work);
     if (waitForCompletion) {
       return work.done;
+    }
+    } finally {
+      _endAdmission(noteId);
     }
   }
 
@@ -981,6 +1124,70 @@ class AiNoteProcessor {
     _emitQueueStatus();
     _logQueueStateChanged(noteId: noteId);
     _scheduleQueueDrain();
+  }
+
+  void _beginAdmission(int noteId) {
+    _activeAdmissions += 1;
+    _admissionObservedNoteIds = <int>{
+      ..._admissionObservedNoteIds,
+      noteId,
+    };
+    _admissionSettledCompleter ??= Completer<void>();
+  }
+
+  void _endAdmission(int noteId) {
+    if (_activeAdmissions > 0) {
+      _activeAdmissions -= 1;
+    }
+    if (_activeAdmissions == 0) {
+      _admissionSettledCompleter?.complete();
+      _admissionSettledCompleter = null;
+      if (!_aiModeDisabled) {
+        _admissionObservedNoteIds = <int>{};
+      }
+    }
+  }
+
+  Future<Set<int>> _settleDisabledAiMode(
+    Set<int> immediateOwnedNoteIds, {
+    required Future<bool> cancelFuture,
+    required String reason,
+  }) async {
+    final settledIds = <int>{...immediateOwnedNoteIds};
+    try {
+      final admissionSettled = _admissionSettledCompleter?.future;
+      if (admissionSettled != null) {
+        await admissionSettled.timeout(const Duration(seconds: 2));
+      }
+    } on TimeoutException {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.note',
+          event: 'disabled_mode_admission_settle_timeout',
+          data: <String, Object?>{
+            'reason': reason,
+          },
+        ),
+      );
+    }
+    settledIds.addAll(_admissionObservedNoteIds);
+    settledIds.addAll(_queuedWorkByNoteId.keys);
+    if (_activeNoteId != null) {
+      settledIds.add(_activeNoteId!);
+    }
+    final staleQueuedWork = _queuedWorkByNoteId.values.toList(growable: false);
+    _queuedWorkByNoteId.clear();
+    _queuedNoteOrder.clear();
+    for (final work in staleQueuedWork) {
+      await aiRepository.discardQueuedJob(
+        work.queued.jobId,
+        reason: reason,
+      );
+      work.complete();
+    }
+    await cancelFuture;
+    _emitQueueStatus();
+    return settledIds;
   }
 
   void _emitQueueStatus() {
@@ -1090,6 +1297,10 @@ class AiNoteProcessor {
     _isDrainingQueue = true;
     try {
       while (_queuedNoteOrder.isNotEmpty) {
+        if (_aiModeDisabled || !aiEnabledResolver()) {
+          _emitQueueStatus();
+          break;
+        }
         await _waitForPendingNativeNoteDrainIfNeeded();
         await _waitForRuntimeCooldownIfNeeded();
         if (_isQueueDrainBlocked) {
@@ -1837,11 +2048,17 @@ class AiNoteProcessor {
     final totalWatch = Stopwatch()..start();
     work.markStage('processing', attempt: attempt);
     _emitQueueStatus();
-    await aiRepository.markJobProcessing(
-      jobId: queued.jobId,
-      noteId: queued.note.id,
-      noteRevision: queued.note.aiRevision,
-    );
+    final markedProcessing = attempt == 0
+        ? await aiRepository.markJobProcessing(
+            jobId: queued.jobId,
+            noteId: queued.note.id,
+            noteRevision: queued.note.aiRevision,
+          )
+        : true;
+    if (!markedProcessing || _aiModeDisabled || !aiEnabledResolver()) {
+      work.complete();
+      return;
+    }
 
     final detection = commandDetector.detect(queued.note.originalText);
     final normalizedContent = (detection['content'] as String?)?.trim() ?? '';
@@ -2253,12 +2470,13 @@ class AiNoteProcessor {
     }
 
     work.markStage('persisting_partial', attempt: attempt);
-    _emitQueueStatus();
-    final persistPartialWatch = Stopwatch()..start();
-    await aiRepository.persistIntermediateRefinement(
-      noteId: queued.note.id,
-      expectedRevision: queued.note.aiRevision,
-      resolvedTitle: resolvedRefinedTitle,
+      _emitQueueStatus();
+      final persistPartialWatch = Stopwatch()..start();
+      await aiRepository.persistIntermediateRefinement(
+        jobId: queued.jobId,
+        noteId: queued.note.id,
+        expectedRevision: queued.note.aiRevision,
+        resolvedTitle: resolvedRefinedTitle,
       result: normalizedRefineResult,
     );
     final persistPartialMs = persistPartialWatch.elapsedMilliseconds;

@@ -5,6 +5,7 @@ import 'package:mind_flow/ai/ai_note_status.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/event_handoff_payload_builder.dart';
+import 'package:mind_flow/ai/domain/ai_disabled_exception.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
@@ -15,6 +16,7 @@ import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/domain/routine_schedule.dart';
 import 'package:mind_flow/domain/task_priority.dart';
 import 'package:mind_flow/platform/calendar_handoff_service.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 
 final aiChatActionHandlerProvider = Provider<ChatActionHandler>((ref) {
   return AiChatActionService(
@@ -24,6 +26,7 @@ final aiChatActionHandlerProvider = Provider<ChatActionHandler>((ref) {
     routinesRepository: ref.watch(routinesRepositoryProvider),
     calendarHandoffService: ref.watch(calendarHandoffServiceProvider),
     commandDetector: CommandDetector(),
+    aiEnabledResolver: () => ref.read(aiWorkAllowedProvider),
   );
 });
 
@@ -123,18 +126,27 @@ class AiChatActionService implements ChatActionHandler {
   final RoutinesRepository routinesRepository;
   final CalendarHandoffService calendarHandoffService;
   final CommandDetector commandDetector;
+  final bool Function() aiEnabledResolver;
 
-  const AiChatActionService({
+  AiChatActionService({
     required this.aiNoteProcessor,
     required this.notesRepository,
     required this.tasksRepository,
     required this.routinesRepository,
     required this.calendarHandoffService,
     required this.commandDetector,
-  });
+    bool Function()? aiEnabledResolver,
+  }) : aiEnabledResolver = aiEnabledResolver ?? (() => true);
+
+  void _throwIfAiDisabled() {
+    if (!aiEnabledResolver()) {
+      throw const AiDisabledException();
+    }
+  }
 
   @override
   Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
+    _throwIfAiDisabled();
     final match = _detectAction(userMessage);
     if (match == null) return null;
 
@@ -284,6 +296,7 @@ class AiChatActionService implements ChatActionHandler {
   }
 
   Future<AiChatActionResult> _createNote(String content) async {
+    _throwIfAiDisabled();
     final normalized = content.trim();
     if (normalized.isEmpty) {
       return const AiChatActionResult(
@@ -315,6 +328,7 @@ class AiChatActionService implements ChatActionHandler {
     required AiCommandIntent commandIntent,
     required AiSuggestionKind kind,
   }) async {
+    _throwIfAiDisabled();
     final normalized = content.trim();
     if (normalized.isEmpty) {
       return AiChatActionResult(

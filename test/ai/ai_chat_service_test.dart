@@ -12,6 +12,7 @@ import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_image_input_preprocessor.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/domain/ai_disabled_exception.dart';
 import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -239,6 +240,20 @@ class _FakeChatActionHandler implements ChatActionHandler {
     callCount += 1;
     lastUserMessage = userMessage;
     return result;
+  }
+}
+
+class _ToggleAiOffActionHandler implements ChatActionHandler {
+  _ToggleAiOffActionHandler({
+    required this.onChecked,
+  });
+
+  final void Function() onChecked;
+
+  @override
+  Future<AiChatActionResult?> tryHandleActionRequest(String userMessage) async {
+    onChecked();
+    return null;
   }
 }
 
@@ -505,6 +520,55 @@ void main() {
       expect(messages, hasLength(2));
       expect(messages.last.status, AiChatMessageStatus.failed.value);
       expect(messages.last.error, contains('chat failed'));
+    });
+
+    test('createConversation throws when Local AI is disabled', () async {
+      final inference = _FakeChatInference(response: 'unused');
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _NoopChatActionHandler(),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        aiEnabledResolver: () => false,
+      );
+
+      expect(
+        () => service.createConversation(),
+        throwsA(isA<AiDisabledException>()),
+      );
+    });
+
+    test('disabling during send fails the pending assistant row safely',
+        () async {
+      final inference = _FakeChatInference(response: 'unused');
+      var aiEnabled = true;
+      final service = AiChatService(
+        repository: repository,
+        orchestrator: inference,
+        actionHandler: _ToggleAiOffActionHandler(
+          onChecked: () {
+            aiEnabled = false;
+          },
+        ),
+        promptLoader: () async => 'You are a chat assistant.',
+        diagnostics: diagnostics,
+        aiEnabledResolver: () => aiEnabled,
+      );
+      final conversationId = await service.createConversation();
+
+      await service.sendMessage(
+        conversationId: conversationId,
+        text: 'hello',
+      );
+
+      final messages = await repository.getMessages(conversationId);
+      expect(messages, hasLength(2));
+      expect(messages.last.status, AiChatMessageStatus.failed.value);
+      expect(
+        messages.last.error,
+        'Local AI was disabled before the reply completed.',
+      );
     });
 
     test(

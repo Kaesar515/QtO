@@ -220,6 +220,23 @@ class AiChatRepository {
     return row != null;
   }
 
+  Future<int> failPendingAssistantMessagesForDisabledAi({
+    String error = 'Local AI was disabled before the reply completed.',
+  }) {
+    return (db.update(db.aiChatMessages)
+          ..where(
+            (t) =>
+                t.role.equals(AiChatMessageRole.assistant.value) &
+                t.status.equals(AiChatMessageStatus.pending.value),
+          ))
+        .write(
+      AiChatMessagesCompanion(
+        status: Value(AiChatMessageStatus.failed.value),
+        error: Value(error),
+      ),
+    );
+  }
+
   Future<void> _ensureDerivedTitle(
       int conversationId, String firstUserMessage) async {
     final conversation = await (db.select(db.aiChatConversations)

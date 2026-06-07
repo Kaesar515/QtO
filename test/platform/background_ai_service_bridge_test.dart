@@ -100,4 +100,31 @@ void main() {
       'thermal_pause',
     );
   });
+
+  test('disabled startup clears notification without initializing service',
+      () async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+
+    final bridge = BackgroundAiServiceBridge(
+      channel: channel,
+      supportsPlatformOverride: true,
+    );
+    addTearDown(bridge.dispose);
+
+    await bridge.clearDisabledStartupNotification();
+
+    expect(
+      calls.map((call) => call.method).toList(growable: false),
+      <String>['stopBackgroundDrainNotification'],
+    );
+    expect(
+      (calls.single.arguments as Map)['stopReason'],
+      'ai_disabled_startup',
+    );
+  });
 }

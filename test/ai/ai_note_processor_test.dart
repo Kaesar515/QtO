@@ -214,6 +214,7 @@ class _TrackingAiRepository extends AiRepository {
 
   @override
   Future<bool> persistIntermediateRefinement({
+    required int jobId,
     required int noteId,
     required int expectedRevision,
     required String resolvedTitle,
@@ -221,6 +222,7 @@ class _TrackingAiRepository extends AiRepository {
   }) {
     intermediateRefinementPersistCount++;
     return super.persistIntermediateRefinement(
+      jobId: jobId,
       noteId: noteId,
       expectedRevision: expectedRevision,
       resolvedTitle: resolvedTitle,

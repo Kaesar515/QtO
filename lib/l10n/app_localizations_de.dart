@@ -855,6 +855,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get aiChatSavedAsRoutine => 'Als Routine gespeichert.';
 
   @override
+  String get aiChatThinking => 'Denke nach...';
+
+  @override
+  String get aiChatAnalyzingImage => 'Bild wird analysiert...';
+
+  @override
   String get aiChatWaitingForFirstWords => 'Warten auf die ersten Wörter';
 
   @override

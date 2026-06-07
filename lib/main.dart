@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_cooling_status.dart';
+import 'package:mind_flow/ai/application/ai_mode_transition_service.dart';
 import 'package:mind_flow/app/app_lifecycle_policy.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +24,7 @@ import 'package:mind_flow/router/app_router.dart';
 import 'package:mind_flow/services/task_day_rollover_service.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/components/ai_model_install_prompt.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/beta_features_preferences.dart';
@@ -75,6 +77,7 @@ void main() async {
       prefs.getBool(aiThermalOverrideEnabledPreferenceKey) ?? false;
   final initialAiThermalMessagesEnabled =
       prefs.getBool(aiThermalMessagesEnabledPreferenceKey) ?? true;
+  final initialAiEnabled = prefs.getBool(aiEnabledPreferenceKey) ?? true;
   final container = ProviderContainer(
     overrides: [
       databaseProvider.overrideWithValue(db),
@@ -104,6 +107,16 @@ void main() async {
       persistBetaFeaturesEnabledProvider.overrideWithValue(
         (value) => prefs.setBool(betaFeaturesEnabledPreferenceKey, value),
       ),
+      initialAiEnabledProvider.overrideWithValue(initialAiEnabled),
+      initialAiModePhaseProvider.overrideWithValue(
+        initialAiEnabled ? AiModePhase.enabled : AiModePhase.disabled,
+      ),
+      persistAiEnabledProvider.overrideWithValue((value) async {
+        final persisted = await prefs.setBool(aiEnabledPreferenceKey, value);
+        if (!persisted) {
+          throw StateError('Failed to persist Local AI preference.');
+        }
+      }),
       initialAiThermalOverrideEnabledProvider.overrideWithValue(
         initialAiThermalOverrideEnabled,
       ),
@@ -283,16 +296,31 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
         backgroundDrainBridge.actionStream.listen((action) {
       unawaited(_handleBackgroundDrainAction(action));
     });
-    unawaited(backgroundDrainBridge.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _logCurrentRoute();
       unawaited(() async {
         await ref.read(taskDayRolloverServiceProvider).initialize();
+        if (!mounted) {
+          return;
+        }
+        if (!ref.read(aiWorkAllowedProvider)) {
+          await ref
+              .read(aiModeTransitionServiceProvider)
+              .reconcileDisabledStartup();
+          return;
+        }
+        await ref.read(backgroundAiServiceBridgeProvider).initialize();
+        if (!ref.read(aiWorkAllowedProvider)) {
+          return;
+        }
         await ref.read(aiRuntimeManagerProvider).initialize();
+        if (!ref.read(aiWorkAllowedProvider)) {
+          return;
+        }
         await ref
             .read(aiNoteProcessorProvider)
             .recoverInterruptedNoteWork(reason: 'app_start');
-        if (!mounted) {
+        if (!mounted || !ref.read(aiWorkAllowedProvider)) {
           return;
         }
         final dialogContext = rootNavigatorKey.currentContext;
@@ -342,6 +370,7 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     if (shouldEnterBackgroundDrainForLifecycle(
       state,
       alreadyEntered: _backgroundDrainEntered,
+      aiWorkAllowed: ref.read(aiWorkAllowedProvider),
     )) {
       _backgroundDrainEntered = true;
       unawaited(
@@ -402,17 +431,34 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   }
 
   Future<void> _handleAppResumed() async {
+    await ref.read(taskDayRolloverServiceProvider).handleAppResumed();
+    final backgroundBridge = ref.read(backgroundAiServiceBridgeProvider);
+    if (ref.read(aiWorkAllowedProvider)) {
+      await backgroundBridge.stopBackgroundDrainNotification(
+        stopReason: 'app_resumed',
+      );
+    } else {
+      await backgroundBridge.clearDisabledStartupNotification();
+    }
+    if (!ref.read(aiWorkAllowedProvider)) {
+      return;
+    }
     ref.read(aiRuntimeManagerProvider).recordUserInteraction(
           reason: 'app_resumed',
         );
-    await ref
-        .read(backgroundAiServiceBridgeProvider)
-        .stopBackgroundDrainNotification(stopReason: 'app_resumed');
+    if (!ref.read(aiWorkAllowedProvider)) {
+      return;
+    }
     await ref.read(aiRuntimeManagerProvider).refreshInstalledModelStates();
+    if (!ref.read(aiWorkAllowedProvider)) {
+      return;
+    }
     await ref
         .read(aiNoteProcessorProvider)
         .resumeForegroundProcessing(reason: 'app_resumed');
-    await ref.read(taskDayRolloverServiceProvider).handleAppResumed();
+    if (!ref.read(aiWorkAllowedProvider)) {
+      return;
+    }
     await _recoverInterruptedAiNotes('app_resumed');
   }
 
@@ -518,6 +564,10 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     AiNoteQueueStatus? status,
   ]) async {
     final bridge = ref.read(backgroundAiServiceBridgeProvider);
+    if (!ref.read(aiWorkAllowedProvider)) {
+      await bridge.clearDisabledStartupNotification();
+      return;
+    }
     final processor = ref.read(aiNoteProcessorProvider);
     final request = resolveBackgroundAiServiceRequest(
       backgroundDrainEntered: _backgroundDrainEntered,
@@ -525,6 +575,9 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       queueStatus: status ?? processor.currentQueueStatus,
     );
     await bridge.syncBackgroundDrainNotification(request);
+    if (!ref.read(aiWorkAllowedProvider)) {
+      await bridge.clearDisabledStartupNotification();
+    }
   }
 
   Future<void> _handleBackgroundDrainAction(
@@ -540,9 +593,14 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       },
     );
     _backgroundDrainEntered = false;
-    await ref
-        .read(backgroundAiServiceBridgeProvider)
-        .stopBackgroundDrainNotification(stopReason: action.name);
+    final backgroundBridge = ref.read(backgroundAiServiceBridgeProvider);
+    if (!ref.read(aiWorkAllowedProvider)) {
+      await backgroundBridge.clearDisabledStartupNotification();
+      return;
+    }
+    await backgroundBridge.stopBackgroundDrainNotification(
+      stopReason: action.name,
+    );
     switch (action) {
       case BackgroundAiServiceAction.pause:
         await ref.read(setAiRuntimeQueuePausedControlProvider)(true);

@@ -68,6 +68,13 @@ Future<void> _seedBundledModelsForTesting(
   );
 }
 
+List<AppDiagnosticEventRecord> _runtimeEventsAfter(DateTime baseline) {
+  return AppDiagnosticsService.instance
+      .recentEvents(scope: 'ai.runtime')
+      .where((event) => !event.timestamp.isBefore(baseline))
+      .toList(growable: false);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1573,9 +1580,11 @@ void main() {
 
       await repository.upsertSelection(
         deviceKey: manager.deviceKey,
-        modelId: 'gemma-4-e2b-it-q4_k_m',
-        selectedBackend: AiBackendType.llamaCpu,
-        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[
+          AiBackendType.androidLiteRtLm,
+        ],
         selectionReason: 'Test selection.',
         calibrationState: AiCalibrationState.ready,
         calibrationVersion: aiRuntimeCalibrationVersion,
@@ -2105,7 +2114,9 @@ void main() {
       );
     });
 
-    test('startup maintenance waits for the initial quiet window', () async {
+    test(
+        'startup maintenance skips passive warmup-only startup work',
+        () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_startup_maintenance_quiet_window_',
       );
@@ -2119,24 +2130,36 @@ void main() {
       addTearDown(db.close);
       final repository = AiRuntimeRepository(db);
       await _seedBundledModelsForTesting(db, repository);
-      final ggufPath =
-          '${tempDir.path}${Platform.pathSeparator}$aiGemma4GgufModelName';
-      final ggufFile = File(ggufPath);
-      await _writeTinyTestModelFile(ggufFile);
+      final gemmaPath =
+          '${tempDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
+      final gemmaFile = File(gemmaPath);
+      await _writeTinyTestModelFile(gemmaFile);
       await repository.setModelInstalled(
-        modelId: 'gemma-4-e2b-it-q4_k_m',
+        modelId: 'gemma-4-e2b-it-litert-lm',
         installState: AiModelInstallState.ready,
-        installedPath: ggufPath,
+        installedPath: gemmaPath,
         installedAt: DateTime(2026, 5, 21, 9),
       );
-      await repository.setActiveModel('gemma-4-e2b-it-q4_k_m');
-      final engine = _RetryingLocalModelEngine()..localModelAvailable = true;
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'successful': true,
+          'selectedRuntimeBackend': 'cpu',
+        };
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: engine,
         managedModelDownloader: _RecordingManagedModelDownloader(),
         modelFileMatcherOverride: (filePath, expectedSize) async =>
             File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
         startupMaintenanceInitialDelayOverride: Duration.zero,
         startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
         startupMaintenanceInteractionQuietPeriodOverride: const Duration(
@@ -2147,22 +2170,24 @@ void main() {
         ),
         autoScheduleStartupMaintenanceOverride: true,
       );
-
-      await manager.initialize();
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(engine.warmModelCalls, 0);
-
-      final warmupDeadline = DateTime.now().add(
-        const Duration(milliseconds: 400),
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-q4_k_m',
+        selectedBackend: AiBackendType.llamaCpu,
+        rankedBackends: const <AiBackendType>[AiBackendType.llamaCpu],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.ready,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
       );
-      while (engine.warmModelCalls < 1 &&
-          DateTime.now().isBefore(warmupDeadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
+      await manager.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(engine.warmModelCalls, 0);
+      expect(engine.lastProbeBackendType, isNull);
     });
 
-    test('recent interaction extends the startup maintenance gate', () async {
+    test('recent interaction extends the startup calibration gate', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_startup_maintenance_interaction_',
       );
@@ -2208,16 +2233,16 @@ void main() {
       await manager.initialize();
       manager.recordUserInteraction(reason: 'test_recent_navigation');
       await Future<void>.delayed(const Duration(milliseconds: 60));
-      expect(engine.warmModelCalls, 0);
+      expect(engine.lastProbeBackendType, isNull);
 
-      final warmupDeadline = DateTime.now().add(
-        const Duration(milliseconds: 400),
+      final calibrationDeadline = DateTime.now().add(
+        const Duration(seconds: 1),
       );
-      while (engine.warmModelCalls < 1 &&
-          DateTime.now().isBefore(warmupDeadline)) {
+      while (engine.lastProbeBackendType == null &&
+          DateTime.now().isBefore(calibrationDeadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-      expect(engine.warmModelCalls, greaterThanOrEqualTo(1));
+      expect(engine.lastProbeBackendType, isNotNull);
     });
 
     test(
@@ -2281,6 +2306,185 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 120));
       expect(engine.lastProbeBackendType, isNull);
       expect(engine.warmModelCalls, 0);
+    });
+
+    test(
+        'failed startup calibration stays skipped until the user triggers a manual recheck',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_failed_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      final gemmaPath =
+          '${tempDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
+      final gemmaFile = File(gemmaPath);
+      await _writeTinyTestModelFile(gemmaFile);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: gemmaPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'successful': true,
+          'selectedRuntimeBackend': 'cpu',
+        };
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+        startupMaintenanceInitialDelayOverride: Duration.zero,
+        startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
+        startupMaintenanceInteractionQuietPeriodOverride: const Duration(
+          milliseconds: 80,
+        ),
+        startupMaintenanceCalibrationQuietPeriodOverride: const Duration(
+          milliseconds: 80,
+        ),
+        autoScheduleStartupMaintenanceOverride: true,
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[
+          AiBackendType.androidLiteRtLm,
+        ],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.failed,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+      final baseline = DateTime.now();
+
+      await manager.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+
+      expect(engine.lastProbeBackendType, isNull);
+      expect(engine.warmModelCalls, 0);
+      final events = _runtimeEventsAfter(baseline);
+      expect(
+        events.any(
+          (event) =>
+              event.event == 'startup_maintenance_skipped' &&
+              event.data['reason'] == 'failed_requires_manual_recheck',
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+        'interrupted running calibration is recovered once as backend-failure startup calibration',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_startup_maintenance_running_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+      final gemmaPath =
+          '${tempDir.path}${Platform.pathSeparator}gemma-4-E2B-it.litertlm';
+      final gemmaFile = File(gemmaPath);
+      await _writeTinyTestModelFile(gemmaFile);
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: gemmaPath,
+        installedAt: DateTime(2026, 5, 21, 9),
+      );
+      await repository.setActiveModel('gemma-4-e2b-it-litert-lm');
+      final engine = _RetryingLocalModelEngine()
+        ..localModelAvailable = true
+        ..probeResultsByRuntimeProfile['standard;litert_executor=cpu'] =
+            <String, dynamic>{
+          'available': true,
+          'compatible': true,
+          'successful': true,
+          'selectedRuntimeBackend': 'cpu',
+        };
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: engine,
+        managedModelDownloader: _RecordingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async =>
+            File(filePath).existsSync(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: true,
+        startupMaintenanceInitialDelayOverride: Duration.zero,
+        startupMaintenancePollDelayOverride: const Duration(milliseconds: 10),
+        startupMaintenanceInteractionQuietPeriodOverride: const Duration(
+          milliseconds: 80,
+        ),
+        startupMaintenanceCalibrationQuietPeriodOverride: const Duration(
+          milliseconds: 80,
+        ),
+        autoScheduleStartupMaintenanceOverride: true,
+      );
+      await repository.upsertSelection(
+        deviceKey: manager.deviceKey,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        selectedBackend: AiBackendType.androidLiteRtLm,
+        rankedBackends: const <AiBackendType>[
+          AiBackendType.androidLiteRtLm,
+        ],
+        selectionReason: 'Test selection.',
+        calibrationState: AiCalibrationState.running,
+        calibrationVersion: aiRuntimeCalibrationVersion,
+        performanceMode: AiPerformanceMode.balanced,
+      );
+      final baseline = DateTime.now();
+
+      await manager.initialize();
+
+      final calibrationDeadline = DateTime.now().add(
+        const Duration(milliseconds: 300),
+      );
+      while (engine.lastProbeBackendType == null &&
+          DateTime.now().isBefore(calibrationDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      expect(engine.lastProbeBackendType, AiBackendType.androidLiteRtLm);
+      final events = _runtimeEventsAfter(baseline);
+      expect(
+        events.any(
+          (event) =>
+              event.event == 'initialize_done' &&
+              event.data['startupMaintenanceCalibrationTrigger'] ==
+                  AiCalibrationTrigger.backendFailure.value,
+        ),
+        isTrue,
+      );
     });
 
     test(

@@ -3,8 +3,9 @@ import 'package:flutter/widgets.dart';
 bool shouldEnterBackgroundDrainForLifecycle(
   AppLifecycleState state, {
   required bool alreadyEntered,
+  required bool aiWorkAllowed,
 }) {
-  if (alreadyEntered) {
+  if (!aiWorkAllowed || alreadyEntered) {
     return false;
   }
   return state == AppLifecycleState.paused ||

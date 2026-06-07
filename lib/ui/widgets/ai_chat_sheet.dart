@@ -34,9 +34,13 @@ class AiChatSheet extends ConsumerStatefulWidget {
   const AiChatSheet({
     super.key,
     required this.initialConversationId,
+    this.readOnly = false,
+    this.readOnlyMessage,
   });
 
   final int initialConversationId;
+  final bool readOnly;
+  final String? readOnlyMessage;
 
   @override
   ConsumerState<AiChatSheet> createState() => _AiChatSheetState();
@@ -72,16 +76,18 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
       if (!mounted) return;
       ref.read(lastActiveChatConversationIdProvider.notifier).state =
           _conversationId;
-      _backgroundPauseHandle ??= ref
-          .read(aiRuntimeManagerProvider)
-          .pauseBackgroundRefinement(
-              'Note refinement paused while chat is open.');
-      unawaited(
-        ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
-              reason: 'chat_open',
-            ),
-      );
-      _focusNode.requestFocus();
+      if (!widget.readOnly) {
+        _backgroundPauseHandle ??= ref
+            .read(aiRuntimeManagerProvider)
+            .pauseBackgroundRefinement(
+                'Note refinement paused while chat is open.');
+        unawaited(
+          ref.read(aiNoteProcessorProvider).yieldActiveBackgroundWorkForChat(
+                reason: 'chat_open',
+              ),
+        );
+        _focusNode.requestFocus();
+      }
     });
   }
 
@@ -129,8 +135,24 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
               title: activeConversation?.title ?? l10n.aiChatDefaultTitle,
               onHistoryTap: _openHistory,
               onNewChatTap: _startNewChat,
+              showNewChatAction: !widget.readOnly,
             ),
             const SizedBox(height: 16),
+            if (widget.readOnly && widget.readOnlyMessage != null) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  widget.readOnlyMessage!,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.72),
+                      ),
+                ),
+              ),
+            ],
             _ChatAiWorkStatus(
               queueStatus: queueStatus,
               workStatus: workStatus,
@@ -143,9 +165,11 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                 data: (messages) {
                   _scheduleScroll(messages);
                   if (messages.isEmpty) {
-                    return _EmptyChatState(
-                      onPromptTap: (text) => unawaited(_seedPrompt(text)),
-                    );
+                    return widget.readOnly
+                        ? const Center(child: SizedBox.shrink())
+                        : _EmptyChatState(
+                            onPromptTap: (text) => unawaited(_seedPrompt(text)),
+                          );
                   }
                   return NotificationListener<ScrollNotification>(
                     onNotification: _handleChatScrollNotification,
@@ -156,7 +180,25 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                       separatorBuilder: (_, __) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final message = messages[index];
-                        return _MessageBubble(message: message);
+                        final previousMessage =
+                            index > 0 ? messages[index - 1] : null;
+                        final pendingImageAnalysis =
+                            AiChatMessageRole.fromValue(message.role) ==
+                                    AiChatMessageRole.assistant &&
+                                AiChatMessageStatus.fromValue(message.status) ==
+                                    AiChatMessageStatus.pending &&
+                                message.content.trim().isEmpty &&
+                                previousMessage != null &&
+                                AiChatMessageRole.fromValue(
+                                      previousMessage.role,
+                                    ) ==
+                                    AiChatMessageRole.user &&
+                                (previousMessage.attachmentPath?.trim().isNotEmpty ??
+                                    false);
+                        return _MessageBubble(
+                          message: message,
+                          pendingImageAnalysis: pendingImageAnalysis,
+                        );
                       },
                     ),
                   );
@@ -170,19 +212,20 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            _ChatComposer(
-              controller: _composerController,
-              focusNode: _focusNode,
-              isListening: _isListening,
-              isSending: _sendInFlight,
-              selectedAttachmentPath: _selectedAttachmentPath,
-              onGalleryTap: _pickPhotoFromGallery,
-              onCameraTap: _takePhoto,
-              onRemoveAttachment: _clearAttachment,
-              onPreviewAttachment: _previewSelectedAttachment,
-              onSend: _sendCurrentText,
-              onMicTap: _toggleMic,
-            ),
+            if (!widget.readOnly)
+              _ChatComposer(
+                controller: _composerController,
+                focusNode: _focusNode,
+                isListening: _isListening,
+                isSending: _sendInFlight,
+                selectedAttachmentPath: _selectedAttachmentPath,
+                onGalleryTap: _pickPhotoFromGallery,
+                onCameraTap: _takePhoto,
+                onRemoveAttachment: _clearAttachment,
+                onPreviewAttachment: _previewSelectedAttachment,
+                onSend: _sendCurrentText,
+                onMicTap: _toggleMic,
+              ),
           ],
         ),
       ),
@@ -257,6 +300,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _seedPrompt(String text) async {
+    if (widget.readOnly) {
+      return;
+    }
     _composerController.text = text;
     _composerController.selection = TextSelection.collapsed(
       offset: _composerController.text.length,
@@ -265,6 +311,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _sendCurrentText() async {
+    if (widget.readOnly) {
+      return;
+    }
     _logComposerEvent('send_tap');
     if (_sendInFlight) {
       _logComposerEvent('send_ignored_in_flight');
@@ -542,6 +591,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
   }
 
   Future<void> _startNewChat() async {
+    if (widget.readOnly) {
+      return;
+    }
     final conversationId =
         await ref.read(aiChatServiceProvider).createConversation();
     if (!mounted) return;
@@ -561,11 +613,13 @@ class _ChatHeader extends StatelessWidget {
     required this.title,
     required this.onHistoryTap,
     required this.onNewChatTap,
+    this.showNewChatAction = true,
   });
 
   final String title;
   final VoidCallback onHistoryTap;
   final VoidCallback onNewChatTap;
+  final bool showNewChatAction;
 
   @override
   Widget build(BuildContext context) {
@@ -594,11 +648,12 @@ class _ChatHeader extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        IconButton(
-          onPressed: onNewChatTap,
-          icon: const Icon(Icons.add_comment_outlined),
-          tooltip: appL10n(context).aiChatNewChatTooltip,
-        ),
+        if (showNewChatAction)
+          IconButton(
+            onPressed: onNewChatTap,
+            icon: const Icon(Icons.add_comment_outlined),
+            tooltip: appL10n(context).aiChatNewChatTooltip,
+          ),
         IconButton(
           onPressed: onHistoryTap,
           icon: const Icon(Icons.history_rounded),
@@ -678,9 +733,11 @@ class _EmptyChatState extends StatelessWidget {
 class _MessageBubble extends ConsumerStatefulWidget {
   const _MessageBubble({
     required this.message,
+    required this.pendingImageAnalysis,
   });
 
   final AiChatMessage message;
+  final bool pendingImageAnalysis;
 
   @override
   ConsumerState<_MessageBubble> createState() => _MessageBubbleState();
@@ -770,7 +827,9 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                         ),
                       )
                     else
-                      const _FirstTokenTypingIndicator()
+                      _FirstTokenStatusLabel(
+                        analyzingImage: widget.pendingImageAnalysis,
+                      )
                   else if (status == AiChatMessageStatus.failed) ...[
                     Text(
                       appL10n(context).aiChatReplyFailed,
@@ -992,30 +1051,28 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
   }
 }
 
-class _FirstTokenTypingIndicator extends StatelessWidget {
-  const _FirstTokenTypingIndicator();
+class _FirstTokenStatusLabel extends StatelessWidget {
+  const _FirstTokenStatusLabel({
+    required this.analyzingImage,
+  });
+
+  final bool analyzingImage;
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.64);
+    final label = analyzingImage
+        ? appL10n(context).aiChatAnalyzingImage
+        : appL10n(context).aiChatThinking;
     return Semantics(
-      label: appL10n(context).aiChatWaitingForFirstWords,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: List<Widget>.generate(
-          3,
-          (index) => Padding(
-            padding: EdgeInsets.only(right: index == 2 ? 0 : 5),
-            child: Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
+      label: label,
+      excludeSemantics: true,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurface.withValues(
+                alpha: 0.72,
               ),
-            ),
-          ),
+          fontStyle: FontStyle.italic,
         ),
       ),
     );

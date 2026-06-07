@@ -6,6 +6,7 @@ import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/command_detector.dart';
 import 'package:mind_flow/ai/application/hybrid_safe_policy.dart';
+import 'package:mind_flow/ai/domain/ai_disabled_exception.dart';
 import 'package:mind_flow/ai/domain/entities/ai_category.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
@@ -330,6 +331,34 @@ void main() {
       expect(result!.status, AiChatActionStatus.executed);
       expect(processor.lastExplicitText, 'buy milk');
       expect(processor.lastExplicitIntent, AiCommandIntent.makeTask);
+    });
+
+    test('throws when Local AI is disabled before chat action work starts',
+        () async {
+      final processor = _FakeAiNoteProcessor(
+        db: db,
+        explicitActionResult: AiProcessResult.success(
+          refinedText: 'unused',
+        ),
+      );
+      final service = AiChatActionService(
+        aiNoteProcessor: processor,
+        notesRepository: notesRepository,
+        tasksRepository: tasksRepository,
+        routinesRepository: routinesRepository,
+        calendarHandoffService: const _FakeCalendarHandoffService(),
+        commandDetector: CommandDetector(),
+        aiEnabledResolver: () => false,
+      );
+
+      await expectLater(
+        service.tryHandleActionRequest('Create a note about offline mode'),
+        throwsA(isA<AiDisabledException>()),
+      );
+
+      expect(await notesRepository.watchAllNotes().first, isEmpty);
+      expect(await tasksRepository.watchAllTasks().first, isEmpty);
+      expect(await routinesRepository.watchAllActiveRoutines().first, isEmpty);
     });
   });
 }

@@ -7,6 +7,7 @@ import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/domain/entities/ai_job_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_command_intent.dart';
 import 'package:mind_flow/ai/domain/entities/ai_category.dart';
+import 'package:mind_flow/ai/domain/entities/ai_suggestion_status.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_kind.dart';
 import 'package:mind_flow/database/ai_repository.dart';
@@ -303,7 +304,21 @@ void main() {
               title: 'Test',
               originalText: 'original text',
               refinedText: const Value('Existing refined text'),
+              aiPrimaryKind: const Value('task'),
+              aiPrimaryCategory: const Value('task'),
+              aiConfidence: const Value(0.8),
+              aiIntentClass: const Value('actionable_mixed'),
+              aiDecisionReason: const Value('kept for manual review'),
+              lastAiProcessedAt: Value(DateTime.utc(2026, 5, 10, 17, 59)),
               updatedAt: Value(originalUpdatedAt),
+            ),
+          );
+      final suggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 0,
+              kind: 'task',
+              title: 'Existing suggestion',
             ),
           );
 
@@ -318,8 +333,324 @@ void main() {
 
       expect(queued, isNotNull);
       expect(note.refinedText, 'Existing refined text');
+      expect(note.aiPrimaryKind, 'task');
+      expect(note.aiPrimaryCategory, 'task');
+      expect(note.aiConfidence, 0.8);
+      expect(note.aiIntentClass, 'actionable_mixed');
+      expect(note.aiDecisionReason, 'kept for manual review');
+      expect(
+        note.lastAiProcessedAt!.isAtSameMomentAs(
+          DateTime.utc(2026, 5, 10, 17, 59),
+        ),
+        isTrue,
+      );
       expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
       expect(note.aiStatus, AiNoteStatus.queued);
+      final suggestion = await repository.getSuggestionById(suggestionId);
+      expect(suggestion, isNotNull);
+      expect(suggestion!.status, AiSuggestionStatus.pending.value);
+    });
+
+    test('disabling AI dismisses unfinished note work without deleting content',
+        () async {
+      final queuedNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Queued',
+              originalText: 'queued original',
+              refinedText: const Value('queued refined'),
+              aiStatus: const Value(AiNoteStatus.queued),
+              updatedAt: Value(DateTime.utc(2026, 6, 1, 10)),
+            ),
+          );
+      final processingNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Processing',
+              originalText: 'processing original',
+              refinedText: const Value('processing refined'),
+              aiStatus: const Value(AiNoteStatus.processing),
+              updatedAt: Value(DateTime.utc(2026, 6, 1, 11)),
+            ),
+          );
+      final retryingNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Retrying',
+              originalText: 'retrying original',
+              refinedText: const Value('retrying refined'),
+              aiStatus: const Value(AiNoteStatus.retrying),
+              aiError: const Value('Will retry soon'),
+              updatedAt: Value(DateTime.utc(2026, 6, 1, 12)),
+            ),
+          );
+      final succeededNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Succeeded',
+              originalText: 'done original',
+              refinedText: const Value('done refined'),
+              aiStatus: const Value(AiNoteStatus.succeeded),
+              updatedAt: Value(DateTime.utc(2026, 6, 1, 13)),
+            ),
+          );
+
+      await db.into(db.noteAttachments).insert(
+            NoteAttachmentsCompanion.insert(
+              noteId: queuedNoteId,
+              filePath: 'C:/notes/queued.png',
+            ),
+          );
+
+      final pendingSuggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: queuedNoteId,
+              noteRevision: 0,
+              kind: 'task',
+              title: 'Keep pending suggestion',
+            ),
+          );
+
+      final queuedJobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: queuedNoteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.queued.value),
+              modelName: const Value('test-model'),
+              promptVersion: const Value('test-prompt'),
+            ),
+          );
+      final processingJobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: processingNoteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.processing.value),
+              modelName: const Value('test-model'),
+              promptVersion: const Value('test-prompt'),
+            ),
+          );
+      final retryingJobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: retryingNoteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.queued.value),
+              modelName: const Value('test-model'),
+              promptVersion: const Value('test-prompt'),
+            ),
+          );
+
+      final cleanup = await repository.dismissPendingNoteWorkForDisabledAi(
+        reason: 'ai_disabled_by_user',
+      );
+
+      expect(cleanup.noteCount, 3);
+      expect(cleanup.jobCount, 3);
+
+      final queuedNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(queuedNoteId)))
+          .getSingle();
+      final processingNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(processingNoteId)))
+          .getSingle();
+      final retryingNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(retryingNoteId)))
+          .getSingle();
+      final succeededNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(succeededNoteId)))
+          .getSingle();
+      final jobs = await (db.select(db.aiJobs)
+            ..where((t) => t.id.isIn([queuedJobId, processingJobId, retryingJobId]))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+
+      expect(queuedNote.aiStatus, AiNoteStatus.dismissed);
+      expect(queuedNote.aiError, isNull);
+      expect(queuedNote.aiRevision, 1);
+      expect(queuedNote.originalText, 'queued original');
+      expect(queuedNote.refinedText, 'queued refined');
+      expect(
+        queuedNote.updatedAt.isAtSameMomentAs(DateTime.utc(2026, 6, 1, 10)),
+        isTrue,
+      );
+
+      expect(processingNote.aiStatus, AiNoteStatus.dismissed);
+      expect(processingNote.aiError, isNull);
+      expect(processingNote.aiRevision, 1);
+      expect(
+        processingNote.updatedAt.isAtSameMomentAs(DateTime.utc(2026, 6, 1, 11)),
+        isTrue,
+      );
+
+      expect(retryingNote.aiStatus, AiNoteStatus.dismissed);
+      expect(retryingNote.aiError, isNull);
+      expect(retryingNote.aiRevision, 1);
+      expect(
+        retryingNote.updatedAt.isAtSameMomentAs(DateTime.utc(2026, 6, 1, 12)),
+        isTrue,
+      );
+
+      expect(succeededNote.aiStatus, AiNoteStatus.succeeded);
+      expect(succeededNote.aiRevision, 0);
+
+      expect(jobs.map((job) => job.status), everyElement(AiJobStatus.discarded.value));
+      expect(
+        jobs.map((job) => job.errorStage),
+        everyElement('ai_disabled_by_user'),
+      );
+
+      final suggestion = await repository.getSuggestionById(pendingSuggestionId);
+      expect(suggestion, isNotNull);
+      expect(suggestion!.status, AiSuggestionStatus.pending.value);
+
+      final attachments = await repository.getAttachmentPathsForNote(queuedNoteId);
+      expect(attachments, <String>['C:/notes/queued.png']);
+
+      final secondCleanup = await repository.dismissPendingNoteWorkForDisabledAi(
+        reason: 'ai_disabled_by_user',
+      );
+      expect(secondCleanup.noteCount, 0);
+      expect(secondCleanup.jobCount, 0);
+    });
+
+    test('targeted disabled cleanup fences one note without touching others',
+        () async {
+      final targetNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Target',
+              originalText: 'target original',
+              refinedText: const Value('target refined'),
+              aiStatus: const Value(AiNoteStatus.queued),
+            ),
+          );
+      final otherNoteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Other',
+              originalText: 'other original',
+              refinedText: const Value('other refined'),
+              aiStatus: const Value(AiNoteStatus.queued),
+            ),
+          );
+
+      final targetJobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: targetNoteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.queued.value),
+            ),
+          );
+      final otherJobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: otherNoteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.queued.value),
+            ),
+          );
+
+      final cleanup = await repository.dismissNoteWorkForDisabledAi(
+        noteId: targetNoteId,
+        reason: 'ai_disabled_queue_guard',
+      );
+
+      expect(cleanup.noteCount, 1);
+      expect(cleanup.jobCount, 1);
+
+      final targetNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(targetNoteId)))
+          .getSingle();
+      final otherNote = await (db.select(db.notes)
+            ..where((t) => t.id.equals(otherNoteId)))
+          .getSingle();
+      final targetJob = await repository.getJobById(targetJobId);
+      final otherJob = await repository.getJobById(otherJobId);
+
+      expect(targetNote.aiStatus, AiNoteStatus.dismissed);
+      expect(targetNote.aiRevision, 1);
+      expect(targetNote.originalText, 'target original');
+      expect(targetNote.refinedText, 'target refined');
+
+      expect(otherNote.aiStatus, AiNoteStatus.queued);
+      expect(otherNote.aiRevision, 0);
+
+      expect(targetJob, isNotNull);
+      expect(targetJob!.status, AiJobStatus.discarded.value);
+      expect(targetJob.errorStage, 'ai_disabled_queue_guard');
+
+      expect(otherJob, isNotNull);
+      expect(otherJob!.status, AiJobStatus.queued.value);
+    });
+
+    test('discarded jobs cannot restart or persist stale writes', () async {
+      final noteId = await db.into(db.notes).insert(
+            NotesCompanion.insert(
+              title: 'Target',
+              originalText: 'original text',
+              aiStatus: const Value(AiNoteStatus.queued),
+            ),
+          );
+      final jobId = await db.into(db.aiJobs).insert(
+            AiJobsCompanion.insert(
+              noteId: noteId,
+              noteRevision: 0,
+              status: Value(AiJobStatus.queued.value),
+            ),
+          );
+
+      await repository.dismissNoteWorkForDisabledAi(
+        noteId: noteId,
+        reason: 'ai_disabled_queue_guard',
+      );
+
+      final markedProcessing = await repository.markJobProcessing(
+        jobId: jobId,
+        noteId: noteId,
+        noteRevision: 0,
+      );
+      expect(markedProcessing, isFalse);
+
+      final intermediateSaved = await repository.persistIntermediateRefinement(
+        jobId: jobId,
+        noteId: noteId,
+        expectedRevision: 0,
+        resolvedTitle: 'Changed',
+        result: AiProcessResult.success(
+          refinedText: 'Should not persist',
+          commandIntent: AiCommandIntent.none,
+        ),
+      );
+      expect(intermediateSaved, isFalse);
+
+      final failedSaved = await repository.persistFailure(
+        jobId: jobId,
+        noteId: noteId,
+        expectedRevision: 0,
+        stage: 'late_failure',
+        error: 'late failure',
+      );
+      expect(failedSaved, isFalse);
+
+      final successSaved = await repository.persistSuccess(
+        jobId: jobId,
+        noteId: noteId,
+        expectedRevision: 0,
+        resolvedTitle: 'Changed',
+        result: AiProcessResult.success(
+          refinedText: 'Should not persist',
+          commandIntent: AiCommandIntent.none,
+        ),
+      );
+      expect(successSaved, isFalse);
+
+      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+          .getSingle();
+      final job = await repository.getJobById(jobId);
+      final suggestions = await repository.getSuggestionsForNoteRevision(
+        noteId: noteId,
+        noteRevision: 1,
+      );
+
+      expect(note.aiStatus, AiNoteStatus.dismissed);
+      expect(note.aiRevision, 1);
+      expect(note.title, 'Target');
+      expect(note.refinedText, isNull);
+      expect(job, isNotNull);
+      expect(job!.status, AiJobStatus.discarded.value);
+      expect(suggestions, isEmpty);
     });
 
     test('status-only AI note transitions keep updatedAt stable', () async {
@@ -441,8 +772,9 @@ void main() {
       );
 
       final persisted = await repository.persistIntermediateRefinement(
+        jobId: queued!.jobId,
         noteId: noteId,
-        expectedRevision: queued!.note.aiRevision,
+        expectedRevision: queued.note.aiRevision,
         resolvedTitle: 'Test',
         result: AiProcessResult.success(
           refinedText: 'Refined text',

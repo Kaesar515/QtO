@@ -24,6 +24,7 @@ import 'package:mind_flow/ui/components/ai_model_install_prompt.dart';
 import 'package:mind_flow/ui/components/glass_card.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
@@ -135,7 +136,11 @@ final inboxRetryableActivityCountProvider =
 });
 
 typedef CreateAiChatConversation = Future<int> Function();
-typedef AiChatSheetBuilder = Widget Function(int conversationId);
+typedef AiChatSheetBuilder = Widget Function(
+  int conversationId, {
+  bool readOnly,
+  String? readOnlyMessage,
+});
 
 final createAiChatConversationProvider = Provider<CreateAiChatConversation>((
   ref,
@@ -144,7 +149,16 @@ final createAiChatConversationProvider = Provider<CreateAiChatConversation>((
 });
 
 final aiChatSheetBuilderProvider = Provider<AiChatSheetBuilder>((ref) {
-  return (conversationId) => AiChatSheet(initialConversationId: conversationId);
+  return (
+    conversationId, {
+    bool readOnly = false,
+    String? readOnlyMessage,
+  }) =>
+      AiChatSheet(
+        initialConversationId: conversationId,
+        readOnly: readOnly,
+        readOnlyMessage: readOnlyMessage,
+      );
 });
 
 class InboxScreen extends ConsumerStatefulWidget {
@@ -554,6 +568,55 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
   }
 
   Future<void> _openChatSheet(BuildContext context, WidgetRef ref) async {
+    final aiWorkAllowed = ref.read(aiWorkAllowedProvider);
+    if (!aiWorkAllowed) {
+      final rememberedConversationId =
+          ref.read(lastActiveChatConversationIdProvider);
+      final conversations = ref.read(chatConversationsProvider).valueOrNull ??
+          const <AiChatConversation>[];
+      final fallbackConversationId =
+          conversations.isEmpty ? null : conversations.first.id;
+      final conversationId =
+          rememberedConversationId ?? fallbackConversationId;
+      if (conversationId == null) {
+        AppTopNotification.show(
+          context,
+          message: localizedText(
+            context,
+            en: 'Local AI is disabled. Enable it in Settings to start a new chat.',
+            ar: 'الذكاء المحلي متوقف. فعّله من الإعدادات لبدء محادثة جديدة.',
+            de: 'Lokale KI ist ausgeschaltet. Aktiviere sie in den Einstellungen, um einen neuen Chat zu starten.',
+            ru: 'Локальный ИИ выключен. Включите его в настройках, чтобы начать новый чат.',
+          ),
+          tone: AppTopNotificationTone.warning,
+        );
+        return;
+      }
+      ref.read(aiChatSheetOpenProvider.notifier).state = true;
+      await showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        backgroundColor: AppTheme.sheetSurfaceColor(context),
+        shape: AppTheme.bottomSheetShape(),
+        builder: (context) => FractionallySizedBox(
+          heightFactor: 0.92,
+          child: ref.read(aiChatSheetBuilderProvider)(
+                conversationId,
+                readOnly: true,
+                readOnlyMessage: localizedText(
+                  context,
+                  en: 'Local AI is off. Existing chat history stays readable here.',
+                  ar: 'الذكاء المحلي متوقف. يبقى سجل المحادثة الحالي قابلاً للقراءة هنا.',
+                  de: 'Lokale KI ist aus. Der bestehende Chatverlauf bleibt hier lesbar.',
+                  ru: 'Локальный ИИ выключен. Существующая история чата остаётся доступной для чтения.',
+                ),
+              ),
+        ),
+      );
+      ref.read(aiChatSheetOpenProvider.notifier).state = false;
+      return;
+    }
     final modelReady = await promptForAiModelInstallIfNeeded(
       context,
       ref,

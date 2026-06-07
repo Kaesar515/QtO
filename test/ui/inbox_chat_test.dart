@@ -36,6 +36,7 @@ import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/inbox_screen_performance_probe.dart';
 import 'package:mind_flow/ui/screens/notes_screen_performance_probe.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/widgets/ai_chat_sheet.dart';
 
 import '../helpers/widget_test_harness.dart';
@@ -492,6 +493,7 @@ AiChatMessage _testChatMessage({
   required AiChatMessageRole role,
   required String text,
   AiChatMessageStatus status = AiChatMessageStatus.sent,
+  String? attachmentPath,
 }) {
   return AiChatMessage(
     id: id,
@@ -499,6 +501,7 @@ AiChatMessage _testChatMessage({
     role: role.value,
     content: text,
     status: status.value,
+    attachmentPath: attachmentPath,
     createdAt: DateTime(2026, 4, 15, 12, id),
   );
 }
@@ -1258,7 +1261,12 @@ void main() {
         chatInferenceProvider.overrideWithValue(_NoopChatInference()),
         createAiChatConversationProvider.overrideWithValue(() async => 42),
         aiChatSheetBuilderProvider.overrideWithValue(
-          (conversationId) => const _FakeChatSheetForInboxTest(),
+          (
+            conversationId, {
+            bool readOnly = false,
+            String? readOnlyMessage,
+          }) =>
+              const _FakeChatSheetForInboxTest(),
         ),
         appDiagnosticsServiceProvider.overrideWithValue(
           _NoopDiagnosticsService(),
@@ -1290,6 +1298,63 @@ void main() {
     expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
     expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
     expect(find.byIcon(Icons.photo_camera_outlined), findsOneWidget);
+
+    await cleanup();
+  });
+
+  testWidgets('disabled AI opens existing chat history in read-only mode',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        initialAiEnabledProvider.overrideWithValue(false),
+        initialAiModePhaseProvider.overrideWithValue(AiModePhase.disabled),
+        persistAiEnabledProvider.overrideWithValue((_) async {}),
+        lastActiveChatConversationIdProvider.overrideWith((ref) => 9),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value(<AiChatConversation>[
+            _testConversation(id: 9, title: 'Saved history'),
+          ]),
+        ),
+        createAiChatConversationProvider.overrideWithValue(() async {
+          throw StateError('should not create conversation');
+        }),
+        aiChatSheetBuilderProvider.overrideWithValue(
+          (
+            conversationId, {
+            bool readOnly = false,
+            String? readOnlyMessage,
+          }) =>
+              Text(
+                readOnly ? 'read-only:$conversationId' : 'normal:$conversationId',
+              ),
+        ),
+        appDiagnosticsServiceProvider.overrideWithValue(
+          _NoopDiagnosticsService(),
+        ),
+        ..._inboxContentOverrides(),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: InboxScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.byIcon(Icons.chat_bubble_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('read-only:9'), findsOneWidget);
+    expect(find.text('Install local AI'), findsNothing);
 
     await cleanup();
   });
@@ -1909,6 +1974,129 @@ void main() {
     expect(find.textContaining('Hello there'), findsOneWidget);
     expect(find.text('AI is replying...'), findsNothing);
 
+    await cleanup();
+  });
+
+  testWidgets('empty pending text reply shows Thinking status', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 91;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Thinking status',
+    );
+    final messages = <AiChatMessage>[
+      _testChatMessage(
+        id: 1,
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'Write a short story',
+      ),
+      _testChatMessage(
+        id: 2,
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(messages),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final semantics = tester.ensureSemantics();
+
+    expect(find.text('Thinking...'), findsOneWidget);
+    expect(find.bySemanticsLabel('Thinking...'), findsOneWidget);
+    expect(find.bySemanticsLabel('Waiting for first words'), findsNothing);
+
+    semantics.dispose();
+    await cleanup();
+  });
+
+  testWidgets('empty pending image reply shows Analyzing image status',
+      (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    const conversationId = 92;
+    final conversation = _testConversation(
+      id: conversationId,
+      title: 'Image status',
+    );
+    final messages = <AiChatMessage>[
+      _testChatMessage(
+        id: 1,
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: '',
+        attachmentPath: '/tmp/photo.jpg',
+      ),
+      _testChatMessage(
+        id: 2,
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      ),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        chatConversationsProvider.overrideWith(
+          (ref) => Stream.value([conversation]),
+        ),
+        chatMessagesProvider(conversationId).overrideWith(
+          (ref) => Stream.value(messages),
+        ),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: AiChatSheet(initialConversationId: conversationId),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final semantics = tester.ensureSemantics();
+
+    expect(find.text('Analyzing image...'), findsOneWidget);
+    expect(find.bySemanticsLabel('Analyzing image...'), findsOneWidget);
+    expect(find.bySemanticsLabel('Waiting for first words'), findsNothing);
+    expect(find.text('Thinking...'), findsNothing);
+
+    semantics.dispose();
     await cleanup();
   });
 

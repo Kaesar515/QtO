@@ -13,6 +13,7 @@ import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/database/notes_repository.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_editor_dialog.dart';
 import 'package:path/path.dart' as p;
@@ -210,12 +211,16 @@ void main() {
       container = null;
     });
 
-    void createHarness({required bool withDatabase}) {
+    void createHarness({
+      required bool withDatabase,
+      bool aiWorkAllowed = true,
+    }) {
       repository = _InMemoryNotesRepository();
       container = ProviderContainer(
         overrides: [
           databaseProvider.overrideWithValue(repository!.db),
           notesRepositoryProvider.overrideWithValue(repository!),
+          aiWorkAllowedProvider.overrideWithValue(aiWorkAllowed),
           queueNoteAiProvider.overrideWithValue((noteId) async {
             queuedNoteIds.add(noteId);
           }),
@@ -496,6 +501,56 @@ void main() {
       expect(notes, hasLength(1));
       expect(notes.single.originalText, 'call dentist');
       expect(queuedNoteIds, contains(notes.single.id));
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('disabled AI saves new note without queueing', (tester) async {
+      createHarness(withDatabase: true, aiWorkAllowed: false);
+      await pumpNewEditor(tester);
+
+      await tester.enterText(find.byType(TextField).first, 'Passport');
+      await tester.enterText(find.byType(TextField).last, 'Renew before June');
+      await pressSave(tester);
+
+      final notes = repository!.notes;
+      expect(notes, hasLength(1));
+      expect(notes.single.title, 'Passport');
+      expect(notes.single.originalText, 'Renew before June');
+      expect(notes.single.aiStatus, AiNoteStatus.dismissed);
+      expect(queuedNoteIds, isEmpty);
+
+      await cleanupEditor(tester);
+    });
+
+    testWidgets('disabled AI saves edited note without stale refinement',
+        (tester) async {
+      createHarness(withDatabase: true, aiWorkAllowed: false);
+      final noteId = await repository!.addNote(
+        'Meeting',
+        'meet sam maybe tuesday noon',
+        refinedText: 'Meet Sam on Tuesday at noon.',
+        aiStatus: AiNoteStatus.succeeded,
+      );
+      final note = (await repository!.getNoteById(noteId))!;
+
+      await pumpEditor(
+        tester,
+        note,
+        initialContentVersion: NoteEditorContentVersion.original,
+      );
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'meet sam tuesday noon, bring the contract',
+      );
+      await pressSave(tester);
+
+      final updated = (await repository!.getNoteById(noteId))!;
+      expect(updated.originalText, 'meet sam tuesday noon, bring the contract');
+      expect(updated.refinedText, 'Meet Sam on Tuesday at noon.');
+      expect(updated.aiStatus, AiNoteStatus.dismissed);
+      expect(queuedNoteIds, isEmpty);
 
       await cleanupEditor(tester);
     });

@@ -17,6 +17,7 @@ import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/widgets/label_management_dialog.dart';
 import 'package:mind_flow/ui/widgets/local_image_viewer.dart';
@@ -1426,11 +1427,12 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
 
     setState(() => _isSaving = true);
 
-    try {
-      final repo = ref.read(notesRepositoryProvider);
-      final finalTitle = title.isEmpty
-          ? localizedText(
-              context,
+      try {
+        final repo = ref.read(notesRepositoryProvider);
+        final aiEnabled = ref.read(aiWorkAllowedProvider);
+        final finalTitle = title.isEmpty
+            ? localizedText(
+                context,
               en: 'New Note',
               ar: 'ملاحظة جديدة',
               de: 'Neue Notiz',
@@ -1450,41 +1452,55 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           ) ||
           _pendingAttachmentPaths.isNotEmpty;
 
-      if (_isEditing) {
-        noteId = widget.note!.id;
-        if (_hasRefinedText) {
-          final originalContent = _originalDraftContent.trim();
-          final refinedContent = (_refinedDraftContent ?? '').trim();
-          await repo.updateNote(
-            widget.note!.copyWith(
-              title: finalTitle,
-              originalText: originalContent,
-              refinedText:
-                  Value(refinedContent.isEmpty ? null : refinedContent),
-              colorIndex: Value(_selectedColorIndex),
-              isChecklist: _isChecklist,
-              isPinned: _isPinned,
+        if (_isEditing) {
+          noteId = widget.note!.id;
+          if (_hasRefinedText) {
+            final originalContent = _originalDraftContent.trim();
+            final refinedContent = (_refinedDraftContent ?? '').trim();
+            final originalChanged =
+                originalContent != widget.note!.originalText.trim();
+            final aiInputChanged = originalChanged || attachmentsChanged;
+            await repo.updateNote(
+              widget.note!.copyWith(
+                title: finalTitle,
+                originalText: originalContent,
+                refinedText:
+                    Value(refinedContent.isEmpty ? null : refinedContent),
+                aiStatus: !aiEnabled && aiInputChanged
+                    ? AiNoteStatus.dismissed
+                    : widget.note!.aiStatus,
+                aiError: !aiEnabled && aiInputChanged
+                    ? const Value(null)
+                    : Value(widget.note!.aiError),
+                colorIndex: Value(_selectedColorIndex),
+                isChecklist: _isChecklist,
+                isPinned: _isPinned,
               isArchived: _isArchived,
               tags: Value(encodedLabels),
             ),
           );
-        } else {
-          final contentChanged = content != widget.note?.originalText;
-          final aiInputChanged = contentChanged || attachmentsChanged;
-          shouldQueueAi =
-              aiInputChanged && (content.isNotEmpty || hasAnyAttachments);
-          await repo.updateNote(
-            widget.note!.copyWith(
-              title: finalTitle,
-              originalText: content,
-              refinedText: aiInputChanged
-                  ? const Value(null)
-                  : Value(widget.note!.refinedText),
-              aiStatus:
-                  aiInputChanged ? AiNoteStatus.queued : widget.note!.aiStatus,
-              aiError: aiInputChanged
-                  ? const Value(null)
-                  : Value(widget.note!.aiError),
+          } else {
+            final contentChanged = content != widget.note?.originalText;
+            final aiInputChanged = contentChanged || attachmentsChanged;
+            shouldQueueAi =
+                aiEnabled &&
+                aiInputChanged &&
+                (content.isNotEmpty || hasAnyAttachments);
+            await repo.updateNote(
+              widget.note!.copyWith(
+                title: finalTitle,
+                originalText: content,
+                refinedText: aiInputChanged && aiEnabled
+                    ? const Value(null)
+                    : Value(widget.note!.refinedText),
+                aiStatus: aiInputChanged
+                    ? (aiEnabled
+                        ? AiNoteStatus.queued
+                        : AiNoteStatus.dismissed)
+                    : widget.note!.aiStatus,
+                aiError: aiInputChanged
+                    ? const Value(null)
+                    : Value(widget.note!.aiError),
               colorIndex: Value(_selectedColorIndex),
               isChecklist: _isChecklist,
               isPinned: _isPinned,
@@ -1501,10 +1517,12 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
           colorIndex: _selectedColorIndex,
           isChecklist: _isChecklist,
           isPinned: _isPinned,
-          isArchived: _isArchived,
-        );
-        shouldQueueAi = content.isNotEmpty || hasAnyAttachments;
-      }
+            isArchived: _isArchived,
+            aiStatus: aiEnabled ? AiNoteStatus.queued : AiNoteStatus.dismissed,
+          );
+          shouldQueueAi =
+              aiEnabled && (content.isNotEmpty || hasAnyAttachments);
+        }
 
       await repo.syncAttachments(
         noteId: noteId,

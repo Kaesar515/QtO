@@ -243,7 +243,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get aiChatBackgroundNotesWaitingCanLoadOnSend =>
-      'Background AI notes are waiting. Chat can still load AI when you send.';
+      'Фоновые ИИ-заметки ждут. Чат всё ещё может загрузить ИИ при отправке.';
 
   @override
   String get aiInboxSectionActivityTitle => 'Активность ИИ';
@@ -852,6 +852,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get aiChatSavedAsRoutine => 'Сохранено как рутина.';
+
+  @override
+  String get aiChatThinking => 'Думаю...';
+
+  @override
+  String get aiChatAnalyzingImage => 'Анализирую изображение...';
 
   @override
   String get aiChatWaitingForFirstWords => 'Ожидание первых слов';

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
 import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
+import 'package:mind_flow/ai/application/ai_mode_transition_service.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
@@ -27,6 +28,7 @@ import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/widgets/ai_settings_section.dart';
 
 import '../helpers/overflow_test_guard.dart';
@@ -412,6 +414,72 @@ void main() {
 
     expect(diagnostics.clearCalls, 1);
     expect(find.text('Temporary diagnostics were cleared.'), findsOneWidget);
+  });
+
+  testWidgets('Local AI toggle confirms and runs the disable transition',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    var disableCalls = 0;
+    final transitionService = AiModeTransitionService(
+      enterDisabledAiMode: ({String reason = 'ai_disabled_by_user'}) =>
+          DisabledAiModeEntry(
+            immediateOwnedNoteIds: const <int>{},
+            settledOwnedNoteIds: Future<Set<int>>.value(const <int>{}),
+          ),
+      exitDisabledAiMode: () {},
+      dismissPendingNoteWorkForDisabledAi: ({
+        Set<int> forcedNoteIds = const <int>{},
+        String reason = 'ai_disabled_by_user',
+      }) async =>
+          (noteCount: 0, jobCount: 0),
+      failPendingAssistantMessagesForDisabledAi: ({
+        String error = 'Local AI was disabled before the reply completed.',
+      }) async =>
+          0,
+      invalidateAiStartupWorkForDisabledMode: () async => true,
+      unloadRuntimeNow: () async {},
+      initializeBackgroundBridge: () async {},
+      stopBackgroundDrainNotification: ({String? stopReason}) async {},
+      clearDisabledStartupNotification: () async {},
+      setEnabled: (value) async {
+        if (!value) {
+          disableCalls += 1;
+        }
+      },
+      setPhase: (_) {},
+      diagnostics: diagnostics,
+    );
+
+    await pumpSettingsScreen(
+      tester,
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+        initialAiEnabledProvider.overrideWithValue(true),
+        initialAiModePhaseProvider.overrideWithValue(AiModePhase.enabled),
+        persistAiEnabledProvider.overrideWithValue((_) async {}),
+        aiModeTransitionServiceProvider.overrideWithValue(transitionService),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Local AI'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Turn off Local AI?'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Turn Off'));
+    await tester.tap(find.text('Turn Off'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    expect(disableCalls, 1);
   });
 
   testWidgets('settings screen exposes inline theme mode controls', (

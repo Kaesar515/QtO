@@ -10,11 +10,13 @@ import 'package:mind_flow/ai/ai_orchestrator.dart';
 import 'package:mind_flow/ai/ffi_bridge.dart';
 import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
+import 'package:mind_flow/ai/application/ai_startup_maintenance_policy.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_prompt_versions.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_thermal_policy.dart';
+import 'package:mind_flow/ai/domain/ai_disabled_exception.dart';
 import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -34,6 +36,7 @@ import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -1621,6 +1624,7 @@ final aiRuntimeManagerProvider = Provider<AiRuntimeManager>((ref) {
     androidManagedModelDownloadBridge:
         ref.watch(androidManagedModelDownloadBridgeProvider),
     thermalGuard: ref.watch(aiThermalGuardProvider),
+    aiEnabledResolver: () => ref.read(aiWorkAllowedProvider),
     readThermalOverrideEnabled: () =>
         ref.read(aiThermalOverrideEnabledProvider),
   );
@@ -1930,6 +1934,7 @@ class AiRuntimeManager
     bool? isAndroidRuntimeOverride,
     bool? isIosRuntimeOverride,
     bool? trustAppManagedReadyPlaceholderFilesOverride,
+    bool Function()? aiEnabledResolver,
     bool Function()? readThermalOverrideEnabled,
     Duration? noteIdleReleaseDelayOverride,
     Duration? startupMaintenanceInitialDelayOverride,
@@ -1945,6 +1950,7 @@ class AiRuntimeManager
               service: _DefaultAiThermalGuardService(),
               policy: const AiThermalPolicy(),
             ),
+        _aiEnabledResolver = aiEnabledResolver ?? (() => true),
         _readThermalOverrideEnabled =
             readThermalOverrideEnabled ?? (() => false),
         _manualLocalModelDetector = manualLocalModelDetector,
@@ -1982,6 +1988,7 @@ class AiRuntimeManager
   final AiManagedModelDownloader _managedModelDownloader;
   final AndroidManagedModelDownloadBridge? _androidManagedModelDownloadBridge;
   final AiThermalGuard _thermalGuard;
+  final bool Function() _aiEnabledResolver;
   final bool Function() _readThermalOverrideEnabled;
   final Future<String?> Function(AiManagedModel model)?
       _manualLocalModelDetector;
@@ -2005,6 +2012,7 @@ class AiRuntimeManager
   final Set<String> _activeManagedDownloadModelIds = <String>{};
 
   Future<void>? _initializeFuture;
+  int? _initializeFutureGeneration;
   Future<void>? _calibrationFuture;
   Future<void>? _refreshInstalledModelStatesInFlight;
   Timer? _managedDownloadPollTimer;
@@ -2051,9 +2059,23 @@ class AiRuntimeManager
   Timer? _noteIdleReleaseTimer;
   int _noteIdleReleaseGeneration = 0;
   Future<void>? _startupMaintenanceFuture;
+  Future<void>? _backgroundWarmFuture;
+  int _aiModeGeneration = 0;
+  final Set<String> _startupCalibrationRecoveryAttemptedModelIds = <String>{};
 
   late final String deviceKey = _buildDeviceKey();
   late final String osVersion = Platform.operatingSystemVersion;
+
+  bool _isAiStartupWorkAllowed(int generation) =>
+      _aiEnabledResolver() && generation == _aiModeGeneration;
+
+  void _throwIfAiDisabled([
+    String message = 'Local AI is disabled.',
+  ]) {
+    if (!_aiEnabledResolver()) {
+      throw AiDisabledException(message);
+    }
+  }
 
   static const String _standardRuntimeProfile = 'standard';
   static const String _backgroundLowImpactRuntimeProfile =
@@ -2191,6 +2213,7 @@ class AiRuntimeManager
   }
 
   Future<AiRuntimeVisionProbeResult> runVisionProbeForActiveModel() async {
+    _throwIfAiDisabled();
     final activeModel = await repository.getActiveModel();
     if (activeModel == null) {
       throw StateError('No active AI model is selected.');
@@ -2348,6 +2371,7 @@ class AiRuntimeManager
   }
 
   Future<AiRuntimeVisionProbeResult> runNoteVisionProbeForActiveModel() async {
+    _throwIfAiDisabled();
     final activeModel = await repository.getActiveModel();
     if (activeModel == null) {
       throw StateError('No active AI model is selected.');
@@ -2554,6 +2578,7 @@ class AiRuntimeManager
   }
 
   Future<void> loadRuntimeNow() {
+    _throwIfAiDisabled();
     _cancelNoteIdleReleaseTimer();
     return _runManualRuntimeOperation(
       actionLabel: 'load AI',
@@ -2592,6 +2617,7 @@ class AiRuntimeManager
     _cancelNoteIdleReleaseTimer();
     return _runManualRuntimeOperation(
       actionLabel: 'unload AI',
+      allowWhileAiDisabled: true,
       allowWhileRuntimeResting: true,
       reason:
           'AI runtime unload is running. Background note refinement is paused temporarily.',
@@ -2744,6 +2770,7 @@ class AiRuntimeManager
     bool wantsGpu = false,
     String? dangerousOperation,
     String? actionLabel,
+    bool allowWhileAiDisabled = false,
     bool allowWhileRuntimeResting = false,
   }) async {
     final previousOperation = _manualRuntimeOperationTail;
@@ -2758,6 +2785,9 @@ class AiRuntimeManager
 
       if (dangerousOperation != null) {
         _throwIfDangerousOperationBlockedForSession(dangerousOperation);
+      }
+      if (!allowWhileAiDisabled) {
+        _throwIfAiDisabled();
       }
       await initialize();
       _throwIfHiddenBackgroundDrainActive(actionLabel ?? 'this AI action');
@@ -2939,23 +2969,84 @@ class AiRuntimeManager
     );
   }
 
+  Future<bool> invalidateAiStartupWorkForDisabledMode() async {
+    _aiModeGeneration += 1;
+    _bumpRuntimeJobGeneration();
+    _cancelNoteIdleReleaseTimer();
+    FfiBridge.requestActiveInferenceCancel();
+    unawaited(
+      _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'startup_work_invalidated',
+        data: const <String, Object?>{
+          'reason': 'ai_disabled',
+        },
+      ),
+    );
+    final staleWork = <Future<void>>[
+      if (_startupMaintenanceFuture != null) _startupMaintenanceFuture!,
+      if (_calibrationFuture != null) _calibrationFuture!,
+      if (_backgroundWarmFuture != null) _backgroundWarmFuture!,
+    ];
+    if (staleWork.isEmpty) {
+      return true;
+    }
+    try {
+      await Future.wait(staleWork).timeout(const Duration(seconds: 8));
+      return true;
+    } on TimeoutException {
+      await _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'stale_work_settle_timeout',
+        data: const <String, Object?>{
+          'errorCode': 'runtime_settle_timeout',
+        },
+      );
+      return false;
+    } catch (_) {
+      await _diagnostics.logEvent(
+        scope: 'ai.runtime',
+        event: 'stale_work_settle_failed',
+        data: const <String, Object?>{
+          'errorCode': 'runtime_settle_failed',
+        },
+      );
+      return false;
+    }
+  }
+
   Future<void> initialize() {
+    if (!_aiEnabledResolver()) {
+      unawaited(
+        AppDiagnosticsService.instance.logEvent(
+          scope: 'ai.runtime',
+          event: 'initialize_skipped',
+          data: const <String, Object?>{
+            'reason': 'ai_disabled',
+          },
+        ),
+      );
+      return Future<void>.value();
+    }
+    final generation = _aiModeGeneration;
     final current = _initializeFuture;
-    if (current != null) {
+    if (current != null && _initializeFutureGeneration == generation) {
       return current;
     }
 
     late final Future<void> initializing;
-    initializing = _initializeInternal().catchError((
+    initializing = _initializeInternal(generation).catchError((
       Object error,
       StackTrace stackTrace,
     ) {
       if (identical(_initializeFuture, initializing)) {
         _initializeFuture = null;
+        _initializeFutureGeneration = null;
       }
       Error.throwWithStackTrace(error, stackTrace);
     });
     _initializeFuture = initializing;
+    _initializeFutureGeneration = generation;
     return initializing;
   }
 
@@ -2981,6 +3072,7 @@ class AiRuntimeManager
   }
 
   Future<String> getActiveModelFileName() async {
+    _throwIfAiDisabled();
     await initialize();
     final activeModel = await _ensureActiveModelInstalled();
     return activeModel.modelFileName;
@@ -2996,6 +3088,7 @@ class AiRuntimeManager
   }
 
   Future<AiRuntimeBackendUsageSnapshot> currentBackendUsageSnapshot() async {
+    _throwIfAiDisabled();
     await initialize();
     final activeModel = await _ensureActiveModelInstalled();
     final selection = await _getOrCreateSelection(activeModel.modelId);
@@ -3074,6 +3167,7 @@ class AiRuntimeManager
   }
 
   Future<void> installModel(String modelId) async {
+    _throwIfAiDisabled();
     await refreshInstalledModelStates();
     final model = await repository.getModelById(modelId);
     if (model == null) {
@@ -3099,6 +3193,10 @@ class AiRuntimeManager
   }
 
   Future<void> refreshInstalledModelStates() async {
+    if (!_aiEnabledResolver()) {
+      await reconcileActiveManagedDownloadsWhileDisabled();
+      return;
+    }
     final inFlight = _refreshInstalledModelStatesInFlight;
     if (inFlight != null) {
       await inFlight;
@@ -3116,6 +3214,27 @@ class AiRuntimeManager
     }
   }
 
+  Future<void> reconcileActiveManagedDownloadsWhileDisabled() async {
+    if (!_shouldUseAndroidManagedDownloadBridge) {
+      _managedDownloadPollTimer?.cancel();
+      _managedDownloadPollTimer = null;
+      return;
+    }
+    final models = await repository.getModels();
+    final activeDownloads = models
+        .where(
+          (model) =>
+              model.installSource == AiModelInstallSource.appManagedDownload &&
+              model.downloadTaskId != null &&
+              AiModelInstallState.isBusy(model.installState),
+        )
+        .toList(growable: false);
+    for (final model in activeDownloads) {
+      await _refreshAndroidManagedDownload(model);
+    }
+    await _syncManagedDownloadPollingState();
+  }
+
   Future<void> _runRefreshInstalledModelStates() async {
     await repository.ensureBundledModelsSeeded();
     await _refreshManualLocalModels();
@@ -3125,6 +3244,7 @@ class AiRuntimeManager
   }
 
   Future<String> resolveInstalledModelPath(AiManagedModel model) async {
+    _throwIfAiDisabled();
     final trustedPath = await _trustedInstalledModelPath(model);
     if (trustedPath != null &&
         (_trustReadyPlaceholderInstalledPath(model) ||
@@ -3267,6 +3387,7 @@ class AiRuntimeManager
 
     if (model.isActive) {
       await _runManualRuntimeOperation(
+        allowWhileAiDisabled: true,
         reason:
             'AI model removal is running. Background note refinement is paused temporarily.',
         thermalWorkKind: AiThermalWorkKind.modelSwitch,
@@ -3341,6 +3462,7 @@ class AiRuntimeManager
   }
 
   Future<void> switchActiveModel(String modelId) async {
+    _throwIfAiDisabled();
     await _runManualRuntimeOperation(
       reason:
           'AI model switch is running. Background note refinement is paused temporarily.',
@@ -3884,6 +4006,7 @@ class AiRuntimeManager
     AiRuntimeBenchmarkScope benchmarkScope = AiRuntimeBenchmarkScope.quick,
     int? jobGeneration,
   }) {
+    _throwIfAiDisabled();
     return _calibrationFuture ??= _runCalibrationInternal(
       trigger: trigger,
       targetModelId: targetModelId,
@@ -3906,6 +4029,7 @@ class AiRuntimeManager
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
+    _throwIfAiDisabled();
     final permit = await _workScheduler.acquire(AiWorkType.noteRefine);
     final watch = Stopwatch()..start();
     AiBackgroundPauseHandle? thermalPauseHandle;
@@ -4175,6 +4299,7 @@ class AiRuntimeManager
     Duration? requestTimeout,
     Duration? cancelDrainTimeout,
   }) async {
+    _throwIfAiDisabled();
     if (!request.hasImages) {
       return processNote(
         request.textPayload,
@@ -4345,6 +4470,7 @@ class AiRuntimeManager
     AiBackendType? backendType,
     String? runtimeProfileOverride,
   }) async {
+    _throwIfAiDisabled();
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
     final watch = Stopwatch()..start();
     AiBackgroundPauseHandle? thermalPauseHandle;
@@ -4529,6 +4655,7 @@ class AiRuntimeManager
     AiBackendType? backendType,
     String? runtimeProfileOverride,
   }) async* {
+    _throwIfAiDisabled();
     final schedulerWaitWatch = Stopwatch()..start();
     final permit = await _workScheduler.acquire(AiWorkType.chatInteractive);
     final watch = Stopwatch()..start();
@@ -4717,6 +4844,7 @@ class AiRuntimeManager
     AiBackendType? backendType,
     String? runtimeProfileOverride,
   }) async* {
+    _throwIfAiDisabled();
     if (!request.hasImages) {
       yield* processChatStream(
         request.textPayload,
@@ -4944,22 +5072,6 @@ class AiRuntimeManager
     if (!_hiddenBackgroundDrainActive) {
       return;
     }
-    if (_hiddenBackgroundDrainReason == 'app_hidden' &&
-        _activeBackgroundInferenceCount == 0) {
-      unawaited(
-        AppDiagnosticsService.instance.logEvent(
-          scope: 'ai.runtime',
-          event: 'hidden_background_drain_stale_state_cleared',
-          data: <String, Object?>{
-            'actionLabel': actionLabel,
-            'reason': _hiddenBackgroundDrainReason,
-          },
-        ),
-      );
-      _hiddenBackgroundDrainActive = false;
-      _hiddenBackgroundDrainReason = null;
-      return;
-    }
     unawaited(
       AppDiagnosticsService.instance.logEvent(
         scope: 'ai.runtime',
@@ -5161,7 +5273,17 @@ class AiRuntimeManager
     }
   }
 
-  Future<void> _initializeInternal() async {
+  Future<void> _initializeInternal(int generation) async {
+    if (!_isAiStartupWorkAllowed(generation)) {
+      await AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.runtime',
+        event: 'initialize_aborted',
+        data: const <String, Object?>{
+          'reason': 'ai_disabled_or_stale_generation',
+        },
+      );
+      return;
+    }
     final nativeInfo = nativeRuntimeInfo();
     unawaited(
       AppDiagnosticsService.instance.logEvent(
@@ -5179,11 +5301,23 @@ class AiRuntimeManager
       ),
     );
     await repository.ensureBundledModelsSeeded();
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     await _refreshManualLocalModels();
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     await _refreshDownloadedManagedModels();
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     final activeModel = await _ensureActiveModelInstalled(
       allowAutoInstall: false,
     );
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     final initialSelection = await _getOrCreateSelection(activeModel.modelId);
     if (!await _hasPreparedLocalCopy(activeModel)) {
       unawaited(
@@ -5202,6 +5336,9 @@ class AiRuntimeManager
     }
     final recoveredExperimentalGpuCrash =
         await _recoverUnfinishedRiskyBackendSession(activeModel.modelId);
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     final selection = recoveredExperimentalGpuCrash
         ? await _forceCpuSelectionAfterRiskyBackendRecovery(activeModel.modelId)
         : initialSelection;
@@ -5219,11 +5356,30 @@ class AiRuntimeManager
     final trigger = await _resolveCalibrationTrigger(
       activeModel.modelId,
       selection,
+      consumeInterruptedRunningRecovery: true,
     );
+    final startupMaintenanceDecision = decideAiStartupMaintenance(
+      aiEnabled: _aiEnabledResolver(),
+      calibrationTrigger: trigger,
+      calibrationBlockedReason: _startupMaintenanceBlockedReason(
+        activeModel.modelId,
+        selection,
+        resolvedTrigger: trigger,
+      ),
+    );
+    final startupMaintenanceScheduled =
+        _autoScheduleStartupMaintenance &&
+        startupMaintenanceDecision.mode ==
+            AiStartupMaintenanceMode.calibration;
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     _scheduleStartupMaintenance(
       activeModel: activeModel,
       backendType: selectedBackend,
       trigger: trigger,
+      decision: startupMaintenanceDecision,
+      generation: generation,
     );
     unawaited(_prepareInactiveBundledModels(activeModel.modelId));
     unawaited(
@@ -5236,7 +5392,9 @@ class AiRuntimeManager
           'activeModelFileName': activeModel.modelFileName,
           'selectedBackend': selectedBackend.value,
           'parallelSupported': _workScheduler.isParallelSupported,
-          'startupMaintenanceScheduled': _autoScheduleStartupMaintenance,
+          'startupMaintenanceScheduled': startupMaintenanceScheduled,
+          'startupMaintenanceMode': startupMaintenanceDecision.mode.name,
+          'startupMaintenanceDecision': startupMaintenanceDecision.reason,
           'startupMaintenanceCalibrationTrigger': trigger?.value,
           'appVersion': mindFlowAppVersion,
           'appBuildStamp': mindFlowBuildStamp,
@@ -5252,7 +5410,12 @@ class AiRuntimeManager
     required AiManagedModel activeModel,
     required AiBackendType backendType,
     required AiCalibrationTrigger? trigger,
+    required AiStartupMaintenanceDecision decision,
+    required int generation,
   }) {
+    if (!_isAiStartupWorkAllowed(generation)) {
+      return;
+    }
     if (!_autoScheduleStartupMaintenance) {
       unawaited(
         _diagnostics.logEvent(
@@ -5267,10 +5430,27 @@ class AiRuntimeManager
       );
       return;
     }
+    if (decision.mode != AiStartupMaintenanceMode.calibration ||
+        trigger == null) {
+      unawaited(
+        _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': trigger?.value,
+            'reason': decision.reason,
+          },
+        ),
+      );
+      return;
+    }
     _startupMaintenanceFuture ??= _runStartupMaintenance(
       activeModel: activeModel,
       backendType: backendType,
       trigger: trigger,
+      generation: generation,
     );
   }
 
@@ -5278,8 +5458,9 @@ class AiRuntimeManager
     required AiManagedModel activeModel,
     required AiBackendType backendType,
     required AiCalibrationTrigger? trigger,
+    required int generation,
   }) async {
-    final runCalibrationInsteadOfWarmup = trigger != null;
+    final scheduledTrigger = trigger!;
     final quietPeriod = _startupMaintenanceRequiredQuietPeriod(trigger);
     await _diagnostics.logEvent(
       scope: 'ai.runtime',
@@ -5287,8 +5468,8 @@ class AiRuntimeManager
       data: <String, Object?>{
         'activeModelId': activeModel.modelId,
         'backend': backendType.value,
-        'calibrationTrigger': trigger?.value,
-        'mode': runCalibrationInsteadOfWarmup ? 'calibration' : 'warmup',
+        'calibrationTrigger': scheduledTrigger.value,
+        'mode': 'calibration',
         'initialDelayMs': _startupMaintenanceInitialDelay.inMilliseconds,
         'quietPeriodMs': quietPeriod.inMilliseconds,
       },
@@ -5297,8 +5478,28 @@ class AiRuntimeManager
       if (_startupMaintenanceInitialDelay > Duration.zero) {
         await Future<void>.delayed(_startupMaintenanceInitialDelay);
       }
+      if (!_isAiStartupWorkAllowed(generation)) {
+        await _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: const <String, Object?>{
+            'reason': 'ai_disabled_or_stale_generation',
+          },
+        );
+        return;
+      }
       String? lastWaitReason;
       while (true) {
+        if (!_isAiStartupWorkAllowed(generation)) {
+          await _diagnostics.logEvent(
+            scope: 'ai.runtime',
+            event: 'startup_maintenance_skipped',
+            data: const <String, Object?>{
+              'reason': 'ai_disabled_or_stale_generation',
+            },
+          );
+          return;
+        }
         final waitReason = _startupMaintenanceWaitReason(trigger: trigger);
         if (waitReason == null) {
           break;
@@ -5309,12 +5510,12 @@ class AiRuntimeManager
             scope: 'ai.runtime',
             event: 'startup_maintenance_waiting',
             data: <String, Object?>{
-              'activeModelId': activeModel.modelId,
-              'backend': backendType.value,
-              'calibrationTrigger': trigger?.value,
-              'reason': waitReason,
-              'quietPeriodMs': quietPeriod.inMilliseconds,
-            },
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': scheduledTrigger.value,
+            'reason': waitReason,
+            'quietPeriodMs': quietPeriod.inMilliseconds,
+          },
           );
         }
         await Future<void>.delayed(_startupMaintenancePollDelay);
@@ -5325,30 +5526,95 @@ class AiRuntimeManager
         data: <String, Object?>{
           'activeModelId': activeModel.modelId,
           'backend': backendType.value,
-          'calibrationTrigger': trigger?.value,
-          'mode': runCalibrationInsteadOfWarmup ? 'calibration' : 'warmup',
+          'calibrationTrigger': scheduledTrigger.value,
+          'mode': 'calibration',
           'quietPeriodMs': quietPeriod.inMilliseconds,
         },
       );
-      if (runCalibrationInsteadOfWarmup) {
-        await runCalibration(
-          trigger: trigger,
-          probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
+      final latestActiveModel = await repository.getActiveModel();
+      if (latestActiveModel == null ||
+          latestActiveModel.modelId != activeModel.modelId) {
+        await _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': scheduledTrigger.value,
+            'reason': 'active_model_changed',
+          },
         );
-      } else {
-        await _warmBackend(
-          modelFileName: activeModel.modelFileName,
-          backendType: backendType,
-        );
+        return;
       }
+      final latestSelection = await repository.getSelection(
+        deviceKey: deviceKey,
+        modelId: activeModel.modelId,
+      );
+      if (latestSelection == null) {
+        await _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': scheduledTrigger.value,
+            'reason': 'selection_missing',
+          },
+        );
+        return;
+      }
+      final latestTrigger = await _resolveCalibrationTrigger(
+        activeModel.modelId,
+        latestSelection,
+      );
+      final latestDecision = decideAiStartupMaintenance(
+        aiEnabled: _aiEnabledResolver(),
+        calibrationTrigger: latestTrigger,
+        calibrationBlockedReason: _startupMaintenanceBlockedReason(
+          activeModel.modelId,
+          latestSelection,
+          resolvedTrigger: latestTrigger,
+        ),
+      );
+      if (latestDecision.mode != AiStartupMaintenanceMode.calibration) {
+        await _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': scheduledTrigger.value,
+            'reason': latestDecision.reason,
+          },
+        );
+        return;
+      }
+      if (latestTrigger != scheduledTrigger) {
+        await _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'startup_maintenance_skipped',
+          data: <String, Object?>{
+            'activeModelId': activeModel.modelId,
+            'backend': backendType.value,
+            'calibrationTrigger': scheduledTrigger.value,
+            'reason': 'calibration_trigger_changed',
+            'latestTrigger': latestTrigger?.value,
+          },
+        );
+        return;
+      }
+      await runCalibration(
+        trigger: scheduledTrigger,
+        probeOnly: _shouldPreferProbeOnlyCalibration(activeModel.modelId),
+      );
       await _diagnostics.logEvent(
         scope: 'ai.runtime',
         event: 'startup_maintenance_complete',
         data: <String, Object?>{
           'activeModelId': activeModel.modelId,
           'backend': backendType.value,
-          'calibrationTrigger': trigger?.value,
-          'mode': runCalibrationInsteadOfWarmup ? 'calibration' : 'warmup',
+          'calibrationTrigger': scheduledTrigger.value,
+          'mode': 'calibration',
           'quietPeriodMs': quietPeriod.inMilliseconds,
         },
       );
@@ -5361,8 +5627,8 @@ class AiRuntimeManager
         data: <String, Object?>{
           'activeModelId': activeModel.modelId,
           'backend': backendType.value,
-          'calibrationTrigger': trigger?.value,
-          'mode': runCalibrationInsteadOfWarmup ? 'calibration' : 'warmup',
+          'calibrationTrigger': scheduledTrigger.value,
+          'mode': 'calibration',
           'quietPeriodMs': quietPeriod.inMilliseconds,
         },
       );
@@ -5715,10 +5981,20 @@ class AiRuntimeManager
   Future<AiCalibrationTrigger?> _resolveCalibrationTrigger(
     String modelId,
     AiRuntimeSelectionRecord selection,
+    {bool consumeInterruptedRunningRecovery = false}
   ) async {
     final currentState = AiCalibrationState.fromValue(
       selection.calibrationState,
     );
+    if (currentState == AiCalibrationState.running) {
+      if (consumeInterruptedRunningRecovery) {
+        _startupCalibrationRecoveryAttemptedModelIds.add(modelId);
+      }
+      return AiCalibrationTrigger.backendFailure;
+    }
+    if (currentState == AiCalibrationState.failed) {
+      return null;
+    }
     if (currentState == AiCalibrationState.neverRun) {
       return AiCalibrationTrigger.firstLaunch;
     }
@@ -5731,6 +6007,20 @@ class AiRuntimeManager
         return null;
       }
       return AiCalibrationTrigger.osChange;
+    }
+    return null;
+  }
+
+  String? _startupMaintenanceBlockedReason(
+    String modelId,
+    AiRuntimeSelectionRecord selection, {
+    required AiCalibrationTrigger? resolvedTrigger,
+  }) {
+    final currentState = AiCalibrationState.fromValue(
+      selection.calibrationState,
+    );
+    if (currentState == AiCalibrationState.failed) {
+      return 'failed_requires_manual_recheck';
     }
     return null;
   }
@@ -5929,6 +6219,7 @@ class AiRuntimeManager
     AiManagedModel model, {
     required int retryAttempt,
   }) async {
+    _throwIfAiDisabled();
     final bridge = _managedDownloadBridge;
     if (bridge == null) {
       await _prepareModelLocalCopy(model, updateInstallState: true);
@@ -6174,6 +6465,19 @@ class AiRuntimeManager
     String? failureDetail,
     String? failureReason,
   }) async {
+    if (!_aiEnabledResolver()) {
+      unawaited(
+        _diagnostics.logEvent(
+          scope: 'ai.runtime',
+          event: 'managed_download_retry_skipped',
+          data: <String, Object?>{
+            'reason': 'ai_disabled',
+            'modelId': model.modelId,
+          },
+        ),
+      );
+      return false;
+    }
     if (await _hasPreparedLocalCopy(model) ||
         !_isRetryableManagedDownloadFailure(
           failureDetail: failureDetail,
@@ -7023,7 +7327,11 @@ class AiRuntimeManager
           _managedDownloadPollTimer = null;
           return;
         }
-        unawaited(refreshInstalledModelStates());
+        unawaited(
+          _aiEnabledResolver()
+              ? refreshInstalledModelStates()
+              : reconcileActiveManagedDownloadsWhileDisabled(),
+        );
       },
     );
   }
@@ -8994,13 +9302,21 @@ class AiRuntimeManager
               );
       if (shouldWarmBackground) {
         await _setBackgroundRuntimeProfile(backgroundRuntimeProfile);
-        unawaited(
-          _backgroundEngine.warmModel(
-            modelFileName: modelFileName,
-            backendType: backgroundBackend,
-            runtimeProfileOverride: backgroundRuntimeProfile,
-          ),
-        );
+        late final Future<void> warmFuture;
+        warmFuture = _backgroundEngine
+            .warmModel(
+              modelFileName: modelFileName,
+              backendType: backgroundBackend,
+              runtimeProfileOverride: backgroundRuntimeProfile,
+            )
+            .then<void>((_) {})
+            .whenComplete(() {
+              if (identical(_backgroundWarmFuture, warmFuture)) {
+                _backgroundWarmFuture = null;
+              }
+            });
+        _backgroundWarmFuture = warmFuture;
+        unawaited(warmFuture);
       }
     }
     if (warmed && activeModelDefinition != null) {

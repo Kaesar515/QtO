@@ -198,6 +198,24 @@ class BackgroundAiServiceBridge {
     }
   }
 
+  Future<void> clearDisabledStartupNotification() async {
+    _notificationVisible = false;
+    _lastRequest = null;
+    if (!_supportsPlatform) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>(
+        'stopBackgroundDrainNotification',
+        const <String, Object?>{
+          'stopReason': 'ai_disabled_startup',
+        },
+      );
+    } on PlatformException {
+      // Best effort only.
+    }
+  }
+
   Future<void> dispose() async {
     await _actionController.close();
   }

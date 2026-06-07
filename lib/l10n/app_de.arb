@@ -330,6 +330,8 @@
   "aiChatAddedToNote": "Zu {title} hinzugefügt.",
   "aiChatSavedAsTask": "Als Aufgabe gespeichert.",
   "aiChatSavedAsRoutine": "Als Routine gespeichert.",
+  "aiChatThinking": "Denke nach...",
+  "aiChatAnalyzingImage": "Bild wird analysiert...",
   "aiChatWaitingForFirstWords": "Warten auf die ersten Wörter",
   "aiChatChooseNoteTarget": "Wähle, welche Notiz diesen Chatinhalt erhalten soll.",
   "aiChatNoNotesAvailable": "Noch keine Notizen vorhanden. Nutze zuerst „Notiz speichern“.",

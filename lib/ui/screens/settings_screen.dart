@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/ai/application/ai_quality_review_report_service.dart';
+import 'package:mind_flow/ai/application/ai_mode_transition_service.dart';
 import 'package:mind_flow/ai/application/ai_note_scenario_runner.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
@@ -23,6 +24,7 @@ import 'package:mind_flow/ui/components/guarded_math_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/theme_mode_selector.dart';
 import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/beta_features_preferences.dart';
+import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
@@ -39,6 +41,8 @@ class SettingsScreen extends ConsumerWidget {
     final locale = ref.watch(appLocaleProvider);
     final showPersonalScore = ref.watch(showPersonalScoreProvider);
     final betaFeaturesEnabled = ref.watch(betaFeaturesEnabledProvider);
+    final aiEnabled = ref.watch(aiEnabledProvider);
+    final aiModePhase = ref.watch(aiModePhaseProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
     final runtimeSelection = ref.watch(aiRuntimeSelectionProvider).valueOrNull;
     final aiQualityReviewEligibility =
@@ -155,6 +159,44 @@ class SettingsScreen extends ConsumerWidget {
                 title: l10n.aiSectionTitle,
                 subtitle: l10n.settingsAiSubtitle,
                 children: [
+                  _SettingsTile(
+                    icon: Icons.psychology_alt_outlined,
+                    title: localizedText(
+                      context,
+                      en: 'Local AI',
+                      ar: 'الذكاء المحلي',
+                      de: 'Lokale KI',
+                      ru: 'Локальный ИИ',
+                    ),
+                    subtitle: localizedText(
+                      context,
+                      en: aiEnabled
+                          ? 'Use on-device AI for chat and note refinement.'
+                          : 'Run the app without local AI work or model prompts.',
+                      ar: aiEnabled
+                          ? 'استخدم الذكاء المحلي للدردشة وتنقيح الملاحظات.'
+                          : 'استخدم التطبيق بدون عمل ذكاء محلي أو طلبات تنزيل النماذج.',
+                      de: aiEnabled
+                          ? 'Lokale KI für Chat und Notizverfeinerung auf dem Gerät nutzen.'
+                          : 'Die App ohne lokale KI-Arbeit oder Modellabfragen verwenden.',
+                      ru: aiEnabled
+                          ? 'Использовать локальный ИИ на устройстве для чата и улучшения заметок.'
+                          : 'Использовать приложение без локальной ИИ-работы и запросов на модели.',
+                    ),
+                    theme: theme,
+                    trailing: Switch(
+                      value: aiEnabled,
+                      onChanged: aiModePhase == AiModePhase.disabling ||
+                              aiModePhase == AiModePhase.enabling
+                          ? null
+                          : (value) => _handleLocalAiToggle(
+                                context,
+                                ref,
+                                value: value,
+                              ),
+                      activeThumbColor: AppTheme.primary,
+                    ),
+                  ),
                   _SettingsTile(
                     icon: Icons.memory_outlined,
                     title: l10n.aiSettingsTitle,
@@ -310,6 +352,104 @@ class SettingsScreen extends ConsumerWidget {
             child: section,
           ),
       ],
+    );
+  }
+
+  Future<void> _handleLocalAiToggle(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool value,
+  }) async {
+    final service = ref.read(aiModeTransitionServiceProvider);
+    try {
+      if (value) {
+        await service.enableAi();
+      } else {
+        final confirmed = await _confirmDisableLocalAi(context);
+        if (confirmed != true || !context.mounted) {
+          return;
+        }
+        await service.disableAi();
+      }
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      AppTopNotification.show(
+        context,
+        message: localizedText(
+          context,
+          en: 'Could not update the Local AI setting right now.',
+          ar: 'تعذر تحديث إعداد الذكاء المحلي الآن.',
+          de: 'Die Einstellung für lokale KI konnte gerade nicht aktualisiert werden.',
+          ru: 'Не удалось сейчас обновить настройку локального ИИ.',
+        ),
+        tone: AppTopNotificationTone.error,
+      );
+    }
+  }
+
+  Future<bool?> _confirmDisableLocalAi(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AppDialogShell(
+        title: localizedText(
+          dialogContext,
+          en: 'Turn off Local AI?',
+          ar: 'إيقاف الذكاء المحلي؟',
+          de: 'Lokale KI ausschalten?',
+          ru: 'Выключить локальный ИИ?',
+        ),
+        icon: Icons.psychology_alt_outlined,
+        maxWidth: 460,
+        maxHeight: 280,
+        child: Column(
+          mainAxisSize: MainAxisSize.max,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Text(
+                  localizedText(
+                    dialogContext,
+                    en: 'Notes, tasks, routines, suggestions, and chat history stay available. New AI work, startup warmup, and model prompts stop. Any model download already in progress keeps running.',
+                    ar: 'ستبقى الملاحظات والمهام والروتين والاقتراحات وسجل المحادثة متاحة. سيتوقف عمل الذكاء الجديد والتهيئة عند البدء وطلبات تنزيل النماذج. أي تنزيل نموذج بدأ بالفعل سيستمر.',
+                    de: 'Notizen, Aufgaben, Routinen, Vorschläge und Chatverlauf bleiben verfügbar. Neue KI-Arbeit, Start-Warmup und Modellabfragen stoppen. Ein bereits laufender Modelldownload läuft weiter.',
+                    ru: 'Заметки, задачи, рутины, предложения и история чата останутся доступными. Новая работа ИИ, стартовый прогрев и запросы модели остановятся. Уже начатая загрузка модели продолжит выполняться.',
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: Text(appL10n(context).commonCancel),
+                ),
+                const SizedBox(width: 12),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  child: Text(
+                    localizedText(
+                      dialogContext,
+                      en: 'Turn Off',
+                      ar: 'إيقاف',
+                      de: 'Ausschalten',
+                      ru: 'Выключить',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 

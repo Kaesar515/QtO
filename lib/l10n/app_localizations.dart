@@ -1592,6 +1592,18 @@ abstract class AppLocalizations {
   /// **'Saved as a routine.'**
   String get aiChatSavedAsRoutine;
 
+  /// No description provided for @aiChatThinking.
+  ///
+  /// In en, this message translates to:
+  /// **'Thinking...'**
+  String get aiChatThinking;
+
+  /// No description provided for @aiChatAnalyzingImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Analyzing image...'**
+  String get aiChatAnalyzingImage;
+
   /// No description provided for @aiChatWaitingForFirstWords.
   ///
   /// In en, this message translates to:

@@ -272,5 +272,40 @@ void main() {
       expect(messages.last.content, isEmpty);
       expect(messages.last.status, AiChatMessageStatus.pending.value);
     });
+
+    test('disabling AI fails pending assistant messages without deleting history',
+        () async {
+      final conversationId = await repository.createConversation();
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.user,
+        text: 'hello',
+      );
+      final pendingAssistantId = await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: '',
+        status: AiChatMessageStatus.pending,
+      );
+      await repository.addMessage(
+        conversationId: conversationId,
+        role: AiChatMessageRole.assistant,
+        text: 'done already',
+      );
+
+      final updated = await repository.failPendingAssistantMessagesForDisabledAi();
+      final messages = await repository.getMessages(conversationId);
+
+      expect(updated, 1);
+      expect(messages, hasLength(3));
+      expect(messages[0].role, AiChatMessageRole.user.value);
+      expect(messages[1].id, pendingAssistantId);
+      expect(messages[1].status, AiChatMessageStatus.failed.value);
+      expect(
+        messages[1].error,
+        'Local AI was disabled before the reply completed.',
+      );
+      expect(messages[2].status, AiChatMessageStatus.sent.value);
+    });
   });
 }

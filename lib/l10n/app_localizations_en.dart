@@ -843,6 +843,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aiChatSavedAsRoutine => 'Saved as a routine.';
 
   @override
+  String get aiChatThinking => 'Thinking...';
+
+  @override
+  String get aiChatAnalyzingImage => 'Analyzing image...';
+
+  @override
   String get aiChatWaitingForFirstWords => 'Waiting for first words';
 
   @override
