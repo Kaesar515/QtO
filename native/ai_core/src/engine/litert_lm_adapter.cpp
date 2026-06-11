@@ -1,11 +1,11 @@
 #include "litert_lm_adapter.h"
 
 #include "../../include/prompt_templates.h"
+#include "../platform/native_library_loader.h"
 #include "../../third_party/llama.cpp/vendor/nlohmann/json.hpp"
 
 #if defined(MINDFLOW_ENABLE_LITERT_LM) && MINDFLOW_ENABLE_LITERT_LM
 #include "../../third_party/litert_lm/c/engine.h"
-#include <dlfcn.h>
 #endif
 
 #ifdef __ANDROID__
@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,18 @@ namespace {
 constexpr const char* kLiteRtLmBackendType = "android_litert_lm";
 constexpr const char* kLiteRtLmUnavailableReason =
     "LiteRT-LM is not enabled in this native build.";
+
+#if defined(_WIN32)
+constexpr const char* kLiteRtLmCoreLibraryName = "litert_lm_c_api.dll";
+constexpr const char* kLiteRtRequiredRuntimeLibraryName = "libLiteRt.dll";
+constexpr const char* kLiteRtRequiredSupportLibraryName =
+    "libGemmaModelConstraintProvider.dll";
+#else
+constexpr const char* kLiteRtLmCoreLibraryName = "liblitert_lm_c_api.so";
+constexpr const char* kLiteRtRequiredRuntimeLibraryName = nullptr;
+constexpr const char* kLiteRtRequiredSupportLibraryName =
+    "libGemmaModelConstraintProvider.so";
+#endif
 
 std::string escape_json(const std::string& input) {
     std::string output;
@@ -199,18 +212,7 @@ bool resolve_litert_symbol(
     void** target,
     std::string* error
 ) {
-    dlerror();
-    *target = dlsym(handle, symbol_name);
-    const char* resolved_error = dlerror();
-    if (resolved_error != nullptr || *target == nullptr) {
-        if (error != nullptr) {
-            *error = std::string("Failed to resolve LiteRT-LM symbol ") +
-                symbol_name + ": " +
-                (resolved_error != nullptr ? resolved_error : "unknown error");
-        }
-        return false;
-    }
-    return true;
+    return resolve_native_library_symbol(handle, symbol_name, target, error);
 }
 
 bool load_litert_support_library(
@@ -219,14 +221,12 @@ bool load_litert_support_library(
     bool required,
     std::string* error
 ) {
-    dlerror();
-    void* handle = dlopen(library_name, RTLD_NOW | RTLD_GLOBAL);
-    if (handle == nullptr) {
-        const char* loader_error = dlerror();
+    void* handle = nullptr;
+    if (!open_native_library(library_name, &handle, error)) {
         const std::string failure =
             std::string("LiteRT-LM support library failed to load: ") +
             library_name + " -> " +
-            (loader_error != nullptr ? loader_error : "unknown loader error");
+            (error != nullptr ? *error : "unknown loader error");
         if (required) {
             if (error != nullptr) {
                 *error = failure;
@@ -242,6 +242,19 @@ bool load_litert_support_library(
         std::string("LiteRT-LM support library loaded: ") + library_name
     );
     return true;
+}
+
+void close_loaded_litert_libraries(LiteRtLmApi& api) {
+    for (auto iterator = api.support_library_handles.rbegin();
+         iterator != api.support_library_handles.rend();
+         ++iterator) {
+        close_native_library(*iterator);
+    }
+    api.support_library_handles.clear();
+    if (api.handle != nullptr) {
+        close_native_library(api.handle);
+        api.handle = nullptr;
+    }
 }
 
 bool ensure_litert_api_loaded(std::string* error) {
@@ -261,20 +274,41 @@ bool ensure_litert_api_loaded(std::string* error) {
     }
 
     api.load_attempted = true;
-    api.handle = dlopen("liblitert_lm_c_api.so", RTLD_NOW | RTLD_GLOBAL);
-    if (api.handle == nullptr) {
-        const char* loader_error = dlerror();
-        api.unavailable_reason = std::string("LiteRT-LM runtime failed to load: ") +
-            (loader_error != nullptr ? loader_error : "unknown loader error");
+#if defined(_WIN32)
+    if (!load_litert_support_library(
+            api,
+            kLiteRtRequiredRuntimeLibraryName,
+            true,
+            &api.unavailable_reason
+        )) {
         if (error != nullptr) {
             *error = api.unavailable_reason;
         }
         return false;
     }
-    ai_core_info("LiteRT-LM core runtime loaded: liblitert_lm_c_api.so");
+#endif
+
+    if (!open_native_library(
+            kLiteRtLmCoreLibraryName,
+            &api.handle,
+            &api.unavailable_reason
+        )) {
+        api.unavailable_reason =
+            std::string("LiteRT-LM runtime failed to load: ") +
+            api.unavailable_reason;
+        close_loaded_litert_libraries(api);
+        if (error != nullptr) {
+            *error = api.unavailable_reason;
+        }
+        return false;
+    }
+    ai_core_info(
+        std::string("LiteRT-LM core runtime loaded: ") +
+        kLiteRtLmCoreLibraryName
+    );
 
     const std::array<const char*, 1> required_support_libraries = {
-        "libGemmaModelConstraintProvider.so",
+        kLiteRtRequiredSupportLibraryName,
     };
     for (const char* library_name : required_support_libraries) {
         if (!load_litert_support_library(
@@ -283,8 +317,7 @@ bool ensure_litert_api_loaded(std::string* error) {
                 true,
                 &api.unavailable_reason
             )) {
-            dlclose(api.handle);
-            api.handle = nullptr;
+            close_loaded_litert_libraries(api);
             if (error != nullptr) {
                 *error = api.unavailable_reason;
             }
@@ -292,6 +325,12 @@ bool ensure_litert_api_loaded(std::string* error) {
         }
     }
 
+#if defined(_WIN32)
+    const std::array<const char*, 2> optional_support_libraries = {
+        "libLiteRtTopKWebGpuSampler.dll",
+        "libLiteRtWebGpuAccelerator.dll",
+    };
+#else
     const std::array<const char*, 5> optional_support_libraries = {
         "libLiteRtGpuAccelerator.so",
         "libLiteRtOpenClAccelerator.so",
@@ -299,6 +338,7 @@ bool ensure_litert_api_loaded(std::string* error) {
         "libLiteRtTopKWebGpuSampler.so",
         "libLiteRtWebGpuAccelerator.so",
     };
+#endif
     for (const char* library_name : optional_support_libraries) {
         if (!load_litert_support_library(
                 api,
@@ -306,8 +346,7 @@ bool ensure_litert_api_loaded(std::string* error) {
                 false,
                 nullptr
             )) {
-            dlclose(api.handle);
-            api.handle = nullptr;
+            close_loaded_litert_libraries(api);
             if (error != nullptr) {
                 *error = api.unavailable_reason;
             }
@@ -369,8 +408,7 @@ bool ensure_litert_api_loaded(std::string* error) {
 
     for (const auto& binding : bindings) {
         if (!resolve_litert_symbol(api.handle, binding.name, binding.target, &api.unavailable_reason)) {
-            dlclose(api.handle);
-            api.handle = nullptr;
+            close_loaded_litert_libraries(api);
             if (error != nullptr) {
                 *error = api.unavailable_reason;
             }
@@ -498,19 +536,39 @@ std::string runtime_profile_value(
 }
 
 bool file_exists(const std::string& path) {
+#if defined(_WIN32)
+    if (path.empty()) {
+        return false;
+    }
+    std::error_code error;
+    const auto fs_path = std::filesystem::u8path(path);
+    return std::filesystem::exists(fs_path, error) &&
+        std::filesystem::is_regular_file(fs_path, error);
+#else
     struct stat info {};
     return !path.empty() && stat(path.c_str(), &info) == 0;
+#endif
 }
 
 double model_size_mb(const char* path) {
     if (path == nullptr || path[0] == '\0') {
         return 0.0;
     }
+#if defined(_WIN32)
+    std::error_code error;
+    const auto fs_path = std::filesystem::u8path(path);
+    const auto size = std::filesystem::file_size(fs_path, error);
+    if (error || size == static_cast<uintmax_t>(-1) || size == 0) {
+        return 0.0;
+    }
+    return static_cast<double>(size) / (1024.0 * 1024.0);
+#else
     struct stat info {};
     if (stat(path, &info) != 0 || info.st_size <= 0) {
         return 0.0;
     }
     return static_cast<double>(info.st_size) / (1024.0 * 1024.0);
+#endif
 }
 
 std::string basename_from_path(const std::string& path) {

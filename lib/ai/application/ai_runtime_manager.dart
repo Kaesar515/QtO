@@ -3215,6 +3215,9 @@ class AiRuntimeManager
   }
 
   Future<void> reconcileActiveManagedDownloadsWhileDisabled() async {
+    await repository.ensureBundledModelsSeeded();
+    await _refreshManualLocalModels();
+    await _refreshDownloadedManagedModels();
     if (!_shouldUseAndroidManagedDownloadBridge) {
       _managedDownloadPollTimer?.cancel();
       _managedDownloadPollTimer = null;

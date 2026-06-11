@@ -24,6 +24,15 @@ int main() {
         return 1;
     }
 
+    const char* runtime_info = ai_runtime_info();
+    if (runtime_info == nullptr) {
+        return fail(handle, "Runtime info should not be null");
+    }
+    const std::string runtime_info_payload(runtime_info);
+    if (!contains(runtime_info_payload, "\"supportsLiteRtLmRuntime\":")) {
+        return fail(handle, "Runtime info should expose LiteRT capability");
+    }
+
     char* probe_json = nullptr;
     if (ai_probe_backend(
             handle,
@@ -42,8 +51,8 @@ int main() {
     if (!contains(probe_payload, "\"compatible\":false")) {
         return fail(handle, "LiteRT-LM probe should report compatible=false");
     }
-    if (!contains(probe_payload, "LiteRT-LM is not packaged/implemented in this repo snapshot.")) {
-        return fail(handle, "LiteRT-LM probe should include the stub reason");
+    if (!contains(probe_payload, "\"reason\":\"")) {
+        return fail(handle, "LiteRT-LM probe should include a concrete reason");
     }
 
     char* benchmark_json = nullptr;
@@ -51,6 +60,7 @@ int main() {
             handle,
             "C:\\fake\\gemma-4-E2B-it.litertlm",
             "android_litert_lm",
+            "standard",
             "{}",
             "chat",
             32,
@@ -64,17 +74,16 @@ int main() {
     if (!contains(benchmark_payload, "\"success\":false")) {
         return fail(handle, "LiteRT-LM benchmark should report success=false");
     }
-    if (!contains(benchmark_payload, "LiteRT-LM is not packaged/implemented in this repo snapshot.")) {
-        return fail(handle, "LiteRT-LM benchmark should include the stub reason");
+    if (!contains(benchmark_payload, "\"error\":\"")) {
+        return fail(handle, "LiteRT-LM benchmark should include a concrete error");
     }
 
     const char* last_error = ai_last_error(handle);
-    if (last_error == nullptr ||
-        !contains(last_error, "LiteRT-LM is not packaged/implemented in this repo snapshot.")) {
-        return fail(handle, "LiteRT-LM benchmark should surface the stub reason as last_error");
+    if (last_error == nullptr || std::string(last_error).empty()) {
+        return fail(handle, "LiteRT-LM benchmark should surface a last_error");
     }
 
     ai_shutdown(handle);
-    std::cout << "LiteRT-LM stub smoke test passed\n";
+    std::cout << "LiteRT-LM host smoke test passed\n";
     return 0;
 }

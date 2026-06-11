@@ -87,6 +87,13 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+set(MINDFLOW_WINDOWS_AI_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ai_runtime")
+if(EXISTS "${MINDFLOW_WINDOWS_AI_RUNTIME_DIR}")
+  install(DIRECTORY "${MINDFLOW_WINDOWS_AI_RUNTIME_DIR}"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}"
+    COMPONENT Runtime)
+endif()
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

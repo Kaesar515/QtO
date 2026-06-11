@@ -55,6 +55,11 @@ dev_dependencies:
   drift_dev: ^2.20.0
   json_serializable: ^6.8.0
 
+dependency_overrides:
+  # speech_to_text 7.3.0 resolves an older Windows implementation that breaks
+  # Flutter desktop registration; pin the fixed published Windows package.
+  speech_to_text_windows: 1.0.1
+
 flutter:
   generate: true
   uses-material-design: true

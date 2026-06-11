@@ -52,6 +52,7 @@ add_library(mindflow_ai SHARED
     src/engine/llama_adapter.cpp
     src/engine/litert_lm_adapter.cpp
     src/engine/mindflow_ai_engine.cpp
+    src/platform/native_library_loader.cpp
 )
 
 # Include directories
@@ -68,43 +69,42 @@ if(DEFINED Vulkan_INCLUDE_DIR AND EXISTS "${Vulkan_INCLUDE_DIR}")
 endif()
 
 if(MINDFLOW_ENABLE_LITERT_LM)
-    if(NOT ANDROID)
-        message(FATAL_ERROR "LiteRT-LM packaging is currently supported only on Android builds.")
-    endif()
-    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
-        message(FATAL_ERROR "LiteRT-LM packaging is currently limited to Android arm64-v8a.")
-    endif()
-
-    set(MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR
-        "${MINDFLOW_LITERT_LM_ROOT}/prebuilt/android/${ANDROID_ABI}"
-    )
-    set(MINDFLOW_LITERT_LM_C_API_LIB
-        "${MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR}/liblitert_lm_c_api.so"
-    )
-    set(MINDFLOW_ANDROID_STL_SHARED_LIB
-        "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-    )
-
-    if(NOT EXISTS "${MINDFLOW_LITERT_LM_C_API_LIB}")
-        message(FATAL_ERROR "LiteRT-LM C API library was not found at ${MINDFLOW_LITERT_LM_C_API_LIB}")
-    endif()
-    if(NOT EXISTS "${MINDFLOW_ANDROID_STL_SHARED_LIB}")
-        message(FATAL_ERROR "Android libc++ shared runtime was not found at ${MINDFLOW_ANDROID_STL_SHARED_LIB}")
-    endif()
-
     target_include_directories(mindflow_ai PRIVATE
         "${MINDFLOW_LITERT_LM_ROOT}"
         "${MINDFLOW_LITERT_LM_ROOT}/include"
         "${MINDFLOW_LITERT_LM_ROOT}/c"
     )
 
-    add_custom_target(mindflow_android_stl_runtime ALL
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${MINDFLOW_ANDROID_STL_SHARED_LIB}"
-            "$<TARGET_FILE_DIR:mindflow_ai>/libc++_shared.so"
-        DEPENDS mindflow_ai
-        VERBATIM
-    )
+    if(ANDROID AND NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "LiteRT-LM packaging is currently limited to Android arm64-v8a.")
+    endif()
+
+    if(ANDROID)
+        set(MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR
+            "${MINDFLOW_LITERT_LM_ROOT}/prebuilt/android/${ANDROID_ABI}"
+        )
+        set(MINDFLOW_LITERT_LM_C_API_LIB
+            "${MINDFLOW_LITERT_LM_ANDROID_PREBUILT_DIR}/liblitert_lm_c_api.so"
+        )
+        set(MINDFLOW_ANDROID_STL_SHARED_LIB
+            "${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+        )
+
+        if(NOT EXISTS "${MINDFLOW_LITERT_LM_C_API_LIB}")
+            message(FATAL_ERROR "LiteRT-LM C API library was not found at ${MINDFLOW_LITERT_LM_C_API_LIB}")
+        endif()
+        if(NOT EXISTS "${MINDFLOW_ANDROID_STL_SHARED_LIB}")
+            message(FATAL_ERROR "Android libc++ shared runtime was not found at ${MINDFLOW_ANDROID_STL_SHARED_LIB}")
+        endif()
+
+        add_custom_target(mindflow_android_stl_runtime ALL
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${MINDFLOW_ANDROID_STL_SHARED_LIB}"
+                "$<TARGET_FILE_DIR:mindflow_ai>/libc++_shared.so"
+            DEPENDS mindflow_ai
+            VERBATIM
+        )
+    endif()
 endif()
 
 if(ANDROID AND MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED)
@@ -134,6 +134,7 @@ if(NOT ANDROID)
         src/engine/llama_adapter.cpp
         src/engine/litert_lm_adapter.cpp
         src/engine/mindflow_ai_engine.cpp
+        src/platform/native_library_loader.cpp
     )
 
     target_include_directories(mindflow_ai_native_smoke_test PRIVATE
@@ -146,11 +147,27 @@ if(NOT ANDROID)
 
     target_link_libraries(mindflow_ai_native_smoke_test PRIVATE llama common)
 
+    if(MINDFLOW_ENABLE_LITERT_LM)
+        target_include_directories(mindflow_ai_native_smoke_test PRIVATE
+            "${MINDFLOW_LITERT_LM_ROOT}"
+            "${MINDFLOW_LITERT_LM_ROOT}/include"
+            "${MINDFLOW_LITERT_LM_ROOT}/c"
+        )
+    endif()
+
     target_compile_definitions(mindflow_ai_native_smoke_test PRIVATE
         MINDFLOW_NATIVE_BUILD_STAMP="${MINDFLOW_NATIVE_BUILD_STAMP}"
         MINDFLOW_RUNTIME_COMPATIBILITY_VERSION="${MINDFLOW_RUNTIME_COMPATIBILITY_VERSION}"
         MINDFLOW_VENDORED_LITERT_LM_TAG="${MINDFLOW_VENDORED_LITERT_LM_TAG}"
         MINDFLOW_ENABLE_LITERT_LM=$<IF:$<BOOL:${MINDFLOW_ENABLE_LITERT_LM}>,1,0>
         MINDFLOW_ANDROID_VULKAN_BF16_SHADERS_ENABLED=0
+    )
+
+    add_executable(windows_abi_smoke_test
+        tools/windows_abi_smoke_test.cpp
+    )
+    target_include_directories(windows_abi_smoke_test PRIVATE include)
+    target_compile_definitions(windows_abi_smoke_test PRIVATE
+        MINDFLOW_ENABLE_LITERT_LM=$<IF:$<BOOL:${MINDFLOW_ENABLE_LITERT_LM}>,1,0>
     )
 endif()
