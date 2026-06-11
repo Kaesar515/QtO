@@ -2781,6 +2781,53 @@ void main() {
     });
 
     test(
+        'refreshInstalledModelStates still detects copied app-managed models while AI is disabled',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_refresh_downloaded_model_ai_disabled_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+
+      final targetFile = File(
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await _writeTinyTestModelFile(targetFile);
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        modelFileMatcherOverride: (filePath, expectedSize) async {
+          if (filePath != targetFile.path) {
+            return false;
+          }
+          return File(filePath).exists();
+        },
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: false,
+        aiEnabledResolver: () => false,
+      );
+
+      await manager.refreshInstalledModelStates();
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, targetFile.path);
+    });
+
+    test(
         'refreshInstalledModelStates marks a partial managed download as failed with saved progress',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(

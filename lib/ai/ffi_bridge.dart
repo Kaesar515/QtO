@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
 import 'package:mind_flow/ai/domain/ai_multimodal_request.dart';
+import 'package:mind_flow/ai/windows_ai_library_candidates.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 
@@ -337,53 +338,40 @@ class FfiBridge {
     // Load the library
     try {
       if (Platform.isWindows) {
-        // Find the absolute path to the native build folder
-        // Note: Directory.current can vary in isolates, so we might need a more stable way later
-        // but for now we ensure we have a valid base path.
-        // final executableDir = File(Platform.resolvedExecutable).parent.path;
+        final currentDirectory = Directory.current.path;
+        final projectRootPath =
+            File(p.join(currentDirectory, 'pubspec.yaml')).existsSync()
+            ? currentDirectory
+            : null;
 
-        // During development, the DLLs are in the native build folder
-        final projectRoot = Directory.current.path;
-        final nativeBuildDir = p.join(
-            projectRoot, 'native', 'ai_core', 'build_final_release', 'Release');
-        final nativeBuildDirectoryExists = Directory(nativeBuildDir).existsSync();
-        final localDllPath = p.join(projectRoot, 'mindflow_ai.dll');
-        final executableDllPath = p.join(
-          File(Platform.resolvedExecutable).parent.path,
-          'mindflow_ai.dll',
-        );
-        final localDllLikelyPresent =
-            File(localDllPath).existsSync() || File(executableDllPath).existsSync();
-
-        if (nativeBuildDirectoryExists) {
+        for (final dllPath in windowsAiLibraryCandidates(
+          resolvedExecutablePath: Platform.resolvedExecutable,
+          projectRootPath: projectRootPath,
+        )) {
+          if (!File(dllPath).existsSync()) {
+            continue;
+          }
           try {
-            // New llama.cpp multi-DLL structure
-            // Load all dependencies from the Release folder where they were co-located
-            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-base.dll'));
-            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml-cpu.dll'));
-            DynamicLibrary.open(p.join(nativeBuildDir, 'ggml.dll'));
-            DynamicLibrary.open(p.join(nativeBuildDir, 'llama.dll'));
-
-            final dllPath = p.join(nativeBuildDir, 'mindflow_ai.dll');
+            for (final dependencyPath in windowsAiDependencyCandidates(dllPath)) {
+              if (File(dependencyPath).existsSync()) {
+                DynamicLibrary.open(dependencyPath);
+              }
+            }
             _dylib = DynamicLibrary.open(dllPath);
             _isLibraryLoaded = true;
+            _lastError = null;
+            break;
           } catch (e) {
-            _setLastError('Failed to load Windows native dependencies: $e');
-            debugPrint(
-              'Warning: Failed to load dependent DLLs from build folder: $e',
+            _setLastError(
+              'Failed to load Windows native AI library from $dllPath: $e',
             );
+            debugPrint(_lastError);
           }
         }
-        if (!_isLibraryLoaded) {
-          try {
-            _dylib = DynamicLibrary.open('mindflow_ai.dll');
-            _isLibraryLoaded = true;
-          } catch (e) {
-            _setLastError('Failed to load Windows mindflow_ai.dll: $e');
-            if (nativeBuildDirectoryExists || localDllLikelyPresent) {
-              debugPrint('Error: Failed to load ai_core.dll: $e');
-            }
-          }
+        if (!_isLibraryLoaded && _lastError == null) {
+          _setLastError(
+            'Windows native AI library was not found in trusted locations.',
+          );
         }
       } else if (Platform.isAndroid || Platform.isLinux) {
         _dylib = DynamicLibrary.open('libmindflow_ai.so');

@@ -55,6 +55,9 @@ app.*.map.json
 /native/ai_core/build-android*/
 /native/ai_core/build/
 /native/ai_core/build-vulkan-host-test/
+/native/ai_core/_litertlm-windows-src/
+/native/ai_core/build-windows*/
+/native/ai_core/_windows-litert-bundle/
 /native/ai_core/vendor_patch_backup/
 /native/ai_core/.ninja_deps
 /native/ai_core/.ninja_log
@@ -77,6 +80,8 @@ app.*.map.json
 /emulator_screen.png
 /flutter_*.png
 /tmp/
+/tmp/windows-ai-lab/
+/windows/ai_runtime/
 /memory-bank/prototube 2/
 *.zip
 *.exe
