@@ -64,6 +64,27 @@ class PlatformFilePickerService {
     );
   }
 
+  Future<PickedImportFile?> pickAiModelImportFile() async {
+    final result = await FilePicker.pickFiles(
+      dialogTitle: 'Import LiteRT model file',
+      allowMultiple: false,
+      type: FileType.custom,
+      allowedExtensions: const ['litertlm'],
+      withData: false,
+    );
+    final file = result?.files.singleOrNull;
+    final path = file?.path;
+    if (file == null || path == null || path.trim().isEmpty) {
+      return null;
+    }
+
+    return PickedImportFile(
+      path: path,
+      name: file.name,
+      sizeBytes: file.size,
+    );
+  }
+
   Future<String?> saveFileCopy({
     required String fileName,
     required Uint8List bytes,

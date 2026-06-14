@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -3190,6 +3191,137 @@ class AiRuntimeManager
       model,
       updateInstallState: !model.isPreinstalled,
     );
+  }
+
+  Future<void> importManagedModelFromLocalFile({
+    required String modelId,
+    required String sourcePath,
+  }) async {
+    _throwIfAiDisabled();
+    final normalizedSourcePath = sourcePath.trim();
+    if (normalizedSourcePath.isEmpty || !p.isAbsolute(normalizedSourcePath)) {
+      throw ArgumentError.value(
+        sourcePath,
+        'sourcePath',
+        'Local model import requires an absolute file path.',
+      );
+    }
+
+    final model = await repository.getModelById(modelId);
+    if (model == null) {
+      throw ArgumentError.value(modelId, 'modelId', 'Unknown AI model.');
+    }
+    await _ensureModelSupportedByCurrentRuntime(model);
+    if (model.installSource != AiModelInstallSource.appManagedDownload ||
+        runtimeFamilyForModelId(model.modelId) != aiRuntimeFamilyLiteRtLm) {
+      throw StateError(
+        '${model.displayName} does not support local LiteRT import.',
+      );
+    }
+
+    final expectedChecksum = normalizeAiModelSha256(model.checksum);
+    if (expectedChecksum == null &&
+        !aiAcceptedLegacyModelSha256.containsKey(model.modelFileName)) {
+      throw StateError(
+        '${model.displayName} does not have a trusted checksum configured for local import.',
+      );
+    }
+
+    final sourceType = await FileSystemEntity.type(normalizedSourcePath);
+    if (sourceType != FileSystemEntityType.file) {
+      throw StateError('Local model import requires a regular file.');
+    }
+    if (p.extension(normalizedSourcePath).toLowerCase() != '.litertlm') {
+      throw StateError('Local model import requires a .litertlm file.');
+    }
+
+    final sourceFile = File(normalizedSourcePath);
+    final sourceSize = await sourceFile.length();
+    if (!matchesExpectedOrAcceptedAiModelSize(
+      modelFileName: model.modelFileName,
+      actualSize: sourceSize,
+      expectedSize: model.expectedSizeBytes,
+    )) {
+      throw StateError(
+        'Local model import size did not match the accepted model artifact.',
+      );
+    }
+
+    final sourceChecksum = await _computeFileSha256(sourceFile);
+    if (!matchesExpectedOrAcceptedAiModelChecksum(
+      modelFileName: model.modelFileName,
+      actualSize: sourceSize,
+      actualChecksum: sourceChecksum,
+      expectedSize: model.expectedSizeBytes,
+      expectedChecksum: model.checksum,
+    )) {
+      throw StateError(
+        'Local model import checksum did not match the accepted model artifact.',
+      );
+    }
+
+    final targetPath = await _expectedLocalModelPath(model.modelFileName);
+    final partPath = '$targetPath.part';
+    final targetFile = File(targetPath);
+    final partFile = File(partPath);
+    await targetFile.parent.create(recursive: true);
+    if (await partFile.exists()) {
+      await partFile.delete();
+    }
+
+    try {
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.verifying,
+        installedPath: null,
+        installedAt: model.installedAt ?? DateTime.now(),
+        downloadedBytes: Value(sourceSize),
+        downloadTotalBytes: Value(sourceSize),
+        downloadTaskId: const Value(null),
+        downloadStagingPath: Value(partPath),
+        downloadStatusDetail: const Value('finishing_setup'),
+        downloadRetryCount: const Value(0),
+      );
+
+      await _copyFileWithFlush(sourceFile, partFile);
+
+      final copiedSize = await partFile.length();
+      if (copiedSize != sourceSize) {
+        throw StateError('Imported local model copy had an unexpected size.');
+      }
+      final copiedChecksum = await _computeFileSha256(partFile);
+      if (copiedChecksum != sourceChecksum) {
+        throw StateError(
+          'Imported local model copy had an unexpected checksum.',
+        );
+      }
+
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await partFile.rename(targetPath);
+      await _markManagedModelReady(
+        model,
+        installedPath: p.normalize(targetPath),
+      );
+    } catch (_) {
+      if (await partFile.exists()) {
+        await partFile.delete();
+      }
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.notDownloaded,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(null),
+        downloadTotalBytes: const Value(null),
+        downloadTaskId: const Value(null),
+        downloadStagingPath: const Value(null),
+        downloadStatusDetail: const Value(null),
+        downloadRetryCount: const Value(0),
+      );
+      rethrow;
+    }
   }
 
   Future<void> refreshInstalledModelStates() async {
@@ -7297,6 +7429,21 @@ class AiRuntimeManager
       downloadStatusDetail: const Value(null),
       downloadRetryCount: const Value(0),
     );
+  }
+
+  Future<void> _copyFileWithFlush(File sourceFile, File destinationFile) async {
+    final sink = destinationFile.openWrite();
+    try {
+      await sourceFile.openRead().pipe(sink);
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  }
+
+  Future<String> _computeFileSha256(File file) async {
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString().toLowerCase();
   }
 
   Future<void> _syncManagedDownloadPollingState() async {

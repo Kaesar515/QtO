@@ -29,6 +29,12 @@ const Map<String, Set<int>> aiAcceptedLegacyModelSizes = {
   },
 };
 
+const Map<String, Set<String>> aiAcceptedLegacyModelSha256 = {
+  aiGemma4LiteRtModelName: {
+    'ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
+  },
+};
+
 bool isAcceptedAiModelSize({
   required String modelFileName,
   required int actualSize,
@@ -56,6 +62,48 @@ bool matchesExpectedOrAcceptedAiModelSize({
     modelFileName: modelFileName,
     actualSize: actualSize,
   );
+}
+
+String? normalizeAiModelSha256(String? checksum) {
+  final normalized = checksum?.trim().toLowerCase();
+  if (normalized == null || normalized.isEmpty) {
+    return null;
+  }
+  if (normalized.startsWith('sha256:')) {
+    return normalized.substring('sha256:'.length);
+  }
+  return normalized;
+}
+
+bool matchesExpectedOrAcceptedAiModelChecksum({
+  required String modelFileName,
+  required int actualSize,
+  required String actualChecksum,
+  int? expectedSize,
+  String? expectedChecksum,
+}) {
+  final normalizedActual = normalizeAiModelSha256(actualChecksum);
+  if (normalizedActual == null) {
+    return false;
+  }
+
+  final normalizedExpected = normalizeAiModelSha256(expectedChecksum);
+  if (normalizedExpected != null &&
+      expectedSize != null &&
+      expectedSize > 0 &&
+      actualSize == expectedSize &&
+      normalizedActual == normalizedExpected) {
+    return true;
+  }
+
+  final acceptedLegacySizes = aiAcceptedLegacyModelSizes[modelFileName];
+  final acceptedLegacyChecksums = aiAcceptedLegacyModelSha256[modelFileName];
+  if (acceptedLegacySizes == null || acceptedLegacyChecksums == null) {
+    return false;
+  }
+
+  return acceptedLegacySizes.contains(actualSize) &&
+      acceptedLegacyChecksums.contains(normalizedActual);
 }
 
 const List<String> aiKnownModelNames = [

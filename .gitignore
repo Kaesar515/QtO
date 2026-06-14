@@ -71,6 +71,9 @@ app.*.map.json
 # Large Binaries and Bundled Tools
 /tools/*
 !/tools/build_model_variant.ps1
+!/tools/windows_ai_lab/
+!/tools/windows_ai_lab/run_prompt_matrix.ps1
+!/tools/windows_ai_lab/smoke-prompts.jsonl
 /model_assets/
 /assets/models/
 !/assets/models/

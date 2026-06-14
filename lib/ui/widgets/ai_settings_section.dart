@@ -16,6 +16,7 @@ import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:intl/intl.dart';
 import 'package:mind_flow/ai/application/ai_work_scheduler.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_presentation.dart';
 import 'package:mind_flow/ai/domain/ai_runtime_capabilities.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -29,6 +30,7 @@ import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'package:mind_flow/platform/platform_file_picker_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
@@ -392,7 +394,31 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
                                     ) ||
                                     needsManualVerification) &&
                                 !AiModelInstallState.isBusy(model.installState)
-                            ? () => _runAction(
+                            ? () async {
+                                if (_shouldOfferWindowsLocalModelImport(model)) {
+                                  final picked = await ref
+                                      .read(platformFilePickerServiceProvider)
+                                      .pickAiModelImportFile();
+                                  if (picked == null || !context.mounted) {
+                                    return;
+                                  }
+                                  await _runAction(
+                                    context,
+                                    () => ref
+                                        .read(aiRuntimeManagerProvider)
+                                        .importManagedModelFromLocalFile(
+                                          modelId: model.modelId,
+                                          sourcePath: picked.path,
+                                        ),
+                                    pendingMessage:
+                                        'Importing ${model.displayName} into app storage...',
+                                    successMessage:
+                                        '${model.displayName} is ready.',
+                                  );
+                                  return;
+                                }
+
+                                await _runAction(
                                   context,
                                   () => ref
                                       .read(aiRuntimeManagerProvider)
@@ -413,7 +439,8 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
                                                   .appManagedDownload
                                           ? null
                                           : '${model.displayName} installed.',
-                                )
+                                );
+                              }
                             : null,
                         onActivate: canActivateModel
                             ? () => _runAction(
@@ -2433,6 +2460,7 @@ class _ModelTile extends StatelessWidget {
         model.installSource != AiModelInstallSource.appManagedDownload ||
             aiManagedModelHasConfiguredDownloadSource(model);
     final isGemma3Experimental = model.modelId == 'gemma-3-1b-it-litert-lm';
+    final windowsLocalImport = _shouldOfferWindowsLocalModelImport(model);
     final subtitleParts = <String>[
       model.quantization,
       _formatBytes(model.expectedSizeBytes),
@@ -2503,7 +2531,9 @@ class _ModelTile extends StatelessWidget {
                                 AiModelInstallSource.appManagedDownload
                             ? localizedText(
                                 context,
-                                en: 'Download',
+                                en: windowsLocalImport
+                                    ? 'Import local file'
+                                    : 'Download',
                                 ar: 'تنزيل',
                                 de: 'Herunterladen',
                                 ru: 'Скачать',
@@ -3167,6 +3197,13 @@ String _installLabel(
                   : 'Не установлено',
             );
   }
+}
+
+bool _shouldOfferWindowsLocalModelImport(AiManagedModel model) {
+  return Platform.isWindows &&
+      model.installSource == AiModelInstallSource.appManagedDownload &&
+      runtimeFamilyForModelId(model.modelId) == aiRuntimeFamilyLiteRtLm &&
+      normalizeAiModelSha256(model.checksum) != null;
 }
 
 String _downloadProgressLabel(

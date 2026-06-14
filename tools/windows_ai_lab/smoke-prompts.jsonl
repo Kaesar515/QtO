@@ -1,0 +1,4 @@
+{"id":"reply-ok","prompt":"Reply with the word WINDOWS_OK.","expectedContains":"WINDOWS_OK"}
+{"id":"short-note-task","prompt":"Refine this note and extract tasks: buy milk tomorrow and call Sam Friday.","expectedContains":"task"}
+{"id":"no-fake-task","prompt":"Refine this note: I looked at a blue wall. Do not invent tasks.","expectedContains":"blue wall"}
+{"id":"json-contract","prompt":"Return valid JSON for: dentist Monday 9am.","expectedContains":"\"dentist\""}

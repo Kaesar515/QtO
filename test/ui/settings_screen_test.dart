@@ -25,6 +25,7 @@ import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
+import 'package:mind_flow/platform/platform_file_picker_service.dart';
 import 'package:mind_flow/platform/platform_share_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/screens/settings_screen.dart';
@@ -106,6 +107,13 @@ class _FakeDiagnosticsService implements AppDiagnosticsService {
   }) {
     return const <AppDiagnosticEventRecord>[];
   }
+}
+
+class _FakePlatformFilePickerService extends PlatformFilePickerService {
+  const _FakePlatformFilePickerService();
+
+  @override
+  Future<PickedImportFile?> pickAiModelImportFile() async => null;
 }
 
 class _FakeQualityReviewService extends AiQualityReviewReportService {
@@ -669,6 +677,9 @@ void main() {
       repository: AiRuntimeRepository(runtimeDb),
       orchestrator: _FakeRuntimeEngine(),
       managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': false,
+      },
     );
     final activeModel = AiManagedModel(
       modelId: 'gemma-4-e2b-it-q4_k_m',
@@ -1530,6 +1541,135 @@ void main() {
     );
     expect(find.text('Use'), findsNothing);
     expect(find.text('Download'), findsOneWidget);
+  });
+
+  testWidgets(
+      'settings screen offers local import for Windows LiteRT downloadable models',
+      (
+    tester,
+  ) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final now = DateTime(2026, 5, 23, 12, 0);
+    final runtimeDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(runtimeDb.close);
+    final runtimeRepository = AiRuntimeRepository(runtimeDb);
+    final runtimeManager = AiRuntimeManager(
+      repository: runtimeRepository,
+      orchestrator: _FakeRuntimeEngine(),
+      managedModelDownloader: const _FakeManagedModelDownloader(),
+      nativeRuntimeInfoOverride: const <String, Object?>{
+        'supportsLiteRtLmRuntime': true,
+      },
+      isAndroidRuntimeOverride: false,
+    );
+    final activeModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-q4_k_m',
+      displayName: 'Gemma 4 E2B GGUF',
+      modelFileName: 'gemma-4-E2B-it-Q4_K_M.gguf',
+      quantization: 'Q4_K_M',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'manual_local_file',
+      artifactManifestJson: '{}',
+      expectedSizeBytes: 3414163456,
+      installState: 'ready',
+      isActive: true,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: '/tmp/gemma-4-E2B-it-Q4_K_M.gguf',
+      downloadRetryCount: 0,
+      installedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final liteRtModel = AiManagedModel(
+      modelId: 'gemma-4-e2b-it-litert-lm',
+      displayName: 'QtO Pro AI',
+      modelFileName: 'gemma-4-E2B-it.litertlm',
+      quantization: 'LiteRT-LM',
+      runtimeCompatibilityVersion: aiRuntimeCalibrationVersion,
+      installSource: 'app_managed_download',
+      artifactManifestJson: '{}',
+      checksum:
+          'sha256:ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42',
+      expectedSizeBytes: 2588147712,
+      installState: 'not_downloaded',
+      isActive: false,
+      isUserPreferred: false,
+      isPreinstalled: false,
+      installedPath: null,
+      downloadRetryCount: 0,
+      installedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B GGUF'),
+          aiRuntimeModelsProvider.overrideWith(
+            (ref) => Stream.value(<AiManagedModel>[activeModel, liteRtModel]),
+          ),
+          aiRuntimeActiveModelProvider.overrideWith(
+            (ref) => Stream.value(activeModel),
+          ),
+          aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+          aiRuntimeProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeAllProfilesProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeProfileRecord>[]),
+          ),
+          aiRuntimeBenchmarkSummaryProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              buildAiBenchmarkSummary(
+                selection: null,
+                profiles: const <AiRuntimeProfileRecord>[],
+                allProfiles: const <AiRuntimeProfileRecord>[],
+                osVersion: runtimeManager.osVersion,
+              ),
+            ),
+          ),
+          aiRuntimeEventsProvider.overrideWith(
+            (ref) => Stream.value(const <AiRuntimeEventRecord>[]),
+          ),
+          aiRuntimeWorkStatusProvider.overrideWith(
+            (ref) => Stream.value(
+              const AiWorkSchedulerStatus(
+                parallelSupported: false,
+                activeWorkTypes: <AiWorkType>[],
+                pendingInteractive: 0,
+                pendingBackground: 0,
+                pendingMaintenance: 0,
+                backgroundPausedForInteractive: false,
+                backgroundManuallyPaused: false,
+              ),
+            ),
+          ),
+          aiRuntimeAndroidBackendPlanProvider.overrideWith((ref) async => null),
+          platformFilePickerServiceProvider.overrideWith(
+            (ref) => const _FakePlatformFilePickerService(),
+          ),
+          aiRuntimeManagerProvider.overrideWithValue(runtimeManager),
+        ],
+        child: MaterialApp(
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: AiSettingsSection(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('QtO Pro AI'), findsOneWidget);
+    expect(find.text('Import local file'), findsOneWidget);
+    expect(find.text('Download'), findsNothing);
   });
 
   testWidgets(
@@ -2467,6 +2607,60 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(scenarioRunner.runCalls, 1);
+  });
+
+  testWidgets('scenario tools expose stable keys for smoke and coverage actions',
+      (tester) async {
+    final diagnostics = _FakeDiagnosticsService();
+    final scenarioRunner = _FakeScenarioRunner();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
+          aiNoteScenarioRunnerProvider.overrideWithValue(scenarioRunner),
+          currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+          aiRuntimeBackendUsageSnapshotProvider.overrideWith(
+            (ref) async => const AiRuntimeBackendUsageSnapshot(
+              modelId: 'gemma4-e2b',
+              modelDisplayName: 'Gemma 4 E2B',
+              selectedBackend: AiBackendType.llamaCpu,
+              manualOverrideBackend: null,
+              effectiveNoteBackend: AiBackendType.llamaCpu,
+              rankedBackends: <AiBackendType>[AiBackendType.llamaCpu],
+              selectionReason: 'auto',
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Maintenance Tools'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Maintenance Tools'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('AI Scenario Tools'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('ai-scenario-smoke_sequential')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('ai-scenario-coverage_sequential')),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

@@ -760,6 +760,9 @@ class SettingsScreen extends ConsumerWidget {
                   AiScenarioRunMode.loadWaves,
                 ]) ...[
                   _DebugActionTile(
+                    tileKey: ValueKey<String>(
+                      'ai-scenario-${mode.analyticsValue}',
+                    ),
                     icon: _scenarioIcon(mode),
                     title: mode.settingsTitle,
                     subtitle: mode.settingsSubtitle,
@@ -1902,6 +1905,7 @@ class _SettingsTile extends StatelessWidget {
 
 class _DebugActionTile extends StatelessWidget {
   const _DebugActionTile({
+    this.tileKey,
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -1909,6 +1913,7 @@ class _DebugActionTile extends StatelessWidget {
     this.iconColor,
   });
 
+  final Key? tileKey;
   final IconData icon;
   final String title;
   final String subtitle;
@@ -1924,6 +1929,7 @@ class _DebugActionTile extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
+        key: tileKey,
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppTheme.radiusLg),
         child: Padding(

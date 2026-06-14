@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
@@ -66,6 +67,26 @@ Future<void> _seedBundledModelsForTesting(
       expectedSizeBytes: Value(_tinyTestModelBytes),
     ),
   );
+}
+
+Future<void> _setManagedModelExpectation({
+  required AppDatabase db,
+  required String modelId,
+  required int expectedSizeBytes,
+  required String? checksum,
+}) async {
+  await (db.update(db.aiModelLibrary)..where((t) => t.modelId.equals(modelId)))
+      .write(
+    AiModelLibraryCompanion(
+      expectedSizeBytes: Value(expectedSizeBytes),
+      checksum: Value(checksum),
+    ),
+  );
+}
+
+Future<String> _computeTestFileSha256(File file) async {
+  final digest = await sha256.bind(file.openRead()).first;
+  return digest.toString().toLowerCase();
 }
 
 List<AppDiagnosticEventRecord> _runtimeEventsAfter(DateTime baseline) {
@@ -2672,6 +2693,156 @@ void main() {
       expect(model.downloadTaskId, 41);
       expect(model.downloadStagingPath, contains('gemma3-1b-it-int4.litertlm'));
       expect(bridge.enqueueCalls, 1);
+    });
+
+    test('importManagedModelFromLocalFile imports a LiteRT model into app storage',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_import_local_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+
+      final sourceFile = File(
+        '${tempDir.path}${Platform.pathSeparator}source${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await _writeTinyTestModelFile(sourceFile);
+      final checksum = await _computeTestFileSha256(sourceFile);
+      await _setManagedModelExpectation(
+        db: db,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        expectedSizeBytes: _tinyTestModelBytes,
+        checksum: 'sha256:$checksum',
+      );
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: false,
+      );
+
+      await manager.importManagedModelFromLocalFile(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        sourcePath: sourceFile.path,
+      );
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.ready);
+      expect(model.installedPath, isNotNull);
+      expect(
+        model.installedPath,
+        '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      expect(File(model.installedPath!).existsSync(), isTrue);
+      expect(sourceFile.existsSync(), isTrue);
+      expect(File('${model.installedPath!}.part').existsSync(), isFalse);
+    });
+
+    test('importManagedModelFromLocalFile rejects a relative source path',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_import_relative_model_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: false,
+      );
+
+      await expectLater(
+        () => manager.importManagedModelFromLocalFile(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          sourcePath: 'gemma-4-E2B-it.litertlm',
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test(
+        'importManagedModelFromLocalFile rejects a wrong checksum and leaves no installed record',
+        () async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'mindflow_runtime_import_wrong_checksum_',
+      );
+      _mockPathProvider(tempDir.path);
+      addTearDown(() async {
+        _clearMockPathProvider();
+        await _cleanupTempDir(tempDir);
+      });
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final repository = AiRuntimeRepository(db);
+      await _seedBundledModelsForTesting(db, repository);
+
+      final sourceFile = File(
+        '${tempDir.path}${Platform.pathSeparator}source${Platform.pathSeparator}gemma-4-E2B-it.litertlm',
+      );
+      await _writeTinyTestModelFile(sourceFile);
+      await _setManagedModelExpectation(
+        db: db,
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        expectedSizeBytes: _tinyTestModelBytes,
+        checksum:
+            'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      );
+
+      final manager = AiRuntimeManager(
+        repository: repository,
+        orchestrator: _RetryingLocalModelEngine(),
+        managedModelDownloader: _ThrowingManagedModelDownloader(),
+        nativeRuntimeInfoOverride: const <String, Object?>{
+          'supportsLiteRtLmRuntime': true,
+        },
+        isAndroidRuntimeOverride: false,
+      );
+
+      await expectLater(
+        () => manager.importManagedModelFromLocalFile(
+          modelId: 'gemma-4-e2b-it-litert-lm',
+          sourcePath: sourceFile.path,
+        ),
+        throwsStateError,
+      );
+
+      final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
+      expect(model, isNotNull);
+      expect(model!.installState, AiModelInstallState.notDownloaded);
+      expect(model.installedPath, isNull);
+      expect(
+        File(
+          '${tempDir.path}${Platform.pathSeparator}models${Platform.pathSeparator}gemma-4-E2B-it.litertlm.part',
+        ).existsSync(),
+        isFalse,
+      );
     });
 
     test('refreshInstalledModelStates detects a copied app-managed model file',

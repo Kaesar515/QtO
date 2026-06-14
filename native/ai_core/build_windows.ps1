@@ -225,7 +225,16 @@ if ($LASTEXITCODE -ne 0) {
     throw "CMake configure failed."
 }
 
-& $cmakePath --build $BuildDir --target mindflow_ai mindflow_ai_native_smoke_test windows_abi_smoke_test --parallel 4
+$buildTargets = @(
+    "mindflow_ai",
+    "mindflow_ai_native_smoke_test",
+    "windows_abi_smoke_test"
+)
+if ($EnableLiteRtLm) {
+    $buildTargets += "mindflow_ai_windows_prompt_runner"
+}
+
+& $cmakePath --build $BuildDir --target @buildTargets --parallel 4
 if ($LASTEXITCODE -ne 0) {
     throw "CMake build failed."
 }

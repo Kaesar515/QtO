@@ -170,4 +170,14 @@ if(NOT ANDROID)
     target_compile_definitions(windows_abi_smoke_test PRIVATE
         MINDFLOW_ENABLE_LITERT_LM=$<IF:$<BOOL:${MINDFLOW_ENABLE_LITERT_LM}>,1,0>
     )
+
+    if(MINDFLOW_ENABLE_LITERT_LM)
+        add_executable(mindflow_ai_windows_prompt_runner
+            tools/windows_prompt_runner.cpp
+        )
+        target_include_directories(mindflow_ai_windows_prompt_runner PRIVATE include)
+        target_compile_definitions(mindflow_ai_windows_prompt_runner PRIVATE
+            MINDFLOW_ENABLE_LITERT_LM=1
+        )
+    endif()
 endif()

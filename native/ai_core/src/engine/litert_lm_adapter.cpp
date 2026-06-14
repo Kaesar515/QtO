@@ -881,7 +881,11 @@ std::string build_chat_prompt(
 ) {
     ParsedChatPayload payload;
     if (!parse_chat_payload(input_text, payload)) {
-        return input_text;
+        payload.system_prompt = default_chat_system_prompt_for_model(model_name);
+        const std::string trimmed_input = trim_copy(input_text);
+        if (!trimmed_input.empty()) {
+            payload.conversation.push_back({"user", trimmed_input});
+        }
     }
     return flatten_chat_payload(payload, model_name);
 }
