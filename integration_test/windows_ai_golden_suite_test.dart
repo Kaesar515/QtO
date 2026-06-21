@@ -90,9 +90,12 @@ void main() {
         timeout: const Duration(seconds: 30),
       );
 
-      final appContext = rootNavigatorKey.currentContext;
-      expect(appContext, isNotNull);
-      final container = ProviderScope.containerOf(appContext!, listen: false);
+      final appElement = find.byType(app.MindFlowApp);
+      expect(appElement, findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(appElement),
+        listen: false,
+      );
 
       final repository = container.read(aiRuntimeRepositoryProvider);
       await repository.ensureBundledModelsSeeded();
