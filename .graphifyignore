@@ -1,0 +1,53 @@
+# MindFlow source-oriented Graphify scope
+.dart_tool/
+.agents/
+build/
+temp_build/
+artifacts/
+downloads/
+tmp/
+.understand-anything/
+graphify-out/
+
+# Generated/native vendor trees and large runtime artifacts
+android/.gradle/
+android/app/.cxx/
+android/app/build/
+native/ai_core/build*/
+native/ai_core/_litertlm-host-tools/
+native/ai_core/third_party/
+native/android/
+assets/models/
+model_assets/
+tools/
+assets/fonts/*.txt
+
+# Visual/media assets are not source architecture
+assets/images/
+assets/icons/
+assets/logo/
+logo/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.mp3
+*.pdf
+
+# Captured diagnostics and generated logs
+*.log
+logcat*.txt
+adb_*.txt
+qa_*.txt
+build_log*.txt
+analyze_output.txt
+
+# Preserve canonical product docs, exclude historical execution journals
+memory-bank/progress.md
+memory-bank/implementation-plan.md
+memory-bank/LESSONS.md
+memory-bank/GenerallDokumentaion.md
+memory-bank/new-conversation-summary-*.md
+tasks/archive/
+docs/superpowers/plans/
