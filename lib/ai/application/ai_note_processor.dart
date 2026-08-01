@@ -403,6 +403,7 @@ class AiNoteProcessor {
   AiBackgroundPauseHandle? _runtimePressurePauseHandle;
   bool _backgroundDrainMode = false;
   AiBackgroundDrainSession? _backgroundDrainSession;
+  Timer? _backgroundDrainDeadlineTimer;
   bool _backgroundRuntimeReleased = false;
   bool _runtimeCooldownRuntimeReleased = false;
   bool _runtimeResourcesPreparedForNextNote = false;
@@ -484,7 +485,8 @@ class AiNoteProcessor {
     _activeWork?.requestNoRequeue();
     final cancelFuture = _activeWork == null
         ? Future<bool>.value(false)
-        : requestActiveInferenceCancel?.call(reason) ?? Future<bool>.value(false);
+        : requestActiveInferenceCancel?.call(reason) ??
+            Future<bool>.value(false);
 
     final queuedWork = _queuedWorkByNoteId.values.toList(growable: false);
     _queuedWorkByNoteId.clear();
@@ -613,7 +615,9 @@ class AiNoteProcessor {
     if (recoveredNoteIds.isEmpty) {
       return;
     }
-    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+    if (_aiModeDisabled ||
+        generation != _aiModeGeneration ||
+        !aiEnabledResolver()) {
       await aiRepository.dismissPendingNoteWorkForDisabledAi(
         forcedNoteIds: recoveredNoteIds.toSet(),
         reason: 'ai_disabled_by_user',
@@ -657,7 +661,9 @@ class AiNoteProcessor {
       ),
     );
     for (final noteId in recoveredNoteIds) {
-      if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+      if (_aiModeDisabled ||
+          generation != _aiModeGeneration ||
+          !aiEnabledResolver()) {
         await aiRepository.dismissPendingNoteWorkForDisabledAi(
           forcedNoteIds: recoveredNoteIds.toSet(),
           reason: 'ai_disabled_by_user',
@@ -743,6 +749,7 @@ class AiNoteProcessor {
     int maxTotalBackgroundNotes = 3,
     Duration maxDuration = _defaultBackgroundDrainMaxDuration,
   }) async {
+    _backgroundDrainDeadlineTimer?.cancel();
     _backgroundDrainMode = true;
     await onBackgroundDrainModeChanged?.call(true, reason);
     final maxTotalNotes = maxTotalBackgroundNotes.clamp(0, 3);
@@ -757,6 +764,11 @@ class AiNoteProcessor {
       startedAt: DateTime.now(),
       maxDuration: maxDuration,
     );
+    _backgroundDrainDeadlineTimer = Timer(maxDuration, () {
+      unawaited(
+        failClosedBackgroundDrain(reason: 'time_budget_elapsed'),
+      );
+    });
     _recordBackgroundDrainSessionContext();
     _backgroundRuntimeReleased = false;
     _emitQueueStatus();
@@ -787,9 +799,75 @@ class AiNoteProcessor {
     _scheduleQueueDrain();
   }
 
+  Future<void> failClosedBackgroundDrain({
+    String reason = 'foreground_service_unavailable',
+  }) async {
+    final normalizedReason = reason.trim().isEmpty
+        ? 'foreground_service_unavailable'
+        : reason.trim();
+    _backgroundDrainDeadlineTimer?.cancel();
+    _backgroundDrainDeadlineTimer = null;
+    final wasBackground = _backgroundDrainMode;
+    _backgroundDrainMode = true;
+    final existingSession = _backgroundDrainSession;
+    if (existingSession == null) {
+      _backgroundDrainSession = AiBackgroundDrainSession(
+        reason: normalizedReason,
+        maxTotalNotes: 0,
+        activeCountedInBudget: _activeNoteId != null,
+        remainingAdditionalStarts: 0,
+        startedAt: DateTime.now(),
+        maxDuration: Duration.zero,
+        stopReason: normalizedReason,
+      );
+    } else {
+      _backgroundDrainSession = existingSession.copyWith(
+        remainingAdditionalStarts: 0,
+        stopReason: normalizedReason,
+      );
+    }
+    _recordBackgroundDrainSessionContext();
+    if (!wasBackground) {
+      await onBackgroundDrainModeChanged?.call(true, normalizedReason);
+    }
+
+    final activeWork = _activeWork;
+    var cancelRequested = false;
+    var cancelFailed = false;
+    if (activeWork != null) {
+      activeWork.requestRequeue(normalizedReason);
+      activeWork.markStage('background_fail_closed');
+      _emitQueueStatus();
+      try {
+        cancelRequested =
+            await requestActiveInferenceCancel?.call(normalizedReason) ?? false;
+      } catch (_) {
+        cancelRequested = false;
+        cancelFailed = true;
+      }
+    }
+    _emitQueueStatus();
+    unawaited(
+      AppDiagnosticsService.instance.logEvent(
+        scope: 'ai.note',
+        event: 'background_drain_failed_closed',
+        data: <String, Object?>{
+          'reason': normalizedReason,
+          'activeNoteId': _activeNoteId,
+          'queueDepth': _queuedNoteOrder.length,
+          'cancelRequested': cancelRequested,
+          'cancelFailed': cancelFailed,
+        },
+      ),
+    );
+    await _maybeReleaseBackgroundRuntimeIfIdle();
+  }
+
   Future<void> resumeForegroundProcessing({
     String reason = 'app_resumed',
   }) async {
+    _backgroundDrainDeadlineTimer?.cancel();
+    _backgroundDrainDeadlineTimer = null;
     final wasBackground = _backgroundDrainMode;
     if (wasBackground) {
       await onBackgroundDrainModeChanged?.call(false, reason);
@@ -821,6 +899,7 @@ class AiNoteProcessor {
   Future<void> handleMemoryPressure({
     String reason = 'System memory pressure detected.',
   }) async {
+    final failClosedBackgroundWork = _backgroundDrainMode;
     if (_backgroundDrainMode && _backgroundDrainSession != null) {
       _backgroundDrainSession = _backgroundDrainSession!.copyWith(
         memoryPressureSeen: true,
@@ -854,6 +933,9 @@ class AiNoteProcessor {
         },
       ),
     );
+    if (failClosedBackgroundWork) {
+      await failClosedBackgroundDrain(reason: 'memory_pressure');
+    }
   }
 
   Future<int> cancelQueuedNoteIds(
@@ -982,7 +1064,9 @@ class AiNoteProcessor {
     final generation = _aiModeGeneration;
     _beginAdmission(noteId);
     try {
-      if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
+      if (_aiModeDisabled ||
+          generation != _aiModeGeneration ||
+          !aiEnabledResolver()) {
         await aiRepository.dismissNoteWorkForDisabledAi(
           noteId: noteId,
           reason: 'ai_disabled_queue_guard',
@@ -999,98 +1083,105 @@ class AiNoteProcessor {
         );
         return;
       }
-    final activeWork = _activeWork;
-    if (activeWork != null && _activeNoteId == noteId) {
-      unawaited(
-        AppDiagnosticsService.instance.logEvent(
-          scope: 'ai.note',
-          event: 'queue_coalesced',
-          data: <String, Object?>{
-            'noteId': noteId,
-            'reason': 'already_processing',
-            'queueDepth': _queuedNoteOrder.length,
-            'activeCount': 1,
-          },
-        ),
-      );
-      if (waitForCompletion) {
-        return activeWork.done;
+      final activeWork = _activeWork;
+      if (activeWork != null && _activeNoteId == noteId) {
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.note',
+            event: 'queue_coalesced',
+            data: <String, Object?>{
+              'noteId': noteId,
+              'reason': 'already_processing',
+              'queueDepth': _queuedNoteOrder.length,
+              'activeCount': 1,
+            },
+          ),
+        );
+        if (waitForCompletion) {
+          return activeWork.done;
+        }
+        return;
       }
-      return;
-    }
-    final existingWork = _queuedWorkByNoteId[noteId];
-    if (existingWork != null) {
+      final existingWork = _queuedWorkByNoteId[noteId];
+      if (existingWork != null) {
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.note',
+            event: 'queue_coalesced',
+            data: <String, Object?>{
+              'noteId': noteId,
+              'reason': 'already_queued',
+              'queueDepth': _queuedNoteOrder.length,
+              'activeCount': _activeNoteId == null ? 0 : 1,
+            },
+          ),
+        );
+        if (waitForCompletion) {
+          return existingWork.done;
+        }
+        return;
+      }
+
+      final activeModelFileName = await activeModelFileNameResolver();
+      if (_aiModeDisabled ||
+          generation != _aiModeGeneration ||
+          !aiEnabledResolver()) {
+        await aiRepository.dismissNoteWorkForDisabledAi(
+          noteId: noteId,
+          reason: 'ai_disabled_queue_guard',
+        );
+        return;
+      }
+      final queued = await _queueNoteJob(
+        noteId,
+        modelFileName: activeModelFileName,
+      );
+      if (queued == null) {
+        unawaited(
+          AppDiagnosticsService.instance.logEvent(
+            scope: 'ai.note',
+            event: 'queue_skipped',
+            data: <String, Object?>{
+              'noteId': noteId,
+              'reason': 'note_not_found'
+            },
+          ),
+        );
+        return;
+      }
+      if (_aiModeDisabled ||
+          generation != _aiModeGeneration ||
+          !aiEnabledResolver()) {
+        await aiRepository.dismissNoteWorkForDisabledAi(
+          noteId: noteId,
+          reason: 'ai_disabled_queue_guard',
+        );
+        return;
+      }
+
       unawaited(
         AppDiagnosticsService.instance.logEvent(
           scope: 'ai.note',
-          event: 'queue_coalesced',
+          event: 'queued',
           data: <String, Object?>{
-            'noteId': noteId,
-            'reason': 'already_queued',
+            'noteId': queued.note.id,
+            'jobId': queued.jobId,
+            'modelFileName': activeModelFileName,
+            'modelDisplayName': _resolveModelDisplayName(activeModelFileName),
+            'noteRevision': queued.note.aiRevision,
+            'titleChars': queued.note.title.length,
+            'originalTextChars': queued.note.originalText.length,
             'queueDepth': _queuedNoteOrder.length,
             'activeCount': _activeNoteId == null ? 0 : 1,
           },
         ),
       );
+
+      final work = _QueuedNoteWork(queued);
+      await _enqueueQueuedWork(work);
       if (waitForCompletion) {
-        return existingWork.done;
+        return work.done;
       }
-      return;
-    }
-
-    final activeModelFileName = await activeModelFileNameResolver();
-    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
-      await aiRepository.dismissNoteWorkForDisabledAi(
-        noteId: noteId,
-        reason: 'ai_disabled_queue_guard',
-      );
-      return;
-    }
-    final queued = await _queueNoteJob(
-      noteId,
-      modelFileName: activeModelFileName,
-    );
-    if (queued == null) {
-      unawaited(
-        AppDiagnosticsService.instance.logEvent(
-          scope: 'ai.note',
-          event: 'queue_skipped',
-          data: <String, Object?>{'noteId': noteId, 'reason': 'note_not_found'},
-        ),
-      );
-      return;
-    }
-    if (_aiModeDisabled || generation != _aiModeGeneration || !aiEnabledResolver()) {
-      await aiRepository.dismissNoteWorkForDisabledAi(
-        noteId: noteId,
-        reason: 'ai_disabled_queue_guard',
-      );
-      return;
-    }
-
-    unawaited(
-      AppDiagnosticsService.instance.logEvent(
-        scope: 'ai.note',
-        event: 'queued',
-        data: <String, Object?>{
-          'noteId': queued.note.id,
-          'jobId': queued.jobId,
-          'modelFileName': activeModelFileName,
-          'modelDisplayName': _resolveModelDisplayName(activeModelFileName),
-          'noteRevision': queued.note.aiRevision,
-          'titleChars': queued.note.title.length,
-          'originalTextChars': queued.note.originalText.length,
-          'queueDepth': _queuedNoteOrder.length,
-          'activeCount': _activeNoteId == null ? 0 : 1,
-        },
-      ),
-    );
-
-    final work = _QueuedNoteWork(queued);
-    await _enqueueQueuedWork(work);
-    if (waitForCompletion) {
-      return work.done;
-    }
     } finally {
       _endAdmission(noteId);
     }
@@ -2470,13 +2561,13 @@ class AiNoteProcessor {
     }
 
     work.markStage('persisting_partial', attempt: attempt);
-      _emitQueueStatus();
-      final persistPartialWatch = Stopwatch()..start();
-      await aiRepository.persistIntermediateRefinement(
-        jobId: queued.jobId,
-        noteId: queued.note.id,
-        expectedRevision: queued.note.aiRevision,
-        resolvedTitle: resolvedRefinedTitle,
+    _emitQueueStatus();
+    final persistPartialWatch = Stopwatch()..start();
+    await aiRepository.persistIntermediateRefinement(
+      jobId: queued.jobId,
+      noteId: queued.note.id,
+      expectedRevision: queued.note.aiRevision,
+      resolvedTitle: resolvedRefinedTitle,
       result: normalizedRefineResult,
     );
     final persistPartialMs = persistPartialWatch.elapsedMilliseconds;

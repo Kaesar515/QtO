@@ -11,6 +11,7 @@ import 'package:mind_flow/ai/ai_process_result.dart';
 import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_control.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/application/ai_suggestion_executor.dart';
 import 'package:mind_flow/ai/application/ai_thermal_guard.dart';
 import 'package:mind_flow/ai/application/ai_chat_action_service.dart';
 import 'package:mind_flow/ai/application/ai_chat_service.dart';
@@ -28,10 +29,13 @@ import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/routines_repository.dart';
+import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_performance_diagnostics_flag.dart';
 import 'package:mind_flow/l10n/app_localizations.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
+import 'package:mind_flow/platform/calendar_handoff_service.dart';
 import 'package:mind_flow/ui/components/app_icon_action_button.dart';
 import 'package:mind_flow/ui/screens/inbox_screen.dart';
 import 'package:mind_flow/ui/screens/inbox_screen_performance_probe.dart';
@@ -66,8 +70,7 @@ class _NoopChatInference implements ChatInference {
 class _BusyChatService extends AiChatService {
   _BusyChatService({
     required AiChatRepository repository,
-  })
-      : super(
+  }) : super(
           repository: repository,
           orchestrator: _NoopChatInference(),
           actionHandler: _NoopChatActionHandlerForInboxTest(),
@@ -134,6 +137,34 @@ class _NoopNoteInference implements NoteInference {
     Duration? cancelDrainTimeout,
   }) async {
     return AiProcessResult.success(refinedText: text);
+  }
+}
+
+class _ControllableSuggestionExecutor extends AiSuggestionExecutor {
+  _ControllableSuggestionExecutor(
+    AppDatabase db, {
+    required this.completer,
+  }) : super(
+          aiRepository: AiRepository(db),
+          tasksRepository: TasksRepository(db),
+          routinesRepository: RoutinesRepository(db),
+          notesRepository: NotesRepository(db),
+          calendarHandoffService: const CalendarHandoffService(),
+        );
+
+  final Completer<void> completer;
+  int applyCalls = 0;
+
+  @override
+  Future<SuggestionExecutionResult> applySuggestion(
+    AiSuggestionEntry suggestion,
+  ) async {
+    applyCalls += 1;
+    await completer.future;
+    return const SuggestionExecutionResult(
+      applied: true,
+      message: 'Applied.',
+    );
   }
 }
 
@@ -764,7 +795,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('inbox hides runtime control while AI is loading without actions', (
+  testWidgets('inbox hides runtime control while AI is loading without actions',
+      (
     tester,
   ) async {
     final container = ProviderContainer(
@@ -1044,6 +1076,69 @@ void main() {
     await cleanup();
   });
 
+  testWidgets('pending suggestion disables both actions while applying', (
+    tester,
+  ) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final completer = Completer<void>();
+    final executor = _ControllableSuggestionExecutor(
+      db,
+      completer: completer,
+    );
+    final note = _testNote(
+      id: 44,
+      title: 'Meeting reminder',
+      originalText: 'Call Diana tomorrow.',
+      aiStatus: AiNoteStatus.succeeded,
+    );
+    final suggestion = _testSuggestion(
+      id: 441,
+      sourceNoteId: note.id,
+      title: 'Call Diana tomorrow',
+    );
+    final container = ProviderContainer(
+      overrides: [
+        chatInferenceProvider.overrideWithValue(_NoopChatInference()),
+        aiSuggestionExecutorProvider.overrideWithValue(executor),
+        ..._inboxContentOverrides(notes: [note], suggestions: [suggestion]),
+        ..._aiStatusOverrides(),
+      ],
+    );
+    final cleanup = _registerWidgetCleanup(tester, container, db: db);
+    final confirmFinder = find.byKey(
+      const ValueKey('inbox-suggestion-confirm-441'),
+    );
+    final rejectFinder = find.byKey(
+      const ValueKey('inbox-suggestion-reject-441'),
+    );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: InboxScreen()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(confirmFinder);
+    await tester.pump();
+
+    expect(executor.applyCalls, 1);
+    expect(tester.widget<FilledButton>(confirmFinder).onPressed, isNull);
+    expect(tester.widget<IconButton>(rejectFinder).onPressed, isNull);
+
+    await tester.tap(confirmFinder);
+    await tester.pump();
+    expect(executor.applyCalls, 1);
+
+    completer.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(executor.applyCalls, 1);
+
+    await cleanup();
+  });
+
   testWidgets('pending suggestions render separate headers and row cards', (
     tester,
   ) async {
@@ -1104,7 +1199,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('pending suggestions localize chips and keep delete left of confirm',
+  testWidgets(
+      'pending suggestions localize chips and keep delete left of confirm',
       (tester) async {
     final note = _testNote(
       id: 5,
@@ -1327,8 +1423,8 @@ void main() {
             String? readOnlyMessage,
           }) =>
               Text(
-                readOnly ? 'read-only:$conversationId' : 'normal:$conversationId',
-              ),
+            readOnly ? 'read-only:$conversationId' : 'normal:$conversationId',
+          ),
         ),
         appDiagnosticsServiceProvider.overrideWithValue(
           _NoopDiagnosticsService(),
@@ -1609,7 +1705,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('inbox shows AI inactive and a load reminder when runtime is unloaded with queued work',
+  testWidgets(
+      'inbox shows AI inactive and a load reminder when runtime is unloaded with queued work',
       (tester) async {
     const queuedStatus = AiNoteQueueStatus(
       queuedCount: 2,
@@ -1668,7 +1765,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('inbox keeps unload action visible during hot cooling when AI is loaded',
+  testWidgets(
+      'inbox keeps unload action visible during hot cooling when AI is loaded',
       (tester) async {
     final container = ProviderContainer(
       overrides: [
@@ -1834,6 +1932,7 @@ void main() {
     expect(find.text('Show thinking'), findsNothing);
     expect(find.text('Hide thinking'), findsNothing);
     expect(find.byKey(const ValueKey('ai-chat-action-copy')), findsWidgets);
+    expect(find.byKey(const ValueKey('ai-chat-action-report')), findsOneWidget);
     expect(saveNoteFinder, findsOneWidget);
     expect(
       find.byKey(const ValueKey('ai-chat-action-add-to-note')),
@@ -2122,9 +2221,8 @@ void main() {
       return _testChatMessage(
         id: index + 1,
         conversationId: conversationId,
-        role: index.isEven
-            ? AiChatMessageRole.user
-            : AiChatMessageRole.assistant,
+        role:
+            index.isEven ? AiChatMessageRole.user : AiChatMessageRole.assistant,
         text: 'Previous chat item ${index + 1}\nSecond line for height.',
       );
     });
@@ -2329,7 +2427,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('chat clears an accepted draft immediately and ignores a second send while in flight',
+  testWidgets(
+      'chat clears an accepted draft immediately and ignores a second send while in flight',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     const conversationId = 82;
@@ -2425,7 +2524,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    final padding = tester.widget<AnimatedPadding>(find.byType(AnimatedPadding));
+    final padding =
+        tester.widget<AnimatedPadding>(find.byType(AnimatedPadding));
     expect(padding.duration, const Duration(milliseconds: 70));
 
     await cleanup();
@@ -2486,7 +2586,8 @@ void main() {
     await cleanup();
   });
 
-  testWidgets('chat shows chat-specific unload guidance when note work is queued',
+  testWidgets(
+      'chat shows chat-specific unload guidance when note work is queued',
       (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     const conversationId = 84;
@@ -2535,7 +2636,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(
-      find.text('Background AI notes are waiting. Chat can still load AI when you send.'),
+      find.text(
+          'Background AI notes are waiting. Chat can still load AI when you send.'),
       findsOneWidget,
     );
     expect(find.text('Load AI to continue pending work.'), findsNothing);

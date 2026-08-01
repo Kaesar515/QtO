@@ -77,7 +77,7 @@ void main() {
     });
 
     test('caps refine-pass action clauses to bounded count and length', () {
-      final longClause = 'a' * 220;
+      final longClause = List<String>.filled(220, 'a').join();
       final result = AiProcessResult.fromRawResponse(
         '''
 {
@@ -136,7 +136,8 @@ void main() {
       expect(result.suggestions.last.repeatPattern, 'every evening');
     });
 
-    test('generic parser rejects suggestions-only action extraction output', () {
+    test('generic parser rejects suggestions-only action extraction output',
+        () {
       final result = AiProcessResult.fromRawResponse(
         '''
 {
@@ -220,7 +221,8 @@ void main() {
       expect(result.suggestions.single.extractedText, contains('10:00'));
     });
 
-    test('keeps salvaged compact suggestions from truncated extraction output', () {
+    test('keeps salvaged compact suggestions from truncated extraction output',
+        () {
       final result = AiProcessResult.fromActionExtractionResponse(
         '{"suggestions":[{"kind":"task","title":"Call Diana","confidence":0.74}',
       );

@@ -419,14 +419,14 @@ class AiChatActionService implements ChatActionHandler {
           isAllDay: payload.isAllDay,
         );
         return AiChatActionResult(
-          message: handoff.completed
+          message: handoff.editorOpened
               ? 'Calendar handoff opened for ${suggestion.title}.'
               : 'I prepared the event details, but the calendar handoff did not complete.',
-          status: handoff.completed
+          status: handoff.editorOpened
               ? AiChatActionStatus.executed
               : AiChatActionStatus.rejected,
           actionKind: kind.value,
-          appliedCount: handoff.completed ? 1 : 0,
+          appliedCount: handoff.editorOpened ? 1 : 0,
         );
       case AiSuggestionKind.label:
         return const AiChatActionResult(

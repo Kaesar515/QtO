@@ -114,6 +114,8 @@ const aiOptionalModelDefinitions = <AiManagedModelDefinition>[
     defaultActive: false,
     installSource: AiModelInstallSource.appManagedDownload,
     expectedSizeBytes: 584417280,
+    checksum:
+        'sha256:1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be',
     artifactAssetByBackend: <AiBackendType, String?>{
       AiBackendType.llamaCpu: null,
       AiBackendType.llamaVulkan: null,

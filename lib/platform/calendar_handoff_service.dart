@@ -8,22 +8,35 @@ final calendarHandoffServiceProvider = Provider<CalendarHandoffService>((ref) {
 });
 
 class CalendarHandoffResult {
-  final bool completed;
+  final bool editorOpened;
+  final bool saveVerified;
   final String? externalRef;
   final String? reason;
 
   const CalendarHandoffResult({
-    required this.completed,
+    bool? editorOpened,
+    bool? completed,
+    this.saveVerified = false,
     this.externalRef,
     this.reason,
-  });
+  }) : editorOpened = editorOpened ?? completed ?? false;
+
+  @Deprecated('Use editorOpened; Android cannot verify an external save.')
+  bool get completed => editorOpened;
 }
 
 class CalendarHandoffService {
-  static const MethodChannel _channel =
+  static const MethodChannel _defaultChannel =
       MethodChannel('mindflow/calendar_handoff');
 
-  const CalendarHandoffService();
+  const CalendarHandoffService({
+    MethodChannel channel = _defaultChannel,
+    bool? supportsPlatformOverride,
+  })  : _channel = channel,
+        _supportsPlatformOverride = supportsPlatformOverride;
+
+  final MethodChannel _channel;
+  final bool? _supportsPlatformOverride;
 
   Future<CalendarHandoffResult> openCreateEvent({
     required String title,
@@ -32,7 +45,8 @@ class CalendarHandoffService {
     DateTime? endAt,
     bool isAllDay = false,
   }) async {
-    if (!(Platform.isAndroid || Platform.isIOS)) {
+    if (!(_supportsPlatformOverride ??
+        (Platform.isAndroid || Platform.isIOS))) {
       return const CalendarHandoffResult(
         completed: false,
         reason: 'unsupported_platform',
@@ -51,7 +65,9 @@ class CalendarHandoffService {
       final result = await _channel.invokeMapMethod<String, dynamic>(
           'openCreateEvent', payload);
       return CalendarHandoffResult(
-        completed: result?['completed'] == true,
+        editorOpened:
+            result?['editorOpened'] == true || result?['completed'] == true,
+        saveVerified: result?['saveVerified'] == true,
         externalRef: result?['externalRef']?.toString(),
         reason: result?['reason']?.toString(),
       );

@@ -2,6 +2,7 @@ param (
     [string]$ABI = "arm64-v8a",
     [switch]$Incremental,
     [switch]$EnableLiteRtLm,
+    [switch]$BuildLiteRtLmCoreOnly,
     [switch]$DisableHexagon,
     [string]$LiteRtLmRoot = "",
     [string]$NativeBuildStamp = "",
@@ -555,6 +556,22 @@ function Repair-LiteRtLmCargoAndroidToolchainBindings {
         "AR_${AndroidTriple}=$ArPath"
     )
 
+    if ($updatedContent -notmatch "CC_${androidTriplePattern}=") {
+        $underscoreTriple = $AndroidTriple.Replace('-', '_')
+        $cargoToolchainEnvironment = @(
+            "CC_${AndroidTriple}=$CcWrapper",
+            "CC_${underscoreTriple}=$CcWrapper",
+            "CXX_${AndroidTriple}=$CxxWrapper",
+            "CXX_${underscoreTriple}=$CxxWrapper",
+            "AR_${AndroidTriple}=$ArPath",
+            "AR_${underscoreTriple}=$ArPath"
+        ) -join " "
+        $updatedContent = $updatedContent.Replace(
+            "cmake.exe -E env $cargoEnvName=",
+            "cmake.exe -E env $cargoToolchainEnvironment $cargoEnvName="
+        )
+    }
+
     Set-Content -Path $buildNinjaPath -Value $updatedContent -NoNewline
 }
 
@@ -684,7 +701,678 @@ function Sync-LiteRtLmGeneratedRuntimeSources {
         }
 
         Copy-Item -Path $sourcePath -Destination $destinationPath -Force
+
+        # Corrosion/cxxbridge emits stable .h names for these Rust bridges,
+        # while the v0.11.0 C++ sources still reference Bazel-style .rs.h
+        # aliases. Point the generated mirrors at the headers that exist.
+        $generatedContent = Get-Content -Path $destinationPath -Raw
+        $generatedContent = $generatedContent.Replace(
+            'runtime/components/rust/minijinja_template.rs.h',
+            'runtime/components/rust/minijinja_template.h'
+        )
+        $generatedContent = $generatedContent.Replace(
+            'runtime/components/tool_use/rust/parsers.rs.h',
+            'runtime/components/tool_use/rust/parsers.h'
+        )
+        Set-Content -Path $destinationPath -Value $generatedContent -NoNewline
     }
+}
+
+function Ensure-LiteRtLmSharedCApiTarget {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $cApiCmakePath = Join-Path $SourceRoot "c\CMakeLists.txt"
+    if (-not (Test-Path $cApiCmakePath)) {
+        throw "LiteRT-LM C API CMake file was not found: $cApiCmakePath"
+    }
+
+    $originalContent = Get-Content -Path $cApiCmakePath -Raw
+
+    $sharedTarget = @'
+
+# MindFlow Android packaging target. Upstream v0.11.0 exposes only the static
+# C engine, while the app loads a stable shared C ABI with dlopen().
+add_litertlm_library(c_engine_shared SHARED
+  engine.cc
+)
+add_library(LiteRTLM::C::EngineShared ALIAS c_engine_shared)
+set_target_properties(c_engine_shared PROPERTIES OUTPUT_NAME "litert_lm_c_api")
+
+target_include_directories(c_engine_shared
+  PRIVATE
+    ${LITERTLM_INCLUDE_PATHS}
+    ${LITERT_INCLUDE_PATHS}
+    ${THIRD_PARTY_DIR}/json/include
+)
+
+target_link_libraries(c_engine_shared
+  PUBLIC
+    LITERTLM_DEPS
+
+    LiteRTLM::Runtime::Conversation
+    LiteRTLM::Runtime::Conversation::IoTypes
+    LiteRTLM::Runtime::Core::EngineImpl
+    LiteRTLM::Runtime::Engine::Interface
+    LiteRTLM::Runtime::Engine::Settings
+    LiteRTLM::Runtime::Engine::IoTypes
+    LiteRTLM::Runtime::Executor::ExecutorSettingsBase
+)
+
+if(ANDROID)
+  target_link_options(c_engine_shared PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
+  )
+endif()
+'@
+
+    if ($originalContent -notmatch "add_litertlm_library\(c_engine_shared\s+SHARED") {
+        Set-Content -Path $cApiCmakePath -Value ($originalContent.TrimEnd() + $sharedTarget + "`r`n") -NoNewline
+    }
+
+    $runtimeCmakePath = Join-Path $SourceRoot "cmake\packages\litert_lm\CMakeLists.txt"
+    if (-not (Test-Path $runtimeCmakePath)) {
+        throw "LiteRT-LM runtime CMake file was not found: $runtimeCmakePath"
+    }
+    $runtimeContent = Get-Content -Path $runtimeCmakePath -Raw
+    if ($runtimeContent -notmatch 'MindFlow shared C API aggregate link') {
+        $sharedAggregateLink = @'
+
+# MindFlow shared C API aggregate link. The upstream static component targets
+# use compile-time shims; final binaries must link the complete ODML and core
+# archive payloads as one rescan group, matching litert_lm_main.
+if(TARGET c_engine_shared)
+  target_link_libraries(c_engine_shared
+    PUBLIC
+      ${_LITERTLM_LINK_MULTIDEF}
+      ${_LITERTLM_LINK_GROUP_START}
+      ${_LITERTLM_LINK_WHOLE_START}
+      ${_LITERTLM_ODML_EXPANDED_LIST}
+      ${_LITERTLM_LINK_WHOLE_END}
+      ${_LITERTLM_CORE_EXPANDED_LIST}
+      libpng_lib
+      kissfft_lib
+      miniaudio_lib
+      minizip_lib
+      minja_lib
+      zlib_lib
+      antlr_lib
+      LiteRTLM::nlohmann_json::nlohmann_json
+      opencl_headers_lib
+      ${_LITERTLM_SYSLIBS}
+      ${_LITERTLM_LINK_GROUP_END}
+  )
+endif()
+'@
+        Set-Content -Path $runtimeCmakePath -Value ($runtimeContent.TrimEnd() + $sharedAggregateLink + "`r`n") -NoNewline
+    }
+}
+
+function Ensure-LiteRtLmConstrainedDecodingDependencyTarget {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $constrainedDecodingCmakePath = Join-Path $SourceRoot "runtime\components\constrained_decoding\CMakeLists.txt"
+    if (-not (Test-Path $constrainedDecodingCmakePath)) {
+        throw "LiteRT-LM constrained-decoding CMake file was not found: $constrainedDecodingCmakePath"
+    }
+
+    $originalContent = Get-Content -Path $constrainedDecodingCmakePath -Raw
+    $correctedContent = $originalContent.Replace(
+        "    LITERTLM_DEP`r`n",
+        "    LITERTLM_DEPS`r`n"
+    ).Replace(
+        "    LITERTLM_DEP`n",
+        "    LITERTLM_DEPS`n"
+    )
+    if ($correctedContent -eq $originalContent -and
+        $originalContent -notmatch '(?m)^\s+LITERTLM_DEPS\s*$') {
+        throw "LiteRT-LM constrained-decoding dependency target was not found in $constrainedDecodingCmakePath"
+    }
+    if ($correctedContent -ne $originalContent) {
+        Set-Content -Path $constrainedDecodingCmakePath -Value $correctedContent -NoNewline
+    }
+}
+
+function Ensure-LiteRtLmCompleteRuntimeTargets {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $loggingCmakePath = Join-Path $SourceRoot "runtime\util\CMakeLists.txt"
+    $loggingContent = Get-Content -Path $loggingCmakePath -Raw
+    if ($loggingContent -notmatch 'add_litertlm_library\(runtime_util_logging STATIC\s+logging\.cc') {
+        $loggingContent = $loggingContent.Replace(
+            'add_litertlm_library(runtime_util_logging INTERFACE)',
+            "add_litertlm_library(runtime_util_logging STATIC`r`n  logging.cc`r`n)"
+        ).Replace(
+            "target_include_directories(runtime_util_logging`r`n  INTERFACE",
+            "target_include_directories(runtime_util_logging`r`n  PUBLIC"
+        ).Replace(
+            "target_link_libraries(runtime_util_logging`r`n  INTERFACE",
+            "target_link_libraries(runtime_util_logging`r`n  PUBLIC"
+        )
+        if ($loggingContent -notmatch 'add_litertlm_library\(runtime_util_logging STATIC\s+logging\.cc') {
+            throw "LiteRT-LM logging target could not be made concrete in $loggingCmakePath"
+        }
+        Set-Content -Path $loggingCmakePath -Value $loggingContent -NoNewline
+    }
+
+    $runtimeTargets = @(
+        @{
+            Path = Join-Path $SourceRoot "runtime\components\preprocessor\CMakeLists.txt"
+            Marker = 'runtime_components_preprocessor_image_preprocessor_utils STATIC'
+            Content = @'
+
+# MindFlow final-binary closure: source present in v0.11.0 but omitted from CMake.
+add_litertlm_library(runtime_components_preprocessor_image_preprocessor_utils STATIC
+  image_preprocessor_utils.cc
+)
+target_include_directories(runtime_components_preprocessor_image_preprocessor_utils
+  PUBLIC ${LITERTLM_INCLUDE_PATHS} ${GENERATED_SRC_DIR}
+)
+target_link_libraries(runtime_components_preprocessor_image_preprocessor_utils PUBLIC LITERTLM_DEPS)
+'@
+        },
+        @{
+            Path = Join-Path $SourceRoot "runtime\conversation\CMakeLists.txt"
+            Marker = 'runtime_conversation_channel_util STATIC'
+            Content = @'
+
+# MindFlow final-binary closure: source present in v0.11.0 but omitted from CMake.
+add_litertlm_library(runtime_conversation_channel_util STATIC
+  channel_util.cc
+)
+target_include_directories(runtime_conversation_channel_util
+  PUBLIC ${PKG_ROOT} ${LITERTLM_INCLUDE_PATHS}
+)
+target_link_libraries(runtime_conversation_channel_util PUBLIC LITERTLM_DEPS)
+'@
+        },
+        @{
+            Path = Join-Path $SourceRoot "runtime\conversation\model_data_processor\CMakeLists.txt"
+            Marker = 'runtime_conversation_model_data_processor_gemma4_data_processor STATIC'
+            Content = @'
+
+# MindFlow final-binary closure: sources present in v0.11.0 but omitted from CMake.
+add_litertlm_library(runtime_conversation_model_data_processor_gemma4_data_processor STATIC
+  gemma4_data_processor.cc
+)
+target_include_directories(runtime_conversation_model_data_processor_gemma4_data_processor
+  PUBLIC ${GENERATED_SRC_DIR} ${LITERTLM_INCLUDE_PATHS}
+)
+target_link_libraries(runtime_conversation_model_data_processor_gemma4_data_processor PUBLIC LITERTLM_DEPS)
+
+add_litertlm_library(runtime_conversation_model_data_processor_fastvlm_data_processor STATIC
+  fastvlm_data_processor.cc
+)
+target_include_directories(runtime_conversation_model_data_processor_fastvlm_data_processor
+  PUBLIC ${GENERATED_SRC_DIR} ${LITERTLM_INCLUDE_PATHS}
+)
+target_link_libraries(runtime_conversation_model_data_processor_fastvlm_data_processor PUBLIC LITERTLM_DEPS)
+'@
+        }
+    )
+
+    foreach ($runtimeTarget in $runtimeTargets) {
+        if (-not (Test-Path $runtimeTarget.Path)) {
+            throw "LiteRT-LM runtime CMake file was not found: $($runtimeTarget.Path)"
+        }
+        $content = Get-Content -Path $runtimeTarget.Path -Raw
+        if (-not $content.Contains($runtimeTarget.Marker)) {
+            Set-Content -Path $runtimeTarget.Path -Value ($content.TrimEnd() + $runtimeTarget.Content + "`r`n") -NoNewline
+        }
+    }
+}
+
+function Ensure-LiteRtLmTokenizersUsesParentGenerator {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $tokenizersCmakePath = Join-Path $SourceRoot "cmake\packages\tokenizers\tokenizers.cmake"
+    if (-not (Test-Path $tokenizersCmakePath)) {
+        throw "LiteRT-LM tokenizers CMake file was not found: $tokenizersCmakePath"
+    }
+
+    $originalContent = Get-Content -Path $tokenizersCmakePath -Raw
+    if ($originalContent -match [regex]::Escape('-G "${CMAKE_GENERATOR}"')) {
+        return
+    }
+
+    $configureCommand = '${CMAKE_COMMAND} -S <SOURCE_DIR> -B <BINARY_DIR>'
+    $replacement = @'
+${CMAKE_COMMAND} -S <SOURCE_DIR> -B <BINARY_DIR>
+        -G "${CMAKE_GENERATOR}"
+        -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+'@.TrimEnd()
+    if (-not $originalContent.Contains($configureCommand)) {
+        throw "LiteRT-LM tokenizers configure command was not found in $tokenizersCmakePath"
+    }
+
+    $patchedContent = $originalContent.Replace($configureCommand, $replacement)
+    $externalProjectEnd = @'
+        "-DCMAKE_PREFIX_PATH=${ABSL_INSTALL_PREFIX};${PROTO_INSTALL_PREFIX};${SENTENCE_INSTALL_PREFIX}"
+  )
+'@
+    $externalProjectReplacement = @'
+        "-DCMAKE_PREFIX_PATH=${ABSL_INSTALL_PREFIX};${PROTO_INSTALL_PREFIX};${SENTENCE_INSTALL_PREFIX}"
+    BUILD_COMMAND
+      ${CMAKE_COMMAND} --build <BINARY_DIR> --config ${CMAKE_BUILD_TYPE}
+    INSTALL_COMMAND
+      ${CMAKE_COMMAND} --install <BINARY_DIR> --config ${CMAKE_BUILD_TYPE}
+  )
+'@
+    if (-not $patchedContent.Contains($externalProjectEnd)) {
+        throw "LiteRT-LM tokenizers ExternalProject end was not found in $tokenizersCmakePath"
+    }
+    $patchedContent = $patchedContent.Replace($externalProjectEnd, $externalProjectReplacement)
+
+    Set-Content -Path $tokenizersCmakePath -Value $patchedContent -NoNewline
+}
+
+function Remove-LiteRtLmMismatchedTokenizersBuildCache {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildDir
+    )
+
+    $tokenizersBuildDir = Join-Path $BuildDir "external\tokenizers-cpp\src\tokenizers-cpp_external-build"
+    $cachePath = Join-Path $tokenizersBuildDir "CMakeCache.txt"
+    if (-not (Test-Path $cachePath)) {
+        return
+    }
+
+    $cacheContent = Get-Content -Path $cachePath -Raw
+    if ($cacheContent -notmatch '(?m)^CMAKE_GENERATOR:INTERNAL=Ninja\s*$') {
+        Write-Host "Removing tokenizers-cpp cache created with a non-Ninja generator..."
+        Remove-DirectoryRobustly -Path $tokenizersBuildDir
+    }
+}
+
+function Ensure-LiteRtLmTfliteUsesUpstreamProfilingProtos {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $tfliteShimsPath = Join-Path $SourceRoot "cmake\packages\tflite\tflite_shims.cmake"
+    if (-not (Test-Path $tfliteShimsPath)) {
+        throw "LiteRT-LM TFLite shims file was not found: $tfliteShimsPath"
+    }
+
+    $originalContent = Get-Content -Path $tfliteShimsPath -Raw
+    if ($originalContent -notmatch 'generate_protobuf\(tflite_profiling') {
+        return
+    }
+
+    $protoGenerationBlock = @'
+set(LITERTLM_PROTO_FILES
+    "${TFLITE_SRC_DIR}/profiling/proto/profiling_info.proto"
+    "${TFLITE_SRC_DIR}/profiling/proto/model_runtime_info.proto"
+)
+
+add_library(tflite_profiling STATIC ${PROFILING_SRCS})
+generate_protobuf(tflite_profiling ${TENSORFLOW_SOURCE_DIR})
+'@
+    $upstreamProtoBlock = @'
+add_library(tflite_profiling STATIC ${PROFILING_SRCS})
+'@
+    if (-not $originalContent.Contains($protoGenerationBlock)) {
+        throw "LiteRT-LM duplicate TFLite profiling proto block was not found in $tfliteShimsPath"
+    }
+    $patchedContent = $originalContent.Replace($protoGenerationBlock, $upstreamProtoBlock)
+    $patchedContent = $patchedContent.Replace(
+        'target_link_libraries(tflite_profiling PRIVATE',
+        "target_link_libraries(tflite_profiling PRIVATE`r`n    profiling_info_proto`r`n    model_runtime_info_proto"
+    )
+    Set-Content -Path $tfliteShimsPath -Value $patchedContent -NoNewline
+}
+
+function Ensure-LiteRtLmUsesExistingWindowsHostFlatc {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $litertPackagePath = Join-Path $SourceRoot "cmake\packages\litert\litert.cmake"
+    $litertPatcherPath = Join-Path $SourceRoot "cmake\packages\litert\litert_patcher.cmake"
+    if (-not (Test-Path $litertPackagePath)) {
+        throw "LiteRT package CMake file was not found: $litertPackagePath"
+    }
+    if (-not (Test-Path $litertPatcherPath)) {
+        throw "LiteRT patcher CMake file was not found: $litertPatcherPath"
+    }
+
+    $packageContent = Get-Content -Path $litertPackagePath -Raw
+    if ($packageContent -notmatch [regex]::Escape('-DTFLITE_HOST_TOOLS_DIR=${LITERTLM_HOST_FLATC_BIN_DIR}')) {
+        $flatcArgument = '    -DFLATBUFFERS_FLATC_EXECUTABLE=${FLATC_EXECUTABLE}'
+        $hostToolsArguments = @'
+    -DTFLITE_HOST_TOOLS_DIR=${LITERTLM_HOST_FLATC_BIN_DIR}
+    -DFLATBUFFERS_FLATC_EXECUTABLE=${FLATC_EXECUTABLE}
+'@.TrimEnd()
+        if (-not $packageContent.Contains($flatcArgument)) {
+            throw "LiteRT flatc CMake argument was not found in $litertPackagePath"
+        }
+        $packageContent = $packageContent.Replace($flatcArgument, $hostToolsArguments)
+        Set-Content -Path $litertPackagePath -Value $packageContent -NoNewline
+    }
+
+    $patcherContent = Get-Content -Path $litertPatcherPath -Raw
+    if ($patcherContent -notmatch 'MindFlow: reuse the supplied Windows host flatc') {
+        $windowsFlatcPatch = @'
+
+# MindFlow: reuse the supplied Windows host flatc instead of asking LiteRT to
+# configure a nested Visual Studio host build during Android cross-compilation.
+patch_file_content("${LITERT_SRC_DIR}/core/model/CMakeLists.txt"
+    [=[if(TFLITE_HOST_TOOLS_DIR AND EXISTS "${TFLITE_HOST_TOOLS_DIR}/flatc")
+  set(FLATC_EXECUTABLE "${TFLITE_HOST_TOOLS_DIR}/flatc")]=]
+    [=[if(TFLITE_HOST_TOOLS_DIR AND EXISTS "${TFLITE_HOST_TOOLS_DIR}/flatc.exe")
+  set(FLATC_EXECUTABLE "${TFLITE_HOST_TOOLS_DIR}/flatc.exe")
+elseif(TFLITE_HOST_TOOLS_DIR AND EXISTS "${TFLITE_HOST_TOOLS_DIR}/flatc")
+  set(FLATC_EXECUTABLE "${TFLITE_HOST_TOOLS_DIR}/flatc")]=]
+    FALSE
+)
+'@
+        Set-Content -Path $litertPatcherPath -Value ($patcherContent.TrimEnd() + $windowsFlatcPatch + "`r`n") -NoNewline
+    }
+}
+
+function Ensure-LiteRtLmAndroidNdkPropagation {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $toolchainPath = Join-Path $SourceRoot "cmake\toolchains\litertlm_android.toolchain.cmake"
+    if (-not (Test-Path $toolchainPath)) {
+        throw "LiteRT-LM Android toolchain file was not found: $toolchainPath"
+    }
+
+    $toolchainContent = Get-Content -Path $toolchainPath -Raw
+    $legacyNdkBlock = @'
+if(NOT DEFINED CMAKE_ANDROID_NDK)
+    set(CMAKE_ANDROID_NDK "${_LITERTLM_NDK_ROOT}" CACHE PATH "Path to the Android NDK (Native)")
+endif()
+'@
+    $propagatedNdkBlock = @'
+if(NOT DEFINED CMAKE_ANDROID_NDK OR CMAKE_ANDROID_NDK STREQUAL "")
+    set(CMAKE_ANDROID_NDK "${ANDROID_NDK_ROOT}" CACHE PATH "Path to the Android NDK (Native)" FORCE)
+endif()
+'@
+    if ($toolchainContent.Contains($legacyNdkBlock)) {
+        $toolchainContent = $toolchainContent.Replace($legacyNdkBlock, $propagatedNdkBlock)
+    } elseif ($toolchainContent -notmatch 'CMAKE_ANDROID_NDK OR CMAKE_ANDROID_NDK STREQUAL') {
+        throw "LiteRT-LM Android NDK propagation block was not found in $toolchainPath"
+    }
+
+    if ($toolchainContent -notmatch 'MindFlow: preserve the NDK root across nested try_compile') {
+        $ndkEnvironmentFallback = @'
+# MindFlow: preserve the NDK root across nested try_compile projects. The NDK
+# toolchain replaces CMAKE_TRY_COMPILE_PLATFORM_VARIABLES, but the environment
+# remains available to every nested CMake process.
+if((NOT DEFINED ANDROID_NDK_ROOT OR ANDROID_NDK_ROOT STREQUAL "") AND
+   DEFINED ENV{ANDROID_NDK_ROOT} AND NOT "$ENV{ANDROID_NDK_ROOT}" STREQUAL "")
+    set(ANDROID_NDK_ROOT "$ENV{ANDROID_NDK_ROOT}" CACHE PATH "Path to the Android NDK" FORCE)
+endif()
+
+'@
+        $ndkBlockStart = 'if(NOT DEFINED CMAKE_ANDROID_NDK OR CMAKE_ANDROID_NDK STREQUAL "")'
+        if (-not $toolchainContent.Contains($ndkBlockStart)) {
+            throw "LiteRT-LM Android NDK fallback insertion point was not found in $toolchainPath"
+        }
+        $toolchainContent = $toolchainContent.Replace($ndkBlockStart, $ndkEnvironmentFallback + $ndkBlockStart)
+    }
+
+    Set-Content -Path $toolchainPath -Value $toolchainContent -NoNewline
+}
+
+function Ensure-LiteRtLmWritesCompleteCcOptionsShim {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $patcherPath = Join-Path $SourceRoot "cmake\packages\litert\litert_patcher.cmake"
+    if (-not (Test-Path $patcherPath)) {
+        throw "LiteRT patcher CMake file was not found: $patcherPath"
+    }
+
+    $patcherContent = Get-Content -Path $patcherPath -Raw
+    $truncatedShimBlock = @'
+file(READ "${LITERT_PACKAGE_DIR}/shims/litert_cc_options_shim.cmake" litert_cc_options_shim_CONTENT)
+patch_file_content("${LITERT_SRC_DIR}/cc/options/CMakeLists.txt"
+    "cmake_minimum_required\\(VERSION 3.20\\).*"
+    ${litert_cc_options_shim_CONTENT}
+    TRUE
+)
+'@
+    $completeShimBlock = @'
+file(READ "${LITERT_PACKAGE_DIR}/shims/litert_cc_options_shim.cmake" litert_cc_options_shim_CONTENT)
+# file(WRITE) preserves the complete multi-line shim. Passing its content as an
+# unquoted function argument truncates it at CMake list separators.
+file(WRITE "${LITERT_SRC_DIR}/cc/options/CMakeLists.txt" "${litert_cc_options_shim_CONTENT}")
+'@
+    if ($patcherContent.Contains($truncatedShimBlock)) {
+        $patcherContent = $patcherContent.Replace($truncatedShimBlock, $completeShimBlock)
+        Set-Content -Path $patcherPath -Value $patcherContent -NoNewline
+    } elseif ($patcherContent -notmatch 'file\(WRITE "\$\{LITERT_SRC_DIR\}/cc/options/CMakeLists.txt"') {
+        throw "LiteRT C++ options shim insertion block was not found in $patcherPath"
+    }
+}
+
+function Ensure-LiteRtLmRe2UsesInstalledAbslConfig {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $re2PackagePath = Join-Path $SourceRoot "cmake\packages\re2\re2.cmake"
+    if (-not (Test-Path $re2PackagePath)) {
+        throw "LiteRT-LM RE2 package CMake file was not found: $re2PackagePath"
+    }
+
+    $re2Content = Get-Content -Path $re2PackagePath -Raw
+    $cachedConfigArgument = '      -Dabsl_DIR=${absl_DIR}'
+    $installedConfigArgument = '      -Dabsl_DIR=${ABSL_INSTALL_PREFIX}/lib/cmake/absl'
+    if ($re2Content.Contains($cachedConfigArgument)) {
+        $re2Content = $re2Content.Replace($cachedConfigArgument, $installedConfigArgument)
+    } elseif (-not $re2Content.Contains($installedConfigArgument)) {
+        throw "LiteRT-LM RE2 Abseil config argument was not found in $re2PackagePath"
+    }
+
+    if ($re2Content -match '(?m)^      main\s*$') {
+        $re2Content = $re2Content -replace '(?m)^      main\s*$', '      972a15cedd008d846f1a39b2e88ce48d7f166cbd'
+    } elseif ($re2Content -notmatch '972a15cedd008d846f1a39b2e88ce48d7f166cbd') {
+        throw "LiteRT-LM RE2 Git revision was not found in $re2PackagePath"
+    }
+
+    if ($re2Content -notmatch 'GIT_TAG\s*\r?\n\s+972a15cedd008d846f1a39b2e88ce48d7f166cbd\s*\r?\n\s+UPDATE_DISCONNECTED') {
+        $pinnedRe2Tag = "      972a15cedd008d846f1a39b2e88ce48d7f166cbd`r`n    UPDATE_DISCONNECTED`r`n      TRUE"
+        $re2Content = $re2Content.Replace('      972a15cedd008d846f1a39b2e88ce48d7f166cbd', $pinnedRe2Tag)
+    }
+
+    Set-Content -Path $re2PackagePath -Value $re2Content -NoNewline
+}
+
+function Ensure-LiteRtLmPinnedLiteRtCheckout {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $litertPackagePath = Join-Path $SourceRoot "cmake\packages\litert\litert.cmake"
+    if (-not (Test-Path $litertPackagePath)) {
+        throw "LiteRT package CMake file was not found: $litertPackagePath"
+    }
+
+    $litertContent = Get-Content -Path $litertPackagePath -Raw
+    $originalLitertContent = $litertContent
+    $staleCmakeTag = '    fb16353a648922cb6c67a8e9a7a9ebc946360ad2 #Updated on 2026-03-24'
+    $releaseWorkspaceTag = '    47615eb6eaec25e8dfcd1aba922c560a57cba0a2 # Matches v0.11.0 WORKSPACE LITERT_REF'
+    if ($litertContent.Contains($staleCmakeTag)) {
+        $litertContent = $litertContent.Replace($staleCmakeTag, $releaseWorkspaceTag)
+    } elseif (-not $litertContent.Contains($releaseWorkspaceTag)) {
+        throw "LiteRT-LM v0.11.0 LiteRT Git revision was not found in $litertPackagePath"
+    }
+    if ($litertContent -notmatch 'GIT_TAG\s*\r?\n\s+47615eb6eaec25e8dfcd1aba922c560a57cba0a2[^\r\n]*\r?\n\s+UPDATE_DISCONNECTED') {
+        $disconnectedTag = $releaseWorkspaceTag + "`r`n  UPDATE_DISCONNECTED`r`n    TRUE"
+        $litertContent = $litertContent.Replace($releaseWorkspaceTag, $disconnectedTag)
+    }
+
+    $stalePatchCommand = '  PATCH_COMMAND\r?\n    git checkout -- \. && git clean -df'
+    if ($litertContent -match $stalePatchCommand) {
+        $safePatchCommand = @'
+  PATCH_COMMAND
+    ${CMAKE_COMMAND} -E rm -f ${LITERT_SOURCE_DIR}/.git/index.lock
+    COMMAND git checkout -- .
+    COMMAND git clean -df
+'@
+        $litertContent = [regex]::Replace(
+            $litertContent,
+            $stalePatchCommand,
+            $safePatchCommand,
+            1
+        )
+    } elseif ($litertContent -notmatch 'PATCH_COMMAND\s+\$\{CMAKE_COMMAND\} -E rm -f \$\{LITERT_SOURCE_DIR\}/\.git/index\.lock\s+COMMAND git checkout -- \.') {
+        throw "LiteRT generated checkout cleanup command was not found in $litertPackagePath"
+    }
+    if ($litertContent -ne $originalLitertContent) {
+        Set-Content -Path $litertPackagePath -Value $litertContent -NoNewline
+    }
+}
+
+function Ensure-LiteRtLmOfflineStableFetchContent {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $fetchContentPath = Join-Path $SourceRoot "cmake\modules\fetch_content.cmake"
+    if (-not (Test-Path $fetchContentPath)) {
+        throw "LiteRT-LM FetchContent module was not found: $fetchContentPath"
+    }
+
+    $fetchContent = Get-Content -Path $fetchContentPath -Raw
+    $updatesMarker = @'
+# Reuse populated source checkouts without contacting the network on each
+# configure. Initial population still downloads a missing dependency.
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL
+    "Reuse pinned FetchContent checkouts without network updates" FORCE)
+'@
+    if (-not $fetchContent.Contains('set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL')) {
+        if (-not $fetchContent.Contains('include(FetchContent)')) {
+            throw "FetchContent include was not found in $fetchContentPath"
+        }
+        $fetchContent = $fetchContent.Replace(
+            'include(FetchContent)',
+            "include(FetchContent)`r`n`r`n$updatesMarker"
+        )
+    }
+
+    $stbPattern = '(?s)(FetchContent_Declare\(\s*stb_lib\s+GIT_REPOSITORY\s+https://github\.com/nothings/stb\.git\s+GIT_TAG\s+)(?:master|31c1ad37456438565541f4919958214b6e762fb4)(\s+)(?:GIT_SHALLOW\s+true\s+)?(SOURCE_DIR)'
+    if ($fetchContent -notmatch $stbPattern) {
+        throw "LiteRT-LM STB FetchContent declaration was not found in $fetchContentPath"
+    }
+    $fetchContent = [regex]::Replace(
+        $fetchContent,
+        $stbPattern,
+        '${1}31c1ad37456438565541f4919958214b6e762fb4${2}${3}',
+        1
+    )
+
+    $zlibPattern = '(?s)(FetchContent_Declare\(\s*zlib_lib\s+GIT_REPOSITORY\s+https://github\.com/madler/zlib\s+GIT_TAG\s+)(?:master|da607da739fa6047df13e66a2af6b8bec7c2a498)(\s+)(?:GIT_SHALLOW\s+true\s+)?(SOURCE_DIR)'
+    if ($fetchContent -notmatch $zlibPattern) {
+        throw "LiteRT-LM zlib FetchContent declaration was not found in $fetchContentPath"
+    }
+    $fetchContent = [regex]::Replace(
+        $fetchContent,
+        $zlibPattern,
+        '${1}da607da739fa6047df13e66a2af6b8bec7c2a498${2}${3}',
+        1
+    )
+
+    Set-Content -Path $fetchContentPath -Value $fetchContent -NoNewline
+
+    $openClPackagePath = Join-Path $SourceRoot "cmake\packages\opencl\opencl.cmake"
+    if (-not (Test-Path $openClPackagePath)) {
+        throw "LiteRT-LM OpenCL package was not found: $openClPackagePath"
+    }
+
+    $openClContent = Get-Content -Path $openClPackagePath -Raw
+    if (-not $openClContent.Contains('UPDATE_DISCONNECTED TRUE')) {
+        $openClTagLine = '  GIT_TAG        v2024.05.08'
+        if (-not $openClContent.Contains($openClTagLine)) {
+            throw "Pinned LiteRT-LM OpenCL headers declaration was not found in $openClPackagePath"
+        }
+        $openClContent = $openClContent.Replace(
+            $openClTagLine,
+            "$openClTagLine`r`n  UPDATE_DISCONNECTED TRUE"
+        )
+        Set-Content -Path $openClPackagePath -Value $openClContent -NoNewline
+    }
+}
+
+function Ensure-LiteRtLmHeaderSchemaGeneration {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot
+    )
+
+    $schemaCmakePath = Join-Path $SourceRoot "schema\core\CMakeLists.txt"
+    if (-not (Test-Path $schemaCmakePath)) {
+        throw "LiteRT-LM core schema CMake file was not found: $schemaCmakePath"
+    }
+
+    $schemaContent = Get-Content -Path $schemaCmakePath -Raw
+    if ($schemaContent -match 'MindFlow: generate the FlatBuffers header before consumers compile') {
+        return
+    }
+
+    $headerSchemaTarget = @'
+add_library(LiteRTLM::Schema::Core::HeaderSchema ALIAS schema_core_litertlm_header_schema)
+'@
+    $headerSchemaGeneration = @'
+add_library(LiteRTLM::Schema::Core::HeaderSchema ALIAS schema_core_litertlm_header_schema)
+
+# MindFlow: generate the FlatBuffers header before consumers compile. Upstream
+# copied the .fbs source but did not connect flatc or its output to the graph.
+set(LITERTLM_HEADER_SCHEMA_GENERATED
+  "${GENERATED_SRC_DIR}/schema/core/litertlm_header_schema_generated.h"
+)
+file(MAKE_DIRECTORY "${GENERATED_SRC_DIR}/schema/core")
+add_custom_command(
+  OUTPUT "${LITERTLM_HEADER_SCHEMA_GENERATED}"
+  COMMAND "${FLATC_EXECUTABLE}"
+    --cpp --gen-object-api --reflect-names --gen-mutable
+    -o "${GENERATED_SRC_DIR}/schema/core"
+    "${LITERTLM_PROJECT_ROOT}/schema/core/litertlm_header_schema.fbs"
+  DEPENDS
+    "${LITERTLM_PROJECT_ROOT}/schema/core/litertlm_header_schema.fbs"
+    LiteRTLM::flatbuffers::flatc
+  COMMENT "Generating LiteRT-LM header FlatBuffers schema"
+  VERBATIM
+)
+add_custom_target(litertlm_header_schema_gen
+  DEPENDS "${LITERTLM_HEADER_SCHEMA_GENERATED}"
+)
+add_dependencies(schema_core_litertlm_header_schema litertlm_header_schema_gen)
+target_sources(schema_core_litertlm_header_schema
+  INTERFACE "${LITERTLM_HEADER_SCHEMA_GENERATED}"
+)
+'@
+    if (-not $schemaContent.Contains($headerSchemaTarget)) {
+        throw "LiteRT-LM header schema target was not found in $schemaCmakePath"
+    }
+    $schemaContent = $schemaContent.Replace($headerSchemaTarget, $headerSchemaGeneration)
+    Set-Content -Path $schemaCmakePath -Value $schemaContent -NoNewline
 }
 
 function Build-LiteRtLmCApiSharedLibrary {
@@ -713,6 +1401,7 @@ function Build-LiteRtLmCApiSharedLibrary {
     $previousAndroidCxxFlagsAlt = $env:CXXFLAGS_aarch64_linux_android
     $previousAndroidCFlags = ${env:CFLAGS_aarch64-linux-android}
     $previousAndroidCFlagsAlt = $env:CFLAGS_aarch64_linux_android
+    $previousAndroidNdkRoot = $env:ANDROID_NDK_ROOT
     $previousGitConfigCount = $env:GIT_CONFIG_COUNT
     $previousGitConfigKey0 = $env:GIT_CONFIG_KEY_0
     $previousGitConfigValue0 = $env:GIT_CONFIG_VALUE_0
@@ -734,6 +1423,19 @@ function Build-LiteRtLmCApiSharedLibrary {
     if (-not $Incremental -and (Test-Path $buildDir)) {
         Remove-DirectoryRobustly -Path $buildDir
     }
+
+    Ensure-LiteRtLmSharedCApiTarget -SourceRoot $Root
+    Ensure-LiteRtLmConstrainedDecodingDependencyTarget -SourceRoot $Root
+    Ensure-LiteRtLmCompleteRuntimeTargets -SourceRoot $Root
+    Ensure-LiteRtLmTokenizersUsesParentGenerator -SourceRoot $Root
+    Ensure-LiteRtLmTfliteUsesUpstreamProfilingProtos -SourceRoot $Root
+    Ensure-LiteRtLmUsesExistingWindowsHostFlatc -SourceRoot $Root
+    Ensure-LiteRtLmAndroidNdkPropagation -SourceRoot $Root
+    Ensure-LiteRtLmWritesCompleteCcOptionsShim -SourceRoot $Root
+    Ensure-LiteRtLmRe2UsesInstalledAbslConfig -SourceRoot $Root
+    Ensure-LiteRtLmPinnedLiteRtCheckout -SourceRoot $Root
+    Ensure-LiteRtLmOfflineStableFetchContent -SourceRoot $Root
+    Ensure-LiteRtLmHeaderSchemaGeneration -SourceRoot $Root
 
     try {
         Import-CmdEnvironment -BatchFile $VS_DEV_CMD -Arguments "-no_logo -arch=x64 -host_arch=x64"
@@ -760,6 +1462,7 @@ function Build-LiteRtLmCApiSharedLibrary {
         Set-Item -Path "Env:CXXFLAGS_aarch64_linux_android" -Value $androidCargoFlags
         Set-Item -Path "Env:CFLAGS_aarch64-linux-android" -Value $androidCargoFlags
         Set-Item -Path "Env:CFLAGS_aarch64_linux_android" -Value $androidCargoFlags
+        Set-Item -Path "Env:ANDROID_NDK_ROOT" -Value $NDK_PATH
         Set-Item -Path "Env:GIT_CONFIG_COUNT" -Value "1"
         Set-Item -Path "Env:GIT_CONFIG_KEY_0" -Value "core.longpaths"
         Set-Item -Path "Env:GIT_CONFIG_VALUE_0" -Value "true"
@@ -772,6 +1475,7 @@ function Build-LiteRtLmCApiSharedLibrary {
             "-DCMAKE_TOOLCHAIN_FILE=$toolchainFile",
             "-DLITERTLM_TOOLCHAIN_SCRIPT=$toolchainScript",
             "-DANDROID_NDK_ROOT=$NDK_PATH",
+            "-DCMAKE_ANDROID_NDK=$NDK_PATH",
             "-DANDROID_ABI=$Abi",
             "-DANDROID_PLATFORM=android-28",
             "-DCMAKE_C_COMPILER=$androidCcWrapper",
@@ -804,6 +1508,15 @@ function Build-LiteRtLmCApiSharedLibrary {
         if ($LASTEXITCODE -ne 0) {
             throw "LiteRT-LM runtime inner reconfigure after Corrosion patch failed."
         }
+        $innerSourceDir = Join-Path $Root "cmake\packages\litert_lm"
+        # The Android NDK toolchain appends its baseline flags when CMake is
+        # explicitly re-run. Clear only the cached aggregate values first so
+        # repeated incremental builds do not duplicate them indefinitely.
+        & $CMAKE_PATH -U "CMAKE_C_FLAGS" -U "CMAKE_CXX_FLAGS" -S $innerSourceDir -B $innerBuildDir | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime explicit inner configure failed."
+        }
+        Remove-LiteRtLmMismatchedTokenizersBuildCache -BuildDir $innerBuildDir
         Sync-LiteRtLmGeneratedRuntimeSources -SourceRoot $Root -BuildDir $innerBuildDir
         Repair-LiteRtLmCargoAndroidToolchainBindings `
             -BuildDir $innerBuildDir `
@@ -813,7 +1526,12 @@ function Build-LiteRtLmCApiSharedLibrary {
             -CxxWrapper $androidCxxWrapper `
             -ArPath $androidArPath
 
-        & $CMAKE_PATH --build $innerBuildDir --parallel 1 | ForEach-Object { Write-Host $_ }
+        & $CMAKE_PATH --build $innerBuildDir --target litertlm_cxx_bridge --parallel 1 | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM Rust CxxBridge build failed."
+        }
+
+        & $CMAKE_PATH --build $innerBuildDir --target c_engine_shared --parallel 1 | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) {
             throw "LiteRT-LM runtime build failed."
         }
@@ -823,6 +1541,13 @@ function Build-LiteRtLmCApiSharedLibrary {
             Select-Object -First 1
         if ($null -eq $sharedLib) {
             throw "LiteRT-LM runtime build completed but liblitert_lm_c_api.so was not found under $buildDir"
+        }
+
+        # Remove debug and local-only symbols before this release artifact is
+        # copied into jniLibs. Dynamic C API exports remain available.
+        & $LLVM_STRIP_PATH --strip-unneeded $sharedLib.FullName
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime strip failed for $($sharedLib.FullName)"
         }
 
         return $sharedLib.FullName
@@ -840,6 +1565,7 @@ function Build-LiteRtLmCApiSharedLibrary {
         Restore-OptionalEnvVar -Name "CXXFLAGS_aarch64_linux_android" -Value $previousAndroidCxxFlagsAlt
         Restore-OptionalEnvVar -Name "CFLAGS_aarch64-linux-android" -Value $previousAndroidCFlags
         Restore-OptionalEnvVar -Name "CFLAGS_aarch64_linux_android" -Value $previousAndroidCFlagsAlt
+        Restore-OptionalEnvVar -Name "ANDROID_NDK_ROOT" -Value $previousAndroidNdkRoot
         Restore-OptionalEnvVar -Name "GIT_CONFIG_COUNT" -Value $previousGitConfigCount
         Restore-OptionalEnvVar -Name "GIT_CONFIG_KEY_0" -Value $previousGitConfigKey0
         Restore-OptionalEnvVar -Name "GIT_CONFIG_VALUE_0" -Value $previousGitConfigValue0
@@ -960,6 +1686,17 @@ try {
     $RuntimeContractPath = Join-Path $ScriptRoot "runtime_contract.json"
     $RuntimeContract = Get-NativeRuntimeContract -ContractPath $RuntimeContractPath
     $VendoredLiteRtLmTag = Get-LiteRtLmVendoredTag -RuntimeContract $RuntimeContract
+    if ($BuildLiteRtLmCoreOnly) {
+        if ([string]::IsNullOrWhiteSpace($LiteRtLmRoot)) {
+            throw "-BuildLiteRtLmCoreOnly requires -LiteRtLmRoot pointing to the exact LiteRT-LM source tree."
+        }
+        $builtCore = Build-LiteRtLmCApiSharedLibrary `
+            -Root $LiteRtLmRoot `
+            -Abi $ABI `
+            -Incremental:$Incremental
+        Write-Output "LITERT_LM_CORE=$builtCore"
+        return
+    }
     if ([string]::IsNullOrWhiteSpace($NativeBuildStamp)) {
         $NativeBuildStamp = $RuntimeContract.nativeBuildStamp
     }

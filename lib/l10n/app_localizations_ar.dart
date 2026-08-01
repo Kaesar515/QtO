@@ -126,7 +126,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get settingsPrivacySubtitle =>
-      '100% دون اتصال | بدون سحابة | بدون تتبع';
+      'الذكاء المحلي افتراضيًا | قد تستخدم تنزيلات النماذج والصوت/التقارير الاختيارية الإنترنت';
 
   @override
   String get settingsExportDiagnosticsTitle => 'تصدير سجل التشخيص';
@@ -429,11 +429,11 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get settingsPrivacyPlannedSubtitle =>
-      'التطبيق يعمل دون اتصال افتراضيًا. ستُضاف عناصر خصوصية إضافية لاحقًا.';
+      'يبقى الذكاء المحلي على الجهاز؛ وقد تستخدم تنزيلات النماذج والصوت/التقارير الاختيارية الإنترنت.';
 
   @override
   String get settingsPrivacyPlannedMessage =>
-      'التطبيق يبقى دون اتصال افتراضيًا بالفعل. ستُضاف عناصر خصوصية وأمان إضافية في تحديث لاحق للإعدادات.';
+      'تبقى الملاحظات والذكاء المحلي على هذا الجهاز. تحتاج تنزيلات النماذج إلى الإنترنت. إذا لم يتوفر التعرّف على الكلام داخل الجهاز، فلن يستخدم الإدخال الصوتي مزوّد النظام إلا بعد موافقتك، وقد يعالج هذا المزوّد الصوت عبر الإنترنت. إرسال تقرير عن الذكاء الاصطناعي هو أيضًا إجراء صريح عبر الإنترنت.';
 
   @override
   String get settingsClearAllDataConfirmTitle => 'مسح كل البيانات؟';

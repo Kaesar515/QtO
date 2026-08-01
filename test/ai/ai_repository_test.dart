@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart' hide isNotNull, isNull;
-import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_note_status.dart';
@@ -28,19 +27,24 @@ void main() {
     });
 
     test('ai_suggestions table exposes trash metadata columns', () async {
-      final rows = await db.customSelect(
-        "PRAGMA table_info(ai_suggestions)",
-      ).get();
+      final rows = await db
+          .customSelect(
+            "PRAGMA table_info(ai_suggestions)",
+          )
+          .get();
       final names = rows.map((row) => row.read<String>('name')).toSet();
       expect(names, contains('trashed_at'));
       expect(names, contains('trashed_with_source_note'));
     });
 
-    test('watchPendingSuggestions includes fresh note-only suggestions immediately', () async {
+    test(
+        'watchPendingSuggestions includes fresh note-only suggestions immediately',
+        () async {
       final noteId = await db.into(db.notes).insert(
             NotesCompanion.insert(
               title: 'Test',
               originalText: 'meeting tomorrow at 10',
+              aiRevision: const Value(1),
             ),
           );
       final now = DateTime.now();
@@ -95,6 +99,7 @@ void main() {
             NotesCompanion.insert(
               title: 'Test',
               originalText: 'meeting tomorrow at 10',
+              aiRevision: const Value(1),
             ),
           );
       final now = DateTime.now();
@@ -169,7 +174,8 @@ void main() {
           );
       await repository.trashSuggestions([suggestionId]);
 
-      final removed = await repository.permanentlyDeleteSuggestion(suggestionId);
+      final removed =
+          await repository.permanentlyDeleteSuggestion(suggestionId);
       final row = await (db.select(db.aiSuggestions)
             ..where((t) => t.id.equals(suggestionId)))
           .getSingleOrNull();
@@ -178,7 +184,8 @@ void main() {
       expect(row, isNull);
     });
 
-    test('persistSuccess applies AI note color only when note has no manual color',
+    test(
+        'persistSuccess applies AI note color only when note has no manual color',
         () async {
       final noteId = await db.into(db.notes).insert(
             NotesCompanion.insert(
@@ -204,14 +211,16 @@ void main() {
         ),
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(applied, isTrue);
       expect(note.colorIndex, 4);
     });
 
-    test('persistSuccess keeps manual note color over AI suggested color', () async {
+    test('persistSuccess keeps manual note color over AI suggested color',
+        () async {
       final noteId = await db.into(db.notes).insert(
             NotesCompanion.insert(
               title: 'Test',
@@ -237,7 +246,8 @@ void main() {
         ),
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(applied, isTrue);
@@ -328,7 +338,8 @@ void main() {
         promptVersion: 'test-prompt',
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(queued, isNotNull);
@@ -455,7 +466,8 @@ void main() {
             ..where((t) => t.id.equals(succeededNoteId)))
           .getSingle();
       final jobs = await (db.select(db.aiJobs)
-            ..where((t) => t.id.isIn([queuedJobId, processingJobId, retryingJobId]))
+            ..where(
+                (t) => t.id.isIn([queuedJobId, processingJobId, retryingJobId]))
             ..orderBy([(t) => OrderingTerm.asc(t.id)]))
           .get();
 
@@ -488,20 +500,24 @@ void main() {
       expect(succeededNote.aiStatus, AiNoteStatus.succeeded);
       expect(succeededNote.aiRevision, 0);
 
-      expect(jobs.map((job) => job.status), everyElement(AiJobStatus.discarded.value));
+      expect(jobs.map((job) => job.status),
+          everyElement(AiJobStatus.discarded.value));
       expect(
         jobs.map((job) => job.errorStage),
         everyElement('ai_disabled_by_user'),
       );
 
-      final suggestion = await repository.getSuggestionById(pendingSuggestionId);
+      final suggestion =
+          await repository.getSuggestionById(pendingSuggestionId);
       expect(suggestion, isNotNull);
       expect(suggestion!.status, AiSuggestionStatus.pending.value);
 
-      final attachments = await repository.getAttachmentPathsForNote(queuedNoteId);
+      final attachments =
+          await repository.getAttachmentPathsForNote(queuedNoteId);
       expect(attachments, <String>['C:/notes/queued.png']);
 
-      final secondCleanup = await repository.dismissPendingNoteWorkForDisabledAi(
+      final secondCleanup =
+          await repository.dismissPendingNoteWorkForDisabledAi(
         reason: 'ai_disabled_by_user',
       );
       expect(secondCleanup.noteCount, 0);
@@ -636,7 +652,8 @@ void main() {
       );
       expect(successSaved, isFalse);
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
       final job = await repository.getJobById(jobId);
       final suggestions = await repository.getSuggestionsForNoteRevision(
@@ -690,7 +707,8 @@ void main() {
       expect(note.updatedAt.isAtSameMomentAs(originalUpdatedAt), isTrue);
       expect(note.aiStatus, AiNoteStatus.retrying);
 
-      final queuedForThermalPause = await repository.markJobQueuedForThermalPause(
+      final queuedForThermalPause =
+          await repository.markJobQueuedForThermalPause(
         jobId: queued.jobId,
         noteId: noteId,
         expectedRevision: queued.note.aiRevision,
@@ -738,7 +756,8 @@ void main() {
         error: 'Something failed',
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
       final job = await repository.getJobForNoteRevision(
         noteId: noteId,
@@ -782,7 +801,8 @@ void main() {
         ),
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(persisted, isTrue);
@@ -820,7 +840,8 @@ void main() {
         ),
       );
 
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(persisted, isTrue);
@@ -853,7 +874,8 @@ void main() {
 
       final recoveredIds =
           await repository.recoverInterruptedNoteJobs(reason: 'test_recovery');
-      final note = await (db.select(db.notes)..where((t) => t.id.equals(noteId)))
+      final note = await (db.select(db.notes)
+            ..where((t) => t.id.equals(noteId)))
           .getSingle();
 
       expect(recoveredIds, contains(noteId));
@@ -862,18 +884,21 @@ void main() {
       expect(note.aiError, 'AI was interrupted and will retry.');
     });
 
-    test('watchPendingSuggestionCount tracks only non-trashed pending suggestions',
+    test(
+        'watchPendingSuggestionCount tracks only non-trashed pending suggestions',
         () async {
       final keptNoteId = await db.into(db.notes).insert(
             NotesCompanion.insert(
               title: 'Kept',
               originalText: 'alive',
+              aiRevision: const Value(1),
             ),
           );
       final trashedNoteId = await db.into(db.notes).insert(
             NotesCompanion.insert(
               title: 'Trashed',
               originalText: 'gone',
+              aiRevision: const Value(1),
               trashedAt: Value(DateTime.utc(2026, 5, 11, 12)),
             ),
           );

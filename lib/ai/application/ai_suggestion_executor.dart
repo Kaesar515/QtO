@@ -52,109 +52,95 @@ class AiSuggestionExecutor {
     AiSuggestionEntry suggestion,
   ) async {
     try {
-      final metadata =
-          AiSuggestionDraft.decodeMetadataJson(suggestion.metadataJson);
       switch (AiSuggestionKind.fromValue(suggestion.kind)) {
         case AiSuggestionKind.task:
-          final priority = AiSuggestionDraft.parseTaskPriority(
-                metadata['task_priority'],
-              ) ??
-              TaskPriority.important;
-          final taskId = await tasksRepository.addTask(
-            sourceNoteId: suggestion.sourceNoteId,
-            title: suggestion.title,
-            details: suggestion.details,
-            dueAt: suggestion.dueAt ?? suggestion.startAt,
-            category: suggestion.category,
-            priority: priority,
-            placement: _resolveTaskPlacement(suggestion),
-          );
-          await aiRepository.markSuggestionApplied(
+          return await _applyInternalSuggestion<int>(
             suggestion.id,
-            appliedEntityType: 'task',
-            appliedEntityId: taskId,
-          );
-          return const SuggestionExecutionResult(
-            applied: true,
-            message: 'Task created.',
+            expectedKind: AiSuggestionKind.task,
+            applySideEffect: (current) async {
+              final currentMetadata = AiSuggestionDraft.decodeMetadataJson(
+                current.metadataJson,
+              );
+              final priority = AiSuggestionDraft.parseTaskPriority(
+                    currentMetadata['task_priority'],
+                  ) ??
+                  TaskPriority.important;
+              final taskId = await tasksRepository.addTask(
+                sourceNoteId: current.sourceNoteId,
+                title: current.title,
+                details: current.details,
+                dueAt: current.dueAt ?? current.startAt,
+                category: current.category,
+                priority: priority,
+                placement: _resolveTaskPlacement(current),
+              );
+              return AiSuggestionApplyEffect<int>(
+                appliedEntityType: 'task',
+                appliedEntityId: taskId,
+                value: taskId,
+              );
+            },
+            successMessage: (_) => 'Task created.',
           );
         case AiSuggestionKind.routine:
-          final repeatDaysCsv = encodeRoutineRepeatDaysCsv(
-            AiSuggestionDraft.parseRepeatDays(metadata['repeat_days']),
-          );
-          final routineId = await routinesRepository.addRoutine(
-            sourceNoteId: suggestion.sourceNoteId,
-            title: suggestion.title,
-            details: suggestion.details,
-            repeatPattern: suggestion.repeatPattern ?? 'daily',
-            repeatDaysCsv: repeatDaysCsv,
-          );
-          await aiRepository.markSuggestionApplied(
+          return await _applyInternalSuggestion<int>(
             suggestion.id,
-            appliedEntityType: 'routine',
-            appliedEntityId: routineId,
-          );
-          return const SuggestionExecutionResult(
-            applied: true,
-            message: 'Routine created.',
+            expectedKind: AiSuggestionKind.routine,
+            applySideEffect: (current) async {
+              final currentMetadata = AiSuggestionDraft.decodeMetadataJson(
+                current.metadataJson,
+              );
+              final repeatDaysCsv = encodeRoutineRepeatDaysCsv(
+                AiSuggestionDraft.parseRepeatDays(
+                  currentMetadata['repeat_days'],
+                ),
+              );
+              final routineId = await routinesRepository.addRoutine(
+                sourceNoteId: current.sourceNoteId,
+                title: current.title,
+                details: current.details,
+                repeatPattern: current.repeatPattern ?? 'daily',
+                repeatDaysCsv: repeatDaysCsv,
+              );
+              return AiSuggestionApplyEffect<int>(
+                appliedEntityType: 'routine',
+                appliedEntityId: routineId,
+                value: routineId,
+              );
+            },
+            successMessage: (_) => 'Routine created.',
           );
         case AiSuggestionKind.label:
-          final label = (suggestion.category ?? suggestion.title).trim();
-          await notesRepository.mergeTags(suggestion.sourceNoteId, [label]);
-          final suggestedColorIndex =
-              AiSuggestionDraft.parseColorIndex(metadata['color_index']);
-          if (suggestedColorIndex != null) {
-            final note =
-                await notesRepository.getNoteById(suggestion.sourceNoteId);
-            if (note != null && note.colorIndex == null) {
-              await notesRepository.updateNote(
-                note.copyWith(colorIndex: Value(suggestedColorIndex)),
-              );
-            }
-          }
-          await aiRepository.markSuggestionApplied(
+          return await _applyInternalSuggestion<String>(
             suggestion.id,
-            appliedEntityType: 'note_label',
-          );
-          return SuggestionExecutionResult(
-            applied: true,
-            message: '"$label" label applied.',
+            expectedKind: AiSuggestionKind.label,
+            applySideEffect: (current) async {
+              final label = (current.category ?? current.title).trim();
+              await notesRepository.mergeTags(current.sourceNoteId, [label]);
+              final currentMetadata = AiSuggestionDraft.decodeMetadataJson(
+                current.metadataJson,
+              );
+              final suggestedColorIndex = AiSuggestionDraft.parseColorIndex(
+                currentMetadata['color_index'],
+              );
+              if (suggestedColorIndex != null) {
+                final note =
+                    await notesRepository.getNoteById(current.sourceNoteId);
+                if (note != null && note.colorIndex == null) {
+                  await notesRepository.updateNote(
+                    note.copyWith(colorIndex: Value(suggestedColorIndex)),
+                  );
+                }
+              }
+              return AiSuggestionApplyEffect<String>(
+                appliedEntityType: 'note_label',
+                value: label,
+              );
+            },
+            successMessage: (label) => '"$label" label applied.',
           );
         case AiSuggestionKind.event:
-          final note =
-              await notesRepository.getNoteById(suggestion.sourceNoteId);
-          final payload = EventHandoffPayloadBuilder.build(
-            title: suggestion.title,
-            suggestionDetails: suggestion.details,
-            extractedText: suggestion.extractedText,
-            startAt: suggestion.startAt,
-            dueAt: suggestion.dueAt,
-            endAt: suggestion.endAt,
-            sourceNoteRefinedText: note?.refinedText,
-            sourceNoteOriginalText: note?.originalText,
-          );
-          final handoff = await calendarHandoffService.openCreateEvent(
-            title: payload.title,
-            description: payload.description,
-            startAt: payload.startAt,
-            endAt: payload.endAt,
-            isAllDay: payload.isAllDay,
-          );
-          if (!handoff.completed) {
-            return const SuggestionExecutionResult(
-              applied: false,
-              message: 'Calendar handoff canceled.',
-            );
-          }
-          await aiRepository.markSuggestionApplied(
-            suggestion.id,
-            appliedEntityType: 'calendar_event',
-            externalRef: handoff.externalRef,
-          );
-          return const SuggestionExecutionResult(
-            applied: true,
-            message: 'Calendar handoff completed.',
-          );
+          return await _applyEventSuggestion(suggestion.id);
         case null:
           await aiRepository.markSuggestionFailed(suggestion.id);
           return const SuggestionExecutionResult(
@@ -168,6 +154,105 @@ class AiSuggestionExecutor {
         message: 'Suggestion execution failed. Please try again.',
       );
     }
+  }
+
+  Future<SuggestionExecutionResult> _applyEventSuggestion(
+    int suggestionId,
+  ) async {
+    final current = await aiRepository
+        .claimPendingSuggestionForExternalHandoff(suggestionId);
+    if (current == null) {
+      return const SuggestionExecutionResult(
+        applied: false,
+        message: 'This suggestion is no longer current or available.',
+      );
+    }
+
+    try {
+      final note = await notesRepository.getNoteById(current.sourceNoteId);
+      final payload = EventHandoffPayloadBuilder.build(
+        title: current.title,
+        suggestionDetails: current.details,
+        extractedText: current.extractedText,
+        startAt: current.startAt,
+        dueAt: current.dueAt,
+        endAt: current.endAt,
+        sourceNoteRefinedText: note?.refinedText,
+        sourceNoteOriginalText: note?.originalText,
+      );
+      final handoff = await calendarHandoffService.openCreateEvent(
+        title: payload.title,
+        description: payload.description,
+        startAt: payload.startAt,
+        endAt: payload.endAt,
+        isAllDay: payload.isAllDay,
+      );
+      if (!handoff.editorOpened) {
+        final definitelyNotOpened = handoff.reason == 'calendar_unavailable' ||
+            handoff.reason == 'unsupported_platform';
+        if (definitelyNotOpened) {
+          await aiRepository.releaseExternalSuggestionHandoffClaim(current.id);
+        } else {
+          await aiRepository.failExternalSuggestionHandoffClaim(current.id);
+        }
+        return const SuggestionExecutionResult(
+          applied: false,
+          message: 'Calendar editor could not be opened.',
+        );
+      }
+
+      final completed = await aiRepository.completeExternalSuggestionHandoff(
+        current.id,
+        appliedEntityType:
+            handoff.saveVerified ? 'calendar_event' : 'calendar_editor_opened',
+        externalRef: handoff.externalRef,
+      );
+      if (!completed) {
+        return const SuggestionExecutionResult(
+          applied: true,
+          message:
+              'Calendar editor opened; saving is not verified and the local record could not be finalized.',
+        );
+      }
+      return SuggestionExecutionResult(
+        applied: true,
+        message: handoff.saveVerified
+            ? 'Calendar event saved.'
+            : 'Calendar editor opened; saving is not verified.',
+      );
+    } catch (_) {
+      await aiRepository.failExternalSuggestionHandoffClaim(current.id);
+      rethrow;
+    }
+  }
+
+  Future<SuggestionExecutionResult> _applyInternalSuggestion<T>(
+    int suggestionId, {
+    required AiSuggestionKind expectedKind,
+    required Future<AiSuggestionApplyEffect<T>> Function(
+      AiSuggestionEntry suggestion,
+    ) applySideEffect,
+    required String Function(T value) successMessage,
+  }) async {
+    final effect = await aiRepository.applyPendingSuggestionAtomically<T>(
+      suggestionId,
+      applySideEffect: (current) {
+        if (AiSuggestionKind.fromValue(current.kind) != expectedKind) {
+          throw StateError('Suggestion kind changed before application.');
+        }
+        return applySideEffect(current);
+      },
+    );
+    if (effect == null) {
+      return const SuggestionExecutionResult(
+        applied: false,
+        message: 'This suggestion is no longer current or available.',
+      );
+    }
+    return SuggestionExecutionResult(
+      applied: true,
+      message: successMessage(effect.value),
+    );
   }
 
   TaskPlacement _resolveTaskPlacement(AiSuggestionEntry suggestion) {

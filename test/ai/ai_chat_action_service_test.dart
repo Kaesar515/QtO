@@ -82,7 +82,7 @@ class _FakeCalendarHandoffService extends CalendarHandoffService {
     lastStartAt = startAt;
     lastEndAt = endAt;
     lastIsAllDay = isAllDay;
-    return const CalendarHandoffResult(completed: true);
+    return const CalendarHandoffResult(editorOpened: true);
   }
 }
 

@@ -14,7 +14,30 @@ final backgroundAiServiceBridgeProvider =
   return bridge;
 });
 
-enum BackgroundAiServiceAction { pause, stop }
+enum BackgroundAiServiceAction { pause, stop, timeout }
+
+enum BackgroundAiServiceOperation { initialize, start, update, stop }
+
+@immutable
+class BackgroundAiServiceResult {
+  const BackgroundAiServiceResult({
+    required this.operation,
+    required this.confirmed,
+    required this.code,
+    this.message,
+  });
+
+  const BackgroundAiServiceResult.confirmed(
+    this.operation, {
+    this.code = 'confirmed',
+  })  : confirmed = true,
+        message = null;
+
+  final BackgroundAiServiceOperation operation;
+  final bool confirmed;
+  final String code;
+  final String? message;
+}
 
 @immutable
 class BackgroundAiServiceRequest {
@@ -25,6 +48,7 @@ class BackgroundAiServiceRequest {
     required this.queuedCount,
     required this.activeCount,
     required this.queuePaused,
+    required this.deadlineEpochMillis,
     this.activeNoteId,
     this.stopReason,
   });
@@ -35,6 +59,7 @@ class BackgroundAiServiceRequest {
   final int queuedCount;
   final int activeCount;
   final bool queuePaused;
+  final int deadlineEpochMillis;
   final int? activeNoteId;
   final String? stopReason;
 
@@ -46,6 +71,7 @@ class BackgroundAiServiceRequest {
       'queuedCount': queuedCount,
       'activeCount': activeCount,
       'queuePaused': queuePaused,
+      'deadlineEpochMillis': deadlineEpochMillis,
       'activeNoteId': activeNoteId,
       'stopReason': stopReason,
     };
@@ -63,6 +89,7 @@ class BackgroundAiServiceRequest {
         other.queuedCount == queuedCount &&
         other.activeCount == activeCount &&
         other.queuePaused == queuePaused &&
+        other.deadlineEpochMillis == deadlineEpochMillis &&
         other.activeNoteId == activeNoteId &&
         other.stopReason == stopReason;
   }
@@ -75,9 +102,37 @@ class BackgroundAiServiceRequest {
         queuedCount,
         activeCount,
         queuePaused,
+        deadlineEpochMillis,
         activeNoteId,
         stopReason,
       );
+}
+
+BackgroundAiServiceRequest? buildInitialBackgroundAiServiceRequest({
+  required String reason,
+  required AiNoteQueueStatus queueStatus,
+  DateTime? now,
+  int maxTotalNotes = 3,
+  Duration maxDuration = const Duration(seconds: 75),
+}) {
+  final hasActiveWork = queueStatus.activeCount > 0;
+  if (!hasActiveWork && queueStatus.queuedCount <= 0) {
+    return null;
+  }
+  final boundedMaxTotalNotes = maxTotalNotes.clamp(0, 3);
+  final remainingAdditionalStarts =
+      (boundedMaxTotalNotes - (hasActiveWork ? 1 : 0)).clamp(0, 3);
+  final startedAt = now ?? DateTime.now();
+  return BackgroundAiServiceRequest(
+    reason: reason,
+    maxTotalNotes: boundedMaxTotalNotes,
+    remainingAdditionalStarts: remainingAdditionalStarts,
+    queuedCount: queueStatus.queuedCount,
+    activeCount: queueStatus.activeCount,
+    queuePaused: queueStatus.isPaused,
+    activeNoteId: queueStatus.activeNoteId,
+    deadlineEpochMillis: startedAt.add(maxDuration).millisecondsSinceEpoch,
+  );
 }
 
 BackgroundAiServiceRequest? resolveBackgroundAiServiceRequest({
@@ -86,6 +141,9 @@ BackgroundAiServiceRequest? resolveBackgroundAiServiceRequest({
   required AiNoteQueueStatus queueStatus,
 }) {
   if (!backgroundDrainEntered || session == null) {
+    return null;
+  }
+  if (session.stopReason != null) {
     return null;
   }
   final hasActiveWork = queueStatus.activeCount > 0;
@@ -101,6 +159,8 @@ BackgroundAiServiceRequest? resolveBackgroundAiServiceRequest({
     queuedCount: queueStatus.queuedCount,
     activeCount: queueStatus.activeCount,
     queuePaused: queueStatus.isPaused,
+    deadlineEpochMillis:
+        session.startedAt.add(session.maxDuration).millisecondsSinceEpoch,
     activeNoteId: queueStatus.activeNoteId,
     stopReason: session.stopReason,
   );
@@ -124,15 +184,21 @@ class BackgroundAiServiceBridge {
   bool _notificationVisible = false;
   BackgroundAiServiceRequest? _lastRequest;
 
-  Stream<BackgroundAiServiceAction> get actionStream => _actionController.stream;
+  Stream<BackgroundAiServiceAction> get actionStream =>
+      _actionController.stream;
 
-  Future<void> initialize() async {
+  Future<BackgroundAiServiceResult> initialize() async {
     if (_isInitialized) {
-      return;
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.initialize,
+      );
     }
     _isInitialized = true;
     if (!_supportsPlatform) {
-      return;
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.initialize,
+        code: 'not_required',
+      );
     }
     _channel.setMethodCallHandler(_handleMethodCall);
     try {
@@ -145,46 +211,88 @@ class BackgroundAiServiceBridge {
       if (initialAction != null && !_actionController.isClosed) {
         scheduleMicrotask(() => _actionController.add(initialAction));
       }
-    } on PlatformException {
-      // Best effort only. Hidden drain keeps working without the service bridge.
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.initialize,
+      );
+    } on PlatformException catch (error) {
+      return BackgroundAiServiceResult(
+        operation: BackgroundAiServiceOperation.initialize,
+        confirmed: false,
+        code: error.code,
+        message: error.message,
+      );
     }
   }
 
-  Future<void> syncBackgroundDrainNotification(
+  Future<BackgroundAiServiceResult> syncBackgroundDrainNotification(
     BackgroundAiServiceRequest? request,
   ) async {
     if (!_supportsPlatform) {
       _notificationVisible = request != null;
       _lastRequest = request;
-      return;
+      return BackgroundAiServiceResult.confirmed(
+        request == null
+            ? BackgroundAiServiceOperation.stop
+            : BackgroundAiServiceOperation.start,
+        code: 'not_required',
+      );
     }
     if (request == null) {
-      await stopBackgroundDrainNotification();
-      return;
+      return stopBackgroundDrainNotification();
     }
     final method = _notificationVisible
         ? 'updateBackgroundDrainNotification'
         : 'startBackgroundDrainNotification';
     if (_notificationVisible && request == _lastRequest) {
-      return;
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.update,
+        code: 'unchanged',
+      );
     }
+    final operation = _notificationVisible
+        ? BackgroundAiServiceOperation.update
+        : BackgroundAiServiceOperation.start;
     try {
-      await _channel.invokeMethod<void>(method, request.toMap());
+      final response = await _channel.invokeMapMethod<dynamic, dynamic>(
+        method,
+        request.toMap(),
+      );
+      final confirmed = response?['confirmed'] == true;
+      if (!confirmed) {
+        return BackgroundAiServiceResult(
+          operation: operation,
+          confirmed: false,
+          code: response?['code']?.toString() ?? 'not_confirmed',
+          message: response?['message']?.toString(),
+        );
+      }
       _notificationVisible = true;
       _lastRequest = request;
-    } on PlatformException {
-      // Best effort only. The queue must not fail because the notification did.
+      return BackgroundAiServiceResult.confirmed(
+        operation,
+        code: response?['code']?.toString() ?? 'confirmed',
+      );
+    } on PlatformException catch (error) {
+      return BackgroundAiServiceResult(
+        operation: operation,
+        confirmed: false,
+        code: error.code,
+        message: error.message,
+      );
     }
   }
 
-  Future<void> stopBackgroundDrainNotification({
+  Future<BackgroundAiServiceResult> stopBackgroundDrainNotification({
     String? stopReason,
   }) async {
     final hadVisibleNotification = _notificationVisible || _lastRequest != null;
     _notificationVisible = false;
     _lastRequest = null;
     if (!_supportsPlatform || !hadVisibleNotification) {
-      return;
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.stop,
+        code: 'already_stopped',
+      );
     }
     try {
       await _channel.invokeMethod<void>(
@@ -193,8 +301,16 @@ class BackgroundAiServiceBridge {
           'stopReason': stopReason,
         },
       );
-    } on PlatformException {
-      // Best effort only.
+      return const BackgroundAiServiceResult.confirmed(
+        BackgroundAiServiceOperation.stop,
+      );
+    } on PlatformException catch (error) {
+      return BackgroundAiServiceResult(
+        operation: BackgroundAiServiceOperation.stop,
+        confirmed: false,
+        code: error.code,
+        message: error.message,
+      );
     }
   }
 
@@ -240,6 +356,8 @@ class BackgroundAiServiceBridge {
         return BackgroundAiServiceAction.pause;
       case 'stop':
         return BackgroundAiServiceAction.stop;
+      case 'timeout':
+        return BackgroundAiServiceAction.timeout;
       default:
         return null;
     }

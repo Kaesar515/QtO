@@ -6,7 +6,8 @@ import 'package:mind_flow/app/app_lifecycle_policy.dart';
 import 'package:mind_flow/platform/background_ai_service_bridge.dart';
 
 void main() {
-  test('background drain ignores inactive and enters only once on paused/hidden',
+  test(
+      'background drain ignores inactive and enters only once on paused/hidden',
       () {
     expect(
       shouldEnterBackgroundDrainForLifecycle(
@@ -69,6 +70,33 @@ void main() {
     expect(request, isNotNull);
     expect(request!.activeNoteId, 42);
     expect(request.maxTotalNotes, 3);
+    expect(
+      request.deadlineEpochMillis,
+      DateTime(2026, 5, 14, 17)
+          .add(const Duration(seconds: 75))
+          .millisecondsSinceEpoch,
+    );
+  });
+
+  test('initial service request can be built before hidden drain begins', () {
+    final now = DateTime(2026, 7, 31, 12);
+    final request = buildInitialBackgroundAiServiceRequest(
+      reason: 'app_paused',
+      queueStatus: const AiNoteQueueStatus(
+        queuedCount: 2,
+        activeCount: 1,
+        activeNoteId: 9,
+        maxQueuedCount: 2,
+      ),
+      now: now,
+    );
+
+    expect(request, isNotNull);
+    expect(request!.remainingAdditionalStarts, 2);
+    expect(
+      request.deadlineEpochMillis,
+      now.add(const Duration(seconds: 75)).millisecondsSinceEpoch,
+    );
   });
 
   test('notification stops once hidden drain no longer has runnable work', () {

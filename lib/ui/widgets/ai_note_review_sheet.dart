@@ -20,6 +20,7 @@ import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/state/ai_note_activity_presentation.dart';
+import 'package:mind_flow/ui/widgets/ai_content_report_dialog.dart';
 import 'package:mind_flow/ui/widgets/ai_review_bulk_actions.dart';
 import 'package:mind_flow/ui/widgets/slow_pulse_indicator.dart';
 
@@ -137,31 +138,56 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                               label: _showOriginal
                                   ? l10n.aiReviewOriginalNote
                                   : l10n.aiReviewRefinedNote,
-                              content:
-                                  _showOriginal || widget.note.refinedText == null
-                                      ? widget.note.originalText
-                                      : widget.note.refinedText!,
-                              trailing: IconButton(
-                                onPressed: widget.note.refinedText == null
-                                    ? null
-                                    : () => setState(
-                                          () => _showOriginal = !_showOriginal,
-                                        ),
-                                tooltip: _showOriginal
-                                    ? l10n.aiReviewShowRefinedNote
-                                    : l10n.aiReviewShowOriginalNote,
-                                icon: Icon(
-                                  _showOriginal
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                ),
+                              content: _showOriginal ||
+                                      widget.note.refinedText == null
+                                  ? widget.note.originalText
+                                  : widget.note.refinedText!,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (widget.note.refinedText
+                                          ?.trim()
+                                          .isNotEmpty ==
+                                      true)
+                                    IconButton(
+                                      key: const ValueKey(
+                                        'ai-note-review-report',
+                                      ),
+                                      onPressed: _reportRefinedNoteOutput,
+                                      tooltip: localizedText(
+                                        context,
+                                        en: 'Report AI output',
+                                        ar: 'الإبلاغ عن مخرجات الذكاء الاصطناعي',
+                                        de: 'KI-Ausgabe melden',
+                                        ru: 'Пожаловаться на ответ ИИ',
+                                      ),
+                                      icon: const Icon(Icons.flag_outlined),
+                                    ),
+                                  IconButton(
+                                    onPressed: widget.note.refinedText == null
+                                        ? null
+                                        : () => setState(
+                                              () => _showOriginal =
+                                                  !_showOriginal,
+                                            ),
+                                    tooltip: _showOriginal
+                                        ? l10n.aiReviewShowRefinedNote
+                                        : l10n.aiReviewShowOriginalNote,
+                                    icon: Icon(
+                                      _showOriginal
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 12),
                             Row(
                               children: [
                                 if (widget.note.aiPrimaryCategory != null)
-                                  _TagPill(text: widget.note.aiPrimaryCategory!),
+                                  _TagPill(
+                                      text: widget.note.aiPrimaryCategory!),
                                 const Spacer(),
                                 Text(
                                   suggestions.isEmpty
@@ -177,44 +203,40 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                               const SizedBox(height: 10),
                               LayoutBuilder(
                                 builder: (context, constraints) {
-                                  final selectionPill =
-                                      _selectedIds.isNotEmpty || allSelected
-                                          ? Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 10,
-                                                vertical: 6,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color:
-                                                    AppTheme.primary.withValues(
-                                                  alpha: 0.08,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                border: Border.all(
-                                                  color: AppTheme.primary
-                                                      .withValues(alpha: 0.18),
-                                                ),
-                                              ),
-                                              child: Text(
-                                                allSelected
-                                                    ? l10n.aiReviewAllSelected
-                                                    : l10n
-                                                        .aiReviewSelectedCount(
-                                                        _selectedIds.length,
-                                                      ),
-                                                style: theme
-                                                    .textTheme.bodySmall
-                                                    ?.copyWith(
-                                                  color: theme
-                                                      .colorScheme.onSurface
-                                                      .withValues(alpha: 0.72),
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            )
-                                          : null;
+                                  final selectionPill = _selectedIds
+                                              .isNotEmpty ||
+                                          allSelected
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primary.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: AppTheme.primary
+                                                  .withValues(alpha: 0.18),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            allSelected
+                                                ? l10n.aiReviewAllSelected
+                                                : l10n.aiReviewSelectedCount(
+                                                    _selectedIds.length,
+                                                  ),
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: theme.colorScheme.onSurface
+                                                  .withValues(alpha: 0.72),
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        )
+                                      : null;
                                   final controlRow = Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -257,10 +279,10 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                           'review-clear-selection-button',
                                         ),
                                         tooltip: l10n.aiReviewClearSelection,
-                                        onPressed:
-                                            _selectedIds.isEmpty || _isSubmitting
-                                                ? null
-                                                : _clearSelection,
+                                        onPressed: _selectedIds.isEmpty ||
+                                                _isSubmitting
+                                            ? null
+                                            : _clearSelection,
                                         icon: const Icon(
                                           Icons.deselect_rounded,
                                         ),
@@ -296,16 +318,19 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                 },
                               ),
                             ],
-                            if (widget.note.aiDecisionReason?.trim().isNotEmpty ==
+                            if (widget.note.aiDecisionReason
+                                    ?.trim()
+                                    .isNotEmpty ==
                                 true) ...[
                               const SizedBox(height: 10),
                               DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: AppTheme.primary.withValues(alpha: 0.08),
+                                  color:
+                                      AppTheme.primary.withValues(alpha: 0.08),
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
-                                    color:
-                                        AppTheme.primary.withValues(alpha: 0.18),
+                                    color: AppTheme.primary
+                                        .withValues(alpha: 0.18),
                                   ),
                                 ),
                                 child: Padding(
@@ -395,6 +420,29 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       suggestion.metadataJson,
     );
     return metadata['recovered_action_suggestions'] == true;
+  }
+
+  Future<void> _reportRefinedNoteOutput() async {
+    final output = widget.note.refinedText?.trim();
+    if (output == null || output.isEmpty) return;
+
+    final revision = widget.noteRevisionOverride ?? widget.note.aiRevision;
+    final job = await ref.read(aiRepositoryProvider).getJobForNoteRevision(
+          noteId: widget.note.id,
+          noteRevision: revision,
+        );
+    if (!mounted) return;
+    final recordedModel = job?.modelName?.trim();
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AiContentReportDialog(
+        aiOutput: output,
+        modelName: recordedModel?.isNotEmpty == true
+            ? recordedModel!
+            : 'not_recorded_per_note',
+      ),
+    );
   }
 
   Widget _buildSuggestionCard(
@@ -547,8 +595,7 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
       decoration: BoxDecoration(
         color: presentation.accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(18),
-        border:
-            Border.all(color: presentation.accent.withValues(alpha: 0.24)),
+        border: Border.all(color: presentation.accent.withValues(alpha: 0.24)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -908,7 +955,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                 ? appL10n(context).aiReviewSetDueDate
                                 : _formatDateTime(dueAt),
                             onTap: () async {
-                              final picked = await _pickDateTime(context, dueAt);
+                              final picked =
+                                  await _pickDateTime(context, dueAt);
                               if (picked != null) {
                                 setDialogState(() => dueAt = picked);
                               }
@@ -931,7 +979,8 @@ class _AiNoteReviewSheetState extends ConsumerState<AiNoteReviewSheet> {
                                 ? appL10n(context).aiReviewSetEnd
                                 : _formatDateTime(endAt),
                             onTap: () async {
-                              final picked = await _pickDateTime(context, endAt);
+                              final picked =
+                                  await _pickDateTime(context, endAt);
                               if (picked != null) {
                                 setDialogState(() => endAt = picked);
                               }

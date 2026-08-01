@@ -327,7 +327,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPrivacySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'100% offline | No cloud | No telemetry'**
+  /// **'Local AI by default | Model downloads and optional voice/reporting may use the Internet'**
   String get settingsPrivacySubtitle;
 
   /// No description provided for @settingsExportDiagnosticsTitle.
@@ -874,13 +874,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPrivacyPlannedSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Offline by default. More privacy controls will be added later.'**
+  /// **'Local AI stays on-device; model downloads and optional voice/reporting may use the Internet.'**
   String get settingsPrivacyPlannedSubtitle;
 
   /// No description provided for @settingsPrivacyPlannedMessage.
   ///
   /// In en, this message translates to:
-  /// **'The app already stays offline by default. Extra privacy and security controls will be added in a later settings pass.'**
+  /// **'Notes and local AI stay on this device. Model downloads need the Internet. If on-device speech is unavailable, voice uses the configured system provider only after your consent and that provider may process audio online. Sending an AI report is also an explicit online action.'**
   String get settingsPrivacyPlannedMessage;
 
   /// No description provided for @settingsClearAllDataConfirmTitle.

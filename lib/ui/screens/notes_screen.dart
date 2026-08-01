@@ -1070,7 +1070,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final activeCount = status?.activeCount ?? 0;
     final queuedCount = status?.queuedCount ?? 0;
     final hasActiveWork = activeCount > 0;
-    final hasBlockedPendingWork = (status?.isPaused ?? false) && queuedCount > 0;
+    final hasBlockedPendingWork =
+        (status?.isPaused ?? false) && queuedCount > 0;
 
     if (!hasActiveWork && !hasBlockedPendingWork) {
       return _NotesRenderMode.normal;
@@ -2038,7 +2039,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             );
     if (!mounted) return;
     _showSnack(
-      handoff.completed
+      handoff.editorOpened
           ? localizedText(
               context,
               en: 'Calendar handoff opened.',
@@ -2661,7 +2662,9 @@ class _NoteCardAiStateControlSlot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final aiIndicatorMode = switch (aiStatus) {
-      AiNoteStatus.processing || AiNoteStatus.queued || AiNoteStatus.retrying =>
+      AiNoteStatus.processing ||
+      AiNoteStatus.queued ||
+      AiNoteStatus.retrying =>
         ref.watch(
           noteCardAiIndicatorModeProvider(
             (

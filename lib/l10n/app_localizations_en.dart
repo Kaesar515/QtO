@@ -125,7 +125,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsPrivacySubtitle =>
-      '100% offline | No cloud | No telemetry';
+      'Local AI by default | Model downloads and optional voice/reporting may use the Internet';
 
   @override
   String get settingsExportDiagnosticsTitle => 'Export Diagnostics Log';
@@ -429,11 +429,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsPrivacyPlannedSubtitle =>
-      'Offline by default. More privacy controls will be added later.';
+      'Local AI stays on-device; model downloads and optional voice/reporting may use the Internet.';
 
   @override
   String get settingsPrivacyPlannedMessage =>
-      'The app already stays offline by default. Extra privacy and security controls will be added in a later settings pass.';
+      'Notes and local AI stay on this device. Model downloads need the Internet. If on-device speech is unavailable, voice uses the configured system provider only after your consent and that provider may process audio online. Sending an AI report is also an explicit online action.';
 
   @override
   String get settingsClearAllDataConfirmTitle => 'Clear All Data?';

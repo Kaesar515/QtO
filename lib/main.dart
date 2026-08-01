@@ -30,6 +30,7 @@ import 'package:mind_flow/ui/state/ai_thermal_guard_preferences.dart';
 import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
+import 'package:mind_flow/ui/state/voice_privacy_preferences.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
 
 const _seedMockDataInDebug = bool.fromEnvironment(
@@ -78,6 +79,8 @@ void main() async {
   final initialAiThermalMessagesEnabled =
       prefs.getBool(aiThermalMessagesEnabledPreferenceKey) ?? true;
   final initialAiEnabled = prefs.getBool(aiEnabledPreferenceKey) ?? true;
+  final initialVoiceNetworkFallbackConsent =
+      prefs.getBool(voiceNetworkFallbackConsentPreferenceKey) ?? false;
   final container = ProviderContainer(
     overrides: [
       databaseProvider.overrideWithValue(db),
@@ -106,6 +109,20 @@ void main() async {
       ),
       persistBetaFeaturesEnabledProvider.overrideWithValue(
         (value) => prefs.setBool(betaFeaturesEnabledPreferenceKey, value),
+      ),
+      initialVoiceNetworkFallbackConsentProvider.overrideWithValue(
+        initialVoiceNetworkFallbackConsent,
+      ),
+      persistVoiceNetworkFallbackConsentProvider.overrideWithValue(
+        (value) async {
+          final persisted = await prefs.setBool(
+            voiceNetworkFallbackConsentPreferenceKey,
+            value,
+          );
+          if (!persisted) {
+            throw StateError('Failed to persist voice privacy preference.');
+          }
+        },
       ),
       initialAiEnabledProvider.overrideWithValue(initialAiEnabled),
       initialAiModePhaseProvider.overrideWithValue(
@@ -248,6 +265,8 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
   String? _lastLoggedRoute;
   bool _uiContextCaptureScheduled = false;
   bool _backgroundDrainEntered = false;
+  bool _backgroundDrainStartPending = false;
+  int _backgroundDrainAttemptGeneration = 0;
 
   Map<String, Object?> _runtimeSnapshot() {
     final queueStatus = ref.read(aiNoteProcessorProvider).currentQueueStatus;
@@ -363,16 +382,19 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       ),
     );
     if (shouldResetBackgroundDrainForLifecycle(state)) {
+      _backgroundDrainAttemptGeneration += 1;
+      _backgroundDrainStartPending = false;
       _backgroundDrainEntered = false;
       unawaited(_handleAppResumed());
       return;
     }
     if (shouldEnterBackgroundDrainForLifecycle(
       state,
-      alreadyEntered: _backgroundDrainEntered,
+      alreadyEntered: _backgroundDrainEntered || _backgroundDrainStartPending,
       aiWorkAllowed: ref.read(aiWorkAllowedProvider),
     )) {
-      _backgroundDrainEntered = true;
+      _backgroundDrainStartPending = true;
+      final attemptGeneration = ++_backgroundDrainAttemptGeneration;
       unawaited(
         diagnostics.logEvent(
           scope: 'app',
@@ -386,10 +408,10 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       );
       unawaited(
         () async {
-          await ref.read(aiNoteProcessorProvider).enterBackgroundDrainMode(
-                reason: 'app_${state.name}',
-              );
-          await _syncBackgroundDrainNotification();
+          await _enterBackgroundDrainWithConfirmedService(
+            reason: 'app_${state.name}',
+            attemptGeneration: attemptGeneration,
+          );
         }(),
       );
     }
@@ -574,10 +596,85 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
       session: processor.backgroundDrainSession,
       queueStatus: status ?? processor.currentQueueStatus,
     );
-    await bridge.syncBackgroundDrainNotification(request);
+    final result = await bridge.syncBackgroundDrainNotification(request);
+    if (request != null && !result.confirmed) {
+      await ref.read(aiNoteProcessorProvider).failClosedBackgroundDrain(
+            reason: 'foreground_service_${result.code}',
+          );
+      _backgroundDrainStartPending = false;
+      await bridge.stopBackgroundDrainNotification(
+        stopReason: result.code,
+      );
+    }
     if (!ref.read(aiWorkAllowedProvider)) {
       await bridge.clearDisabledStartupNotification();
     }
+  }
+
+  Future<void> _enterBackgroundDrainWithConfirmedService({
+    required String reason,
+    required int attemptGeneration,
+  }) async {
+    final processor = ref.read(aiNoteProcessorProvider);
+    final request = buildInitialBackgroundAiServiceRequest(
+      reason: reason,
+      queueStatus: processor.currentQueueStatus,
+    );
+    if (request == null) {
+      if (attemptGeneration == _backgroundDrainAttemptGeneration) {
+        _backgroundDrainStartPending = false;
+      }
+      return;
+    }
+
+    final bridge = ref.read(backgroundAiServiceBridgeProvider);
+    final result = await bridge.syncBackgroundDrainNotification(request);
+    if (attemptGeneration != _backgroundDrainAttemptGeneration ||
+        !_backgroundDrainStartPending) {
+      if (result.confirmed) {
+        await bridge.stopBackgroundDrainNotification(
+          stopReason: 'lifecycle_changed_before_confirmation',
+        );
+      }
+      return;
+    }
+    _backgroundDrainStartPending = false;
+    if (!result.confirmed) {
+      _backgroundDrainEntered = true;
+      await processor.failClosedBackgroundDrain(
+        reason: 'foreground_service_${result.code}',
+      );
+      await ref.read(appDiagnosticsServiceProvider).logEvent(
+        scope: 'app',
+        event: 'background_drain_service_refused',
+        data: <String, Object?>{
+          'code': result.code,
+          'operation': result.operation.name,
+          ..._runtimeSnapshot(),
+        },
+      );
+      return;
+    }
+
+    _backgroundDrainEntered = true;
+    final remainingMillis =
+        request.deadlineEpochMillis - DateTime.now().millisecondsSinceEpoch;
+    await processor.enterBackgroundDrainMode(
+      reason: reason,
+      maxDuration: Duration(
+        milliseconds: remainingMillis.clamp(0, 75000),
+      ),
+    );
+    if (attemptGeneration != _backgroundDrainAttemptGeneration) {
+      await processor.resumeForegroundProcessing(
+        reason: 'lifecycle_changed_during_background_entry',
+      );
+      await bridge.stopBackgroundDrainNotification(
+        stopReason: 'lifecycle_changed_during_background_entry',
+      );
+      return;
+    }
+    await _syncBackgroundDrainNotification();
   }
 
   Future<void> _handleBackgroundDrainAction(
@@ -603,11 +700,22 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     );
     switch (action) {
       case BackgroundAiServiceAction.pause:
+        await ref.read(aiNoteProcessorProvider).failClosedBackgroundDrain(
+              reason: 'notification_pause',
+            );
         await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
         break;
       case BackgroundAiServiceAction.stop:
+        await ref.read(aiNoteProcessorProvider).failClosedBackgroundDrain(
+              reason: 'notification_stop',
+            );
         await ref.read(setAiRuntimeQueuePausedControlProvider)(true);
         await ref.read(unloadAiRuntimeControlProvider)();
+        break;
+      case BackgroundAiServiceAction.timeout:
+        await ref.read(aiNoteProcessorProvider).failClosedBackgroundDrain(
+              reason: 'android_short_service_timeout',
+            );
         break;
     }
   }

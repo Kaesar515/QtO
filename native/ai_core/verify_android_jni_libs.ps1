@@ -159,8 +159,10 @@ function Convert-ManifestLibrariesToLookup {
     return $lookup
 }
 
-function Get-DynamicNeededEntries {
+function Invoke-ReadElf {
     param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments,
         [Parameter(Mandatory = $true)]
         [string]$LibraryPath
     )
@@ -169,10 +171,47 @@ function Get-DynamicNeededEntries {
         throw "llvm-readelf was not found: $ReadElfPath"
     }
 
-    $output = & $ReadElfPath -d $LibraryPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "llvm-readelf failed for $LibraryPath"
+    $quotedArguments = @($Arguments + $LibraryPath) | ForEach-Object {
+        if ($_ -match '[\s"]') {
+            '"' + $_.Replace('"', '\"') + '"'
+        } else {
+            $_
+        }
     }
+
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $ReadElfPath
+    $startInfo.Arguments = $quotedArguments -join ' '
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw "llvm-readelf did not start for $LibraryPath"
+        }
+        $standardOutput = $process.StandardOutput.ReadToEnd()
+        $standardError = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            throw "llvm-readelf failed for $LibraryPath (exit $($process.ExitCode)): $standardError"
+        }
+        return @($standardOutput -split "`r?`n")
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Get-DynamicNeededEntries {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    $output = Invoke-ReadElf -Arguments @("-d") -LibraryPath $LibraryPath
 
     $entries = @()
     foreach ($line in $output) {
@@ -189,14 +228,7 @@ function Get-UndefinedDynamicSymbols {
         [string]$LibraryPath
     )
 
-    if (-not (Test-Path $ReadElfPath)) {
-        throw "llvm-readelf was not found: $ReadElfPath"
-    }
-
-    $output = & $ReadElfPath -Ws $LibraryPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "llvm-readelf failed for $LibraryPath"
-    }
+    $output = Invoke-ReadElf -Arguments @("-Ws") -LibraryPath $LibraryPath
 
     $symbols = New-Object System.Collections.Generic.HashSet[string]
     foreach ($line in $output) {
@@ -284,6 +316,25 @@ function Assert-IsElfLibrary {
     }
 }
 
+function Get-MinimumElfLoadAlignment {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LibraryPath
+    )
+
+    $output = Invoke-ReadElf -Arguments @("-lW") -LibraryPath $LibraryPath
+
+    $alignments = foreach ($line in $output) {
+        if ($line -match '^\s*LOAD\s+.*\s+(0x[0-9A-Fa-f]+)\s*$') {
+            [Convert]::ToInt64($Matches[1].Substring(2), 16)
+        }
+    }
+    if (@($alignments).Count -eq 0) {
+        throw "ELF library has no LOAD segments: $LibraryPath"
+    }
+    return ($alignments | Measure-Object -Minimum).Minimum
+}
+
 $contract = Get-NativeRuntimeContract -ContractPath $ContractPath
 $manifest = Get-NativeRuntimeManifest -ManifestPath $ManifestPath
 
@@ -364,6 +415,18 @@ foreach ($abiName in $Abi) {
 
     foreach ($library in $packagedManifest.Values) {
         Assert-IsElfLibrary -LibraryPath $library.FullName
+        if ($abiName -eq "arm64-v8a") {
+            $minimumLoadAlignment = Get-MinimumElfLoadAlignment -LibraryPath $library.FullName
+            if ($minimumLoadAlignment -lt 0x4000) {
+                $overallFailures += [pscustomobject]@{
+                    Abi = $abiName
+                    Library = $library.Name
+                    Status = "elf_load_alignment_below_16kb"
+                    BuildPath = "minimum_alignment=0x$($minimumLoadAlignment.ToString('x'))"
+                    PackagedPath = $library.FullName
+                }
+            }
+        }
         foreach ($neededEntry in Get-DynamicNeededEntries -LibraryPath $library.FullName) {
             if (-not (Test-IsPlainSoname -Entry $neededEntry)) {
                 $overallFailures += [pscustomobject]@{

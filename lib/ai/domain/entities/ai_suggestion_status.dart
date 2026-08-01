@@ -1,5 +1,6 @@
 enum AiSuggestionStatus {
   pending('pending'),
+  applying('applying'),
   applied('applied'),
   rejected('rejected'),
   superseded('superseded'),

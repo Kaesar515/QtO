@@ -20,9 +20,12 @@ import 'package:mind_flow/database/tasks_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:mind_flow/theme/app_theme.dart';
+import 'package:mind_flow/platform/voice_recognition_bridge.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
+import 'package:mind_flow/ui/state/voice_privacy_preferences.dart';
+import 'package:mind_flow/ui/widgets/ai_content_report_dialog.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -193,7 +196,9 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                                       previousMessage.role,
                                     ) ==
                                     AiChatMessageRole.user &&
-                                (previousMessage.attachmentPath?.trim().isNotEmpty ??
+                                (previousMessage.attachmentPath
+                                        ?.trim()
+                                        .isNotEmpty ??
                                     false);
                         return _MessageBubble(
                           message: message,
@@ -280,8 +285,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
 
     final distanceFromBottom =
         notification.metrics.maxScrollExtent - notification.metrics.pixels;
-    _autoFollowLatestMessage =
-        distanceFromBottom <= _autoScrollBottomTolerance;
+    _autoFollowLatestMessage = distanceFromBottom <= _autoScrollBottomTolerance;
     return false;
   }
 
@@ -442,18 +446,17 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
         mounted ? MediaQuery.viewInsetsOf(context).bottom : 0.0;
     unawaited(
       ref.read(appDiagnosticsServiceProvider).logEvent(
-            scope: 'ai.chat_composer',
-            event: event,
-            data: <String, Object?>{
-              'conversationId': _conversationId,
-              'textChars': _composerController.text.trim().length,
-              'hasAttachment':
-                  _selectedAttachmentPath?.trim().isNotEmpty == true,
-              'sendInFlight': _sendInFlight,
-              'keyboardInset': keyboardInset,
-              ...?data,
-            },
-          ),
+        scope: 'ai.chat_composer',
+        event: event,
+        data: <String, Object?>{
+          'conversationId': _conversationId,
+          'textChars': _composerController.text.trim().length,
+          'hasAttachment': _selectedAttachmentPath?.trim().isNotEmpty == true,
+          'sendInFlight': _sendInFlight,
+          'keyboardInset': keyboardInset,
+          ...?data,
+        },
+      ),
     );
   }
 
@@ -539,25 +542,102 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
       return;
     }
 
+    final useOnDevice = await ref
+        .read(voiceRecognitionBridgeProvider)
+        .isOnDeviceRecognitionAvailable();
+    if (!mounted) return;
+    if (!useOnDevice && !ref.read(voiceNetworkFallbackConsentProvider)) {
+      final consented = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(
+            localizedText(
+              dialogContext,
+              en: 'Voice processing on this device',
+              de: 'Sprachverarbeitung auf diesem Gerät',
+              ar: 'معالجة الصوت على هذا الجهاز',
+              ru: 'Обработка голоса на этом устройстве',
+            ),
+          ),
+          content: Text(
+            localizedText(
+              dialogContext,
+              en: 'On-device speech recognition is unavailable. Your configured system speech provider may send audio to the Internet for processing. Allow this for voice input?',
+              de: 'Die Spracherkennung auf dem Gerät ist nicht verfügbar. Der konfigurierte System-Sprachanbieter kann Audio zur Verarbeitung über das Internet senden. Für die Spracheingabe zulassen?',
+              ar: 'التعرّف على الكلام داخل الجهاز غير متاح. قد يرسل مزوّد الكلام في النظام الصوت إلى الإنترنت لمعالجته. هل تسمح بذلك للإدخال الصوتي؟',
+              ru: 'Распознавание речи на устройстве недоступно. Системный поставщик речи может отправлять аудио в Интернет для обработки. Разрешить это для голосового ввода?',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(
+                localizedText(
+                  dialogContext,
+                  en: 'Not now',
+                  de: 'Nicht jetzt',
+                  ar: 'ليس الآن',
+                  ru: 'Не сейчас',
+                ),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                localizedText(
+                  dialogContext,
+                  en: 'Allow voice provider',
+                  de: 'Sprachanbieter zulassen',
+                  ar: 'السماح بمزوّد الصوت',
+                  ru: 'Разрешить поставщика речи',
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (consented != true || !mounted) {
+        setState(() {
+          _isListening = false;
+        });
+        return;
+      }
+      await ref
+          .read(voiceNetworkFallbackConsentProvider.notifier)
+          .setValue(true);
+      if (!mounted) return;
+    }
+
     setState(() {
       _isListening = true;
     });
-
-    await _speechToText.listen(
-      // Plugin version in this app still exposes these parameters directly.
-      // ignore: deprecated_member_use
-      listenMode: ListenMode.confirmation,
-      // ignore: deprecated_member_use
-      partialResults: true,
-      onResult: (result) {
-        if (!mounted) return;
-        final words = result.recognizedWords.trim();
-        _composerController.text = words;
-        _composerController.selection = TextSelection.collapsed(
-          offset: words.length,
-        );
-      },
-    );
+    try {
+      await _speechToText.listen(
+        listenOptions: SpeechListenOptions(
+          listenMode: ListenMode.confirmation,
+          partialResults: true,
+          onDevice: useOnDevice,
+        ),
+        onResult: (result) {
+          if (!mounted) return;
+          final words = result.recognizedWords.trim();
+          _composerController.text = words;
+          _composerController.selection = TextSelection.collapsed(
+            offset: words.length,
+          );
+        },
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isListening = false;
+      });
+      AppTopNotification.show(
+        context,
+        message: appL10n(context).aiChatVoiceUnavailable,
+        tone: AppTopNotificationTone.error,
+      );
+    }
   }
 
   Future<void> _openHistory() async {
@@ -568,7 +648,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
         icon: Icons.history_rounded,
         maxWidth: 560,
         maxHeight: 620,
-        bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
+        bodyPadding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
         child: const _ConversationHistorySheet(),
       ),
     );
@@ -900,6 +980,20 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
                     label: appL10n(context).aiChatAddToNote,
                     onPressed: _appendToExistingNote,
                   ),
+                  if (_isAssistantMessage(message) &&
+                      message.content.trim().isNotEmpty)
+                    _MessageActionChip(
+                      keyName: 'report',
+                      icon: Icons.flag_outlined,
+                      label: localizedText(
+                        context,
+                        en: 'Report',
+                        ar: 'إبلاغ',
+                        de: 'Melden',
+                        ru: 'Пожаловаться',
+                      ),
+                      onPressed: _reportAiOutput,
+                    ),
                 ],
               ),
             ],
@@ -945,6 +1039,23 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
     );
   }
 
+  Future<void> _reportAiOutput() async {
+    final output = widget.message.content.trim();
+    if (!_isAssistantMessage(widget.message) || output.isEmpty) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AiContentReportDialog(
+        aiOutput: output,
+        // Chat rows do not currently persist per-message model provenance.
+        // Report that limitation explicitly instead of attributing the output
+        // to the default model, which may not have produced this message.
+        modelName: 'not_recorded_per_message',
+      ),
+    );
+  }
+
   Future<void> _saveAsNewNote() async {
     final noteText = _buildNoteBodyText(widget.message);
     final attachmentPath = _normalizedMessageAttachmentPath(widget.message);
@@ -983,7 +1094,7 @@ class _MessageBubbleState extends ConsumerState<_MessageBubble> {
         icon: Icons.note_add_outlined,
         maxWidth: 560,
         maxHeight: 620,
-        bodyPadding: EdgeInsets.fromLTRB(12, 10, 12, 12),
+        bodyPadding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
         child: const _NoteTargetPickerSheet(),
       ),
     );
@@ -1360,10 +1471,9 @@ class _ChatComposer extends StatelessWidget {
                   maxLines: 5,
                   textInputAction: TextInputAction.newline,
                   decoration: InputDecoration(
-                    hintText:
-                        isListening
-                            ? appL10n(context).aiChatListening
-                            : appL10n(context).aiChatAskAnything,
+                    hintText: isListening
+                        ? appL10n(context).aiChatListening
+                        : appL10n(context).aiChatAskAnything,
                     border: InputBorder.none,
                   ),
                 ),
@@ -1551,7 +1661,8 @@ class _ChatAiWorkStatus extends StatelessWidget {
                   Text(
                     statusText,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
+                      color:
+                          theme.colorScheme.onSurface.withValues(alpha: 0.78),
                       fontWeight: FontWeight.w600,
                     ),
                   ),

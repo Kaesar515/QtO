@@ -39,8 +39,7 @@ final pendingSuggestionsProvider =
   return ref.watch(aiRepositoryProvider).watchPendingSuggestions();
 });
 
-final pendingSuggestionCountProvider =
-    StreamProvider.autoDispose<int>((ref) {
+final pendingSuggestionCountProvider = StreamProvider.autoDispose<int>((ref) {
   return ref.watch(aiRepositoryProvider).watchPendingSuggestionCount();
 });
 
@@ -99,7 +98,8 @@ final inboxPendingSuggestionItemsProvider =
   return sectionsAsync.whenData(_flattenPendingSuggestionSections);
 });
 
-final inboxActivityNotesProvider = Provider.autoDispose<AsyncValue<List<Note>>>((
+final inboxActivityNotesProvider =
+    Provider.autoDispose<AsyncValue<List<Note>>>((
   ref,
 ) {
   final notesAsync = ref.watch(inboxActivitySourceNotesProvider);
@@ -174,6 +174,7 @@ class InboxScreen extends ConsumerStatefulWidget {
 class _InboxScreenState extends ConsumerState<InboxScreen> {
   static const Duration _scrollDiagnosticsWindow = Duration(seconds: 3);
 
+  final Set<int> _busySuggestionIds = <int>{};
   bool _handledInitialReview = false;
   DateTime? _scrollDiagnosticsStartedAt;
   int _screenBuildCount = 0;
@@ -239,6 +240,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
               ),
               const _InboxQueuePanelSliver(),
               _InboxContentSlivers(
+                busySuggestionIds: _busySuggestionIds,
                 onOpenReview: (note, {noteRevisionOverride}) =>
                     _openReviewSheet(
                   context,
@@ -393,8 +395,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
           'visibleActivityNotes': activeAiNotes.length,
           'pendingSuggestionGroups': pendingSections.length,
           'pendingSuggestions': pendingSuggestionCount,
-          'queueDepth': (queueStatus?.queuedCount ?? 0) +
-              (queueStatus?.activeCount ?? 0),
+          'queueDepth':
+              (queueStatus?.queuedCount ?? 0) + (queueStatus?.activeCount ?? 0),
           'activeStage': queueStatus?.activeStage,
           'activeElapsedMs': queueStatus?.activeElapsedMs,
           'runtimeResidency': runtimeControlStatus.residency.name,
@@ -409,7 +411,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
           'maxRasterMs': _scrollFrameStats.maxRasterMs,
           'avgFrameMs': _scrollFrameStats.averageFrameMs,
           'maxFrameMs': _scrollFrameStats.maxFrameMs,
-          if (mediaQuery != null) 'viewportWidth': mediaQuery.size.width.round(),
+          if (mediaQuery != null)
+            'viewportWidth': mediaQuery.size.width.round(),
           if (mediaQuery != null)
             'viewportHeight': mediaQuery.size.height.round(),
           if (mediaQuery != null)
@@ -434,15 +437,29 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     WidgetRef ref,
     AiSuggestionEntry suggestion,
   ) async {
-    final result = await ref
-        .read(aiSuggestionExecutorProvider)
-        .applySuggestion(suggestion);
-    if (!context.mounted) return;
-    AppTopNotification.show(
-      context,
-      message: result.message,
-      tone: AppTopNotificationTone.success,
-    );
+    if (_busySuggestionIds.contains(suggestion.id)) {
+      return;
+    }
+    setState(() => _busySuggestionIds.add(suggestion.id));
+    try {
+      final result = await ref
+          .read(aiSuggestionExecutorProvider)
+          .applySuggestion(suggestion);
+      if (!context.mounted) return;
+      AppTopNotification.show(
+        context,
+        message: result.message,
+        tone: result.applied
+            ? AppTopNotificationTone.success
+            : AppTopNotificationTone.warning,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busySuggestionIds.remove(suggestion.id));
+      } else {
+        _busySuggestionIds.remove(suggestion.id);
+      }
+    }
   }
 
   Future<void> _rejectSuggestion(
@@ -576,8 +593,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
           const <AiChatConversation>[];
       final fallbackConversationId =
           conversations.isEmpty ? null : conversations.first.id;
-      final conversationId =
-          rememberedConversationId ?? fallbackConversationId;
+      final conversationId = rememberedConversationId ?? fallbackConversationId;
       if (conversationId == null) {
         AppTopNotification.show(
           context,
@@ -602,16 +618,16 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         builder: (context) => FractionallySizedBox(
           heightFactor: 0.92,
           child: ref.read(aiChatSheetBuilderProvider)(
-                conversationId,
-                readOnly: true,
-                readOnlyMessage: localizedText(
-                  context,
-                  en: 'Local AI is off. Existing chat history stays readable here.',
-                  ar: 'الذكاء المحلي متوقف. يبقى سجل المحادثة الحالي قابلاً للقراءة هنا.',
-                  de: 'Lokale KI ist aus. Der bestehende Chatverlauf bleibt hier lesbar.',
-                  ru: 'Локальный ИИ выключен. Существующая история чата остаётся доступной для чтения.',
-                ),
-              ),
+            conversationId,
+            readOnly: true,
+            readOnlyMessage: localizedText(
+              context,
+              en: 'Local AI is off. Existing chat history stays readable here.',
+              ar: 'الذكاء المحلي متوقف. يبقى سجل المحادثة الحالي قابلاً للقراءة هنا.',
+              de: 'Lokale KI ist aus. Der bestehende Chatverlauf bleibt hier lesbar.',
+              ru: 'Локальный ИИ выключен. Существующая история чата остаётся доступной для чтения.',
+            ),
+          ),
         ),
       );
       ref.read(aiChatSheetOpenProvider.notifier).state = false;
@@ -718,8 +734,7 @@ class _InboxHeroSliver extends ConsumerWidget {
       queueStatus: queueStatus,
       workStatus: workStatus,
     );
-    final runtimeActive =
-        runtimeControlPresentation.statusKind !=
+    final runtimeActive = runtimeControlPresentation.statusKind !=
         AiRuntimeControlStatusKind.unloaded;
     final runtimeBadgeLabel = runtimeActive
         ? coolingStatus.isVisible &&
@@ -915,11 +930,10 @@ class _InboxQueuePanelSliver extends ConsumerWidget {
       queueStatus: queueStatus,
       workStatus: workStatus,
     );
-    final runtimeActive =
-        runtimeControlPresentation.statusKind !=
+    final runtimeActive = runtimeControlPresentation.statusKind !=
         AiRuntimeControlStatusKind.unloaded;
-    final hasPendingRuntimeWork =
-        (queueStatus?.activeCount ?? 0) > 0 || (queueStatus?.queuedCount ?? 0) > 0;
+    final hasPendingRuntimeWork = (queueStatus?.activeCount ?? 0) > 0 ||
+        (queueStatus?.queuedCount ?? 0) > 0;
     final width = MediaQuery.sizeOf(context).width;
     final horizontalInset = responsiveHorizontalInset(width);
 
@@ -945,6 +959,7 @@ class _InboxQueuePanelSliver extends ConsumerWidget {
 
 class _InboxContentSlivers extends ConsumerWidget {
   const _InboxContentSlivers({
+    required this.busySuggestionIds,
     required this.onOpenReview,
     required this.onRetry,
     required this.onDismiss,
@@ -954,21 +969,21 @@ class _InboxContentSlivers extends ConsumerWidget {
     this.onSuggestionBuildReported,
   });
 
+  final Set<int> busySuggestionIds;
   final Future<void> Function(Note note, {int? noteRevisionOverride})
       onOpenReview;
   final Future<void> Function(Note note) onRetry;
   final Future<void> Function(Note note) onDismiss;
-  final Future<void> Function(AiSuggestionEntry suggestion)
-      onConfirmSuggestion;
-  final Future<void> Function(AiSuggestionEntry suggestion)
-      onRejectSuggestion;
+  final Future<void> Function(AiSuggestionEntry suggestion) onConfirmSuggestion;
+  final Future<void> Function(AiSuggestionEntry suggestion) onRejectSuggestion;
   final VoidCallback? onActivityBuildReported;
   final VoidCallback? onSuggestionBuildReported;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activityAsync = ref.watch(inboxActivityNotesProvider);
-    final pendingSectionsAsync = ref.watch(inboxPendingSuggestionSectionsProvider);
+    final pendingSectionsAsync =
+        ref.watch(inboxPendingSuggestionSectionsProvider);
     final pendingItemsAsync = ref.watch(inboxPendingSuggestionItemsProvider);
     final width = MediaQuery.sizeOf(context).width;
     final horizontalInset = responsiveHorizontalInset(width);
@@ -978,7 +993,9 @@ class _InboxContentSlivers extends ConsumerWidget {
     final pendingSections = pendingSectionsAsync.valueOrNull;
     final pendingSuggestionItems = pendingItemsAsync.valueOrNull;
 
-    if ((activeAiNotes == null || pendingSections == null || pendingSuggestionItems == null) &&
+    if ((activeAiNotes == null ||
+            pendingSections == null ||
+            pendingSuggestionItems == null) &&
         (activityAsync.isLoading ||
             pendingSectionsAsync.isLoading ||
             pendingItemsAsync.isLoading)) {
@@ -1062,7 +1079,8 @@ class _InboxContentSlivers extends ConsumerWidget {
         if (activityNotes.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(horizontalInset, 22, horizontalInset, 0),
+              padding:
+                  EdgeInsets.fromLTRB(horizontalInset, 22, horizontalInset, 0),
               child: _InboxSectionHeader(
                 icon: Icons.hourglass_top_rounded,
                 title: l10n.aiInboxSectionActivityTitle,
@@ -1071,7 +1089,8 @@ class _InboxContentSlivers extends ConsumerWidget {
           ),
         if (activityNotes.isNotEmpty)
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 8),
+            padding:
+                EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 8),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
                 final note = activityNotes[index];
@@ -1095,7 +1114,8 @@ class _InboxContentSlivers extends ConsumerWidget {
         if (pendingSectionsValue.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
+              padding:
+                  EdgeInsets.fromLTRB(horizontalInset, 10, horizontalInset, 0),
               child: _InboxSectionHeader(
                 icon: Icons.pending_actions_rounded,
                 title: l10n.aiInboxSectionPendingTitle,
@@ -1127,11 +1147,16 @@ class _InboxContentSlivers extends ConsumerWidget {
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: GlassCard(
-                    key: ValueKey('inbox-pending-card-${entryItem.suggestion.id}'),
+                    key: ValueKey(
+                        'inbox-pending-card-${entryItem.suggestion.id}'),
                     padding: const EdgeInsets.all(14),
                     child: _SuggestionRow(
                       suggestion: entryItem.suggestion,
-                      onConfirm: () => onConfirmSuggestion(entryItem.suggestion),
+                      isBusy: busySuggestionIds.contains(
+                        entryItem.suggestion.id,
+                      ),
+                      onConfirm: () =>
+                          onConfirmSuggestion(entryItem.suggestion),
                       onReject: () => onRejectSuggestion(entryItem.suggestion),
                       onBuildReported: onSuggestionBuildReported,
                     ),
@@ -1146,9 +1171,7 @@ class _InboxContentSlivers extends ConsumerWidget {
 }
 
 Color _aiActiveBadgeColor(BuildContext context) {
-  return AppTheme.isDark(context)
-      ? Colors.cyanAccent
-      : const Color(0xFF007C89);
+  return AppTheme.isDark(context) ? Colors.cyanAccent : const Color(0xFF007C89);
 }
 
 bool _isInboxActivityStatus(String status) {
@@ -1820,12 +1843,14 @@ class _PendingSuggestionHeaderCard extends StatelessWidget {
 
 class _SuggestionRow extends StatelessWidget {
   final AiSuggestionEntry suggestion;
+  final bool isBusy;
   final VoidCallback onConfirm;
   final VoidCallback onReject;
   final VoidCallback? onBuildReported;
 
   const _SuggestionRow({
     required this.suggestion,
+    required this.isBusy,
     required this.onConfirm,
     required this.onReject,
     this.onBuildReported,
@@ -1866,7 +1891,8 @@ class _SuggestionRow extends StatelessWidget {
                       suggestion.title,
                       kind: suggestion.kind,
                       category: suggestion.category,
-                      languageCode: Localizations.localeOf(context).languageCode,
+                      languageCode:
+                          Localizations.localeOf(context).languageCode,
                     ),
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
@@ -1929,7 +1955,7 @@ class _SuggestionRow extends StatelessWidget {
                     de: 'Vorschlag löschen',
                     ru: 'Удалить предложение',
                   ),
-                  onPressed: onReject,
+                  onPressed: isBusy ? null : onReject,
                   visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     foregroundColor: Colors.redAccent,
@@ -1941,7 +1967,7 @@ class _SuggestionRow extends StatelessWidget {
                 const SizedBox(width: 6),
                 FilledButton(
                   key: ValueKey('inbox-suggestion-confirm-${suggestion.id}'),
-                  onPressed: onConfirm,
+                  onPressed: isBusy ? null : onConfirm,
                   style: FilledButton.styleFrom(
                     backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.black,
@@ -1953,15 +1979,23 @@ class _SuggestionRow extends StatelessWidget {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     visualDensity: VisualDensity.compact,
                   ),
-                  child: Text(
-                    localizedText(
-                      context,
-                      en: 'Confirm',
-                      ar: 'تأكيد',
-                      de: 'Bestätigen',
-                      ru: 'Подтвердить',
-                    ),
-                  ),
+                  child: isBusy
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.black,
+                          ),
+                        )
+                      : Text(
+                          localizedText(
+                            context,
+                            en: 'Confirm',
+                            ar: 'تأكيد',
+                            de: 'Bestätigen',
+                            ru: 'Подтвердить',
+                          ),
+                        ),
                 ),
               ],
             ),

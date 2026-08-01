@@ -17,6 +17,7 @@ import 'package:mind_flow/ai/domain/entities/ai_calibration_state.dart';
 import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart';
 import 'package:mind_flow/ai/domain/entities/ai_calibration_trigger.dart';
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
+import 'package:mind_flow/ai/managed_model_artifact_verifier.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
@@ -2114,8 +2115,7 @@ void main() {
       );
     });
 
-    test(
-        'startup maintenance skips passive warmup-only startup work',
+    test('startup maintenance skips passive warmup-only startup work',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_startup_maintenance_quiet_window_',
@@ -2391,6 +2391,8 @@ void main() {
               event.data['reason'] == 'failed_requires_manual_recheck',
         ),
         isTrue,
+        reason:
+            events.map((event) => '${event.event}:${event.data}').join('\n'),
       );
     });
 
@@ -2474,8 +2476,13 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
 
-      expect(engine.lastProbeBackendType, AiBackendType.androidLiteRtLm);
       final events = _runtimeEventsAfter(baseline);
+      expect(
+        engine.lastProbeBackendType,
+        AiBackendType.androidLiteRtLm,
+        reason:
+            events.map((event) => '${event.event}:${event.data}').join('\n'),
+      );
       expect(
         events.any(
           (event) =>
@@ -2727,7 +2734,7 @@ void main() {
     });
 
     test(
-        'refreshInstalledModelStates accepts the previous official Gemma 4 LiteRT artifact',
+        'refreshInstalledModelStates verifies a legacy ready model once before preserving it',
         () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'mindflow_runtime_refresh_legacy_downloaded_model_',
@@ -2755,22 +2762,28 @@ void main() {
         await writer.close();
       }
 
+      await repository.setModelInstalled(
+        modelId: 'gemma-4-e2b-it-litert-lm',
+        installState: AiModelInstallState.ready,
+        installedPath: targetFile.path,
+        installedAt: DateTime.utc(2026, 5, 1),
+      );
+      final verifier = _RecordingManagedModelArtifactVerifier();
+
       final manager = AiRuntimeManager(
         repository: repository,
         orchestrator: _RetryingLocalModelEngine(),
         managedModelDownloader: _ThrowingManagedModelDownloader(),
-        modelFileMatcherOverride: (filePath, expectedSize) async {
-          if (filePath != targetFile.path) {
-            return false;
-          }
-          return File(filePath).exists();
-        },
+        managedModelArtifactVerifier: verifier,
+        trustAppManagedReadyPlaceholderFilesOverride: false,
         nativeRuntimeInfoOverride: const <String, Object?>{
           'supportsLiteRtLmRuntime': true,
         },
         isAndroidRuntimeOverride: true,
       );
+      addTearDown(manager.dispose);
 
+      await manager.refreshInstalledModelStates();
       await manager.refreshInstalledModelStates();
 
       final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
@@ -2778,6 +2791,8 @@ void main() {
       expect(model!.installState, AiModelInstallState.ready);
       expect(model.installedPath, targetFile.path);
       expect(model.downloadedBytes, isNull);
+      expect(verifier.verificationCalls, greaterThanOrEqualTo(2));
+      expect(verifier.hashCalls, 1);
     });
 
     test(
@@ -6164,6 +6179,38 @@ class _FakeAndroidManagedModelDownloadBridge
 
   @override
   Future<void> deleteStagingArtifact(String stagingPath) async {}
+}
+
+class _RecordingManagedModelArtifactVerifier
+    extends ManagedModelArtifactVerifier {
+  final Set<String> _verifiedPaths = <String>{};
+  int verificationCalls = 0;
+  int hashCalls = 0;
+
+  @override
+  Future<VerifiedManagedModelArtifact> verify({
+    required ManagedModelArtifactSpec spec,
+    required String filePath,
+    required List<String> trustedRootPaths,
+    bool reuseCachedVerification = true,
+    bool deleteInvalidArtifact = false,
+  }) async {
+    verificationCalls++;
+    final canonicalPath =
+        (await File(filePath).resolveSymbolicLinks()).toLowerCase();
+    final usedCache =
+        reuseCachedVerification && _verifiedPaths.contains(canonicalPath);
+    if (!usedCache) {
+      hashCalls++;
+      _verifiedPaths.add(canonicalPath);
+    }
+    return VerifiedManagedModelArtifact(
+      sha256: requireManagedModelSha256(spec.checksum),
+      sizeBytes: spec.expectedSizeBytes,
+      modifiedMilliseconds: 0,
+      usedCachedVerification: usedCache,
+    );
+  }
 }
 
 Future<void> _cleanupTempDir(Directory tempDir) async {

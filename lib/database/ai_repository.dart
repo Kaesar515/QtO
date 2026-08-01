@@ -40,6 +40,20 @@ class QueuedAiNote {
   });
 }
 
+class AiSuggestionApplyEffect<T> {
+  final String appliedEntityType;
+  final int? appliedEntityId;
+  final String? externalRef;
+  final T value;
+
+  const AiSuggestionApplyEffect({
+    required this.appliedEntityType,
+    required this.value,
+    this.appliedEntityId,
+    this.externalRef,
+  });
+}
+
 class AiRepository {
   static const softSuggestionPromotionDelay = Duration(hours: 6);
   static const List<String> _pendingNoteStatuses = <String>[
@@ -68,7 +82,8 @@ class AiRepository {
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
             db.aiSuggestions.trashedAt.isNull() &
-            db.notes.trashedAt.isNull(),
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
       )
       ..orderBy([
         OrderingTerm.desc(db.aiSuggestions.noteRevision),
@@ -86,18 +101,28 @@ class AiRepository {
     int noteId,
     int noteRevision,
   ) {
-    return (db.select(db.aiSuggestions)
-          ..where(
-            (t) =>
-                t.sourceNoteId.equals(noteId) &
-                t.noteRevision.equals(noteRevision) &
-                t.status.equals(AiSuggestionStatus.pending.value) &
-                t.trashedAt.isNull(),
-          )
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.id),
-          ]))
-        .watch();
+    final query = db.select(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
+      ..where(
+        db.aiSuggestions.sourceNoteId.equals(noteId) &
+            db.aiSuggestions.noteRevision.equals(noteRevision) &
+            db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
+      )
+      ..orderBy([
+        OrderingTerm.asc(db.aiSuggestions.id),
+      ]);
+    return query.watch().map(
+          (rows) => rows
+              .map((row) => row.readTable(db.aiSuggestions))
+              .toList(growable: false),
+        );
   }
 
   Stream<Map<int, int>> watchPendingSuggestionCountsByNote() {
@@ -112,7 +137,8 @@ class AiRepository {
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
             db.aiSuggestions.trashedAt.isNull() &
-            db.notes.trashedAt.isNull(),
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
       )
       ..groupBy([db.aiSuggestions.sourceNoteId]);
 
@@ -137,7 +163,8 @@ class AiRepository {
         db.aiSuggestions.sourceNoteId.equals(noteId) &
             db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
             db.aiSuggestions.trashedAt.isNull() &
-            db.notes.trashedAt.isNull(),
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
       );
 
     return query.watchSingle().map((row) => row.read(countExpr) ?? 0);
@@ -155,7 +182,8 @@ class AiRepository {
       ..where(
         db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
             db.aiSuggestions.trashedAt.isNull() &
-            db.notes.trashedAt.isNull(),
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
       );
 
     return query
@@ -227,24 +255,22 @@ class AiRepository {
         return false;
       }
 
-      final updatedJobs =
-          await (db.update(db.aiJobs)
-                ..where(
-                  (t) =>
-                      t.id.equals(jobId) &
-                      t.noteId.equals(noteId) &
-                      t.noteRevision.equals(noteRevision) &
-                      t.status.equals(AiJobStatus.queued.value),
-                ))
-              .write(
+      final updatedJobs = await (db.update(db.aiJobs)
+            ..where(
+              (t) =>
+                  t.id.equals(jobId) &
+                  t.noteId.equals(noteId) &
+                  t.noteRevision.equals(noteRevision) &
+                  t.status.equals(AiJobStatus.queued.value),
+            ))
+          .write(
         AiJobsCompanion(
           status: Value(AiJobStatus.processing.value),
           startedAt: Value(now),
         ),
       );
 
-      final updatedNotes =
-          await (db.update(db.notes)
+      final updatedNotes = await (db.update(db.notes)
             ..where(
               (t) =>
                   t.id.equals(noteId) &
@@ -252,9 +278,9 @@ class AiRepository {
                   t.aiStatus.isIn(_pendingNoteStatuses),
             ))
           .write(
-        NotesCompanion(
-          aiStatus: const Value(AiNoteStatus.processing),
-          aiError: const Value(null),
+        const NotesCompanion(
+          aiStatus: Value(AiNoteStatus.processing),
+          aiError: Value(null),
         ),
       );
 
@@ -301,7 +327,8 @@ class AiRepository {
 
       await (db.update(db.notes)
             ..where(
-              (t) => t.id.equals(noteId) & t.aiRevision.equals(expectedRevision),
+              (t) =>
+                  t.id.equals(noteId) & t.aiRevision.equals(expectedRevision),
             ))
           .write(
         NotesCompanion(
@@ -549,12 +576,14 @@ class AiRepository {
     AiSuggestionDraft left,
     AiSuggestionDraft right,
   ) {
-    final keepRight = _suggestionDraftScore(right) > _suggestionDraftScore(left);
+    final keepRight =
+        _suggestionDraftScore(right) > _suggestionDraftScore(left);
     final preferred = keepRight ? right : left;
     final fallback = keepRight ? left : right;
     return AiSuggestionDraft(
       kind: preferred.kind,
-      title: preferred.title.trim().isNotEmpty ? preferred.title : fallback.title,
+      title:
+          preferred.title.trim().isNotEmpty ? preferred.title : fallback.title,
       details: _pickLongerText(preferred.details, fallback.details),
       category: preferred.category ?? fallback.category,
       commandIntent: preferred.commandIntent.isNone
@@ -572,12 +601,14 @@ class AiRepository {
       taskPriority: preferred.taskPriority ?? fallback.taskPriority,
       taskBucket: preferred.taskBucket ?? fallback.taskBucket,
       colorIndex: preferred.colorIndex ?? fallback.colorIndex,
-      confidence: _pickHigherConfidence(preferred.confidence, fallback.confidence),
+      confidence:
+          _pickHigherConfidence(preferred.confidence, fallback.confidence),
       extractedText: _pickLongerText(
         preferred.extractedText,
         fallback.extractedText,
       ),
-      metadataJson: preferred.encodeMetadataJson() ?? fallback.encodeMetadataJson(),
+      metadataJson:
+          preferred.encodeMetadataJson() ?? fallback.encodeMetadataJson(),
       strength: preferred.strength,
       surfaceState: preferred.surfaceState,
     );
@@ -771,7 +802,9 @@ class AiRepository {
 
       await (db.update(db.aiJobs)
             ..where(
-              (t) => t.noteId.isIn(noteIds) & t.status.isIn(_unfinishedJobStatuses),
+              (t) =>
+                  t.noteId.isIn(noteIds) &
+                  t.status.isIn(_unfinishedJobStatuses),
             ))
           .write(
         AiJobsCompanion(
@@ -785,9 +818,9 @@ class AiRepository {
       );
 
       await (db.update(db.notes)..where((t) => t.id.isIn(noteIds))).write(
-        NotesCompanion(
-          aiStatus: const Value(AiNoteStatus.retrying),
-          aiError: const Value('AI was interrupted and will retry.'),
+        const NotesCompanion(
+          aiStatus: Value(AiNoteStatus.retrying),
+          aiError: Value('AI was interrupted and will retry.'),
         ),
       );
 
@@ -809,6 +842,25 @@ class AiRepository {
     final values = ids.toList(growable: false);
     if (values.isEmpty) return Future.value(const []);
     return (db.select(db.aiSuggestions)..where((t) => t.id.isIn(values))).get();
+  }
+
+  Future<AiSuggestionEntry?> getCurrentPendingSuggestion(int suggestionId) {
+    final query = db.select(db.aiSuggestions).join([
+      innerJoin(
+        db.notes,
+        db.notes.id.equalsExp(db.aiSuggestions.sourceNoteId),
+      ),
+    ])
+      ..where(
+        db.aiSuggestions.id.equals(suggestionId) &
+            db.aiSuggestions.status.equals(AiSuggestionStatus.pending.value) &
+            db.aiSuggestions.trashedAt.isNull() &
+            db.notes.trashedAt.isNull() &
+            db.notes.aiRevision.equalsExp(db.aiSuggestions.noteRevision),
+      );
+    return query.getSingleOrNull().then(
+          (row) => row?.readTable(db.aiSuggestions),
+        );
   }
 
   Future<void> updateSuggestionDraft({
@@ -869,7 +921,8 @@ class AiRepository {
   Stream<List<AiSuggestionEntry>> watchDirectlyTrashedSuggestions() {
     return (db.select(db.aiSuggestions)
           ..where(
-            (t) => t.trashedAt.isNotNull() & t.trashedWithSourceNote.equals(false),
+            (t) =>
+                t.trashedAt.isNotNull() & t.trashedWithSourceNote.equals(false),
           )
           ..orderBy([
             (t) => OrderingTerm.desc(t.trashedAt),
@@ -892,7 +945,8 @@ class AiRepository {
   }
 
   Future<int> permanentlyDeleteSuggestion(int suggestionId) {
-    return (db.delete(db.aiSuggestions)..where((t) => t.id.equals(suggestionId)))
+    return (db.delete(db.aiSuggestions)
+          ..where((t) => t.id.equals(suggestionId)))
         .go();
   }
 
@@ -915,9 +969,9 @@ class AiRepository {
             (t) => t.id.equals(noteId) & t.aiRevision.equals(expectedRevision),
           ))
         .write(
-      NotesCompanion(
-        aiStatus: const Value(AiNoteStatus.dismissed),
-        aiError: const Value(null),
+      const NotesCompanion(
+        aiStatus: Value(AiNoteStatus.dismissed),
+        aiError: Value(null),
       ),
     );
     return updated > 0;
@@ -973,7 +1027,8 @@ class AiRepository {
     return db.transaction(() async {
       final note = await (db.select(db.notes)
             ..where(
-              (t) => t.id.equals(noteId) & t.aiStatus.isIn(_pendingNoteStatuses),
+              (t) =>
+                  t.id.equals(noteId) & t.aiStatus.isIn(_pendingNoteStatuses),
             ))
           .getSingleOrNull();
       if (note == null) {
@@ -986,7 +1041,8 @@ class AiRepository {
       final jobCount = await (db.update(db.aiJobs)
             ..where(
               (t) =>
-                  t.noteId.equals(noteId) & t.status.isIn(_unfinishedJobStatuses),
+                  t.noteId.equals(noteId) &
+                  t.status.isIn(_unfinishedJobStatuses),
             ))
           .write(
         AiJobsCompanion(
@@ -1030,6 +1086,163 @@ class AiRepository {
     );
   }
 
+  /// Durably claims one current suggestion before an external handoff.
+  ///
+  /// Unlike [applyPendingSuggestionAtomically], this claim is committed before
+  /// control leaves SQLite. If the process dies after opening another app, the
+  /// persisted `applying` state prevents an automatic duplicate handoff.
+  Future<AiSuggestionEntry?> claimPendingSuggestionForExternalHandoff(
+    int suggestionId,
+  ) {
+    return db.transaction(() async {
+      final claimed = await db.customUpdate(
+        '''
+        UPDATE ai_suggestions
+        SET status = ?, updated_at = ?
+        WHERE id = ?
+          AND status = ?
+          AND trashed_at IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM notes
+            WHERE notes.id = ai_suggestions.source_note_id
+              AND notes.trashed_at IS NULL
+              AND notes.ai_revision = ai_suggestions.note_revision
+          )
+        ''',
+        variables: <Variable<Object>>[
+          Variable.withString(AiSuggestionStatus.applying.value),
+          Variable.withDateTime(DateTime.now()),
+          Variable.withInt(suggestionId),
+          Variable.withString(AiSuggestionStatus.pending.value),
+        ],
+        updates: {db.aiSuggestions},
+      );
+      if (claimed != 1) return null;
+      return (db.select(db.aiSuggestions)
+            ..where((row) => row.id.equals(suggestionId)))
+          .getSingle();
+    });
+  }
+
+  Future<bool> completeExternalSuggestionHandoff(
+    int suggestionId, {
+    required String appliedEntityType,
+    String? externalRef,
+  }) async {
+    final updated = await (db.update(db.aiSuggestions)
+          ..where(
+            (row) =>
+                row.id.equals(suggestionId) &
+                row.status.equals(AiSuggestionStatus.applying.value),
+          ))
+        .write(
+      AiSuggestionsCompanion(
+        status: Value(AiSuggestionStatus.applied.value),
+        appliedEntityType: Value(appliedEntityType),
+        externalRef: Value(externalRef),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return updated == 1;
+  }
+
+  Future<bool> releaseExternalSuggestionHandoffClaim(
+    int suggestionId,
+  ) async {
+    final updated = await (db.update(db.aiSuggestions)
+          ..where(
+            (row) =>
+                row.id.equals(suggestionId) &
+                row.status.equals(AiSuggestionStatus.applying.value),
+          ))
+        .write(
+      AiSuggestionsCompanion(
+        status: Value(AiSuggestionStatus.pending.value),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return updated == 1;
+  }
+
+  Future<bool> failExternalSuggestionHandoffClaim(
+    int suggestionId,
+  ) async {
+    final updated = await (db.update(db.aiSuggestions)
+          ..where(
+            (row) =>
+                row.id.equals(suggestionId) &
+                row.status.equals(AiSuggestionStatus.applying.value),
+          ))
+        .write(
+      AiSuggestionsCompanion(
+        status: Value(AiSuggestionStatus.failed.value),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    return updated == 1;
+  }
+
+  /// Claims and applies an internal suggestion in one SQLite transaction.
+  /// The callback must only mutate [db]; external side effects cannot roll back.
+  Future<AiSuggestionApplyEffect<T>?> applyPendingSuggestionAtomically<T>(
+    int suggestionId, {
+    required Future<AiSuggestionApplyEffect<T>> Function(
+      AiSuggestionEntry suggestion,
+    ) applySideEffect,
+  }) {
+    return db.transaction(() async {
+      final claimed = await db.customUpdate(
+        '''
+        UPDATE ai_suggestions
+        SET status = ?, updated_at = ?
+        WHERE id = ?
+          AND status = ?
+          AND trashed_at IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM notes
+            WHERE notes.id = ai_suggestions.source_note_id
+              AND notes.trashed_at IS NULL
+              AND notes.ai_revision = ai_suggestions.note_revision
+          )
+        ''',
+        variables: <Variable<Object>>[
+          Variable.withString(AiSuggestionStatus.applying.value),
+          Variable.withDateTime(DateTime.now()),
+          Variable.withInt(suggestionId),
+          Variable.withString(AiSuggestionStatus.pending.value),
+        ],
+        updates: {db.aiSuggestions},
+      );
+      if (claimed != 1) return null;
+
+      final current = await (db.select(db.aiSuggestions)
+            ..where((row) => row.id.equals(suggestionId)))
+          .getSingle();
+      final effect = await applySideEffect(current);
+      final completed = await (db.update(db.aiSuggestions)
+            ..where(
+              (row) =>
+                  row.id.equals(suggestionId) &
+                  row.status.equals(AiSuggestionStatus.applying.value),
+            ))
+          .write(
+        AiSuggestionsCompanion(
+          status: Value(AiSuggestionStatus.applied.value),
+          appliedEntityType: Value(effect.appliedEntityType),
+          appliedEntityId: Value(effect.appliedEntityId),
+          externalRef: Value(effect.externalRef),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+      if (completed != 1) {
+        throw StateError('Suggestion claim was lost before completion.');
+      }
+      return effect;
+    });
+  }
+
   Future<void> markSuggestionFailed(int suggestionId) {
     return (db.update(db.aiSuggestions)
           ..where((t) => t.id.equals(suggestionId)))
@@ -1051,8 +1264,7 @@ class AiRepository {
   Future<void> _discardJob(int jobId, String reason) {
     return (db.update(db.aiJobs)
           ..where(
-            (t) =>
-                t.id.equals(jobId) & t.status.isIn(_unfinishedJobStatuses),
+            (t) => t.id.equals(jobId) & t.status.isIn(_unfinishedJobStatuses),
           ))
         .write(
       AiJobsCompanion(

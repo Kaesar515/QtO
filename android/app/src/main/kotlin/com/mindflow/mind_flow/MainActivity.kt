@@ -12,7 +12,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.CalendarContract
+import android.speech.SpeechRecognizer
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -29,14 +32,21 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.util.Calendar
+import java.util.UUID
 
 class MainActivity : FlutterActivity() {
+    private data class PendingBackgroundServiceResult(
+        val result: MethodChannel.Result,
+        val timeout: Runnable
+    )
+
     private val calendarChannel = "mindflow/calendar_handoff"
     private val notificationsChannelName = "mindflow/ai_notifications"
     private val reminderChannelName = "mindflow/reminder_notifications"
     private val backgroundAiServiceChannelName = "mindflow/background_ai_service"
     private val shareChannelName = "mindflow/platform_share"
     private val notePhotoTextChannelName = "mindflow/note_photo_text_extractor"
+    private val voiceRecognitionChannelName = "mindflow/voice_recognition"
     private val bundledModelAssetChannelName = "mindflow/bundled_model_assets"
     private val notificationChannelId = "mindflow_ai_reviews"
     private val reminderPreferencesName = "mindflow_reminder_prefs"
@@ -47,6 +57,9 @@ class MainActivity : FlutterActivity() {
     private val notificationJobIdKey = "mindflow_job_id"
     private val notificationNoteIdKey = "mindflow_note_id"
     private val notificationRevisionKey = "mindflow_note_revision"
+    private val backgroundServiceResultHandler = Handler(Looper.getMainLooper())
+    private val pendingBackgroundServiceResults =
+        mutableMapOf<String, PendingBackgroundServiceResult>()
 
     private var notificationsChannel: MethodChannel? = null
     private var reminderChannel: MethodChannel? = null
@@ -130,6 +143,16 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             backgroundAiServiceChannelName
         ).also { channel ->
+            AiBackgroundDrainService.serviceEventListener =
+                { event, requestId, reason ->
+                    runOnUiThread {
+                        handleBackgroundDrainServiceEvent(
+                            event,
+                            requestId,
+                            reason
+                        )
+                    }
+                }
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "initializeBackgroundDrainService" -> {
@@ -148,12 +171,11 @@ class MainActivity : FlutterActivity() {
                             )
                             return@setMethodCallHandler
                         }
-                        AiBackgroundDrainService.startOrUpdate(
-                            applicationContext,
+                        startBackgroundDrainService(
+                            arguments,
                             AiBackgroundDrainService.ACTION_START,
-                            arguments
+                            result
                         )
-                        result.success(true)
                     }
 
                     "updateBackgroundDrainNotification" -> {
@@ -166,12 +188,11 @@ class MainActivity : FlutterActivity() {
                             )
                             return@setMethodCallHandler
                         }
-                        AiBackgroundDrainService.startOrUpdate(
-                            applicationContext,
+                        startBackgroundDrainService(
+                            arguments,
                             AiBackgroundDrainService.ACTION_UPDATE,
-                            arguments
+                            result
                         )
-                        result.success(true)
                     }
 
                     "stopBackgroundDrainNotification" -> {
@@ -206,6 +227,21 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "extractTextFromImages" ->
                     extractTextFromImages(call.arguments as? Map<*, *>, result)
+
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            voiceRecognitionChannelName
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isOnDeviceRecognitionAvailable" -> {
+                    val available = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
+                    result.success(available)
+                }
 
                 else -> result.notImplemented()
             }
@@ -260,8 +296,123 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        AiBackgroundDrainService.serviceEventListener = null
+        pendingBackgroundServiceResults.values.forEach { pending ->
+            backgroundServiceResultHandler.removeCallbacks(pending.timeout)
+            pending.result.error(
+                "activity_destroyed",
+                "Background service confirmation was interrupted.",
+                null
+            )
+        }
+        pendingBackgroundServiceResults.clear()
         thermalGuardBridge.dispose()
         super.onDestroy()
+    }
+
+    private fun startBackgroundDrainService(
+        arguments: Map<*, *>,
+        action: String,
+        result: MethodChannel.Result
+    ) {
+        if (action == AiBackgroundDrainService.ACTION_START &&
+            (!NotificationManagerCompat.from(this).areNotificationsEnabled() ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED))
+        ) {
+            result.error(
+                "notification_permission_denied",
+                "Background note completion needs notification permission.",
+                null
+            )
+            return
+        }
+
+        val requestId = UUID.randomUUID().toString()
+        val timeout = Runnable {
+            val pending = pendingBackgroundServiceResults.remove(requestId)
+                ?: return@Runnable
+            pending.result.error(
+                "service_confirmation_timeout",
+                "Android did not confirm the background service in time.",
+                null
+            )
+            AiBackgroundDrainService.stop(applicationContext)
+        }
+        pendingBackgroundServiceResults[requestId] =
+            PendingBackgroundServiceResult(result, timeout)
+        backgroundServiceResultHandler.postDelayed(timeout, 5_000L)
+
+        try {
+            AiBackgroundDrainService.startOrUpdate(
+                applicationContext,
+                action,
+                arguments,
+                requestId
+            )
+        } catch (error: RuntimeException) {
+            val pending = pendingBackgroundServiceResults.remove(requestId)
+            if (pending != null) {
+                backgroundServiceResultHandler.removeCallbacks(pending.timeout)
+                pending.result.error(
+                    when (error.javaClass.simpleName) {
+                        "ForegroundServiceStartNotAllowedException" ->
+                            "foreground_service_start_not_allowed"
+                        "SecurityException" -> "foreground_service_security_error"
+                        else -> "foreground_service_start_failed"
+                    },
+                    "Android refused background note completion.",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun handleBackgroundDrainServiceEvent(
+        event: String,
+        requestId: String?,
+        reason: String?
+    ) {
+        if (requestId != null) {
+            val pending = pendingBackgroundServiceResults.remove(requestId)
+            if (pending != null) {
+                backgroundServiceResultHandler.removeCallbacks(pending.timeout)
+                if (event == AiBackgroundDrainService.EVENT_STARTED ||
+                    event == AiBackgroundDrainService.EVENT_UPDATED
+                ) {
+                    pending.result.success(
+                        mapOf(
+                            "confirmed" to true,
+                            "code" to event
+                        )
+                    )
+                } else {
+                    pending.result.error(
+                        "foreground_service_$event",
+                        "Android could not keep background note completion active.",
+                        null
+                    )
+                }
+            }
+        }
+
+        if (event != AiBackgroundDrainService.EVENT_TIMEOUT &&
+            event != AiBackgroundDrainService.EVENT_FAILED
+        ) {
+            return
+        }
+        val payload = mapOf<String, Any>(
+            "action" to "timeout",
+            "reason" to (reason ?: event)
+        )
+        initialBackgroundDrainActionPayload = payload
+        backgroundAiServiceChannel?.invokeMethod(
+            "onBackgroundDrainAction",
+            payload
+        )
     }
 
     private fun openCreateEvent(
@@ -297,7 +448,8 @@ class MainActivity : FlutterActivity() {
         if (intent.resolveActivity(packageManager) == null) {
             result.success(
                 mapOf(
-                    "completed" to false,
+                    "editorOpened" to false,
+                    "saveVerified" to false,
                     "reason" to "calendar_unavailable"
                 )
             )
@@ -308,14 +460,16 @@ class MainActivity : FlutterActivity() {
             startActivity(intent)
             result.success(
                 mapOf(
-                    "completed" to true,
-                    "reason" to "launched"
+                    "editorOpened" to true,
+                    "saveVerified" to false,
+                    "reason" to "editor_opened_save_unverified"
                 )
             )
         } catch (error: ActivityNotFoundException) {
             result.success(
                 mapOf(
-                    "completed" to false,
+                    "editorOpened" to false,
+                    "saveVerified" to false,
                     "reason" to "calendar_unavailable"
                 )
             )

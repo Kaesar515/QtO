@@ -41,7 +41,11 @@ class _FakeCalendarHandoffService extends CalendarHandoffService {
     lastStartAt = startAt;
     lastEndAt = endAt;
     lastIsAllDay = isAllDay;
-    return const CalendarHandoffResult(completed: true);
+    return const CalendarHandoffResult(
+      editorOpened: true,
+      saveVerified: false,
+      reason: 'editor_opened_save_unverified',
+    );
   }
 }
 
@@ -76,8 +80,11 @@ void main() {
 
     test('applies task suggestion metadata into task priority and placement',
         () async {
-      final noteId =
-          await notesRepository.addNote('New Note', 'urgent buy milk');
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'urgent buy milk',
+        aiRevision: 1,
+      );
       final suggestionId = await db.into(db.aiSuggestions).insert(
             AiSuggestionsCompanion.insert(
               sourceNoteId: noteId,
@@ -106,7 +113,10 @@ void main() {
 
     test('applies routine repeat days from suggestion metadata', () async {
       final noteId = await notesRepository.addNote(
-          'New Note', 'stretch every monday friday');
+        'New Note',
+        'stretch every monday friday',
+        aiRevision: 1,
+      );
       final suggestionId = await db.into(db.aiSuggestions).insert(
             AiSuggestionsCompanion.insert(
               sourceNoteId: noteId,
@@ -135,7 +145,11 @@ void main() {
     test(
         'applies confirmed label color hint only when note has no manual color',
         () async {
-      final noteId = await notesRepository.addNote('New Note', 'study notes');
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'study notes',
+        aiRevision: 1,
+      );
       final suggestionId = await db.into(db.aiSuggestions).insert(
             AiSuggestionsCompanion.insert(
               sourceNoteId: noteId,
@@ -165,6 +179,7 @@ void main() {
       final noteId = await notesRepository.addNote(
         'New Note',
         'meeting tomorrow at 10 am with Diana',
+        aiRevision: 1,
       );
       await notesRepository.updateNote(
         (await notesRepository.getNoteById(noteId))!.copyWith(
@@ -184,8 +199,14 @@ void main() {
 
       final suggestion = await aiRepository.getSuggestionById(suggestionId);
       final result = await executor.applySuggestion(suggestion!);
+      final stored = await aiRepository.getSuggestionById(suggestionId);
 
       expect(result.applied, isTrue);
+      expect(
+        result.message,
+        'Calendar editor opened; saving is not verified.',
+      );
+      expect(stored!.appliedEntityType, 'calendar_editor_opened');
       expect(_FakeCalendarHandoffService.lastTitle, 'Meeting at 10');
       expect(_FakeCalendarHandoffService.lastDescription,
           contains('Meeting tomorrow at 10 am with Diana'));
@@ -205,6 +226,7 @@ void main() {
       final noteId = await notesRepository.addNote(
         'New Note',
         'company offsite on 30/12/2026',
+        aiRevision: 1,
       );
       await notesRepository.updateNote(
         (await notesRepository.getNoteById(noteId))!.copyWith(
@@ -232,6 +254,28 @@ void main() {
       expect(_FakeCalendarHandoffService.lastStartAt, DateTime(2026, 12, 30));
       expect(_FakeCalendarHandoffService.lastEndAt, DateTime(2026, 12, 31));
       expect(_FakeCalendarHandoffService.lastIsAllDay, isTrue);
+    });
+
+    test('does not open the calendar for a stale event suggestion', () async {
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting tomorrow at 10',
+        aiRevision: 2,
+      );
+      final suggestionId = await db.into(db.aiSuggestions).insert(
+            AiSuggestionsCompanion.insert(
+              sourceNoteId: noteId,
+              noteRevision: 1,
+              kind: 'event',
+              title: 'Outdated meeting',
+            ),
+          );
+      final suggestion = await aiRepository.getSuggestionById(suggestionId);
+
+      final result = await executor.applySuggestion(suggestion!);
+
+      expect(result.applied, isFalse);
+      expect(_FakeCalendarHandoffService.lastTitle, isNull);
     });
   });
 }

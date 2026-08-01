@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'dart:math' as math;
 
@@ -27,6 +27,7 @@ import 'package:mind_flow/ui/state/beta_features_preferences.dart';
 import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
+import 'package:mind_flow/ui/state/voice_privacy_preferences.dart';
 import 'package:mind_flow/ui/widgets/backup_manager_dialog.dart';
 import 'package:mind_flow/ui/widgets/note_import_dialog.dart';
 
@@ -41,6 +42,8 @@ class SettingsScreen extends ConsumerWidget {
     final locale = ref.watch(appLocaleProvider);
     final showPersonalScore = ref.watch(showPersonalScoreProvider);
     final betaFeaturesEnabled = ref.watch(betaFeaturesEnabledProvider);
+    final voiceNetworkFallbackConsent =
+        ref.watch(voiceNetworkFallbackConsentProvider);
     final aiEnabled = ref.watch(aiEnabledProvider);
     final aiModePhase = ref.watch(aiModePhaseProvider);
     final currentAiModelLabel = ref.watch(currentAiModelLabelProvider);
@@ -240,6 +243,31 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     theme: theme,
                     onTap: () => context.push('/settings/thermal'),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.mic_none_rounded,
+                    title: localizedText(
+                      context,
+                      en: 'System voice fallback',
+                      de: 'System-Sprachfallback',
+                      ar: 'الرجوع إلى مزوّد الصوت في النظام',
+                      ru: 'Системный запасной ввод голосом',
+                    ),
+                    subtitle: localizedText(
+                      context,
+                      en: 'When on-device speech is unavailable, the system provider may process audio using the Internet.',
+                      de: 'Wenn Sprache auf dem Gerät nicht verfügbar ist, kann der Systemanbieter Audio über das Internet verarbeiten.',
+                      ar: 'عندما لا يتوفر التعرّف داخل الجهاز، قد يعالج مزوّد النظام الصوت عبر الإنترنت.',
+                      ru: 'Если распознавание на устройстве недоступно, системный поставщик может обработать аудио через Интернет.',
+                    ),
+                    theme: theme,
+                    trailing: Switch(
+                      value: voiceNetworkFallbackConsent,
+                      onChanged: (value) => ref
+                          .read(voiceNetworkFallbackConsentProvider.notifier)
+                          .setValue(value),
+                      activeThumbColor: AppTheme.primary,
+                    ),
                   ),
                 ],
               ),
@@ -508,14 +536,10 @@ class SettingsScreen extends ConsumerWidget {
               Text(
                 localizedText(
                   context,
-                  en:
-                      'QtO keeps notes, tasks, routines, and AI processing local on the device.',
-                  ar:
-                      'يحفظ QtO الملاحظات والمهام والروتين ومعالجة الذكاء محليًا على الجهاز.',
-                  de:
-                      'QtO speichert Notizen, Aufgaben, Routinen und die KI-Verarbeitung lokal auf dem Gerät.',
-                  ru:
-                      'QtO хранит заметки, задачи, рутины и обработку ИИ локально на устройстве.',
+                  en: 'QtO keeps notes, tasks, routines, and AI processing local on the device.',
+                  ar: 'يحفظ QtO الملاحظات والمهام والروتين ومعالجة الذكاء محليًا على الجهاز.',
+                  de: 'QtO speichert Notizen, Aufgaben, Routinen und die KI-Verarbeitung lokal auf dem Gerät.',
+                  ru: 'QtO хранит заметки, задачи, рутины и обработку ИИ локально на устройстве.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -917,10 +941,8 @@ class SettingsScreen extends ConsumerWidget {
               context,
               en: 'Temporary diagnostics export for debugging AI/UI regressions.',
               ar: 'تصدير تشخيصات مؤقت لتتبّع أخطاء الذكاء والواجهة.',
-              de:
-                  'Temporärer Diagnoseexport zum Prüfen von KI- und UI-Regressionen.',
-              ru:
-                  'Временный экспорт диагностики для проверки регрессий ИИ и интерфейса.',
+              de: 'Temporärer Diagnoseexport zum Prüfen von KI- und UI-Regressionen.',
+              ru: 'Временный экспорт диагностики для проверки регрессий ИИ и интерфейса.',
             ),
             chooserTitle: localizedText(
               context,
@@ -941,8 +963,7 @@ class SettingsScreen extends ConsumerWidget {
                 context,
                 en: 'Diagnostics export is ready and the share sheet is open.',
                 ar: 'تصدير التشخيص جاهز وورقة المشاركة مفتوحة.',
-                de:
-                    'Der Diagnoseexport ist bereit und das Teilen-Menü ist geöffnet.',
+                de: 'Der Diagnoseexport ist bereit und das Teilen-Menü ist geöffnet.',
                 ru: 'Экспорт диагностики готов, и окно общего доступа открыто.',
               )
             : localizedText(
@@ -1013,28 +1034,20 @@ class SettingsScreen extends ConsumerWidget {
                       eligibility.scenarioOnlyExportAvailable
                           ? localizedText(
                               context,
-                              en:
-                                  'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nNo reviewed real notes are available yet, so this export will include reviewed scenario-test notes for certification/debugging.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}\nScenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
-                              ar:
-                                  'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nلا توجد ملاحظات حقيقية مُراجَعة متاحة بعد، لذلك سيشمل هذا التصدير ملاحظات سيناريو اختبار تمت مراجعتها لأغراض الاعتماد والتصحيح.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}\nملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
-                              de:
-                                  'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nEs sind noch keine geprüften echten Notizen verfügbar, daher enthält dieser Export geprüfte Szenario-Testnotizen für Zertifizierung und Debugging.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}\nGeprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
-                              ru:
-                                  'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПока нет доступных проверенных реальных заметок, поэтому этот экспорт будет содержать проверенные сценарные заметки для сертификации и отладки.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}\nПроверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+                              en: 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nNo reviewed real notes are available yet, so this export will include reviewed scenario-test notes for certification/debugging.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}\nScenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
+                              ar: 'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nلا توجد ملاحظات حقيقية مُراجَعة متاحة بعد، لذلك سيشمل هذا التصدير ملاحظات سيناريو اختبار تمت مراجعتها لأغراض الاعتماد والتصحيح.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}\nملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
+                              de: 'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nEs sind noch keine geprüften echten Notizen verfügbar, daher enthält dieser Export geprüfte Szenario-Testnotizen für Zertifizierung und Debugging.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}\nGeprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
+                              ru: 'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПока нет доступных проверенных реальных заметок, поэтому этот экспорт будет содержать проверенные сценарные заметки для сертификации и отладки.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}\nПроверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
                             )
                           : localizedText(
                               context,
-                              en:
-                                  'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}'
+                              en: 'This creates a separate local report with raw note input, refined output, and AI suggestions for manual review. It is not part of diagnostics.\n\nEligible reviewed notes: ${eligibility.eligibleRealNoteCount}'
                                   '${eligibility.excludedScenarioNoteCount > 0 ? '\nScenario-reviewed notes excluded from this export mode: ${eligibility.excludedScenarioNoteCount}' : ''}',
-                              ar:
-                                  'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}'
+                              ar: 'ينشئ هذا تقريرًا محليًا منفصلًا يتضمن إدخال الملاحظة الخام والمخرجات المنقحة واقتراحات الذكاء للمراجعة اليدوية. هذا ليس جزءًا من التشخيصات.\n\nالملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}'
                                   '${eligibility.excludedScenarioNoteCount > 0 ? '\nملاحظات السيناريو المُراجَعة المستبعدة من هذا التصدير: ${eligibility.excludedScenarioNoteCount}' : ''}',
-                              de:
-                                  'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}'
+                              de: 'Dadurch wird ein separater lokaler Bericht mit rohem Notizeingang, verfeinerter Ausgabe und KI-Vorschlägen für die manuelle Prüfung erstellt. Er gehört nicht zur Diagnose.\n\nGeeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}'
                                   '${eligibility.excludedScenarioNoteCount > 0 ? '\nGeprüfte Szenario-Notizen, die in diesem Exportmodus ausgeschlossen sind: ${eligibility.excludedScenarioNoteCount}' : ''}',
-                              ru:
-                                  'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}'
+                              ru: 'Это создаст отдельный локальный отчёт с исходным текстом заметки, уточнённым результатом и предложениями ИИ для ручной проверки. Он не относится к диагностике.\n\nПодходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}'
                                   '${eligibility.excludedScenarioNoteCount > 0 ? '\nПроверенные заметки сценария, исключённые из этого режима экспорта: ${eligibility.excludedScenarioNoteCount}' : ''}',
                             ),
                     ),
@@ -1105,14 +1118,10 @@ class SettingsScreen extends ConsumerWidget {
             ),
             text: localizedText(
               context,
-              en:
-                  'Local-only AI quality review export with raw note input/output for manual evaluation.',
-              ar:
-                  'تصدير محلي فقط لمراجعة جودة الذكاء مع مدخلات ومخرجات الملاحظة الخام للتقييم اليدوي.',
-              de:
-                  'Nur lokaler Export der KI-Qualitätsprüfung mit rohen Notizeingaben und -ausgaben zur manuellen Bewertung.',
-              ru:
-                  'Только локальный экспорт проверки качества ИИ с исходным вводом и выводом заметки для ручной оценки.',
+              en: 'Local-only AI quality review export with raw note input/output for manual evaluation.',
+              ar: 'تصدير محلي فقط لمراجعة جودة الذكاء مع مدخلات ومخرجات الملاحظة الخام للتقييم اليدوي.',
+              de: 'Nur lokaler Export der KI-Qualitätsprüfung mit rohen Notizeingaben und -ausgaben zur manuellen Bewertung.',
+              ru: 'Только локальный экспорт проверки качества ИИ с исходным вводом и выводом заметки для ручной оценки.',
             ),
             chooserTitle: localizedText(
               context,
@@ -1131,25 +1140,17 @@ class SettingsScreen extends ConsumerWidget {
         message: shared
             ? localizedText(
                 context,
-                en:
-                    'AI quality review export is ready for ${export.noteCount} note(s) and the share sheet is open.',
-                ar:
-                    'تصدير مراجعة جودة الذكاء جاهز لعدد ${export.noteCount} من الملاحظات وورقة المشاركة مفتوحة.',
-                de:
-                    'Der Export der KI-Qualitätsprüfung ist für ${export.noteCount} Notiz(en) bereit und das Teilen-Menü ist geöffnet.',
-                ru:
-                    'Экспорт проверки качества ИИ готов для ${export.noteCount} заметок, и окно общего доступа открыто.',
+                en: 'AI quality review export is ready for ${export.noteCount} note(s) and the share sheet is open.',
+                ar: 'تصدير مراجعة جودة الذكاء جاهز لعدد ${export.noteCount} من الملاحظات وورقة المشاركة مفتوحة.',
+                de: 'Der Export der KI-Qualitätsprüfung ist für ${export.noteCount} Notiz(en) bereit und das Teilen-Menü ist geöffnet.',
+                ru: 'Экспорт проверки качества ИИ готов для ${export.noteCount} заметок, и окно общего доступа открыто.',
               )
             : localizedText(
                 context,
-                en:
-                    'AI quality review export saved to:\n${export.markdownPath}',
-                ar:
-                    'تم حفظ تصدير مراجعة جودة الذكاء في:\n${export.markdownPath}',
-                de:
-                    'Export der KI-Qualitätsprüfung gespeichert unter:\n${export.markdownPath}',
-                ru:
-                    'Экспорт проверки качества ИИ сохранён в:\n${export.markdownPath}',
+                en: 'AI quality review export saved to:\n${export.markdownPath}',
+                ar: 'تم حفظ تصدير مراجعة جودة الذكاء في:\n${export.markdownPath}',
+                de: 'Export der KI-Qualitätsprüfung gespeichert unter:\n${export.markdownPath}',
+                ru: 'Экспорт проверки качества ИИ сохранён в:\n${export.markdownPath}',
               ),
         tone: AppTopNotificationTone.success,
         duration: const Duration(seconds: 6),
@@ -1209,23 +1210,19 @@ class SettingsScreen extends ConsumerWidget {
                 child: Text(
                   localizedText(
                     context,
-                    en:
-                        'There are no reviewed notes to export yet.\n\n'
+                    en: 'There are no reviewed notes to export yet.\n\n'
                         'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}\n'
                         'Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}\n\n'
                         'Create or review at least one AI-processed note, or run a scenario test that completes AI review output.',
-                    ar:
-                        'لا توجد ملاحظات مُراجَعة لتصديرها بعد.\n\n'
+                    ar: 'لا توجد ملاحظات مُراجَعة لتصديرها بعد.\n\n'
                         'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}\n'
                         'ملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}\n\n'
                         'أنشئ أو راجع ملاحظة واحدة على الأقل تمت معالجتها بالذكاء، أو شغّل اختبار سيناريو يُكمل مخرجات مراجعة الذكاء.',
-                    de:
-                        'Es sind noch keine geprüften Notizen zum Exportieren vorhanden.\n\n'
+                    de: 'Es sind noch keine geprüften Notizen zum Exportieren vorhanden.\n\n'
                         'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}\n'
                         'Geprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}\n\n'
                         'Erstelle oder prüfe mindestens eine KI-verarbeitete Notiz oder führe einen Szenariotest aus, der die KI-Prüfungsausgabe abschließt.',
-                    ru:
-                        'Пока нет проверенных заметок для экспорта.\n\n'
+                    ru: 'Пока нет проверенных заметок для экспорта.\n\n'
                         'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}\n'
                         'Проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}\n\n'
                         'Создайте или проверьте хотя бы одну заметку, обработанную ИИ, либо запустите сценарный тест, который завершит вывод проверки ИИ.',
@@ -1268,45 +1265,39 @@ class SettingsScreen extends ConsumerWidget {
           title: Text(
             localizedText(
               context,
-              en:
-                  mode.isLoad ? 'Run Load Test On GPU?' : 'Run Coverage On GPU?',
-              ar:
-                  mode.isLoad
-                      ? 'تشغيل اختبار التحميل على المعالج الرسومي؟'
-                      : 'تشغيل اختبار التغطية على المعالج الرسومي؟',
-              de:
-                  mode.isLoad
-                      ? 'Lasttest auf der GPU ausführen?'
-                      : 'Abdeckungstest auf der GPU ausführen?',
-              ru:
-                  mode.isLoad
-                      ? 'Запустить тест нагрузки на GPU?'
-                      : 'Запустить тест покрытия на GPU?',
+              en: mode.isLoad
+                  ? 'Run Load Test On GPU?'
+                  : 'Run Coverage On GPU?',
+              ar: mode.isLoad
+                  ? 'تشغيل اختبار التحميل على المعالج الرسومي؟'
+                  : 'تشغيل اختبار التغطية على المعالج الرسومي؟',
+              de: mode.isLoad
+                  ? 'Lasttest auf der GPU ausführen?'
+                  : 'Abdeckungstest auf der GPU ausführen?',
+              ru: mode.isLoad
+                  ? 'Запустить тест нагрузки на GPU?'
+                  : 'Запустить тест покрытия на GPU?',
             ),
           ),
           content: Text(
             localizedText(
               context,
-              en:
-                  'This run can stress the device if GPU note work stays active for the full scenario.\n\n'
+              en: 'This run can stress the device if GPU note work stays active for the full scenario.\n\n'
                   'Selected backend: ${backendUsage.selectedBackend.label}\n'
                   'Manual override: ${backendUsage.manualOverrideBackend?.label ?? 'None'}\n'
                   'Effective note backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
                   'CPU is safer for long certification or load runs on some devices.',
-              ar:
-                  'قد يجهد هذا التشغيل الجهاز إذا بقيت معالجة الملاحظات على المعالج الرسومي نشطة طوال السيناريو.\n\n'
+              ar: 'قد يجهد هذا التشغيل الجهاز إذا بقيت معالجة الملاحظات على المعالج الرسومي نشطة طوال السيناريو.\n\n'
                   'الواجهة المحددة: ${backendUsage.selectedBackend.label}\n'
                   'التجاوز اليدوي: ${backendUsage.manualOverrideBackend?.label ?? 'لا يوجد'}\n'
                   'واجهة الملاحظات الفعلية: ${backendUsage.effectiveNoteBackend.label}\n\n'
                   'المعالج المركزي أكثر أمانًا في بعض الأجهزة عند تشغيل اختبارات الاعتماد أو التحميل الطويلة.',
-              de:
-                  'Dieser Lauf kann das Gerät belasten, wenn die Notizverarbeitung auf der GPU während des gesamten Szenarios aktiv bleibt.\n\n'
+              de: 'Dieser Lauf kann das Gerät belasten, wenn die Notizverarbeitung auf der GPU während des gesamten Szenarios aktiv bleibt.\n\n'
                   'Gewähltes Backend: ${backendUsage.selectedBackend.label}\n'
                   'Manuelle Übersteuerung: ${backendUsage.manualOverrideBackend?.label ?? 'Keine'}\n'
                   'Effektives Notiz-Backend: ${backendUsage.effectiveNoteBackend.label}\n\n'
                   'Die CPU ist auf manchen Geräten für lange Zertifizierungs- oder Lastläufe sicherer.',
-              ru:
-                  'Этот запуск может нагрузить устройство, если обработка заметок на GPU останется активной на протяжении всего сценария.\n\n'
+              ru: 'Этот запуск может нагрузить устройство, если обработка заметок на GPU останется активной на протяжении всего сценария.\n\n'
                   'Выбранный бэкенд: ${backendUsage.selectedBackend.label}\n'
                   'Ручное переопределение: ${backendUsage.manualOverrideBackend?.label ?? 'Нет'}\n'
                   'Фактический бэкенд заметок: ${backendUsage.effectiveNoteBackend.label}\n\n'
@@ -1379,10 +1370,9 @@ class SettingsScreen extends ConsumerWidget {
       AppTopNotification.show(
         context,
         message: _scenarioExportBannerMessage(context, export),
-        tone:
-            export.passed == export.scenarioCount
-                ? AppTopNotificationTone.success
-                : AppTopNotificationTone.warning,
+        tone: export.passed == export.scenarioCount
+            ? AppTopNotificationTone.success
+            : AppTopNotificationTone.warning,
         duration: const Duration(seconds: 6),
       );
       await _showScenarioExportDetails(
@@ -1415,22 +1405,18 @@ class SettingsScreen extends ConsumerWidget {
     final hasFailures = export.passed != export.scenarioCount;
     return localizedText(
       context,
-      en:
-          hasFailures
-              ? 'Scenario report exported with failures. Open details for saved file paths.'
-              : 'Scenario report exported. Open details for saved file paths.',
-      ar:
-          hasFailures
-              ? 'تم تصدير تقرير السيناريو مع حالات فشل. افتح التفاصيل لمسارات الملفات المحفوظة.'
-              : 'تم تصدير تقرير السيناريو. افتح التفاصيل لمسارات الملفات المحفوظة.',
-      de:
-          hasFailures
-              ? 'Der Szenariobericht wurde mit Fehlern exportiert. Öffne die Details für die gespeicherten Dateipfade.'
-              : 'Der Szenariobericht wurde exportiert. Öffne die Details für die gespeicherten Dateipfade.',
-      ru:
-          hasFailures
-              ? 'Отчёт сценария экспортирован с ошибками. Откройте детали, чтобы увидеть сохранённые пути файлов.'
-              : 'Отчёт сценария экспортирован. Откройте детали, чтобы увидеть сохранённые пути файлов.',
+      en: hasFailures
+          ? 'Scenario report exported with failures. Open details for saved file paths.'
+          : 'Scenario report exported. Open details for saved file paths.',
+      ar: hasFailures
+          ? 'تم تصدير تقرير السيناريو مع حالات فشل. افتح التفاصيل لمسارات الملفات المحفوظة.'
+          : 'تم تصدير تقرير السيناريو. افتح التفاصيل لمسارات الملفات المحفوظة.',
+      de: hasFailures
+          ? 'Der Szenariobericht wurde mit Fehlern exportiert. Öffne die Details für die gespeicherten Dateipfade.'
+          : 'Der Szenariobericht wurde exportiert. Öffne die Details für die gespeicherten Dateipfade.',
+      ru: hasFailures
+          ? 'Отчёт сценария экспортирован с ошибками. Откройте детали, чтобы увидеть сохранённые пути файлов.'
+          : 'Отчёт сценария экспортирован. Откройте детали, чтобы увидеть сохранённые пути файлов.',
     );
   }
 
@@ -1441,83 +1427,78 @@ class SettingsScreen extends ConsumerWidget {
   }) {
     return showDialog<void>(
       context: context,
-      builder:
-          (dialogContext) => AppDialogShell(
-            title: localizedText(
-              context,
-              en: 'Scenario export details',
-              ar: 'تفاصيل تصدير السيناريو',
-              de: 'Details zum Szenarioexport',
-              ru: 'Детали экспорта сценария',
-            ),
-            icon: Icons.description_outlined,
-            maxWidth: 520,
-            maxHeight: 520,
-            bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    localizedText(
-                      context,
-                      en:
-                          '${export.passed}/${export.scenarioCount} passed in ${export.mode}.',
-                      ar:
-                          'نجح ${export.passed} من ${export.scenarioCount} في ${export.mode}.',
-                      de:
-                          '${export.passed}/${export.scenarioCount} bestanden in ${export.mode}.',
-                      ru:
-                          '${export.passed}/${export.scenarioCount} успешно в режиме ${export.mode}.',
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    localizedText(
-                      context,
-                      en: 'Report path',
-                      ar: 'مسار التقرير',
-                      de: 'Berichtspfad',
-                      ru: 'Путь к отчёту',
-                    ),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  SelectableText(export.markdownPath),
-                  const SizedBox(height: 14),
-                  Text(
-                    localizedText(
-                      context,
-                      en: 'Diagnostics path',
-                      ar: 'مسار التشخيص',
-                      de: 'Diagnosepfad',
-                      ru: 'Путь к диагностике',
-                    ),
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  SelectableText(diagnosticsPath),
-                  const SizedBox(height: 18),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(
-                        localizedText(
-                          context,
-                          en: 'Close',
-                          ar: 'إغلاق',
-                          de: 'Schließen',
-                          ru: 'Закрыть',
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+      builder: (dialogContext) => AppDialogShell(
+        title: localizedText(
+          context,
+          en: 'Scenario export details',
+          ar: 'تفاصيل تصدير السيناريو',
+          de: 'Details zum Szenarioexport',
+          ru: 'Детали экспорта сценария',
+        ),
+        icon: Icons.description_outlined,
+        maxWidth: 520,
+        maxHeight: 520,
+        bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                localizedText(
+                  context,
+                  en: '${export.passed}/${export.scenarioCount} passed in ${export.mode}.',
+                  ar: 'نجح ${export.passed} من ${export.scenarioCount} في ${export.mode}.',
+                  de: '${export.passed}/${export.scenarioCount} bestanden in ${export.mode}.',
+                  ru: '${export.passed}/${export.scenarioCount} успешно в режиме ${export.mode}.',
+                ),
               ),
-            ),
+              const SizedBox(height: 14),
+              Text(
+                localizedText(
+                  context,
+                  en: 'Report path',
+                  ar: 'مسار التقرير',
+                  de: 'Berichtspfad',
+                  ru: 'Путь к отчёту',
+                ),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 6),
+              SelectableText(export.markdownPath),
+              const SizedBox(height: 14),
+              Text(
+                localizedText(
+                  context,
+                  en: 'Diagnostics path',
+                  ar: 'مسار التشخيص',
+                  de: 'Diagnosepfad',
+                  ru: 'Путь к диагностике',
+                ),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 6),
+              SelectableText(diagnosticsPath),
+              const SizedBox(height: 18),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(
+                    localizedText(
+                      context,
+                      en: 'Close',
+                      ar: 'إغلاق',
+                      de: 'Schließen',
+                      ru: 'Закрыть',
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
+        ),
+      ),
     );
   }
 
@@ -1623,38 +1604,26 @@ class SettingsScreen extends ConsumerWidget {
     if (eligibility.scenarioOnlyExportAvailable) {
       return localizedText(
         context,
-        en:
-            'Scenario-reviewed notes available: ${eligibility.excludedScenarioNoteCount}',
-        ar:
-            'ملاحظات سيناريو مُراجَعة متاحة: ${eligibility.excludedScenarioNoteCount}',
-        de:
-            'Geprüfte Szenario-Notizen verfügbar: ${eligibility.excludedScenarioNoteCount}',
-        ru:
-            'Доступны проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+        en: 'Scenario-reviewed notes available: ${eligibility.excludedScenarioNoteCount}',
+        ar: 'ملاحظات سيناريو مُراجَعة متاحة: ${eligibility.excludedScenarioNoteCount}',
+        de: 'Geprüfte Szenario-Notizen verfügbar: ${eligibility.excludedScenarioNoteCount}',
+        ru: 'Доступны проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
       );
     }
     return eligibility.excludedScenarioNoteCount > 0
         ? localizedText(
             context,
-            en:
-                'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount} - Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
-            ar:
-                'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount} - ملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
-            de:
-                'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount} - Geprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
-            ru:
-                'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount} - Проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
+            en: 'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount} - Scenario-reviewed notes: ${eligibility.excludedScenarioNoteCount}',
+            ar: 'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount} - ملاحظات السيناريو المُراجَعة: ${eligibility.excludedScenarioNoteCount}',
+            de: 'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount} - Geprüfte Szenario-Notizen: ${eligibility.excludedScenarioNoteCount}',
+            ru: 'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount} - Проверенные заметки сценария: ${eligibility.excludedScenarioNoteCount}',
           )
         : localizedText(
             context,
-            en:
-                'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}',
-            ar:
-                'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}',
-            de:
-                'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}',
-            ru:
-                'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}',
+            en: 'Eligible reviewed notes: ${eligibility.eligibleRealNoteCount}',
+            ar: 'الملاحظات المُراجَعة المؤهلة: ${eligibility.eligibleRealNoteCount}',
+            de: 'Geeignete geprüfte Notizen: ${eligibility.eligibleRealNoteCount}',
+            ru: 'Подходящие проверенные заметки: ${eligibility.eligibleRealNoteCount}',
           );
   }
 
@@ -2018,4 +1987,3 @@ class _LanguageOption extends StatelessWidget {
     );
   }
 }
-

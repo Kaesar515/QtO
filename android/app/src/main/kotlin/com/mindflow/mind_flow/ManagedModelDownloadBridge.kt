@@ -44,11 +44,28 @@ class ManagedModelDownloadBridge(
         arguments: Map<*, *>?,
         result: MethodChannel.Result
     ) {
-        val downloadUrl = arguments?.get("downloadUrl") as? String
-        val fileName = arguments?.get("fileName") as? String
+        val downloadUrl = (arguments?.get("downloadUrl") as? String)?.trim()
+        val fileName = (arguments?.get("fileName") as? String)?.trim()
         val displayName = arguments?.get("displayName") as? String ?: "AI model"
         if (downloadUrl.isNullOrBlank() || fileName.isNullOrBlank()) {
             result.error("invalid_args", "downloadUrl and fileName are required.", null)
+            return
+        }
+        val downloadUri = Uri.parse(downloadUrl)
+        if (!isApprovedDownloadUri(downloadUri)) {
+            result.error(
+                "unsafe_download_url",
+                "Managed model downloads require an absolute HTTPS URL without user credentials.",
+                null
+            )
+            return
+        }
+        if (!isSafeManagedFileName(fileName)) {
+            result.error(
+                "unsafe_file_name",
+                "Managed model fileName must be a simple file name without path traversal.",
+                null
+            )
             return
         }
 
@@ -59,21 +76,33 @@ class ManagedModelDownloadBridge(
                 ?: activity.cacheDir,
             "managed_models"
         )
-        if (!downloadsDir.exists()) {
-            downloadsDir.mkdirs()
+        if ((!downloadsDir.exists() && !downloadsDir.mkdirs()) || !downloadsDir.isDirectory) {
+            result.error(
+                "staging_directory_unavailable",
+                "The managed model staging directory is unavailable.",
+                null
+            )
+            return
         }
         val stagingFile = File(downloadsDir, "$fileName.download")
-        if (stagingFile.exists()) {
-            stagingFile.delete()
+        if (stagingFile.exists() && !stagingFile.delete()) {
+            result.error(
+                "staging_cleanup_failed",
+                "The previous managed model staging file could not be removed.",
+                null
+            )
+            return
         }
 
-        val request = DownloadManager.Request(Uri.parse(downloadUrl))
+        val request = DownloadManager.Request(downloadUri)
             .setTitle(displayName)
             .setDescription("Downloading offline AI model")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
+            .setAllowedOverMetered(false)
+            .setAllowedOverRoaming(false)
             .setMimeType("application/octet-stream")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
+            .setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
             .setDestinationUri(Uri.fromFile(stagingFile))
 
         val downloadId = downloadManager.enqueue(request)
@@ -242,5 +271,22 @@ class ManagedModelDownloadBridge(
             DownloadManager.ERROR_UNKNOWN -> "download_failed_unknown"
             else -> "download_failed"
         }
+    }
+
+    private fun isApprovedDownloadUri(uri: Uri): Boolean {
+        return uri.isAbsolute &&
+            uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo == null
+    }
+
+    private fun isSafeManagedFileName(fileName: String): Boolean {
+        return fileName.isNotEmpty() &&
+            fileName != "." &&
+            fileName != ".." &&
+            !fileName.contains("..") &&
+            !fileName.contains('/') &&
+            !fileName.contains('\\') &&
+            !fileName.contains('\u0000')
     }
 }

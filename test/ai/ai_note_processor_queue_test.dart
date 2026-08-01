@@ -1097,6 +1097,44 @@ void main() {
       expect(releasedReasons, contains('time_budget_elapsed'));
     });
 
+    test('hidden drain deadline cancels and requeues the active inference',
+        () async {
+      final cancelReasons = <String>[];
+      processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+        activeModelFileNameResolver: () async => 'test-model.gguf',
+        requestActiveInferenceCancel: (reason) async {
+          cancelReasons.add(reason);
+          inference.releaseNext();
+          return true;
+        },
+      );
+      final noteId = await notesRepository.addNote('First', 'first');
+      await processor.queueAndProcess(noteId, waitForCompletion: false);
+      await allowQueueToAdvance();
+
+      await processor.enterBackgroundDrainMode(
+        reason: 'test_background',
+        maxDuration: const Duration(milliseconds: 10),
+      );
+      await _waitForCondition(
+        () => cancelReasons.contains('time_budget_elapsed'),
+      );
+      await _waitForCondition(
+        () => processor.currentQueueStatus.queuedNoteIds.contains(noteId),
+      );
+
+      expect(cancelReasons, <String>['time_budget_elapsed']);
+      expect(processor.currentQueueStatus.isPaused, isTrue);
+      expect(
+        processor.backgroundDrainSession?.stopReason,
+        'time_budget_elapsed',
+      );
+    });
+
     test('discarded queued note stays trashed and never starts processing',
         () async {
       final blockerNoteId =

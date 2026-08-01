@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_flow/ai/ai_model_download_manager.dart';
+import 'package:mind_flow/ai/managed_model_artifact_verifier.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_library_catalog.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
@@ -7,6 +8,85 @@ import 'package:mind_flow/database/app_database.dart';
 
 void main() {
   group('defaultAiManagedModelDownloadUriResolver', () {
+    test('managed model URLs require HTTPS without embedded credentials', () {
+      expect(
+        requireSecureManagedModelDownloadUri(
+          Uri.parse('https://models.example.com/model.bin'),
+        ),
+        Uri.parse('https://models.example.com/model.bin'),
+      );
+      for (final value in <String>[
+        'http://models.example.com/model.bin',
+        'https://user:secret@models.example.com/model.bin',
+        '/relative/model.bin',
+      ]) {
+        expect(
+          () => requireSecureManagedModelDownloadUri(Uri.parse(value)),
+          throwsA(
+            isA<ManagedModelIntegrityException>().having(
+              (error) => error.code,
+              'code',
+              'download_source_insecure',
+            ),
+          ),
+        );
+      }
+    });
+
+    test('redirects stay on the source host or approved Hugging Face hosts',
+        () {
+      final huggingFace = Uri.parse(
+        'https://huggingface.co/example/model/resolve/commit/model.bin',
+      );
+      expect(
+        isTrustedManagedModelRedirect(
+          initialUri: huggingFace,
+          redirectUri: Uri.parse('https://cdn-lfs.hf.co/model.bin'),
+        ),
+        isTrue,
+      );
+      expect(
+        () => isTrustedManagedModelRedirect(
+          initialUri: huggingFace,
+          redirectUri: Uri.parse('http://cdn-lfs.hf.co/model.bin'),
+        ),
+        throwsA(
+          isA<ManagedModelIntegrityException>().having(
+            (error) => error.code,
+            'code',
+            'download_source_insecure',
+          ),
+        ),
+      );
+      expect(
+        isTrustedManagedModelRedirect(
+          initialUri: huggingFace,
+          redirectUri: Uri.parse('https://attacker.example/model.bin'),
+        ),
+        isFalse,
+      );
+
+      final githubMedia = Uri.parse(
+        'https://media.githubusercontent.com/org/repo/model.bin',
+      );
+      expect(
+        isTrustedManagedModelRedirect(
+          initialUri: githubMedia,
+          redirectUri: Uri.parse(
+            'https://media.githubusercontent.com/org/repo/other.bin',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTrustedManagedModelRedirect(
+          initialUri: githubMedia,
+          redirectUri: Uri.parse('https://github.com/org/repo/model.bin'),
+        ),
+        isFalse,
+      );
+    });
+
     test('returns release model download urls by default', () async {
       final now = DateTime.utc(2026, 5, 3);
       final proModel = AiManagedModel(
@@ -51,11 +131,11 @@ void main() {
 
       expect(
         proUri?.toString(),
-        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true',
+        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/9262660a1676eed6d0c477ab1a86344430854664/gemma-4-E2B-it.litertlm?download=true',
       );
       expect(
         baseUri?.toString(),
-        'https://media.githubusercontent.com/media/Kaesar515/QtO_models/refs/heads/main/models/gemma3-1b-it-int4.litertlm',
+        'https://media.githubusercontent.com/media/Kaesar515/QtO_models/d96c2084312ee8575d8b70a08aac95fdafa5d05f/models/gemma3-1b-it-int4.litertlm',
       );
     });
 
@@ -70,6 +150,28 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('every app-managed model has a strict SHA-256 identity', () {
+      final sha256Pattern = RegExp(r'^sha256:[0-9a-f]{64}$');
+      final downloadableModels = aiAllManagedModelDefinitions.where(
+        (definition) =>
+            definition.installSource == AiModelInstallSource.appManagedDownload,
+      );
+
+      expect(downloadableModels, isNotEmpty);
+      for (final model in downloadableModels) {
+        expect(
+          model.checksum,
+          isNotNull,
+          reason: '${model.modelId} must declare a SHA-256 checksum.',
+        );
+        expect(
+          sha256Pattern.hasMatch(model.checksum!),
+          isTrue,
+          reason: '${model.modelId} must use sha256:<64 lowercase hex>.',
+        );
+      }
     });
   });
 }

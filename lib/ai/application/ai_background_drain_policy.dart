@@ -33,6 +33,21 @@ class AiBackgroundDrainPolicy {
         stopReason: 'queue_empty',
       );
     }
+    final explicitStopReason = session.stopReason;
+    if (explicitStopReason != null) {
+      return AiBackgroundDrainPolicyDecision(
+        allowNextHiddenStart: false,
+        reason: switch (explicitStopReason) {
+          'memory_pressure' =>
+            'Background drain stopped after memory pressure.',
+          'time_budget_elapsed' => 'Background drain time budget elapsed.',
+          _ =>
+            'Background AI stopped because Android could not keep it safely running.',
+        },
+        releaseRuntime: true,
+        stopReason: explicitStopReason,
+      );
+    }
     if (session.remainingAdditionalStarts <= 0) {
       return const AiBackgroundDrainPolicyDecision(
         allowNextHiddenStart: false,
@@ -74,10 +89,9 @@ class AiBackgroundDrainPolicy {
             ? 'Background drain is waiting for runtime cooldown.'
             : reason,
         releaseRuntime: false,
-        stopReason:
-            reason != null && reason.toLowerCase().contains('thermal')
-                ? 'thermal_pause'
-                : null,
+        stopReason: reason != null && reason.toLowerCase().contains('thermal')
+            ? 'thermal_pause'
+            : null,
       );
     }
     return const AiBackgroundDrainPolicyDecision(

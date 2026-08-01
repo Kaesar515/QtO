@@ -7,11 +7,22 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 
 class AiBackgroundDrainService : Service() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var deadlineAtMillis: Long? = null
+    private var activeRequestId: String? = null
+    private var stopping = false
+    private val deadlineRunnable = Runnable {
+        handleTimeout("app_deadline_elapsed")
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -22,17 +33,87 @@ class AiBackgroundDrainService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopNow()
             }
 
             ACTION_START,
             ACTION_UPDATE -> {
-                val notification = buildNotification(intent)
-                startForeground(NOTIFICATION_ID, notification)
+                activeRequestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                val requestedDeadline = intent.getLongExtra(
+                    EXTRA_DEADLINE_EPOCH_MILLIS,
+                    0L
+                )
+                if (requestedDeadline > 0L) {
+                    deadlineAtMillis = deadlineAtMillis?.let { current ->
+                        minOf(current, requestedDeadline)
+                    } ?: requestedDeadline
+                }
+                try {
+                    val notification = buildNotification(intent)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    scheduleDeadline()
+                    emitServiceEvent(
+                        if (intent.action == ACTION_START) EVENT_STARTED else EVENT_UPDATED,
+                        activeRequestId,
+                        null
+                    )
+                } catch (error: RuntimeException) {
+                    emitServiceEvent(
+                        EVENT_FAILED,
+                        activeRequestId,
+                        error.javaClass.simpleName
+                    )
+                    stopNow()
+                }
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        handleTimeout("android_short_service_timeout")
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleTimeout("android_foreground_service_timeout")
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(deadlineRunnable)
+        super.onDestroy()
+    }
+
+    private fun scheduleDeadline() {
+        mainHandler.removeCallbacks(deadlineRunnable)
+        val deadline = deadlineAtMillis ?: return
+        val delayMillis = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+        mainHandler.postDelayed(deadlineRunnable, delayMillis)
+    }
+
+    private fun handleTimeout(reason: String) {
+        if (stopping) {
+            return
+        }
+        emitServiceEvent(EVENT_TIMEOUT, activeRequestId, reason)
+        stopNow()
+    }
+
+    private fun stopNow() {
+        if (stopping) {
+            return
+        }
+        stopping = true
+        mainHandler.removeCallbacks(deadlineRunnable)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun buildNotification(intent: Intent): Notification {
@@ -148,15 +229,35 @@ class AiBackgroundDrainService : Service() {
         const val EXTRA_QUEUE_PAUSED = "queuePaused"
         const val EXTRA_ACTIVE_NOTE_ID = "activeNoteId"
         const val EXTRA_STOP_REASON = "stopReason"
+        const val EXTRA_REQUEST_ID = "requestId"
+        const val EXTRA_DEADLINE_EPOCH_MILLIS = "deadlineEpochMillis"
         const val EXTRA_NOTIFICATION_ACTION = "backgroundDrainAction"
+
+        const val EVENT_STARTED = "started"
+        const val EVENT_UPDATED = "updated"
+        const val EVENT_FAILED = "failed"
+        const val EVENT_TIMEOUT = "timeout"
+
+        @Volatile
+        var serviceEventListener: ((String, String?, String?) -> Unit)? = null
+
+        private fun emitServiceEvent(
+            event: String,
+            requestId: String?,
+            reason: String?
+        ) {
+            serviceEventListener?.invoke(event, requestId, reason)
+        }
 
         fun startOrUpdate(
             context: Context,
             action: String,
-            payload: Map<*, *>
+            payload: Map<*, *>,
+            requestId: String
         ) {
             val intent = Intent(context, AiBackgroundDrainService::class.java).apply {
                 this.action = action
+                putExtra(EXTRA_REQUEST_ID, requestId)
                 putExtra(EXTRA_REASON, payload[EXTRA_REASON]?.toString())
                 putExtra(
                     EXTRA_MAX_TOTAL_NOTES,
@@ -183,8 +284,12 @@ class AiBackgroundDrainService : Service() {
                     (payload[EXTRA_ACTIVE_NOTE_ID] as? Number)?.toInt() ?: -1
                 )
                 putExtra(EXTRA_STOP_REASON, payload[EXTRA_STOP_REASON]?.toString())
+                putExtra(
+                    EXTRA_DEADLINE_EPOCH_MILLIS,
+                    (payload[EXTRA_DEADLINE_EPOCH_MILLIS] as? Number)?.toLong() ?: 0L
+                )
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (action == ACTION_START && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
@@ -192,10 +297,7 @@ class AiBackgroundDrainService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, AiBackgroundDrainService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            context.stopService(Intent(context, AiBackgroundDrainService::class.java))
         }
     }
 }

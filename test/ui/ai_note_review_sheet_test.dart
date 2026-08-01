@@ -99,6 +99,11 @@ void main() {
     );
     await pumpTestFrames(tester);
 
+    expect(
+      find.byKey(const ValueKey('ai-note-review-report')),
+      findsOneWidget,
+    );
+
     expect(find.text('مراجعة الكل'), findsOneWidget);
     expect(find.text('نص منقح'), findsOneWidget);
     expect(find.text('Review all'), findsNothing);
@@ -526,10 +531,11 @@ void main() {
         tester.getRect(find.widgetWithText(OutlinedButton, 'Delete').first);
     final addSelectedRect =
         tester.getRect(find.widgetWithText(FilledButton, 'Add selected'));
-    final addClearRect =
-        tester.getRect(find.widgetWithText(OutlinedButton, 'Add and clear rest').last);
+    final addClearRect = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'Add and clear rest').last);
 
-    expect((deleteRect.center.dy - addSelectedRect.center.dy).abs(), lessThan(12));
+    expect(
+        (deleteRect.center.dy - addSelectedRect.center.dy).abs(), lessThan(12));
     expect(deleteRect.left, lessThan(addSelectedRect.left));
     expect(addClearRect.top, greaterThan(deleteRect.bottom));
     expect(
@@ -633,8 +639,7 @@ void main() {
       ),
     );
     await pumpTestFrames(tester);
-    await tapVisible(
-        tester, find.widgetWithText(FilledButton, 'Add selected'));
+    await tapVisible(tester, find.widgetWithText(FilledButton, 'Add selected'));
     await pumpTestFrames(tester);
 
     expect(executor.appliedSuggestionIds, <int>[1]);

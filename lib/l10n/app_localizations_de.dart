@@ -126,7 +126,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsPrivacySubtitle =>
-      '100 % offline | Keine Cloud | Keine Telemetrie';
+      'Lokale KI standardmäßig | Modelldownloads sowie optionale Sprache/Berichte können das Internet nutzen';
 
   @override
   String get settingsExportDiagnosticsTitle => 'Diagnoseprotokoll exportieren';
@@ -436,11 +436,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsPrivacyPlannedSubtitle =>
-      'Standardmäßig offline. Weitere Datenschutzoptionen folgen später.';
+      'Lokale KI bleibt auf dem Gerät; Modelldownloads sowie optionale Sprache/Berichte können das Internet nutzen.';
 
   @override
   String get settingsPrivacyPlannedMessage =>
-      'Die App bleibt bereits standardmäßig offline. Zusätzliche Datenschutz- und Sicherheitseinstellungen kommen in einem späteren Einstellungsdurchlauf.';
+      'Notizen und lokale KI bleiben auf diesem Gerät. Modelldownloads benötigen das Internet. Wenn Spracherkennung auf dem Gerät nicht verfügbar ist, nutzt die Spracheingabe den konfigurierten Systemanbieter nur nach deiner Zustimmung; dieser kann Audio online verarbeiten. Das Senden eines KI-Berichts ist ebenfalls eine ausdrückliche Online-Aktion.';
 
   @override
   String get settingsClearAllDataConfirmTitle => 'Alle Daten löschen?';
