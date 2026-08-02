@@ -6,7 +6,7 @@ void main() {
   test('Android managed downloads enforce the release network policy',
       () async {
     final bridge = await File(
-      'android/app/src/main/kotlin/com/mindflow/mind_flow/'
+      'android/app/src/main/kotlin/de/qtoapp/qto/'
       'ManagedModelDownloadBridge.kt',
     ).readAsString();
 

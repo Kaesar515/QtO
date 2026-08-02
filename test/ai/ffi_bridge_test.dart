@@ -194,7 +194,7 @@ void main() {
       final payloads = buildNativeImagePayloadsForTesting(
         <AiImageInput>[
           AiImageInput(
-            path: '/data/user/0/com.mindflow.mind_flow/files/receipt.jpg',
+            path: '/data/user/0/de.qtoapp.qto/files/receipt.jpg',
             bytes: Uint8List.fromList(const <int>[1, 2, 3, 4]),
             mimeType: 'image/jpeg',
             width: 120,
@@ -206,7 +206,7 @@ void main() {
       expect(payloads, hasLength(1));
       expect(
         payloads.single.path,
-        '/data/user/0/com.mindflow.mind_flow/files/receipt.jpg',
+        '/data/user/0/de.qtoapp.qto/files/receipt.jpg',
       );
       expect(payloads.single.byteCount, 4);
     });

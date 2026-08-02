@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mindflow.mind_flow.baselineprofile"
+    namespace = "de.qtoapp.qto.baselineprofile"
     compileSdk = 36
 
     defaultConfig {

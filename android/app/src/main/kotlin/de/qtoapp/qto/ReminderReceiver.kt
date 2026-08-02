@@ -1,4 +1,4 @@
-package com.mindflow.mind_flow
+package de.qtoapp.qto
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver

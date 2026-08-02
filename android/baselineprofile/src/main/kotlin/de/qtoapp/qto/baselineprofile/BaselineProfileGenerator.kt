@@ -1,4 +1,4 @@
-package com.mindflow.mind_flow.baselineprofile
+package de.qtoapp.qto.baselineprofile
 
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
@@ -9,7 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val PACKAGE_NAME = "com.mindflow.mind_flow"
+private const val PACKAGE_NAME = "de.qtoapp.qto"
 private const val WAIT_TIMEOUT_MS = 8_000L
 private const val BOTTOM_NAV_SLOTS = 5
 

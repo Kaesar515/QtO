@@ -24,7 +24,7 @@ def isReleaseArtifactTaskRequested = gradle.startParameter.taskNames.any { taskN
 def includeX8664 = ((project.findProperty("MINDFLOW_INCLUDE_X86_64") ?: System.getenv("MINDFLOW_INCLUDE_X86_64")) ?: "false").toString().toBoolean()
 
 android {
-    namespace = "com.mindflow.mind_flow"
+    namespace = "de.qtoapp.qto"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -40,8 +40,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.mindflow.mind_flow"
+        applicationId = "de.qtoapp.qto"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

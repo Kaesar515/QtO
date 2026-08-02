@@ -1,4 +1,4 @@
-package com.mindflow.mind_flow
+package de.qtoapp.qto
 
 import android.Manifest
 import android.app.AlarmManager
