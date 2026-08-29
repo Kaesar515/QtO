@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/application/ai_mode_transition_service.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
+import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/ai/model_presentation.dart';
 import 'package:mind_flow/database/ai_runtime_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
+import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/metered_model_download_confirmation.dart';
 import 'package:mind_flow/ui/state/ai_mode_preferences.dart';
 
 final aiModelInstallPromptOpenProvider = StateProvider<bool>((ref) => false);
@@ -81,26 +84,29 @@ Future<bool> promptForAiModelInstallIfNeeded(
     final runtimeManager = ref.read(aiRuntimeManagerProvider);
     return switch (action) {
       _InstallChoice.pro => _installOneModel(
-        context,
-        runtimeManager: runtimeManager,
-        repository: repository,
-        model: proModel,
-        activateAfterInstall: true,
-      ),
+          context,
+          ref: ref,
+          runtimeManager: runtimeManager,
+          repository: repository,
+          model: proModel,
+          activateAfterInstall: true,
+        ),
       _InstallChoice.base => _installOneModel(
-        context,
-        runtimeManager: runtimeManager,
-        repository: repository,
-        model: baseModel,
-        activateAfterInstall: true,
-      ),
+          context,
+          ref: ref,
+          runtimeManager: runtimeManager,
+          repository: repository,
+          model: baseModel,
+          activateAfterInstall: true,
+        ),
       _InstallChoice.both => _installBothModels(
-        context,
-        runtimeManager: runtimeManager,
-        repository: repository,
-        proModel: proModel,
-        baseModel: baseModel,
-      ),
+          context,
+          ref: ref,
+          runtimeManager: runtimeManager,
+          repository: repository,
+          proModel: proModel,
+          baseModel: baseModel,
+        ),
       _InstallChoice.disableAi => false,
       _InstallChoice.later => false,
     };
@@ -111,17 +117,34 @@ Future<bool> promptForAiModelInstallIfNeeded(
 
 Future<bool> _installOneModel(
   BuildContext context, {
+  required WidgetRef ref,
   required AiRuntimeManager runtimeManager,
   required AiRuntimeRepository repository,
   required AiManagedModel model,
   required bool activateAfterInstall,
 }) async {
   try {
+    var allowMetered = false;
+    if (model.installSource == AiModelInstallSource.appManagedDownload) {
+      final decision = await confirmManagedModelDownloadNetwork(
+        context,
+        bridge: ref.read(androidManagedModelDownloadBridgeProvider),
+        modelDisplayName: model.displayName,
+        expectedSizeBytes: model.expectedSizeBytes,
+      );
+      if (!decision.proceed || !context.mounted) {
+        return false;
+      }
+      allowMetered = decision.allowMetered;
+    }
     AppTopNotification.show(
       context,
       message: 'Preparing ${model.displayName}...',
     );
-    await runtimeManager.installModel(model.modelId);
+    await runtimeManager.installModel(
+      model.modelId,
+      allowMetered: allowMetered,
+    );
     if (activateAfterInstall) {
       await runtimeManager.switchActiveModel(model.modelId);
     }
@@ -148,6 +171,7 @@ Future<bool> _installOneModel(
 
 Future<bool> _installBothModels(
   BuildContext context, {
+  required WidgetRef ref,
   required AiRuntimeManager runtimeManager,
   required AiRuntimeRepository repository,
   required AiManagedModel proModel,
@@ -158,6 +182,7 @@ Future<bool> _installBothModels(
 
   baseReady = await _installOneModel(
     context,
+    ref: ref,
     runtimeManager: runtimeManager,
     repository: repository,
     model: baseModel,
@@ -168,6 +193,7 @@ Future<bool> _installBothModels(
   }
   proReady = await _installOneModel(
     context,
+    ref: ref,
     runtimeManager: runtimeManager,
     repository: repository,
     model: proModel,
@@ -252,7 +278,8 @@ class _AiModelInstallPromptDialog extends StatelessWidget {
                 child: const Text('Use app without AI'),
               ),
               OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(_InstallChoice.later),
+                onPressed: () =>
+                    Navigator.of(context).pop(_InstallChoice.later),
                 child: const Text('Later'),
               ),
               FilledButton.tonal(
@@ -289,7 +316,8 @@ class _InstallOptionCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
+            color:
+                Theme.of(context).colorScheme.outline.withValues(alpha: 0.25),
           ),
         ),
         child: Padding(

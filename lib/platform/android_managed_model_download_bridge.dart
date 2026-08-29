@@ -65,11 +65,19 @@ class AndroidManagedModelDownloadBridge {
   bool get supportsPlatform =>
       _supportsPlatformOverride ?? (!kIsWeb && Platform.isAndroid);
 
+  Future<bool> isActiveNetworkMetered() async {
+    if (!supportsPlatform) {
+      return false;
+    }
+    return await _channel.invokeMethod<bool>('isActiveNetworkMetered') ?? true;
+  }
+
   Future<AndroidManagedModelDownloadEnqueueResult?> enqueueDownload({
     required String modelId,
     required String displayName,
     required String downloadUrl,
     required String fileName,
+    required bool allowMetered,
   }) async {
     if (!supportsPlatform) {
       return null;
@@ -81,6 +89,7 @@ class AndroidManagedModelDownloadBridge {
         'displayName': displayName,
         'downloadUrl': downloadUrl,
         'fileName': fileName,
+        'allowMetered': allowMetered,
       },
     );
     if (map == null) {

@@ -28,11 +28,13 @@ import 'package:mind_flow/ai/model_install_source.dart';
 import 'package:mind_flow/app_build_info.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/l10n/app_l10n.dart';
+import 'package:mind_flow/platform/android_managed_model_download_bridge.dart';
 import 'package:mind_flow/platform/thermal_guard_service.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 import 'package:mind_flow/ui/components/app_dialog_shell.dart';
 import 'package:mind_flow/ui/components/ai_runtime_control_confirmation_dialog.dart';
 import 'package:mind_flow/ui/components/app_top_notification.dart';
+import 'package:mind_flow/ui/components/metered_model_download_confirmation.dart';
 import 'package:mind_flow/ui/state/ai_runtime_action_feedback.dart';
 import 'package:mind_flow/ui/state/ai_runtime_localizations.dart';
 
@@ -392,28 +394,7 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
                                     ) ||
                                     needsManualVerification) &&
                                 !AiModelInstallState.isBusy(model.installState)
-                            ? () => _runAction(
-                                  context,
-                                  () => ref
-                                      .read(aiRuntimeManagerProvider)
-                                      .installModel(model.modelId),
-                                  pendingMessage: model.installSource ==
-                                          AiModelInstallSource.manualLocalFile
-                                      ? 'Verifying ${model.displayName} in local app storage...'
-                                      : model.installSource ==
-                                              AiModelInstallSource
-                                                  .appManagedDownload
-                                          ? null
-                                          : 'Installing ${model.displayName} from the local app package...',
-                                  successMessage: model.installSource ==
-                                          AiModelInstallSource.manualLocalFile
-                                      ? '${model.displayName} is ready.'
-                                      : model.installSource ==
-                                              AiModelInstallSource
-                                                  .appManagedDownload
-                                          ? null
-                                          : '${model.displayName} installed.',
-                                )
+                            ? () => _installModel(context, model)
                             : null,
                         onActivate: canActivateModel
                             ? () => _runAction(
@@ -1556,6 +1537,45 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
         );
       }
     }
+  }
+
+  Future<void> _installModel(
+    BuildContext context,
+    AiManagedModel model,
+  ) async {
+    var allowMetered = false;
+    if (model.installSource == AiModelInstallSource.appManagedDownload) {
+      final decision = await confirmManagedModelDownloadNetwork(
+        context,
+        bridge: ref.read(androidManagedModelDownloadBridgeProvider),
+        modelDisplayName: model.displayName,
+        expectedSizeBytes: model.expectedSizeBytes,
+      );
+      if (!decision.proceed || !context.mounted) {
+        return;
+      }
+      allowMetered = decision.allowMetered;
+    }
+
+    await _runAction(
+      context,
+      () => ref.read(aiRuntimeManagerProvider).installModel(
+            model.modelId,
+            allowMetered: allowMetered,
+          ),
+      pendingMessage: model.installSource ==
+              AiModelInstallSource.manualLocalFile
+          ? 'Verifying ${model.displayName} in local app storage...'
+          : model.installSource == AiModelInstallSource.appManagedDownload
+              ? null
+              : 'Installing ${model.displayName} from the local app package...',
+      successMessage:
+          model.installSource == AiModelInstallSource.manualLocalFile
+              ? '${model.displayName} is ready.'
+              : model.installSource == AiModelInstallSource.appManagedDownload
+                  ? null
+                  : '${model.displayName} installed.',
+    );
   }
 }
 

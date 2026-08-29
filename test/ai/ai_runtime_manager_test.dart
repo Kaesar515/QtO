@@ -2628,7 +2628,10 @@ void main() {
       );
       addTearDown(manager.dispose);
 
-      await manager.installModel('gemma-4-e2b-it-litert-lm');
+      await manager.installModel(
+        'gemma-4-e2b-it-litert-lm',
+        allowMetered: true,
+      );
 
       final model = await repository.getModelById('gemma-4-e2b-it-litert-lm');
       expect(model, isNotNull);
@@ -2637,6 +2640,7 @@ void main() {
       expect(model.downloadStagingPath, contains('gemma-4-E2B-it.litertlm'));
       expect(model.downloadedBytes, 0);
       expect(bridge.enqueueCalls, 1);
+      expect(bridge.lastAllowMetered, isTrue);
     });
 
     test(
@@ -6146,6 +6150,7 @@ class _FakeAndroidManagedModelDownloadBridge
   int enqueueCalls = 0;
   int cancelCalls = 0;
   int queryCalls = 0;
+  bool? lastAllowMetered;
   final AndroidManagedModelDownloadStatus? queryResult;
 
   @override
@@ -6154,8 +6159,10 @@ class _FakeAndroidManagedModelDownloadBridge
     required String displayName,
     required String downloadUrl,
     required String fileName,
+    required bool allowMetered,
   }) async {
     enqueueCalls++;
+    lastAllowMetered = allowMetered;
     return AndroidManagedModelDownloadEnqueueResult(
       downloadId: 41,
       stagingPath: '/tmp/$fileName.download',

@@ -2,6 +2,7 @@ package de.qtoapp.qto
 
 import android.app.DownloadManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
 import io.flutter.embedding.engine.FlutterEngine
@@ -19,6 +20,10 @@ class ManagedModelDownloadBridge(
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "isActiveNetworkMetered" -> {
+                        result.success(isActiveNetworkMetered())
+                    }
+
                     "enqueueManagedModelDownload" -> {
                         enqueueManagedModelDownload(call.arguments as? Map<*, *>, result)
                     }
@@ -47,6 +52,7 @@ class ManagedModelDownloadBridge(
         val downloadUrl = (arguments?.get("downloadUrl") as? String)?.trim()
         val fileName = (arguments?.get("fileName") as? String)?.trim()
         val displayName = arguments?.get("displayName") as? String ?: "AI model"
+        val allowMetered = arguments?.get("allowMetered") as? Boolean ?: false
         if (downloadUrl.isNullOrBlank() || fileName.isNullOrBlank()) {
             result.error("invalid_args", "downloadUrl and fileName are required.", null)
             return
@@ -97,7 +103,7 @@ class ManagedModelDownloadBridge(
         val request = DownloadManager.Request(downloadUri)
             .setTitle(displayName)
             .setDescription("Downloading offline AI model")
-            .setAllowedOverMetered(false)
+            .setAllowedOverMetered(allowMetered)
             .setAllowedOverRoaming(false)
             .setMimeType("application/octet-stream")
             .setNotificationVisibility(
@@ -112,6 +118,12 @@ class ManagedModelDownloadBridge(
                 "stagingPath" to stagingFile.absolutePath
             )
         )
+    }
+
+    private fun isActiveNetworkMetered(): Boolean {
+        val connectivityManager =
+            activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        return connectivityManager.isActiveNetworkMetered
     }
 
     private fun queryManagedModelDownload(

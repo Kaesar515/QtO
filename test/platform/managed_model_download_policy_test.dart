@@ -15,7 +15,14 @@ void main() {
     expect(bridge, contains('uri.userInfo == null'));
     expect(bridge, contains('"unsafe_download_url"'));
     expect(bridge, contains('"unsafe_file_name"'));
-    expect(bridge, contains('.setAllowedOverMetered(false)'));
+    expect(bridge, contains('"isActiveNetworkMetered"'));
+    expect(bridge, contains('ConnectivityManager'));
+    expect(bridge, contains('connectivityManager.isActiveNetworkMetered'));
+    expect(
+      bridge,
+      contains('arguments?.get("allowMetered") as? Boolean ?: false'),
+    );
+    expect(bridge, contains('.setAllowedOverMetered(allowMetered)'));
     expect(bridge, contains('.setAllowedOverRoaming(false)'));
     expect(
       bridge,

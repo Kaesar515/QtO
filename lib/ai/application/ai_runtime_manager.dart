@@ -3171,7 +3171,10 @@ class AiRuntimeManager
     _activeScenarioMode = mode;
   }
 
-  Future<void> installModel(String modelId) async {
+  Future<void> installModel(
+    String modelId, {
+    bool allowMetered = false,
+  }) async {
     _throwIfAiDisabled();
     await refreshInstalledModelStates();
     final model = await repository.getModelById(modelId);
@@ -3188,7 +3191,11 @@ class AiRuntimeManager
     }
     if (model.installSource == AiModelInstallSource.appManagedDownload &&
         _shouldUseAndroidManagedDownloadBridge) {
-      await _startManagedModelDownload(model, retryAttempt: 0);
+      await _startManagedModelDownload(
+        model,
+        retryAttempt: 0,
+        allowMetered: allowMetered,
+      );
       return;
     }
     await _prepareModelLocalCopy(
@@ -6214,6 +6221,7 @@ class AiRuntimeManager
   Future<void> _startManagedModelDownload(
     AiManagedModel model, {
     required int retryAttempt,
+    bool allowMetered = false,
   }) async {
     _throwIfAiDisabled();
     requireManagedModelSha256(model.checksum);
@@ -6251,6 +6259,7 @@ class AiRuntimeManager
       displayName: model.displayName,
       downloadUrl: uri.toString(),
       fileName: model.modelFileName,
+      allowMetered: allowMetered,
     );
     if (queued == null) {
       await _prepareModelLocalCopy(model, updateInstallState: true);
