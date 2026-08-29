@@ -56,6 +56,19 @@ android {
         }
     }
 
+    packagingOptions {
+        jniLibs {
+            // QtO's native AI runtime is intentionally 64-bit only. Some
+            // Flutter plugins publish extra 32-bit libraries, which can make
+            // an APK/AAB falsely advertise an unsupported ABI unless they are
+            // removed at the final packaging boundary.
+            excludes += ["lib/armeabi-v7a/**", "lib/x86/**"]
+            if (!includeX8664) {
+                excludes += ["lib/x86_64/**"]
+            }
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             release {

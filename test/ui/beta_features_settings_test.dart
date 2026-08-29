@@ -81,7 +81,8 @@ class _FakeDiagnosticsService implements AppDiagnosticsService {
 }
 
 void main() {
-  testWidgets('settings screen toggles beta features through the preference seam',
+  testWidgets(
+      'settings screen toggles beta features through the preference seam',
       (tester) async {
     bool? persistedValue;
 
@@ -116,7 +117,20 @@ void main() {
 
     expect(find.text('Beta features'), findsOneWidget);
 
-    await tester.tap(find.byType(Switch).last);
+    final betaFeaturesRow = find
+        .ancestor(
+          of: find.text('Beta features'),
+          matching: find.byType(Row),
+        )
+        .first;
+    final betaFeaturesSwitch = find.descendant(
+      of: betaFeaturesRow,
+      matching: find.byType(Switch),
+    );
+    expect(betaFeaturesSwitch, findsOneWidget);
+
+    await tester.ensureVisible(betaFeaturesSwitch);
+    await tester.tap(betaFeaturesSwitch);
     await tester.pumpAndSettle();
 
     expect(persistedValue, isTrue);

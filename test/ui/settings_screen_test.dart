@@ -423,9 +423,9 @@ void main() {
     final transitionService = AiModeTransitionService(
       enterDisabledAiMode: ({String reason = 'ai_disabled_by_user'}) =>
           DisabledAiModeEntry(
-            immediateOwnedNoteIds: const <int>{},
-            settledOwnedNoteIds: Future<Set<int>>.value(const <int>{}),
-          ),
+        immediateOwnedNoteIds: const <int>{},
+        settledOwnedNoteIds: Future<Set<int>>.value(const <int>{}),
+      ),
       exitDisabledAiMode: () {},
       dismissPendingNoteWorkForDisabledAi: ({
         Set<int> forcedNoteIds = const <int>{},
@@ -470,7 +470,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).last);
+    final localAiRow = find
+        .ancestor(
+          of: find.text('Local AI'),
+          matching: find.byType(Row),
+        )
+        .first;
+    final localAiSwitch = find.descendant(
+      of: localAiRow,
+      matching: find.byType(Switch),
+    );
+    expect(localAiSwitch, findsOneWidget);
+
+    await tester.ensureVisible(localAiSwitch);
+    await tester.tap(localAiSwitch);
     await tester.pumpAndSettle();
 
     expect(find.text('Turn off Local AI?'), findsOneWidget);
