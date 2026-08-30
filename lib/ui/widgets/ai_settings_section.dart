@@ -428,6 +428,8 @@ class _AiSettingsSectionState extends ConsumerState<AiSettingsSection>
                                   context,
                                   model.displayName,
                                   isActive: model.isActive,
+                                  isFinishingSetup: model.installState ==
+                                      AiModelInstallState.verifying,
                                 );
                                 if (!confirmed || !context.mounted) {
                                   return;
@@ -2616,10 +2618,10 @@ class _ModelTile extends StatelessWidget {
               child: Text(
                 localizedText(
                   context,
-                  en: 'Download complete • Finishing setup in app storage...',
-                  ar: 'اكتمل التنزيل • جارٍ إنهاء الإعداد داخل مساحة تخزين التطبيق...',
-                  de: 'Download abgeschlossen • Einrichtung im App-Speicher wird abgeschlossen...',
-                  ru: 'Загрузка завершена • Завершается настройка в хранилище приложения...',
+                  en: 'Download complete • Checking the model and moving it into private app storage. Large models can take several minutes. Keep QtO open and do not restart it.',
+                  ar: 'اكتمل التنزيل • يتم التحقق من النموذج ونقله إلى مساحة التخزين الخاصة بالتطبيق. قد تستغرق النماذج الكبيرة عدة دقائق. أبقِ QtO مفتوحًا ولا تعد تشغيله.',
+                  de: 'Download abgeschlossen • Das Modell wird geprüft und in den privaten App-Speicher verschoben. Bei großen Modellen kann das mehrere Minuten dauern. Lass QtO geöffnet und starte es nicht neu.',
+                  ru: 'Загрузка завершена • Модель проверяется и перемещается в закрытое хранилище приложения. Для больших моделей это может занять несколько минут. Не закрывайте и не перезапускайте QtO.',
                 ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -2673,7 +2675,7 @@ class _ModelTile extends StatelessWidget {
               value:
                   model.installSource == AiModelInstallSource.appManagedDownload
                       ? model.installState == AiModelInstallState.verifying
-                          ? 1
+                          ? null
                           : hasPartialDownload
                               ? downloadFraction
                               : null
@@ -2739,9 +2741,40 @@ void _showUnsupportedModelDialog(
   );
 }
 
+String _managedModelRemovalWarning(
+  BuildContext context, {
+  required bool isActive,
+  required bool isFinishingSetup,
+}) {
+  if (isFinishingSetup) {
+    return localizedText(
+      context,
+      en: 'Setup is still checking and moving the completed download. Removing it now cancels setup and deletes the downloaded model, so you will need to download the full model again.',
+      ar: 'لا يزال الإعداد يتحقق من التنزيل المكتمل وينقله. ستؤدي الإزالة الآن إلى إلغاء الإعداد وحذف النموذج، وستحتاج إلى تنزيل النموذج كاملاً مرة أخرى.',
+      de: 'Die Einrichtung prüft und verschiebt den abgeschlossenen Download noch. Wenn du das Modell jetzt entfernst, wird die Einrichtung abgebrochen und der Download gelöscht. Du musst das vollständige Modell dann erneut herunterladen.',
+      ru: 'Установка ещё проверяет и перемещает завершённую загрузку. Удаление сейчас отменит установку и удалит модель, поэтому полную модель придётся скачать заново.',
+    );
+  }
+  return localizedText(
+    context,
+    en: isActive
+        ? 'This removes the active downloaded model from app storage. QtO will switch to the best remaining ready model, or local AI will have no active model if none remain.'
+        : 'This removes the downloaded model from app storage. You can download it again later.',
+    ar: isActive
+        ? 'سيؤدي هذا إلى إزالة النموذج النشط الذي تم تنزيله من مساحة تخزين التطبيق. سيحوّل QtO إلى أفضل نموذج جاهز متبقٍ، أو سيترك الذكاء المحلي من دون نموذج نشط إذا لم يبق أي نموذج جاهز.'
+        : 'سيؤدي هذا إلى إزالة النموذج الذي تم تنزيله من مساحة تخزين التطبيق. يمكنك تنزيله مرة أخرى لاحقًا.',
+    de: isActive
+        ? 'Dadurch wird das aktive heruntergeladene Modell aus dem App-Speicher entfernt. QtO wechselt dann zum besten verbleibenden bereiten Modell oder lässt die lokale KI ohne aktives Modell, wenn keines mehr bereit ist.'
+        : 'Dadurch wird das heruntergeladene Modell aus dem App-Speicher entfernt. Du kannst es später erneut herunterladen.',
+    ru: isActive
+        ? 'Это удалит активную загруженную модель из хранилища приложения. Затем QtO переключится на лучшую оставшуюся готовую модель или оставит локальный ИИ без активной модели, если готовых моделей не останется.'
+        : 'Это удалит загруженную модель из хранилища приложения. Позже её можно скачать снова.',
+  );
+}
+
 Future<bool> showManagedModelRemovalConfirmationDialog(
     BuildContext context, String modelDisplayName,
-    {required bool isActive}) async {
+    {required bool isActive, bool isFinishingSetup = false}) async {
   final result = await showDialog<bool>(
     context: context,
     builder: (context) {
@@ -2755,29 +2788,25 @@ Future<bool> showManagedModelRemovalConfirmationDialog(
         ),
         icon: Icons.delete_outline,
         maxWidth: 460,
-        maxHeight: 280,
+        maxHeight: 340,
         bodyPadding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
         child: SizedBox(
-          height: 220,
+          height: 280,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                localizedText(
-                  context,
-                  en: 'This removes the downloaded model from app storage. You can download it again later.',
-                  ar: isActive
-                      ? 'سيؤدي هذا إلى إزالة النموذج النشط الذي تم تنزيله من مساحة تخزين التطبيق. سيحوّل QtO إلى أفضل نموذج جاهز متبقٍ، أو سيترك الذكاء المحلي من دون نموذج نشط إذا لم يبق أي نموذج جاهز.'
-                      : 'سيؤدي هذا إلى إزالة النموذج الذي تم تنزيله من مساحة تخزين التطبيق. يمكنك تنزيله مرة أخرى لاحقًا.',
-                  de: isActive
-                      ? 'Dadurch wird das aktive heruntergeladene Modell aus dem App-Speicher entfernt. QtO wechselt dann zum besten verbleibenden bereiten Modell oder lässt die lokale KI ohne aktives Modell, wenn keines mehr bereit ist.'
-                      : 'Dadurch wird das heruntergeladene Modell aus dem App-Speicher entfernt. Du kannst es später erneut herunterladen.',
-                  ru: isActive
-                      ? 'Это удалит активную загруженную модель из хранилища приложения. Затем QtO переключится на лучшую оставшуюся готовую модель или оставит локальный ИИ без активной модели, если готовых моделей не останется.'
-                      : 'Это удалит загруженную модель из хранилища приложения. Позже её можно скачать снова.',
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Text(
+                    _managedModelRemovalWarning(
+                      context,
+                      isActive: isActive,
+                      isFinishingSetup: isFinishingSetup,
+                    ),
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [

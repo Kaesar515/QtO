@@ -1,5 +1,5 @@
 ﻿{
-    "generatedAtUtc":  "2026-08-01T13:22:53Z",
+    "generatedAtUtc":  "2026-08-29T23:17:47.6486838Z",
     "nativeBuildStamp":  "phase8-gemma4-turn-v4-native-log-sink",
     "runtimeCompatibilityVersion":  "phase8-gemma-v4",
     "abis":  {
@@ -43,8 +43,8 @@
                                                      },
                                                      {
                                                          "name":  "liblitert_lm_c_api.so",
-                                                         "size":  21067376,
-                                                         "sha256":  "bba19f1ed53948028a66ae870fe724f4b5fcefdceb8c873a715e6abf96f1b922"
+                                                         "size":  27507416,
+                                                         "sha256":  "868895dfc7b0ed9b78eae8c7009ea2a98d9cafa8b09af56a9b326e1c9df2d875"
                                                      },
                                                      {
                                                          "name":  "libLiteRtGpuAccelerator.so",
@@ -79,7 +79,7 @@
                                                      {
                                                          "name":  "libmindflow_ai.so",
                                                          "size":  631504,
-                                                         "sha256":  "c65783260a617b1db5ee74df04d03cab91a0c76082ef1f203deb1978a23bf187"
+                                                         "sha256":  "5e0f2eb5fd5880dd71f5cf8c74f5272b98629527d53fb19fd0bab6d90f319d02"
                                                      }
                                                  ]
                                },

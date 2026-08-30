@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -1584,6 +1586,9 @@ void main() {
       createdAt: now,
       updatedAt: now,
     );
+    final modelsController = StreamController<List<AiManagedModel>>();
+    addTearDown(modelsController.close);
+    modelsController.add(<AiManagedModel>[proModel]);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -1591,7 +1596,7 @@ void main() {
           appDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           currentAiModelLabelProvider.overrideWith((ref) => 'QtO Pro AI'),
           aiRuntimeModelsProvider.overrideWith(
-            (ref) => Stream.value(<AiManagedModel>[proModel]),
+            (ref) => modelsController.stream,
           ),
           aiRuntimeActiveModelProvider
               .overrideWith((ref) => Stream.value(proModel)),
@@ -1657,6 +1662,32 @@ void main() {
       find.byType(LinearProgressIndicator).first,
     );
     expect(indicator.value, closeTo(0.5, 0.001));
+
+    final verifyingModel = proModel.copyWith(
+      installState: AiModelInstallState.verifying,
+      downloadedBytes: const Value(2588147712),
+      downloadTotalBytes: const Value(2588147712),
+      downloadStatusDetail: const Value('finishing_setup'),
+    );
+    modelsController.add(<AiManagedModel>[verifyingModel]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.textContaining('Large models can take several minutes'),
+        findsOneWidget);
+    expect(find.textContaining('Keep QtO open'), findsOneWidget);
+    final finishingIndicator = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator).first,
+    );
+    expect(finishingIndicator.value, isNull);
+
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('you will need to download the full model again'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('settings screen asks for confirmation before removing a model',

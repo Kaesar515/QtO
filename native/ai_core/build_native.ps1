@@ -769,8 +769,30 @@ if(ANDROID)
 endif()
 '@
 
-    if ($originalContent -notmatch "add_litertlm_library\(c_engine_shared\s+SHARED") {
-        Set-Content -Path $cApiCmakePath -Value ($originalContent.TrimEnd() + $sharedTarget + "`r`n") -NoNewline
+    $updatedContent = $originalContent
+    if ($updatedContent -notmatch "add_litertlm_library\(c_engine_shared\s+SHARED") {
+        $updatedContent = $updatedContent.TrimEnd() + $sharedTarget + "`r`n"
+    }
+
+    if ($updatedContent -notmatch 'MindFlow Android engine registration retention') {
+        $engineRegistrationRetention = @'
+
+# MindFlow Android engine registration retention. EngineImpl owns a static
+# registrar whose object file is otherwise discarded from this shared library.
+if(ANDROID AND TARGET c_engine_shared)
+  target_link_libraries(c_engine_shared
+    PRIVATE
+      "-Wl,--whole-archive"
+      LiteRTLM::Runtime::Core::EngineImpl
+      "-Wl,--no-whole-archive"
+  )
+endif()
+'@
+        $updatedContent = $updatedContent.TrimEnd() + $engineRegistrationRetention + "`r`n"
+    }
+
+    if ($updatedContent -ne $originalContent) {
+        Set-Content -Path $cApiCmakePath -Value $updatedContent -NoNewline
     }
 
     $runtimeCmakePath = Join-Path $SourceRoot "cmake\packages\litert_lm\CMakeLists.txt"
@@ -865,6 +887,46 @@ function Ensure-LiteRtLmCompleteRuntimeTargets {
     }
 
     $runtimeTargets = @(
+        @{
+            Path = Join-Path $SourceRoot "runtime\util\CMakeLists.txt"
+            Marker = 'runtime_util_log_tensor_buffer STATIC'
+            Content = @'
+
+# MindFlow final-binary closure: LiteRT engine dependencies omitted from CMake.
+add_litertlm_library(runtime_util_log_tensor_buffer STATIC
+  log_tensor_buffer.cc
+)
+target_include_directories(runtime_util_log_tensor_buffer
+  PUBLIC ${GENERATED_SRC_DIR} ${LITERT_INCLUDE_DIR} ${LITERTLM_INCLUDE_PATHS}
+)
+target_link_libraries(runtime_util_log_tensor_buffer
+  PUBLIC runtime_util_convert_tensor_buffer LITERTLM_DEPS
+)
+'@
+        },
+        @{
+            Path = Join-Path $SourceRoot "runtime\executor\CMakeLists.txt"
+            Marker = 'runtime_executor_llm_litert_npu_compiled_model_executor_utils STATIC'
+            Content = @'
+
+# MindFlow final-binary closure: LiteRT engine dependencies omitted from CMake.
+add_litertlm_library(runtime_executor_llm_litert_npu_compiled_model_executor_utils STATIC
+  llm_litert_npu_compiled_model_executor_utils.cc
+)
+target_include_directories(runtime_executor_llm_litert_npu_compiled_model_executor_utils
+  PUBLIC ${GENERATED_SRC_DIR} ${LITERT_INCLUDE_DIR} ${LITERTLM_INCLUDE_PATHS}
+)
+target_link_libraries(runtime_executor_llm_litert_npu_compiled_model_executor_utils
+  PUBLIC LITERTLM_DEPS
+)
+target_link_libraries(runtime_executor_llm_litert_npu_compiled_model_executor
+  PUBLIC runtime_executor_llm_litert_npu_compiled_model_executor_utils
+)
+target_link_libraries(runtime_executor_llm_litert_compiled_model_executor
+  PUBLIC runtime_util_log_tensor_buffer
+)
+'@
+        },
         @{
             Path = Join-Path $SourceRoot "runtime\components\preprocessor\CMakeLists.txt"
             Marker = 'runtime_components_preprocessor_image_preprocessor_utils STATIC'
@@ -1541,6 +1603,15 @@ function Build-LiteRtLmCApiSharedLibrary {
             Select-Object -First 1
         if ($null -eq $sharedLib) {
             throw "LiteRT-LM runtime build completed but liblitert_lm_c_api.so was not found under $buildDir"
+        }
+
+        $engineSymbols = & $LLVM_NM_PATH --defined-only --demangle $sharedLib.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "LiteRT-LM runtime symbol inspection failed for $($sharedLib.FullName)"
+        }
+        $engineSymbolText = $engineSymbols | Out-String
+        if ($engineSymbolText -notmatch '_engine_registerer_') {
+            throw "LiteRT-LM runtime does not retain the LiteRT engine registration object: $($sharedLib.FullName)"
         }
 
         # Remove debug and local-only symbols before this release artifact is
