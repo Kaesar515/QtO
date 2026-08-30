@@ -68,6 +68,8 @@ app.*.map.json
 # Large Binaries and Bundled Tools
 /tools/*
 !/tools/build_model_variant.ps1
+!/tools/build_signed_android_bundle.cmd
+!/tools/build_signed_android_bundle.ps1
 /model_assets/
 /assets/models/
 !/assets/models/
