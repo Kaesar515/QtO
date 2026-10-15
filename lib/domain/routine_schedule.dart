@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:mind_flow/database/app_database.dart';
 
 const List<int> _weekdayOrder = <int>[1, 2, 3, 4, 5, 6, 7];
@@ -224,7 +225,7 @@ int countRoutineScheduledDays(
   var total = 0;
   for (var cursor = start;
       !cursor.isAfter(end);
-      cursor = cursor.add(const Duration(days: 1))) {
+      cursor = cursor.shiftCalendarDays(1)) {
     if (isRoutineScheduledOnDate(routine, cursor)) {
       total++;
     }
@@ -247,7 +248,7 @@ int countRoutineCompletedScheduledDays(
   var total = 0;
   for (var cursor = start;
       !cursor.isAfter(end);
-      cursor = cursor.add(const Duration(days: 1))) {
+      cursor = cursor.shiftCalendarDays(1)) {
     if (isRoutineScheduledOnDate(routine, cursor) &&
         completedDayKeys.contains(routineDayKey(cursor))) {
       total++;
@@ -270,7 +271,7 @@ int calculateRoutineStreak(
   var cursor = anchor;
   while (
       !cursor.isBefore(created) && !isRoutineScheduledOnDate(routine, cursor)) {
-    cursor = cursor.subtract(const Duration(days: 1));
+    cursor = cursor.shiftCalendarDays(-(1));
   }
 
   if (cursor.isBefore(created) ||
@@ -286,7 +287,7 @@ int calculateRoutineStreak(
       }
       streak++;
     }
-    cursor = cursor.subtract(const Duration(days: 1));
+    cursor = cursor.shiftCalendarDays(-(1));
   }
   return streak;
 }

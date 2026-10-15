@@ -1,0 +1,14 @@
+<resources>
+    <string name="qto_background_title">يُكمل QtO ملاحظاتك</string>
+    <string name="qto_background_many_active">يُكمل الذكاء الاصطناعي الملاحظات في الخلفية. قد تكتمل حتى %1$d ملاحظات.</string>
+    <string name="qto_background_active">يُكمل الذكاء الاصطناعي ملاحظتك الحالية في الخلفية.</string>
+    <string name="qto_background_paused">الذكاء الاصطناعي للملاحظات متوقف مؤقتًا وينتظر المتابعة.</string>
+    <string name="qto_background_wrapping">يُنهي الذكاء الاصطناعي عمله في الخلفية.</string>
+    <string name="qto_background_queued">يُكمل حتى %1$d ملاحظات في الخلفية.</string>
+    <string name="qto_background_default">يُكمل ملاحظاتك في الخلفية.</string>
+    <string name="qto_background_pause">إيقاف مؤقت</string>
+    <string name="qto_background_channel">إكمال الملاحظات في الخلفية</string>
+    <string name="qto_background_channel_description">إشعار أثناء إكمال QtO للملاحظات بالذكاء الاصطناعي في الخلفية.</string>
+    <string name="qto_reminder_channel">تذكيرات المهام والروتينات</string>
+    <string name="qto_reminder_channel_description">تذكيرات محلية للمهام والروتينات المجدولة.</string>
+</resources>

@@ -3313,6 +3313,27 @@ String _managedDownloadHint(
         de: 'Android hat diesen Download im Hintergrund pausiert. Für große Modelle ist es meist am schnellsten, QtO geöffnet zu lassen.',
         ru: 'Android приостановил эту загрузку в фоне. Для больших моделей обычно быстрее держать QtO открытым.',
       ),
+    'verifying_download' => localizedText(
+        context,
+        en: 'QtO is checking the downloaded model. Large models can take several minutes.',
+        ar: 'يتحقق QtO من النموذج الذي تم تنزيله. قد تستغرق النماذج الكبيرة عدة دقائق.',
+        de: 'QtO prüft das heruntergeladene Modell. Große Modelle können mehrere Minuten benötigen.',
+        ru: 'QtO проверяет загруженную модель. Для больших моделей это может занять несколько минут.',
+      ),
+    'copying_model' => localizedText(
+        context,
+        en: 'QtO is copying the completed download into private app storage.',
+        ar: 'ينسخ QtO التنزيل المكتمل إلى مساحة التخزين الخاصة بالتطبيق.',
+        de: 'QtO kopiert den abgeschlossenen Download in den privaten App-Speicher.',
+        ru: 'QtO копирует завершённую загрузку в закрытое хранилище приложения.',
+      ),
+    'verifying_copy' => localizedText(
+        context,
+        en: 'QtO is checking the installed copy before making the model ready.',
+        ar: 'يتحقق QtO من النسخة المثبتة قبل تجهيز النموذج للاستخدام.',
+        de: 'QtO prüft die installierte Kopie, bevor das Modell bereitgestellt wird.',
+        ru: 'QtO проверяет установленную копию перед подготовкой модели к использованию.',
+      ),
     'finishing_setup' => localizedText(
         context,
         en: 'QtO is verifying and moving the model into app storage now.',
@@ -3337,6 +3358,16 @@ String _modelSupportDescription(
   required bool hasConfiguredAppManagedSource,
   required bool isGemma3Experimental,
 }) {
+  if (model.installSource == AiModelInstallSource.appManagedDownload &&
+      model.installState == AiModelInstallState.verifying) {
+    return localizedText(
+      context,
+      en: 'The model download is complete. QtO is checking and installing it.',
+      ar: 'اكتمل تنزيل النموذج. يتحقق QtO منه ويثبته الآن.',
+      de: 'Der Modell-Download ist abgeschlossen. QtO prüft und installiert das Modell.',
+      ru: 'Загрузка модели завершена. QtO проверяет и устанавливает её.',
+    );
+  }
   if (isReady) {
     return localizedText(
       context,

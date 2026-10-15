@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -348,7 +349,7 @@ class _RecordingDiagnosticsService implements AppDiagnosticsService {
 }
 
 class _RecordingAiChatRepository extends AiChatRepository {
-  _RecordingAiChatRepository(super.db);
+  _RecordingAiChatRepository(super.db, {super.attachmentsDirectoryResolver});
 
   final List<String> progressWrites = <String>[];
   int startUserTurnCalls = 0;
@@ -447,15 +448,22 @@ void main() {
     late AppDatabase db;
     late AiChatRepository repository;
     late _RecordingDiagnosticsService diagnostics;
+    late Directory mediaRoot;
+    String imagePath(String name) => '${mediaRoot.path}${Platform.pathSeparator}$name';
 
-    setUp(() {
+    setUp(() async {
+      mediaRoot = await Directory.systemTemp.createTemp('qto-chat-service-');
+      for (final name in ['test_image.png','meeting.png','whiteboard.png','note-photo.jpg','ceiling.png','screen.png','mug.png','first.png','second.png','receipt.jpg','photo.jpg']) {
+        await File(imagePath(name)).writeAsString('synthetic image fixture');
+      }
       db = AppDatabase.forTesting(NativeDatabase.memory());
-      repository = AiChatRepository(db);
+      repository = AiChatRepository(db, attachmentsDirectoryResolver: () async => Directory('${mediaRoot.path}/durable'));
       diagnostics = _RecordingDiagnosticsService();
     });
 
     tearDown(() async {
       await db.close();
+      await mediaRoot.delete(recursive: true);
     });
 
     test('stores user message and successful assistant reply', () async {
@@ -588,12 +596,14 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: '',
-        attachmentPath: r'C:\photos\test_image.png',
+        attachmentPath: imagePath('test_image.png'),
       );
 
       final messages = await repository.getMessages(conversationId);
 
-      expect(messages.first.attachmentPath, r'C:\photos\test_image.png');
+      expect(messages.first.attachmentPath, endsWith('test_image.png'));
+      expect(messages.first.attachmentPath, isNot(imagePath('test_image.png')));
+      expect(await File(messages.first.attachmentPath!).exists(), true);
       expect(inference.callCount, 0);
       expect(inference.lastPrompt, isNull);
       expect(messages.last.content, contains("can't inspect images yet"));
@@ -611,7 +621,7 @@ void main() {
         promptLoader: () async => 'You are a chat assistant.',
         attachmentTextLoader: (attachmentPath) async {
           attachmentLoaderCalls++;
-          expect(attachmentPath, r'C:\photos\meeting.png');
+          expect(attachmentPath, endsWith('meeting.png'));
           return 'Board says client sync tomorrow 14:00';
         },
         diagnostics: diagnostics,
@@ -621,7 +631,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'What is written in this image?',
-        attachmentPath: r'C:\photos\meeting.png',
+        attachmentPath: imagePath('meeting.png'),
       );
 
       final payload = jsonDecode(inference.lastPrompt!) as Map<String, dynamic>;
@@ -651,7 +661,7 @@ void main() {
         actionHandler: _NoopChatActionHandler(),
         promptLoader: () async => 'You are a chat assistant.',
         attachmentTextLoader: (attachmentPath) async {
-          expect(attachmentPath, r'C:\photos\whiteboard.png');
+          expect(attachmentPath, endsWith('whiteboard.png'));
           return 'Ship review Friday 11:00 and email the final agenda';
         },
         diagnostics: diagnostics,
@@ -661,7 +671,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: '',
-        attachmentPath: r'C:\photos\whiteboard.png',
+        attachmentPath: imagePath('whiteboard.png'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -752,7 +762,7 @@ void main() {
 
     test('throttles chat progress writes while streaming short chunks',
         () async {
-      repository = _RecordingAiChatRepository(db);
+      repository = _RecordingAiChatRepository(db, attachmentsDirectoryResolver: () async => Directory('${mediaRoot.path}/durable'));
       final inference = _FakeChatInference(
         streamResponses: const <List<String>>[
           <String>['Hello', ' there', ' again'],
@@ -894,7 +904,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'Create a task from this image',
-        attachmentPath: '/tmp/note-photo.jpg',
+        attachmentPath: imagePath('note-photo.jpg'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -934,7 +944,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what can you see',
-        attachmentPath: r'C:\photos\ceiling.png',
+        attachmentPath: imagePath('ceiling.png'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -967,7 +977,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what is written',
-        attachmentPath: r'C:\photos\screen.png',
+        attachmentPath: imagePath('screen.png'),
       );
 
       expect(inference.callCount, 1);
@@ -994,7 +1004,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what is that',
-        attachmentPath: r'C:\photos\mug.png',
+        attachmentPath: imagePath('mug.png'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -1049,7 +1059,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what can you see',
-        attachmentPath: r'C:\photos\mug.png',
+        attachmentPath: imagePath('mug.png'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -1118,12 +1128,12 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what is that',
-        attachmentPath: r'C:\photos\first.png',
+        attachmentPath: imagePath('first.png'),
       );
       await service.sendMessage(
         conversationId: conversationId,
         text: 'what is that',
-        attachmentPath: r'C:\photos\second.png',
+        attachmentPath: imagePath('second.png'),
       );
 
       final readinessResults = diagnostics.entries
@@ -1234,7 +1244,7 @@ void main() {
       final inference = _FakeChatInference(response: 'Vision-aware reply');
       final imagePreprocessor = _FakeImageInputPreprocessor(
         AiImageInput(
-          path: '/tmp/receipt.jpg',
+          path: imagePath('receipt.jpg'),
           bytes: Uint8List.fromList(const <int>[1, 2, 3, 4]),
           mimeType: 'image/jpeg',
           width: 0,
@@ -1261,7 +1271,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'What is in this image?',
-        attachmentPath: '/tmp/receipt.jpg',
+        attachmentPath: imagePath('receipt.jpg'),
       );
 
       final attachmentEvent = diagnostics.entries
@@ -1284,7 +1294,7 @@ void main() {
       expect(payload['operation_mode'], 'multimodal_chat');
       expect(payload['user_text'], 'What is in this image?');
       expect(payload['ocr_text'], 'receipt total 4.50');
-      expect(payload['attachment_path'], '/tmp/receipt.jpg');
+      expect(payload['attachment_path'], endsWith('receipt.jpg'));
       expect(payload['attachment_mime_type'], 'image/jpeg');
     });
 
@@ -1297,7 +1307,7 @@ void main() {
       );
       final imagePreprocessor = _FakeImageInputPreprocessor(
         AiImageInput(
-          path: '/tmp/photo.jpg',
+          path: imagePath('photo.jpg'),
           bytes: Uint8List.fromList(const <int>[1, 2, 3]),
           mimeType: 'image/jpeg',
           width: 0,
@@ -1323,7 +1333,7 @@ void main() {
       await service.sendMessage(
         conversationId: conversationId,
         text: 'What do you see?',
-        attachmentPath: '/tmp/photo.jpg',
+        attachmentPath: imagePath('photo.jpg'),
       );
 
       final messages = await repository.getMessages(conversationId);
@@ -1600,7 +1610,7 @@ void main() {
     });
 
     test('uses the repository atomic turn-start path', () async {
-      repository = _RecordingAiChatRepository(db);
+      repository = _RecordingAiChatRepository(db, attachmentsDirectoryResolver: () async => Directory('${mediaRoot.path}/durable'));
       final inference = _FakeChatInference(response: 'Atomic reply');
       final service = AiChatService(
         repository: repository,

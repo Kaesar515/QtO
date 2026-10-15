@@ -238,7 +238,7 @@ class AiChatService {
     _throwIfAiDisabled();
     final totalWatch = Stopwatch()..start();
     final trimmedText = text.trim();
-    final normalizedAttachmentPath = attachmentPath?.trim();
+    var normalizedAttachmentPath = attachmentPath?.trim();
     final hasAttachment = normalizedAttachmentPath?.isNotEmpty == true;
     if (trimmedText.isEmpty &&
         (normalizedAttachmentPath == null ||
@@ -282,6 +282,10 @@ class AiChatService {
 
     try {
       await _ensureAiStillEnabled(assistantMessageId);
+      if (hasAttachment) {
+        final turn = await repository.getMessages(conversationId, limit: 2);
+        normalizedAttachmentPath = turn.first.attachmentPath;
+      }
       final identityReply = _identityReplyFor(trimmedText);
       if (identityReply != null) {
         await _ensureAiStillEnabled(assistantMessageId);

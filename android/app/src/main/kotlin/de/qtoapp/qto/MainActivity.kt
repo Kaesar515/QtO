@@ -1,5 +1,8 @@
 package de.qtoapp.qto
 
+import android.content.res.Configuration
+import java.util.Locale
+
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -31,7 +34,6 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
-import java.util.Calendar
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
@@ -49,8 +51,6 @@ class MainActivity : FlutterActivity() {
     private val voiceRecognitionChannelName = "mindflow/voice_recognition"
     private val bundledModelAssetChannelName = "mindflow/bundled_model_assets"
     private val notificationChannelId = "mindflow_ai_reviews"
-    private val reminderPreferencesName = "mindflow_reminder_prefs"
-    private val reminderPreferencesKey = "scheduled_reminder_ids"
     private val notificationPermissionRequestCode = 4207
     private val notificationIntentType = "ai_review"
     private val notificationTypeKey = "mindflow_notification_type"
@@ -120,7 +120,7 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "initializeReminders" -> {
-                        createReminderNotificationChannel()
+                        createReminderNotificationChannel((call.arguments as? Map<*, *>)?.get("locale") as? String)
                         initialReminderPayload = extractReminderPayload(intent)
                         result.success(null)
                     }
@@ -563,173 +563,10 @@ class MainActivity : FlutterActivity() {
         arguments: Map<*, *>?,
         result: MethodChannel.Result
     ) {
+        createReminderNotificationChannel(arguments?.get("locale") as? String)
         val rawReminders = arguments?.get("reminders") as? List<*> ?: emptyList<Any>()
-        cancelAllReminderSchedules()
-
-        val scheduledIds = mutableSetOf<String>()
-        for (rawReminder in rawReminders) {
-            val reminder = rawReminder as? Map<*, *> ?: continue
-            val reminderId = reminder["id"]?.toString()?.trim().orEmpty()
-            if (reminderId.isEmpty()) {
-                continue
-            }
-            if (scheduleReminder(reminder)) {
-                scheduledIds.add(reminderId)
-            }
-        }
-
-        reminderPreferences().edit()
-            .putStringSet(reminderPreferencesKey, scheduledIds)
-            .apply()
+        ReminderScheduler.replace(this, rawReminders.mapNotNull { it as? Map<*, *> })
         result.success(true)
-    }
-
-    private fun scheduleReminder(reminder: Map<*, *>): Boolean {
-        val reminderId = reminder["id"]?.toString()?.trim().orEmpty()
-        val routeType = reminder["routeType"]?.toString()?.trim().orEmpty()
-        val entityId = (reminder["entityId"] as? Number)?.toInt() ?: -1
-        val title = reminder["title"]?.toString()?.trim().orEmpty()
-        val body = reminder["body"]?.toString()?.trim().orEmpty()
-        val mode = reminder["mode"]?.toString()?.trim().orEmpty()
-        if (reminderId.isEmpty() || routeType.isEmpty() || entityId < 0 || title.isEmpty()) {
-            return false
-        }
-
-        val pendingIntent = buildReminderPendingIntent(
-            reminderId = reminderId,
-            routeType = routeType,
-            entityId = entityId,
-            title = title,
-            body = body.ifEmpty { "Reminder" }
-        )
-        val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            ?: return false
-
-        when (mode) {
-            "one_shot" -> {
-                val triggerAtMillis = (reminder["scheduledAtMillis"] as? Number)?.toLong()
-                    ?: return false
-                if (triggerAtMillis <= System.currentTimeMillis()) {
-                    return false
-                }
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    pendingIntent
-                )
-                return true
-            }
-
-            "daily" -> {
-                val hour = (reminder["hour"] as? Number)?.toInt() ?: return false
-                val minute = (reminder["minute"] as? Number)?.toInt() ?: return false
-                val triggerAtMillis = nextTriggerAtMillis(hour, minute)
-                alarmManager.setRepeating(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    AlarmManager.INTERVAL_DAY,
-                    pendingIntent
-                )
-                return true
-            }
-
-            "weekly" -> {
-                val hour = (reminder["hour"] as? Number)?.toInt() ?: return false
-                val minute = (reminder["minute"] as? Number)?.toInt() ?: return false
-                val weekday = (reminder["weekday"] as? Number)?.toInt() ?: return false
-                val triggerAtMillis = nextTriggerAtMillis(hour, minute, weekday)
-                alarmManager.setRepeating(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerAtMillis,
-                    AlarmManager.INTERVAL_DAY * 7,
-                    pendingIntent
-                )
-                return true
-            }
-
-            else -> return false
-        }
-    }
-
-    private fun cancelAllReminderSchedules() {
-        val scheduledIds = reminderPreferences()
-            .getStringSet(reminderPreferencesKey, emptySet())
-            .orEmpty()
-        val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        for (reminderId in scheduledIds) {
-            alarmManager?.cancel(buildReminderPendingIntent(reminderId))
-            NotificationManagerCompat.from(this).cancel(reminderRequestCode(reminderId))
-        }
-        reminderPreferences().edit().remove(reminderPreferencesKey).apply()
-    }
-
-    private fun buildReminderPendingIntent(
-        reminderId: String,
-        routeType: String = "",
-        entityId: Int = -1,
-        title: String = "",
-        body: String = ""
-    ): PendingIntent {
-        val broadcastIntent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra(REMINDER_ID_KEY, reminderId)
-            if (routeType.isNotEmpty()) {
-                putExtra(REMINDER_ROUTE_TYPE_KEY, routeType)
-            }
-            if (entityId >= 0) {
-                putExtra(REMINDER_ENTITY_ID_KEY, entityId)
-            }
-            if (title.isNotEmpty()) {
-                putExtra(REMINDER_TITLE_KEY, title)
-            }
-            if (body.isNotEmpty()) {
-                putExtra(REMINDER_BODY_KEY, body)
-            }
-        }
-        return PendingIntent.getBroadcast(
-            this,
-            reminderRequestCode(reminderId),
-            broadcastIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun nextTriggerAtMillis(
-        hour: Int,
-        minute: Int,
-        weekday: Int? = null
-    ): Long {
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-        }
-
-        if (weekday != null) {
-            calendar.set(Calendar.DAY_OF_WEEK, toAndroidDayOfWeek(weekday))
-            if (calendar.timeInMillis <= System.currentTimeMillis()) {
-                calendar.add(Calendar.DAY_OF_YEAR, 7)
-            }
-            return calendar.timeInMillis
-        }
-
-        if (calendar.timeInMillis <= System.currentTimeMillis()) {
-            calendar.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return calendar.timeInMillis
-    }
-
-    private fun toAndroidDayOfWeek(weekday: Int): Int {
-        return when (weekday) {
-            1 -> Calendar.MONDAY
-            2 -> Calendar.TUESDAY
-            3 -> Calendar.WEDNESDAY
-            4 -> Calendar.THURSDAY
-            5 -> Calendar.FRIDAY
-            6 -> Calendar.SATURDAY
-            7 -> Calendar.SUNDAY
-            else -> Calendar.MONDAY
-        }
     }
 
     private fun extractReminderPayload(intent: Intent?): Map<String, Any>? {
@@ -757,10 +594,6 @@ class MainActivity : FlutterActivity() {
         return mapOf("action" to action)
     }
 
-    private fun reminderPreferences() = getSharedPreferences(
-        reminderPreferencesName,
-        Context.MODE_PRIVATE
-    )
 
     private fun shareFile(arguments: Map<*, *>?, result: MethodChannel.Result) {
         val filePath = arguments?.get("filePath")?.toString()?.trim().orEmpty()
@@ -991,16 +824,20 @@ class MainActivity : FlutterActivity() {
         manager?.createNotificationChannel(channel)
     }
 
-    private fun createReminderNotificationChannel() {
+    private fun createReminderNotificationChannel(locale: String? = null) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return
         }
+        val configuration = Configuration(resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(locale ?: "en"))
+        }
+        val text = createConfigurationContext(configuration)
         val channel = NotificationChannel(
             REMINDER_NOTIFICATION_CHANNEL_ID,
-            "Task and Routine Reminders",
+            text.getString(R.string.qto_reminder_channel),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Local reminders for scheduled tasks and routines."
+            description = text.getString(R.string.qto_reminder_channel_description)
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(channel)

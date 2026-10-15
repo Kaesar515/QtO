@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:mind_flow/ai/managed_model_file_ops.dart';
 import 'package:path/path.dart' as p;
 
 const _verificationStampVersion = 1;
@@ -60,7 +60,9 @@ class VerifiedManagedModelArtifact {
 }
 
 class ManagedModelArtifactVerifier {
-  const ManagedModelArtifactVerifier();
+  const ManagedModelArtifactVerifier({this.onProgress});
+
+  final void Function(String modelId, int bytes, int totalBytes)? onProgress;
 
   Future<VerifiedManagedModelArtifact> verify({
     required ManagedModelArtifactSpec spec,
@@ -116,8 +118,10 @@ class ManagedModelArtifactVerifier {
       }
     }
 
-    final actualSha256 =
-        (await sha256.bind(file.openRead()).first).toString().toLowerCase();
+    final actualSha256 = await computeManagedModelSha256(
+      canonicalPath,
+      onProgress: (bytes) => onProgress?.call(spec.modelId, bytes, before.size),
+    );
     final after = await file.stat();
     if (after.size != before.size || after.modified != before.modified) {
       await _cleanInvalidArtifact(

@@ -706,6 +706,35 @@ class NotesRepository {
         .get();
   }
 
+  Future<bool> saveEditorChanges({
+    required Note baseline,
+    required Note edited,
+    required bool aiInputChanged,
+    bool resetAiStatus = false,
+  }) {
+    return db.transaction(() async {
+      final current = await getNoteById(baseline.id);
+      if (current == null) return false;
+      final originalChanged = edited.originalText != baseline.originalText;
+      final refinedChanged = edited.refinedText != baseline.refinedText;
+      final tagsChanged = encodeStoredLabels(labelsForNote(edited)) != encodeStoredLabels(labelsForNote(baseline));
+      return updateNote(current.copyWith(
+        title: edited.title != baseline.title ? edited.title : current.title,
+        originalText: originalChanged ? edited.originalText : current.originalText,
+        refinedText: refinedChanged || (aiInputChanged && resetAiStatus && edited.aiStatus == AiNoteStatus.queued)
+            ? Value(edited.refinedText) : Value(current.refinedText),
+        aiRevision: aiInputChanged ? current.aiRevision + 1 : current.aiRevision,
+        aiStatus: aiInputChanged && resetAiStatus ? edited.aiStatus : current.aiStatus,
+        aiError: aiInputChanged && resetAiStatus ? Value(edited.aiError) : Value(current.aiError),
+        colorIndex: Value(edited.colorIndex != baseline.colorIndex ? edited.colorIndex : current.colorIndex),
+        isChecklist: edited.isChecklist != baseline.isChecklist ? edited.isChecklist : current.isChecklist,
+        isPinned: edited.isPinned != baseline.isPinned ? edited.isPinned : current.isPinned,
+        isArchived: edited.isArchived != baseline.isArchived ? edited.isArchived : current.isArchived,
+        tags: Value(tagsChanged ? edited.tags : current.tags),
+      ));
+    });
+  }
+
   Future<bool> updateNote(Note note) async {
     final encodedTags = encodeStoredLabels(labelsForNote(note));
     if (encodedTags != null) {
@@ -809,6 +838,7 @@ class NotesRepository {
     Iterable<String> attachmentSourcePaths = const <String>[],
     bool storeAsFinalContent = false,
   }) async {
+    return db.transaction(() async {
     final note = await getNoteById(noteId);
     if (note == null) return null;
 
@@ -829,7 +859,12 @@ class NotesRepository {
 
       updated = note.copyWith(
         originalText: mergedText,
-        refinedText: Value(storeAsFinalContent ? mergedText : null),
+        refinedText: Value(storeAsFinalContent
+            ? [note.refinedText?.trim().isNotEmpty == true
+                  ? note.refinedText!.trimRight() : note.originalText.trimRight(), normalized]
+                .where((item) => item.isNotEmpty).join('\n\n')
+            : null),
+        aiRevision: note.aiRevision + 1,
         aiStatus:
             storeAsFinalContent ? AiNoteStatus.succeeded : AiNoteStatus.queued,
         aiError: const Value(null),
@@ -848,6 +883,7 @@ class NotesRepository {
       );
     }
     return updated;
+    });
   }
 
   Future<void> moveToTrash(int id) async {
@@ -936,6 +972,8 @@ class NotesRepository {
             ..where((t) => t.sourceNoteId.equals(id)))
           .go();
       await (db.delete(db.aiJobs)..where((t) => t.noteId.equals(id))).go();
+      await (db.delete(db.noteAttachments)..where((t) => t.noteId.equals(id))).go();
+      await db.customStatement('DELETE FROM note_editor_states WHERE note_id = ?', [id]);
       deletedCount =
           await (db.delete(db.notes)..where((t) => t.id.equals(id))).go();
     });

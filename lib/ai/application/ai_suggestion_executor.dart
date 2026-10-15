@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/domain/entities/ai_suggestion_draft.dart';
@@ -283,7 +284,7 @@ class AiSuggestionExecutor {
       return TaskPlacement.today;
     }
     if (dueDay.isAfter(today) &&
-        dueDay.isBefore(today.add(const Duration(days: 7)))) {
+        dueDay.isBefore(today.shiftCalendarDays(7))) {
       return TaskPlacement.week;
     }
 

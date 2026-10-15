@@ -1,3 +1,4 @@
+import 'package:mind_flow/l10n/app_l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -60,7 +61,7 @@ class TrashDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppDialogShell(
-      title: 'TRASH',
+      title: _trashText(context, 'TRASH'),
       icon: Icons.delete_outline_rounded,
       maxWidth: 1100,
       maxHeight: 780,
@@ -98,7 +99,7 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
       children: [
         AppSearchBar(
           controller: _searchController,
-          hintText: 'Search trash...',
+          hintText: _trashText(context, 'Search trash...'),
           onChanged: (value) => setState(() => _query = value.trim()),
         ),
         const SizedBox(height: 20),
@@ -107,17 +108,17 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
             length: 4,
             child: Column(
               children: [
-                const TabBar(
+                TabBar(
                   tabs: [
-                    Tab(text: 'Notes'),
-                    Tab(text: 'Tasks'),
-                    Tab(text: 'Routines'),
-                    Tab(text: 'Suggestions'),
+                    Tab(text: _trashText(context, 'Notes')),
+                    Tab(text: _trashText(context, 'Tasks')),
+                    Tab(text: _trashText(context, 'Routines')),
+                    Tab(text: _trashText(context, 'Suggestions')),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Items in Trash are permanently deleted after 30 days.',
+                  _trashText(context, 'Items in Trash are permanently deleted after 30 days.'),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: AppTheme.mutedTextColor(context, opacity: 0.9),
                       ),
@@ -147,15 +148,15 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
       query: _query,
       onQueryChanged: (value) => setState(() => _query = value.trim()),
       showSearch: false,
-      title: 'TRASH',
+      title: _trashText(context, 'TRASH'),
       icon: Icons.delete_outline_rounded,
       notesAsync: ref.watch(trashedNotesProvider),
-      emptyTitle: 'Trash is empty',
+      emptyTitle: _trashText(context, 'Trash is empty'),
       emptySubtitle:
-          'Notes moved to trash will stay here until you permanently remove them.',
+          _trashText(context, 'Notes moved to trash will stay here until you permanently remove them.'),
       dateForNote: (note) => note.trashedAt ?? note.updatedAt,
-      primaryActionLabel: 'Restore',
-      secondaryActionLabel: 'Delete forever',
+      primaryActionLabel: _trashText(context, 'Restore'),
+      secondaryActionLabel: _trashText(context, 'Delete forever'),
       onPrimaryAction: (note) =>
           ref.read(notesRepositoryProvider).restoreFromTrash(note.id),
       onSecondaryAction: (note) async {
@@ -185,7 +186,7 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppTheme.primary),
           ),
-          error: (error, _) => Center(child: Text('Error: $error')),
+          error: (error, _) => Center(child: Text(_trashText(context, 'Unable to load items.'))),
         );
   }
 
@@ -210,7 +211,7 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppTheme.primary),
           ),
-          error: (error, _) => Center(child: Text('Error: $error')),
+          error: (error, _) => Center(child: Text(_trashText(context, 'Unable to load items.'))),
         );
   }
 
@@ -235,7 +236,7 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppTheme.primary),
           ),
-          error: (error, _) => Center(child: Text('Error: $error')),
+          error: (error, _) => Center(child: Text(_trashText(context, 'Unable to load items.'))),
         );
   }
 
@@ -256,10 +257,10 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
     }).toList(growable: false);
 
     if (filtered.isEmpty) {
-      return const _StoredNotesEmptyState(
-        title: 'Nothing here',
+      return _StoredNotesEmptyState(
+        title: _trashText(context, 'Nothing here'),
         subtitle:
-            'Deleted items will appear here until you restore or remove them forever.',
+            _trashText(context, 'Deleted items will appear here until you restore or remove them forever.'),
         icon: Icons.delete_outline_rounded,
       );
     }
@@ -285,17 +286,17 @@ class _TrashSectionsBodyState extends ConsumerState<_TrashSectionsBody> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete forever?'),
+        title: Text(_trashText(context, 'Delete forever?')),
         content:
-            const Text('This permanently removes the item from this device.'),
+            Text(_trashText(context, 'This permanently removes the item from this device.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: Text(_trashText(context, 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete forever'),
+            child: Text(_trashText(context, 'Delete forever')),
           ),
         ],
       ),
@@ -324,7 +325,7 @@ class _ArchiveNotesDialogState extends ConsumerState<ArchiveNotesDialog> {
   @override
   Widget build(BuildContext context) {
     return AppDialogShell(
-      title: 'ARCHIVE',
+      title: _trashText(context, 'ARCHIVE'),
       icon: Icons.archive_outlined,
       maxWidth: 1100,
       maxHeight: 780,
@@ -338,19 +339,19 @@ class _ArchiveNotesDialogState extends ConsumerState<ArchiveNotesDialog> {
         searchController: _searchController,
         query: _query,
         onQueryChanged: (value) => setState(() => _query = value.trim()),
-        title: 'ARCHIVE',
+        title: _trashText(context, 'ARCHIVE'),
         icon: Icons.archive_outlined,
         notesAsync: ref.watch(archivedNotesProvider),
-        emptyTitle: 'Archive is empty',
+        emptyTitle: _trashText(context, 'Archive is empty'),
         emptySubtitle:
-            'Archived notes live here until you bring them back to the Notes page.',
+            _trashText(context, 'Archived notes live here until you bring them back to the Notes page.'),
         dateForNote: (note) => note.updatedAt,
-        primaryActionLabel: 'Restore',
+        primaryActionLabel: _trashText(context, 'Restore'),
         onPrimaryAction: (note) =>
             ref.read(notesRepositoryProvider).restoreArchivedNote(note.id),
         onSecondaryAction: (note) =>
             ref.read(notesRepositoryProvider).moveToTrash(note.id),
-        secondaryActionLabel: 'Trash',
+        secondaryActionLabel: _trashText(context, 'Trash'),
       ),
     );
   }
@@ -396,7 +397,7 @@ class _StoredNotesBody extends StatelessWidget {
         if (showSearch) ...[
           AppSearchBar(
             controller: searchController,
-            hintText: 'Search ${title.toLowerCase()}...',
+            hintText: _trashText(context, title == _trashText(context, 'ARCHIVE') ? 'Search archive...' : 'Search trash...'),
             onChanged: onQueryChanged,
           ),
           const SizedBox(height: 20),
@@ -440,7 +441,7 @@ class _StoredNotesBody extends StatelessWidget {
             loading: () => const Center(
               child: CircularProgressIndicator(color: AppTheme.primary),
             ),
-            error: (error, _) => Center(child: Text('Error: $error')),
+            error: (error, _) => Center(child: Text(_trashText(context, 'Unable to load items.'))),
           ),
         ),
       ],
@@ -539,7 +540,7 @@ class _StoredNoteRow extends StatelessWidget {
                     onPressed: () => onSecondaryAction(),
                     style: TextButton.styleFrom(
                       foregroundColor: secondaryActionLabel == 'Delete' ||
-                              secondaryActionLabel == 'Delete forever'
+                              secondaryActionLabel == _trashText(context, 'Delete forever')
                           ? Colors.redAccent
                           : AppTheme.mutedTextColor(context, opacity: 0.94),
                     ),
@@ -559,17 +560,17 @@ Future<bool> _confirmDeleteForeverDialog(BuildContext context) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('Delete forever?'),
+      title: Text(_trashText(context, 'Delete forever?')),
       content:
-          const Text('This permanently removes the item from this device.'),
+          Text(_trashText(context, 'This permanently removes the item from this device.')),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancel'),
+          child: Text(_trashText(context, 'Cancel')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Delete forever'),
+          child: Text(_trashText(context, 'Delete forever')),
         ),
       ],
     ),
@@ -637,14 +638,14 @@ class _TrashEntityRow extends StatelessWidget {
               children: [
                 FilledButton(
                   onPressed: () => onRestore(),
-                  child: const Text('Restore'),
+                  child: Text(_trashText(context, 'Restore')),
                 ),
                 const SizedBox(width: 8),
                 TextButton(
                   onPressed: () => onDeleteForever(),
-                  child: const Text(
-                    'Delete forever',
-                    style: TextStyle(color: Colors.redAccent),
+                  child: Text(
+                    _trashText(context, 'Delete forever'),
+                    style: const TextStyle(color: Colors.redAccent),
                   ),
                 ),
               ],
@@ -683,7 +684,7 @@ class _StoredNotePreviewDialog extends StatelessWidget {
       ],
       child: SingleChildScrollView(
         child: Text(
-          content.isEmpty ? 'This note has no text content.' : content,
+          content.isEmpty ? _trashText(context, 'This note has no text content.') : content,
           style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
                 height: 1.6,
@@ -738,4 +739,33 @@ class _StoredNotesEmptyState extends StatelessWidget {
       ),
     );
   }
+}
+
+String _trashText(BuildContext context, String text) {
+  return switch (text) {
+    "TRASH" => localizedText(context, en: "TRASH", ar: "المحذوفات", de: "PAPIERKORB", ru: "КОРЗИНА"),
+    "ARCHIVE" => localizedText(context, en: "ARCHIVE", ar: "الأرشيف", de: "ARCHIV", ru: "АРХИВ"),
+    "Search trash..." => localizedText(context, en: "Search trash...", ar: "البحث في المحذوفات...", de: "Papierkorb durchsuchen...", ru: "Поиск в корзине..."),
+    "Notes" => localizedText(context, en: "Notes", ar: "الملاحظات", de: "Notizen", ru: "Заметки"),
+    "Tasks" => localizedText(context, en: "Tasks", ar: "المهام", de: "Aufgaben", ru: "Задачи"),
+    "Routines" => localizedText(context, en: "Routines", ar: "الروتينات", de: "Routinen", ru: "Рутины"),
+    "Suggestions" => localizedText(context, en: "Suggestions", ar: "الاقتراحات", de: "Vorschläge", ru: "Предложения"),
+    "Items in Trash are permanently deleted after 30 days." => localizedText(context, en: "Items in Trash are permanently deleted after 30 days.", ar: "تُحذف العناصر في المحذوفات نهائيًا بعد 30 يومًا.", de: "Elemente im Papierkorb werden nach 30 Tagen endgültig gelöscht.", ru: "Элементы корзины удаляются навсегда через 30 дней."),
+    "Trash is empty" => localizedText(context, en: "Trash is empty", ar: "المحذوفات فارغة", de: "Der Papierkorb ist leer", ru: "Корзина пуста"),
+    "Notes moved to trash will stay here until you permanently remove them." => localizedText(context, en: "Notes moved to trash will stay here until you permanently remove them.", ar: "تبقى الملاحظات المحذوفة هنا حتى حذفها نهائيًا.", de: "Gelöschte Notizen bleiben hier bis zur endgültigen Löschung.", ru: "Удалённые заметки остаются здесь до окончательного удаления."),
+    "Restore" => localizedText(context, en: "Restore", ar: "استعادة", de: "Wiederherstellen", ru: "Восстановить"),
+    "Delete forever" => localizedText(context, en: "Delete forever", ar: "حذف نهائي", de: "Endgültig löschen", ru: "Удалить навсегда"),
+    "Nothing here" => localizedText(context, en: "Nothing here", ar: "لا توجد عناصر", de: "Keine Elemente", ru: "Здесь пусто"),
+    "Deleted items will appear here until you restore or remove them forever." => localizedText(context, en: "Deleted items will appear here until you restore or remove them forever.", ar: "تظهر العناصر المحذوفة هنا حتى استعادتها أو حذفها نهائيًا.", de: "Gelöschte Elemente bleiben hier, bis du sie wiederherstellst oder endgültig entfernst.", ru: "Удалённые элементы остаются здесь до восстановления или окончательного удаления."),
+    "Delete forever?" => localizedText(context, en: "Delete forever?", ar: "حذف نهائي؟", de: "Endgültig löschen?", ru: "Удалить навсегда?"),
+    "This permanently removes the item from this device." => localizedText(context, en: "This permanently removes the item from this device.", ar: "سيُحذف هذا العنصر نهائيًا من هذا الجهاز.", de: "Das Element wird endgültig von diesem Gerät entfernt.", ru: "Элемент будет навсегда удалён с этого устройства."),
+    "Cancel" => localizedText(context, en: "Cancel", ar: "إلغاء", de: "Abbrechen", ru: "Отмена"),
+    "Archive is empty" => localizedText(context, en: "Archive is empty", ar: "الأرشيف فارغ", de: "Das Archiv ist leer", ru: "Архив пуст"),
+    "Archived notes live here until you bring them back to the Notes page." => localizedText(context, en: "Archived notes live here until you bring them back to the Notes page.", ar: "تبقى الملاحظات المؤرشفة هنا حتى إعادتها إلى صفحة الملاحظات.", de: "Archivierte Notizen bleiben hier, bis du sie zurück zu den Notizen holst.", ru: "Архивные заметки остаются здесь до возвращения на страницу заметок."),
+    "Trash" => localizedText(context, en: "Trash", ar: "المحذوفات", de: "Papierkorb", ru: "Корзина"),
+    "This note has no text content." => localizedText(context, en: "This note has no text content.", ar: "لا تحتوي هذه الملاحظة على نص.", de: "Diese Notiz enthält keinen Text.", ru: "В этой заметке нет текста."),
+    "Search archive..." => localizedText(context, en: "Search archive...", ar: "البحث في الأرشيف...", de: "Archiv durchsuchen...", ru: "Поиск в архиве..."),
+    "Unable to load items." => localizedText(context, en: "Unable to load items.", ar: "تعذر تحميل العناصر.", de: "Elemente konnten nicht geladen werden.", ru: "Не удалось загрузить элементы."),
+    _ => text,
+  };
 }

@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -501,7 +502,7 @@ class AiChatActionService implements ChatActionHandler {
     final dueDay = DateTime(dueAt.year, dueAt.month, dueAt.day);
     if (dueDay == today) return TaskPlacement.today;
     if (dueDay.isAfter(today) &&
-        dueDay.isBefore(today.add(const Duration(days: 7)))) {
+        dueDay.isBefore(today.shiftCalendarDays(7))) {
       return TaskPlacement.week;
     }
 

@@ -1,0 +1,14 @@
+<resources>
+    <string name="qto_background_title">QtO is finishing your notes</string>
+    <string name="qto_background_many_active">Finishing note AI in the background. Up to %1$d notes may complete.</string>
+    <string name="qto_background_active">Finishing your current note AI in the background.</string>
+    <string name="qto_background_paused">Background note AI is paused and waiting to continue.</string>
+    <string name="qto_background_wrapping">Background note AI is wrapping up.</string>
+    <string name="qto_background_queued">Finishing up to %1$d notes in the background.</string>
+    <string name="qto_background_default">Finishing your notes in the background.</string>
+    <string name="qto_background_pause">Pause</string>
+    <string name="qto_background_channel">Background note completion</string>
+    <string name="qto_background_channel_description">Short-lived notification while QtO finishes note AI in the background.</string>
+    <string name="qto_reminder_channel">Task and Routine Reminders</string>
+    <string name="qto_reminder_channel_description">Local reminders for scheduled tasks and routines.</string>
+</resources>

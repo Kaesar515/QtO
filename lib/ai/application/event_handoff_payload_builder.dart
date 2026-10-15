@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 class ResolvedEventCalendarPayload {
   final String title;
   final String? description;
@@ -303,7 +304,7 @@ class EventHandoffPayloadBuilder {
         parsedTime.minute,
       );
       date = candidate.isBefore(now.subtract(const Duration(minutes: 1)))
-          ? normalizedNow.add(const Duration(days: 1))
+          ? normalizedNow.shiftCalendarDays(1)
           : normalizedNow;
     }
 
@@ -333,7 +334,7 @@ class EventHandoffPayloadBuilder {
         lower.contains('غدا') ||
         lower.contains('غدًا') ||
         lower.contains('завтра')) {
-      return today.add(const Duration(days: 1));
+      return today.shiftCalendarDays(1);
     }
     if (lower.contains('today') ||
         lower.contains('tonight') ||
@@ -352,7 +353,7 @@ class EventHandoffPayloadBuilder {
         continue;
       }
       final delta = (entry.value - today.weekday + 7) % 7;
-      return today.add(Duration(days: delta == 0 ? 7 : delta));
+      return today.shiftCalendarDays(delta == 0 ? 7 : delta);
     }
     return null;
   }

@@ -223,7 +223,7 @@ class BackupService {
     for (final attachment in attachments) {
       final sourceFile = File(attachment.filePath);
       if (!await sourceFile.exists()) {
-        continue;
+        throw const FormatException('A note attachment is unavailable.');
       }
       final backupPath =
           'attachments/note_${attachment.noteId}/attachment_${attachment.id}_${p.basename(attachment.filePath)}';
@@ -242,7 +242,25 @@ class BackupService {
       );
     }
 
+    final messagePayload = <Map<String, dynamic>>[];
+    for (final message in messages) {
+      final row = _encodeMessage(message);
+      final imagePath = message.attachmentPath;
+      if (imagePath != null) {
+        final image = File(imagePath);
+        if (!await image.exists()) {
+          throw const FormatException('A chat image is unavailable.');
+        }
+        final backupPath = 'chat-attachments/message_${message.id}_${p.basename(imagePath)}';
+        archive.addFile(ArchiveFile(backupPath, await image.length(), await image.readAsBytes()));
+        row['attachmentBackupPath'] = backupPath;
+        row['attachmentPath'] = null;
+      }
+      messagePayload.add(row);
+    }
+    final editorStates = await _db.customSelect('SELECT * FROM note_editor_states').get();
     final payload = <String, dynamic>{
+      'noteEditorStates': editorStates.map((row) => row.data).toList(),
       'notes': notes.map(_encodeNote).toList(growable: false),
       'noteAttachments': attachmentPayload,
       'tasks': tasks.map(_encodeTask).toList(growable: false),
@@ -258,7 +276,7 @@ class BackupService {
           pinnedLabels.map(_encodePinnedLabel).toList(growable: false),
       'aiChatConversations':
           conversations.map(_encodeConversation).toList(growable: false),
-      'aiChatMessages': messages.map(_encodeMessage).toList(growable: false),
+      'aiChatMessages': messagePayload,
       'aiModelLibrary': aiModels.map(_encodeAiModel).toList(growable: false),
       'aiRuntimeProfiles': aiRuntimeProfiles
           .map(_encodeAiRuntimeProfile)
@@ -326,10 +344,37 @@ class BackupService {
     final payload = jsonDecode(utf8.decode(payloadEntry.content as List<int>))
         as Map<String, dynamic>;
 
-    await _db.transaction(() async {
-      await _clearDatabase();
-      await _restorePayload(decoded, payload);
-    });
+    _validatePayload(decoded, payload, manifest);
+    final attachmentRoot = await _attachmentsDirectory();
+    await attachmentRoot.create(recursive: true);
+    // Immutable restore files make the database commit the only switch point.
+    // A crash before commit leaves the live references and files untouched.
+    final previousFiles = [
+      ...(await _db.select(_db.noteAttachments).get()).map((row) => row.filePath),
+      ...(await _db.select(_db.aiChatMessages).get()).map((row) => row.attachmentPath).whereType<String>(),
+    ];
+    final restoredDirectory = await attachmentRoot.createTemp('restore-');
+    try {
+      await _db.transaction(() async {
+        await _clearDatabase();
+        await _restorePayload(decoded, payload, restoredDirectory);
+      });
+    } catch (_) {
+      await restoredDirectory.delete(recursive: true);
+      rethrow;
+    }
+
+    final retainedPaths = {
+      ...(await _db.select(_db.noteAttachments).get()).map((row) => p.normalize(row.filePath)),
+      ...(await _db.select(_db.aiChatMessages).get()).map((row) => row.attachmentPath)
+          .whereType<String>().map(p.normalize),
+    };
+    // Cleanup occurs only after commit. Interrupted cleanup cannot lose live data.
+    for (final path in previousFiles.toSet()) {
+      if (!p.isWithin(attachmentRoot.path, path) || p.isWithin(restoredDirectory.path, path) || retainedPaths.contains(p.normalize(path))) continue;
+      try { final old = File(path); if (await old.exists()) await old.delete(); }
+      on FileSystemException { /* A leftover file is safer than a failed restore. */ }
+    }
 
     final notesCount = (payload['notes'] as List?)?.length ?? 0;
     final attachmentsCount = (payload['noteAttachments'] as List?)?.length ?? 0;
@@ -409,12 +454,82 @@ class BackupService {
     );
   }
 
-  Future<void> _clearDatabase() async {
-    final attachmentsDirectory = await _attachmentsDirectory();
-    if (await attachmentsDirectory.exists()) {
-      await attachmentsDirectory.delete(recursive: true);
+  void _validatePayload(Archive archive, Map<String, dynamic> payload, Map<String, dynamic> manifest) {
+    const collections = ['notes', 'noteAttachments', 'tasks', 'routineItems',
+      'routineLogs', 'eventSuggestions', 'aiJobs', 'aiSuggestions', 'labels',
+      'pinnedLabels', 'aiChatConversations', 'aiChatMessages', 'aiModelLibrary',
+      'aiRuntimeProfiles', 'aiRuntimeSelections', 'aiRuntimeEvents'];
+    for (final key in [...collections, if (payload.containsKey('noteEditorStates')) 'noteEditorStates']) {
+      if (payload[key] is! List || (payload[key] as List).any((row) => row is! Map<String, dynamic>)) {
+        throw const FormatException('Incomplete backup payload.');
+      }
     }
+    final ids = <String, Set<int>>{};
+    for (final key in ['notes', 'noteAttachments', 'tasks', 'routineItems', 'routineLogs',
+      'eventSuggestions', 'aiJobs', 'aiSuggestions', 'aiChatConversations', 'aiChatMessages',
+      'aiRuntimeProfiles', 'aiRuntimeSelections', 'aiRuntimeEvents']) {
+      final keys = <int>{};
+      for (final row in payload[key] as List) {
+        final id = row['id'];
+        if (id is! int || !keys.add(id)) throw const FormatException('Invalid or duplicate backup row ID.');
+      }
+      ids[key] = keys;
+    }
+    final counts = manifest['counts'];
+    if (counts != null) {
+      if (counts is! Map) throw const FormatException('Invalid backup counts.');
+      for (final entry in {'notes': 'notes', 'attachments': 'noteAttachments',
+        'tasks': 'tasks', 'routines': 'routineItems', 'aiSuggestions': 'aiSuggestions'}.entries) {
+        if (counts[entry.key] != (payload[entry.value] as List).length) {
+          throw const FormatException('Backup counts do not match its data.');
+        }
+      }
+    }
+    void checkReferences(String collection, String field, String parent, {bool optional = false}) {
+      for (final row in payload[collection] as List) {
+        final id = row[field];
+        if (optional && id == null) continue;
+        if (!ids[parent]!.contains(id)) throw const FormatException('Invalid backup reference.');
+      }
+    }
+    checkReferences('tasks', 'sourceNoteId', 'notes', optional: true);
+    checkReferences('routineItems', 'sourceNoteId', 'notes', optional: true);
+    checkReferences('routineLogs', 'routineItemId', 'routineItems');
+    checkReferences('eventSuggestions', 'sourceNoteId', 'notes');
+    checkReferences('aiJobs', 'noteId', 'notes');
+    checkReferences('aiSuggestions', 'sourceNoteId', 'notes');
+    checkReferences('aiChatMessages', 'conversationId', 'aiChatConversations');
+    // Old backups may contain the duplicate day rows repaired by schema 33.
+    final latestLogs = <String, Map<String, dynamic>>{};
+    for (final row in (payload['routineLogs'] as List).cast<Map<String, dynamic>>()) {
+      final key = '${row['routineItemId']}:${row['dayKey']}';
+      final previous = latestLogs[key];
+      if (previous == null || (row['id'] as int) > (previous['id'] as int)) latestLogs[key] = row;
+    }
+    payload['routineLogs'] = latestLogs.values.toList();
+    final noteIds = ids['notes']!;
+    for (final row in payload['noteAttachments'] as List) {
+      final path = row['backupPath'];
+      final file = path is String ? archive.findFile(path) : null;
+      if (!noteIds.contains(row['noteId']) || file == null || !file.isFile) {
+        throw const FormatException('Backup attachment is missing or invalid.');
+      }
+    }
+    for (final row in payload['aiChatMessages'] as List) {
+      final path = row['attachmentBackupPath'];
+      if (path != null && (path is! String || archive.findFile(path)?.isFile != true)) {
+        throw const FormatException('Backup chat image is missing.');
+      }
+    }
+    for (final row in payload['noteEditorStates'] as List? ?? const []) {
+      if (!noteIds.contains(row['note_id'])) {
+        throw const FormatException('Invalid editor state reference.');
+      }
+    }
+  }
 
+  Future<void> _clearDatabase() async {
+    await _db.customStatement('DELETE FROM note_editor_states');
     await _db.delete(_db.aiChatMessages).go();
     await _db.delete(_db.aiChatConversations).go();
     await _db.delete(_db.aiRuntimeEvents).go();
@@ -437,6 +552,7 @@ class BackupService {
   Future<void> _restorePayload(
     Archive archive,
     Map<String, dynamic> payload,
+    Directory attachmentDirectory,
   ) async {
     final noteRows = (payload['notes'] as List? ?? const <dynamic>[])
         .cast<Map<String, dynamic>>();
@@ -470,6 +586,18 @@ class BackupService {
               isChecklist: Value(row['isChecklist'] as bool? ?? false),
             ),
           );
+    }
+
+    for (final row in (payload['noteEditorStates'] as List? ?? const [])) {
+      await _db.customStatement(
+        'INSERT INTO note_editor_states (note_id, original_body_size, '
+        'original_style_ranges_json, original_typing_style_json, refined_body_size, '
+        'refined_style_ranges_json, refined_typing_style_json, updated_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [row['note_id'], row['original_body_size'], row['original_style_ranges_json'],
+         row['original_typing_style_json'], row['refined_body_size'],
+         row['refined_style_ranges_json'], row['refined_typing_style_json'], row['updated_at']],
+      );
     }
 
     final labels = (payload['labels'] as List? ?? const <dynamic>[])
@@ -633,7 +761,6 @@ class BackupService {
           );
     }
 
-    final attachmentDirectory = await _attachmentsDirectory();
     if (!await attachmentDirectory.exists()) {
       await attachmentDirectory.create(recursive: true);
     }
@@ -643,11 +770,11 @@ class BackupService {
     for (final row in attachmentRows) {
       final backupPath = row['backupPath'] as String?;
       if (backupPath == null) {
-        continue;
+        throw const FormatException('Missing attachment path.');
       }
       final archivedFile = archive.findFile(backupPath);
-      if (archivedFile == null) {
-        continue;
+      if (archivedFile == null || !archivedFile.isFile) {
+        throw const FormatException('Missing attachment data.');
       }
       final noteId = row['noteId'] as int;
       final targetDirectory =
@@ -689,13 +816,26 @@ class BackupService {
     final messages = (payload['aiChatMessages'] as List? ?? const <dynamic>[])
         .cast<Map<String, dynamic>>();
     for (final row in messages) {
+      String? attachmentPath = row['attachmentPath'] as String?;
+      final backupPath = row['attachmentBackupPath'] as String?;
+      if (backupPath != null) {
+        final image = archive.findFile(backupPath)!;
+        final directory = Directory(p.join(attachmentDirectory.path, 'chat'));
+        await directory.create(recursive: true);
+        final file = File(p.join(directory.path, p.basename(backupPath)));
+        await file.writeAsBytes(image.content as List<int>, flush: true);
+        attachmentPath = file.path;
+      } else if (attachmentPath != null && !await File(attachmentPath).exists()) {
+        // Old v1 backups held only a device-specific path, never image bytes.
+        attachmentPath = null;
+      }
       await _db.into(_db.aiChatMessages).insert(
             AiChatMessagesCompanion.insert(
               id: Value(row['id'] as int),
               conversationId: row['conversationId'] as int,
               role: row['role'] as String,
               content: row['content'] as String,
-              attachmentPath: Value(row['attachmentPath'] as String?),
+              attachmentPath: Value(attachmentPath),
               thinking: Value(row['thinking'] as String?),
               status: Value(row['status'] as String? ?? 'sent'),
               error: Value(row['error'] as String?),

@@ -1,3 +1,5 @@
+import 'dart:ui' show PlatformDispatcher;
+import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -13,7 +15,9 @@ final reminderNotificationServiceProvider =
   final service = ReminderNotificationService(
     tasksRepository: ref.watch(tasksRepositoryProvider),
     routinesRepository: ref.watch(routinesRepositoryProvider),
+    languageCode: () => (ref.read(appLocaleProvider) ?? PlatformDispatcher.instance.locale).languageCode,
   );
+  ref.listen(appLocaleProvider, (_, __) => service.refreshLanguage());
   ref.onDispose(service.dispose);
   return service;
 });
@@ -88,14 +92,17 @@ class ReminderNotificationService {
   ReminderNotificationService({
     required TasksRepository tasksRepository,
     required RoutinesRepository routinesRepository,
+    String Function()? languageCode,
   })  : _tasksRepository = tasksRepository,
-        _routinesRepository = routinesRepository;
+        _routinesRepository = routinesRepository,
+        _languageCode = languageCode ?? (() => 'en');
 
   static const MethodChannel _channel =
       MethodChannel('mindflow/reminder_notifications');
   static const _taskRouteType = 'task';
   static const _routineRouteType = 'routine';
 
+  final String Function() _languageCode;
   final TasksRepository _tasksRepository;
   final RoutinesRepository _routinesRepository;
   final StreamController<ReminderTapPayload> _tapController =
@@ -107,6 +114,7 @@ class ReminderNotificationService {
   List<Task> _latestTasks = const <Task>[];
   List<RoutineItem> _latestRoutines = const <RoutineItem>[];
   bool _isInitialized = false;
+  bool _disposed = false;
   bool _hasRequestedPermission = false;
 
   Stream<ReminderTapPayload> get tapStream => _tapController.stream;
@@ -123,14 +131,14 @@ class ReminderNotificationService {
 
     _channel.setMethodCallHandler(_handleMethodCall);
     try {
-      await _channel.invokeMethod<void>('initializeReminders');
+      await _channel.invokeMethod<void>('initializeReminders', {'locale': _languageCode()});
       final initialPayload = ReminderTapPayload.fromMap(
         await _channel.invokeMapMethod<dynamic, dynamic>(
           'consumeInitialReminderPayload',
         ),
       );
       if (initialPayload != null) {
-        scheduleMicrotask(() => _tapController.add(initialPayload));
+        scheduleMicrotask(() { if (!_tapController.isClosed) { _tapController.add(initialPayload); } });
       }
     } on PlatformException {
       // Reminder notifications are best-effort; task and routine data remains
@@ -149,6 +157,7 @@ class ReminderNotificationService {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     _scheduleDebounce?.cancel();
     await _tasksSubscription?.cancel();
     await _routinesSubscription?.cancel();
@@ -159,12 +168,13 @@ class ReminderNotificationService {
     required List<Task> tasks,
     required List<RoutineItem> routines,
     DateTime? now,
+    String languageCode = 'en',
   }) {
     final referenceNow = now ?? DateTime.now();
     final schedules = <ReminderScheduleEntry>[];
 
     for (final task in tasks) {
-      if (task.archivedAt != null || task.status == 'completed') {
+      if (task.archivedAt != null || task.trashedAt != null || task.status == 'completed') {
         continue;
       }
       final reminderAt = task.reminderAt;
@@ -176,8 +186,8 @@ class ReminderNotificationService {
           id: 'task_${task.id}',
           routeType: _taskRouteType,
           entityId: task.id,
-          title: task.title.trim().isEmpty ? 'Task reminder' : task.title.trim(),
-          body: _taskReminderBody(task),
+          title: task.title.trim().isEmpty ? _reminderLabel(languageCode, false) : task.title.trim(),
+          body: _taskReminderBody(task, languageCode),
           mode: 'one_shot',
           scheduledAtMillis: reminderAt.millisecondsSinceEpoch,
         ),
@@ -185,7 +195,7 @@ class ReminderNotificationService {
     }
 
     for (final routine in routines) {
-      if (routine.archived) {
+      if (routine.archived || routine.trashedAt != null) {
         continue;
       }
       final reminderMinutes = routine.reminderMinutes;
@@ -207,8 +217,8 @@ class ReminderNotificationService {
               routeType: _routineRouteType,
               entityId: routine.id,
               title:
-                  routine.title.trim().isEmpty ? 'Routine reminder' : routine.title.trim(),
-              body: _routineReminderBody(routine),
+                  routine.title.trim().isEmpty ? _reminderLabel(languageCode, true) : routine.title.trim(),
+              body: _routineReminderBody(routine, languageCode),
               mode: 'daily',
               hour: hour,
               minute: minute,
@@ -223,9 +233,9 @@ class ReminderNotificationService {
                 routeType: _routineRouteType,
                 entityId: routine.id,
                 title: routine.title.trim().isEmpty
-                    ? 'Routine reminder'
+                    ? _reminderLabel(languageCode, true)
                     : routine.title.trim(),
-                body: _routineReminderBody(routine),
+                body: _routineReminderBody(routine, languageCode),
                 mode: 'weekly',
                 hour: hour,
                 minute: minute,
@@ -243,9 +253,9 @@ class ReminderNotificationService {
                 routeType: _routineRouteType,
                 entityId: routine.id,
                 title: routine.title.trim().isEmpty
-                    ? 'Routine reminder'
+                    ? _reminderLabel(languageCode, true)
                     : routine.title.trim(),
-                body: _routineReminderBody(routine),
+                body: _routineReminderBody(routine, languageCode),
                 mode: 'weekly',
                 hour: hour,
                 minute: minute,
@@ -272,8 +282,10 @@ class ReminderNotificationService {
     }
   }
 
+  void refreshLanguage() => _scheduleSync();
+
   void _scheduleSync() {
-    if (!_supportsPlatform) {
+    if (!_supportsPlatform || _disposed) {
       return;
     }
     _scheduleDebounce?.cancel();
@@ -284,9 +296,11 @@ class ReminderNotificationService {
   }
 
   Future<void> _pushSchedules() async {
-    final schedules = buildSchedules(
+    if (_disposed) { return; }
+    var schedules = buildSchedules(
       tasks: _latestTasks,
       routines: _latestRoutines,
+      languageCode: _languageCode(),
     );
 
     if (schedules.isNotEmpty && !_hasRequestedPermission) {
@@ -299,11 +313,14 @@ class ReminderNotificationService {
       }
     }
 
+    if (_disposed) { return; }
+    schedules = buildSchedules(tasks: _latestTasks, routines: _latestRoutines, languageCode: _languageCode());
     try {
       await _channel.invokeMethod<void>(
         'replaceReminderSchedules',
         {
           'reminders': schedules.map((item) => item.toMap()).toList(),
+          'locale': _languageCode(),
         },
       );
     } on PlatformException {
@@ -311,21 +328,28 @@ class ReminderNotificationService {
     }
   }
 
-  static String _taskReminderBody(Task task) {
+  static String _taskReminderBody(Task task, String languageCode) {
     final details = task.details?.trim();
     if (details != null && details.isNotEmpty) {
       return details;
     }
-    return 'Task reminder';
+    return _reminderLabel(languageCode, false);
   }
 
-  static String _routineReminderBody(RoutineItem routine) {
+  static String _routineReminderBody(RoutineItem routine, String languageCode) {
     final details = routine.details?.trim();
     if (details != null && details.isNotEmpty) {
       return details;
     }
-    return 'Routine reminder';
+    return _reminderLabel(languageCode, true);
   }
 
   bool get _supportsPlatform => Platform.isAndroid || Platform.isIOS;
 }
+
+String _reminderLabel(String languageCode, bool routine) => switch (languageCode) {
+  'de' => routine ? 'Routine-Erinnerung' : 'Aufgabenerinnerung',
+  'ar' => routine ? 'تذكير بالروتين' : 'تذكير بالمهمة',
+  'ru' => routine ? 'Напоминание о рутине' : 'Напоминание о задаче',
+  _ => routine ? 'Routine reminder' : 'Task reminder',
+};

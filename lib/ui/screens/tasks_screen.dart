@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,15 +83,52 @@ final tasksForSelectionProvider = StreamProvider.autoDispose<List<Task>>((ref) {
 });
 
 class TasksScreen extends ConsumerStatefulWidget {
-  const TasksScreen({super.key});
+  const TasksScreen({super.key, this.initialTaskId, this.reminderRequest});
+  final int? initialTaskId;
+  final String? reminderRequest;
 
   @override
   ConsumerState<TasksScreen> createState() => _TasksScreenState();
 }
 
 class _TasksScreenState extends ConsumerState<TasksScreen> {
+  int _reminderTargetGeneration = 0;
   int? _draggingTaskId;
   int? _expandedTaskId;
+
+  @override
+  void initState() {
+    super.initState();
+    _openReminderTarget();
+  }
+
+  @override
+  void didUpdateWidget(covariant TasksScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTaskId != widget.initialTaskId ||
+        oldWidget.reminderRequest != widget.reminderRequest) { _openReminderTarget(); }
+  }
+
+  void _openReminderTarget() {
+    final generation = ++_reminderTargetGeneration;
+    final id = widget.initialTaskId;
+    if (id == null) { return; }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final task = await ref.read(tasksRepositoryProvider).getTaskById(id);
+      if (!mounted || generation != _reminderTargetGeneration) { return; }
+      if (task == null || task.trashedAt != null || task.archivedAt != null) {
+        AppTopNotification.show(context, message: localizedText(context,
+          en: 'This task is no longer available.', de: 'Diese Aufgabe ist nicht mehr verfügbar.',
+          ar: 'لم تعد هذه المهمة متاحة.', ru: 'Эта задача больше недоступна.'),
+          tone: AppTopNotificationTone.warning);
+        return;
+      }
+      final date = task.dueAt ?? DateTime.now();
+      ref.read(selectedDateProvider.notifier).state = DateTime(date.year, date.month, date.day);
+      ref.read(selectedTaskScopeProvider.notifier).state = _TaskScope.day;
+      await _showTaskDetails(context, task);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -301,9 +339,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           label: l10n.taskScopeYesterday,
                           isActive: scope == _TaskScope.day &&
                               selectedNorm ==
-                                  todayNorm.subtract(const Duration(days: 1)),
+                                  todayNorm.shiftCalendarDays(-(1)),
                           onTap: () => _selectDateScope(
-                            todayNorm.subtract(const Duration(days: 1)),
+                            todayNorm.shiftCalendarDays(-(1)),
                           ),
                         ),
                         _ScopeChip(
@@ -315,9 +353,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                           label: l10n.taskScopeTomorrow,
                           isActive: scope == _TaskScope.day &&
                               selectedNorm ==
-                                  todayNorm.add(const Duration(days: 1)),
+                                  todayNorm.shiftCalendarDays(1),
                           onTap: () => _selectDateScope(
-                            todayNorm.add(const Duration(days: 1)),
+                            todayNorm.shiftCalendarDays(1),
                           ),
                         ),
                         _ScopeChip(
@@ -340,10 +378,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             icon: Icons.chevron_left,
                             onTap: () {
                               final current = ref.read(selectedDateProvider);
-                              final next = current.subtract(
-                                Duration(
-                                    days: scope == _TaskScope.week ? 7 : 1),
-                              );
+                              final next = current.shiftCalendarDays(scope == _TaskScope.week ? -7 : -1);
                               if (scope == _TaskScope.week) {
                                 ref.read(selectedDateProvider.notifier).state =
                                     next;
@@ -369,10 +404,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             icon: Icons.chevron_right,
                             onTap: () {
                               final current = ref.read(selectedDateProvider);
-                              final next = current.add(
-                                Duration(
-                                    days: scope == _TaskScope.week ? 7 : 1),
-                              );
+                              final next = current.shiftCalendarDays(scope == _TaskScope.week ? 7 : 1);
                               if (scope == _TaskScope.week) {
                                 ref.read(selectedDateProvider.notifier).state =
                                     next;
@@ -653,7 +685,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     required bool dragEnabled,
   }) {
     final weekStart =
-        anchorDate.subtract(Duration(days: anchorDate.weekday - 1));
+        anchorDate.shiftCalendarDays(-(anchorDate.weekday - 1));
     final groups = <String, List<Task>>{};
 
     for (final task in tasks) {
@@ -669,7 +701,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
     final orderedKeys = <String>[
       for (var day = 0; day < 7; day++)
-        _formatHeaderDate(context, weekStart.add(Duration(days: day))),
+        _formatHeaderDate(context, weekStart.shiftCalendarDays(day)),
       if (groups.containsKey('Flexible this week')) 'Flexible this week',
     ].where(groups.containsKey).toList(growable: false);
 
@@ -1920,7 +1952,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   Future<void> _moveTaskToRelativeDay(Task task, int offsetDays) async {
     final now = DateTime.now();
     final target =
-        DateTime(now.year, now.month, now.day).add(Duration(days: offsetDays));
+        DateTime(now.year, now.month, now.day).shiftCalendarDays(offsetDays);
     await ref.read(tasksRepositoryProvider).rescheduleTask(
           task.id,
           dueAt: target,
@@ -2207,8 +2239,8 @@ IconData _sortIcon(_TaskSortMode mode) {
     final l10n = appL10n(context);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    final tomorrow = today.add(const Duration(days: 1));
+    final yesterday = today.shiftCalendarDays(-(1));
+    final tomorrow = today.shiftCalendarDays(1);
     final normalized = DateTime(date.year, date.month, date.day);
     if (normalized == yesterday) return l10n.taskScopeYesterday;
     if (normalized == today) return l10n.taskScopeToday;

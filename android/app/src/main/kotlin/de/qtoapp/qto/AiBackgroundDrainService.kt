@@ -1,5 +1,8 @@
 package de.qtoapp.qto
 
+import android.content.res.Configuration
+import java.util.Locale
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -123,24 +126,18 @@ class AiBackgroundDrainService : Service() {
         val queuePaused = intent.getBooleanExtra(EXTRA_QUEUE_PAUSED, false)
         val stopReason = intent.getStringExtra(EXTRA_STOP_REASON)?.trim().orEmpty()
 
+        val configuration = Configuration(resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(intent.getStringExtra("locale") ?: "en"))
+        }
+        val text = createConfigurationContext(configuration)
+        createNotificationChannel(text)
         val body = when {
-            activeCount > 0 && queuedCount > 0 ->
-                "Finishing note AI in the background. Up to $maxTotalNotes notes may complete."
-
-            activeCount > 0 ->
-                "Finishing your current note AI in the background."
-
-            queuePaused ->
-                "Background note AI is paused and waiting to continue."
-
-            stopReason.isNotEmpty() ->
-                "Background note AI is wrapping up after $stopReason."
-
-            queuedCount > 0 ->
-                "Finishing up to $maxTotalNotes notes in the background."
-
-            else ->
-                "Finishing your notes in the background."
+            activeCount > 0 && queuedCount > 0 -> text.getString(R.string.qto_background_many_active, maxTotalNotes)
+            activeCount > 0 -> text.getString(R.string.qto_background_active)
+            queuePaused -> text.getString(R.string.qto_background_paused)
+            stopReason.isNotEmpty() -> text.getString(R.string.qto_background_wrapping)
+            queuedCount > 0 -> text.getString(R.string.qto_background_queued, maxTotalNotes)
+            else -> text.getString(R.string.qto_background_default)
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -155,7 +152,7 @@ class AiBackgroundDrainService : Service() {
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("QtO is finishing your notes")
+            .setContentTitle(text.getString(R.string.qto_background_title))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentIntent)
@@ -166,7 +163,7 @@ class AiBackgroundDrainService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
                 0,
-                "Pause",
+                text.getString(R.string.qto_background_pause),
                 buildActionPendingIntent(ACTION_NOTIFICATION_PAUSE, REQUEST_PAUSE)
             )
             .addAction(
@@ -193,16 +190,16 @@ class AiBackgroundDrainService : Service() {
         )
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannel(text: Context = this) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return
         }
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
-            "Background note completion",
+            text.getString(R.string.qto_background_channel),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Short-lived notification while QtO finishes note AI in the background."
+            description = text.getString(R.string.qto_background_channel_description)
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(channel)
@@ -284,6 +281,7 @@ class AiBackgroundDrainService : Service() {
                     (payload[EXTRA_ACTIVE_NOTE_ID] as? Number)?.toInt() ?: -1
                 )
                 putExtra(EXTRA_STOP_REASON, payload[EXTRA_STOP_REASON]?.toString())
+                putExtra("locale", payload["locale"]?.toString() ?: "en")
                 putExtra(
                     EXTRA_DEADLINE_EPOCH_MILLIS,
                     (payload[EXTRA_DEADLINE_EPOCH_MILLIS] as? Number)?.toLong() ?: 0L

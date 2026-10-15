@@ -1,0 +1,14 @@
+<resources>
+    <string name="qto_background_title">QtO завершает ваши заметки</string>
+    <string name="qto_background_many_active">ИИ завершает заметки в фоне. Может быть завершено до %1$d заметок.</string>
+    <string name="qto_background_active">ИИ завершает текущую заметку в фоне.</string>
+    <string name="qto_background_paused">ИИ заметок приостановлен и ожидает продолжения.</string>
+    <string name="qto_background_wrapping">ИИ заметок завершает работу в фоне.</string>
+    <string name="qto_background_queued">Завершается до %1$d заметок в фоне.</string>
+    <string name="qto_background_default">Ваши заметки завершаются в фоне.</string>
+    <string name="qto_background_pause">Пауза</string>
+    <string name="qto_background_channel">Завершение заметок в фоне</string>
+    <string name="qto_background_channel_description">Уведомление, пока QtO завершает заметки в фоне.</string>
+    <string name="qto_reminder_channel">Напоминания о задачах и рутинах</string>
+    <string name="qto_reminder_channel_description">Локальные напоминания о запланированных задачах и рутинах.</string>
+</resources>

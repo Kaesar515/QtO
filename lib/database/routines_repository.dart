@@ -131,13 +131,14 @@ class RoutinesRepository {
   }
 
   Future<int> purgeTrashedRoutinesBefore(DateTime cutoff) {
-    return (db.delete(db.routineItems)
-          ..where(
-            (t) =>
-                t.trashedAt.isNotNull() &
-                t.trashedAt.isSmallerThanValue(cutoff),
-          ))
-        .go();
+    return db.transaction(() async {
+      final rows = await (db.selectOnly(db.routineItems)..addColumns([db.routineItems.id])
+        ..where(db.routineItems.trashedAt.isNotNull() & db.routineItems.trashedAt.isSmallerThanValue(cutoff))).get();
+      final ids = rows.map((row) => row.read(db.routineItems.id)!).toList();
+      if (ids.isEmpty) return 0;
+      await (db.delete(db.routineLogs)..where((t) => t.routineItemId.isIn(ids))).go();
+      return (db.delete(db.routineItems)..where((t) => t.id.isIn(ids))).go();
+    });
   }
 
   Future<void> replaceManualOrder(List<int> orderedIds) async {
@@ -166,6 +167,7 @@ class RoutinesRepository {
 
   Future<void> toggleRoutineCompletion(
       int routineId, DateTime date, bool completed) async {
+    await db.transaction(() async {
     final routine = await getRoutineById(routineId);
     if (routine == null) {
       return;
@@ -201,6 +203,7 @@ class RoutinesRepository {
             completedAt: Value(completed ? DateTime.now() : null),
           ));
     }
+    });
   }
 
   Future<int> _nextManualOrder() async {

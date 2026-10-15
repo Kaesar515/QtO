@@ -1,0 +1,14 @@
+<resources>
+    <string name="qto_background_title">QtO stellt deine Notizen fertig</string>
+    <string name="qto_background_many_active">Notiz-KI läuft im Hintergrund. Bis zu %1$d Notizen können fertiggestellt werden.</string>
+    <string name="qto_background_active">Die KI für deine aktuelle Notiz wird im Hintergrund fertiggestellt.</string>
+    <string name="qto_background_paused">Die Notiz-KI im Hintergrund ist pausiert.</string>
+    <string name="qto_background_wrapping">Die Notiz-KI im Hintergrund wird beendet.</string>
+    <string name="qto_background_queued">Bis zu %1$d Notizen werden im Hintergrund fertiggestellt.</string>
+    <string name="qto_background_default">Deine Notizen werden im Hintergrund fertiggestellt.</string>
+    <string name="qto_background_pause">Pausieren</string>
+    <string name="qto_background_channel">Notizen im Hintergrund</string>
+    <string name="qto_background_channel_description">Benachrichtigung während QtO Notiz-KI im Hintergrund fertigstellt.</string>
+    <string name="qto_reminder_channel">Aufgaben- und Routine-Erinnerungen</string>
+    <string name="qto_reminder_channel_description">Lokale Erinnerungen für geplante Aufgaben und Routinen.</string>
+</resources>

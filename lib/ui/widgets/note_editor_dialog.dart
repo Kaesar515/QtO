@@ -1460,8 +1460,11 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
             final originalChanged =
                 originalContent != widget.note!.originalText.trim();
             final aiInputChanged = originalChanged || attachmentsChanged;
-            await repo.updateNote(
-              widget.note!.copyWith(
+            await repo.saveEditorChanges(
+              baseline: widget.note!,
+              aiInputChanged: aiInputChanged,
+              resetAiStatus: !aiEnabled || shouldQueueAi,
+              edited: widget.note!.copyWith(
                 title: finalTitle,
                 originalText: originalContent,
                 refinedText:
@@ -1486,8 +1489,11 @@ class _NoteEditorDialogState extends ConsumerState<NoteEditorDialog> {
                 aiEnabled &&
                 aiInputChanged &&
                 (content.isNotEmpty || hasAnyAttachments);
-            await repo.updateNote(
-              widget.note!.copyWith(
+            await repo.saveEditorChanges(
+              baseline: widget.note!,
+              aiInputChanged: aiInputChanged,
+              resetAiStatus: !aiEnabled || shouldQueueAi,
+              edited: widget.note!.copyWith(
                 title: finalTitle,
                 originalText: content,
                 refinedText: aiInputChanged && aiEnabled

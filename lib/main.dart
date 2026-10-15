@@ -13,6 +13,7 @@ import 'package:mind_flow/ai/application/ai_note_processor.dart';
 import 'package:mind_flow/ai/application/ai_runtime_manager.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/database/ai_chat_repository.dart';
 import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/diagnostics/ui_diagnostics_context.dart';
 import 'package:mind_flow/platform/reminder_notification_service.dart';
@@ -148,6 +149,7 @@ void main() async {
       ),
     ],
   );
+  await container.read(aiChatRepositoryProvider).recoverInterruptedReplies();
   final diagnostics = container.read(appDiagnosticsServiceProvider);
   await diagnostics.initialize();
   final thermalSnapshot = await ThermalGuardService().getSnapshot();
@@ -298,11 +300,11 @@ class _MindFlowAppState extends ConsumerState<MindFlowApp>
     ) {
       switch (payload.routeType) {
         case 'routine':
-          appRouter.go('/routine');
+          appRouter.go('/routine?routineId=${payload.entityId}&reminder=${DateTime.now().microsecondsSinceEpoch}');
           break;
         case 'task':
         default:
-          appRouter.go('/tasks');
+          appRouter.go('/tasks?taskId=${payload.entityId}&reminder=${DateTime.now().microsecondsSinceEpoch}');
           break;
       }
     });

@@ -78,7 +78,7 @@ final appRouter = GoRouter(
           routes: [
             GoRoute(
               path: '/tasks',
-              builder: (context, state) => const TasksScreen(),
+              builder: (context, state) => TasksScreen(initialTaskId: int.tryParse(state.uri.queryParameters['taskId'] ?? ''), reminderRequest: state.uri.queryParameters['reminder']),
             ),
           ],
         ),
@@ -94,7 +94,7 @@ final appRouter = GoRouter(
           routes: [
             GoRoute(
               path: '/routine',
-              builder: (context, state) => const RoutineScreen(),
+              builder: (context, state) => RoutineScreen(initialRoutineId: int.tryParse(state.uri.queryParameters['routineId'] ?? ''), reminderRequest: state.uri.queryParameters['reminder']),
             ),
           ],
         ),

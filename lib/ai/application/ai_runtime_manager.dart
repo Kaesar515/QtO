@@ -27,6 +27,7 @@ import 'package:mind_flow/ai/domain/entities/ai_litert_executor_preference.dart'
 import 'package:mind_flow/ai/domain/entities/ai_performance_mode.dart';
 import 'package:mind_flow/ai/domain/entities/ai_runtime_benchmark_case.dart';
 import 'package:mind_flow/ai/managed_model_artifact_verifier.dart';
+import 'package:mind_flow/ai/managed_model_file_ops.dart';
 import 'package:mind_flow/ai/model_catalog.dart';
 import 'package:mind_flow/ai/model_install_state.dart';
 import 'package:mind_flow/ai/model_install_source.dart';
@@ -1960,7 +1961,19 @@ class AiRuntimeManager
             _buildDefaultVisionProbeRequest,
         _modelFileMatcherOverride = modelFileMatcherOverride,
         _managedModelArtifactVerifier = managedModelArtifactVerifier ??
-            const ManagedModelArtifactVerifier(),
+            ManagedModelArtifactVerifier(
+              onProgress: (modelId, bytes, totalBytes) {
+                unawaited(AppDiagnosticsService.instance.logEvent(
+                  scope: 'ai.runtime',
+                  event: 'managed_model_verification_progress',
+                  data: <String, Object?>{
+                    'modelId': modelId,
+                    'verifiedBytes': bytes,
+                    'totalBytes': totalBytes,
+                  },
+                ));
+              },
+            ),
         _nativeRuntimeInfo = Map<String, Object?>.unmodifiable(
           nativeRuntimeInfoOverride ?? FfiBridge().nativeRuntimeInfo(),
         ),
@@ -2020,6 +2033,7 @@ class AiRuntimeManager
   int? _initializeFutureGeneration;
   Future<void>? _calibrationFuture;
   Future<void>? _refreshInstalledModelStatesInFlight;
+  final Map<String, Future<void>> _modelInstallOperations = {};
   Timer? _managedDownloadPollTimer;
   bool _isDisposed = false;
   int _runtimeJobGeneration = 0;
@@ -3176,12 +3190,50 @@ class AiRuntimeManager
     bool allowMetered = false,
   }) async {
     _throwIfAiDisabled();
-    await refreshInstalledModelStates();
-    final model = await repository.getModelById(modelId);
+    return _runModelInstallOperation(
+      modelId,
+      () => _installModel(modelId, allowMetered: allowMetered),
+    );
+  }
+
+  Future<void> _runModelInstallOperation(
+    String modelId,
+    Future<void> Function() run,
+  ) async {
+    // Admission and polling share ownership before either can mutate model files.
+    while (_modelInstallOperations[modelId] != null) {
+      await _modelInstallOperations[modelId];
+    }
+    final operation = run();
+    _modelInstallOperations[modelId] = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_modelInstallOperations[modelId], operation)) {
+        _modelInstallOperations.remove(modelId);
+      }
+    }
+  }
+
+  Future<void> _installModel(
+    String modelId, {
+    required bool allowMetered,
+  }) async {
+    _throwIfAiDisabled();
+    await repository.ensureBundledModelsSeeded();
+    var model = await repository.getModelById(modelId);
     if (model == null) {
       throw ArgumentError.value(modelId, 'modelId', 'Unknown AI model.');
     }
     await _ensureModelSupportedByCurrentRuntime(model);
+    if (model.installSource == AiModelInstallSource.appManagedDownload) {
+      await _refreshManualLocalModels();
+      await _refreshDownloadedManagedModel(model);
+      await _reconcilePreferredActiveModel();
+    } else {
+      await refreshInstalledModelStates();
+    }
+    model = await repository.getModelById(modelId) ?? model;
     if (await _hasPreparedLocalCopy(model)) {
       return;
     }
@@ -3205,17 +3257,15 @@ class AiRuntimeManager
   }
 
   Future<void> refreshInstalledModelStates() async {
-    if (!_aiEnabledResolver()) {
-      await reconcileActiveManagedDownloadsWhileDisabled();
-      return;
-    }
     final inFlight = _refreshInstalledModelStatesInFlight;
     if (inFlight != null) {
       await inFlight;
       return;
     }
 
-    final refreshFuture = _runRefreshInstalledModelStates();
+    final refreshFuture = _aiEnabledResolver()
+        ? _runRefreshInstalledModelStates()
+        : _runReconcileActiveManagedDownloadsWhileDisabled();
     _refreshInstalledModelStatesInFlight = refreshFuture;
     try {
       await refreshFuture;
@@ -3226,7 +3276,10 @@ class AiRuntimeManager
     }
   }
 
-  Future<void> reconcileActiveManagedDownloadsWhileDisabled() async {
+  Future<void> reconcileActiveManagedDownloadsWhileDisabled() =>
+      refreshInstalledModelStates();
+
+  Future<void> _runReconcileActiveManagedDownloadsWhileDisabled() async {
     if (!_shouldUseAndroidManagedDownloadBridge) {
       _managedDownloadPollTimer?.cancel();
       _managedDownloadPollTimer = null;
@@ -3237,12 +3290,22 @@ class AiRuntimeManager
         .where(
           (model) =>
               model.installSource == AiModelInstallSource.appManagedDownload &&
-              model.downloadTaskId != null &&
+              (model.downloadTaskId != null ||
+                  (model.installState == AiModelInstallState.verifying &&
+                      model.downloadStagingPath != null)) &&
               AiModelInstallState.isBusy(model.installState),
         )
         .toList(growable: false);
     for (final model in activeDownloads) {
-      await _refreshAndroidManagedDownload(model);
+      await _runModelInstallOperation(model.modelId, () async {
+        final latest = await repository.getModelById(model.modelId);
+        if (latest == null) return;
+        if (latest.downloadTaskId != null) {
+          await _refreshAndroidManagedDownload(latest);
+        } else {
+          await _recoverCompletedManagedDownloadFromStaging(latest);
+        }
+      });
     }
     await _syncManagedDownloadPollingState();
   }
@@ -5317,7 +5380,7 @@ class AiRuntimeManager
     if (!_isAiStartupWorkAllowed(generation)) {
       return;
     }
-    await _refreshDownloadedManagedModels();
+    await refreshInstalledModelStates();
     if (!_isAiStartupWorkAllowed(generation)) {
       return;
     }
@@ -6131,82 +6194,33 @@ class AiRuntimeManager
       if (model.installSource != AiModelInstallSource.appManagedDownload) {
         continue;
       }
-      if (_trustReadyPlaceholderInstalledPath(model)) {
-        continue;
-      }
-      if (_shouldUseAndroidManagedDownloadBridge &&
-          await _refreshAndroidManagedDownload(model)) {
-        continue;
-      }
-      final expectedPath = await _expectedLocalModelPath(model.modelFileName);
-      final tempPath = model.downloadStagingPath?.trim().isNotEmpty == true
-          ? model.downloadStagingPath!.trim()
-          : _downloadTempPath(expectedPath);
-      if (await _matchesExpectedInstalledModelFile(model, expectedPath)) {
-        if (!AiModelInstallState.isReady(model.installState) ||
-            model.installedPath != expectedPath) {
-          await repository.setModelInstalled(
-            modelId: model.modelId,
-            installState: AiModelInstallState.ready,
-            installedPath: expectedPath,
-            installedAt: model.installedAt ?? DateTime.now(),
-            downloadedBytes: const Value(null),
-            downloadTotalBytes: const Value(null),
-            downloadTaskId: const Value(null),
-            downloadStagingPath: const Value(null),
-            downloadStatusDetail: const Value(null),
-            downloadRetryCount: const Value(0),
-          );
-        }
-        continue;
-      }
-      if (await _recoverCompletedManagedDownloadFromStaging(model)) {
-        continue;
-      }
-      if (_activeManagedDownloadModelIds.contains(model.modelId)) {
-        continue;
-      }
-      final partialBytes = await _partialDownloadBytes(tempPath);
-      if (partialBytes > 0) {
-        if (model.installState != AiModelInstallState.failed ||
-            model.downloadedBytes != partialBytes ||
-            model.installedPath != null) {
-          await repository.setModelInstalled(
-            modelId: model.modelId,
-            installState: AiModelInstallState.failed,
-            installedPath: null,
-            installedAt: null,
-            downloadedBytes: Value(partialBytes),
-            downloadTotalBytes: Value(
-              model.downloadTotalBytes ?? model.expectedSizeBytes,
-            ),
-            downloadTaskId: const Value(null),
-            downloadStagingPath: Value(tempPath),
-            downloadStatusDetail: Value(
-              model.downloadStatusDetail ?? 'download_interrupted',
-            ),
-          );
-          final failedModel =
-              await repository.getModelById(model.modelId) ?? model;
-          if (await _maybeAutoRetryManagedDownload(
-            failedModel,
-            failureDetail:
-                failedModel.downloadStatusDetail ?? 'download_interrupted',
-          )) {
-            continue;
-          }
-        }
-        continue;
-      }
-      if (AiModelInstallState.isReady(model.installState) ||
-          AiModelInstallState.isBusy(model.installState) ||
-          model.installedPath != null ||
-          (model.downloadedBytes ?? 0) > 0) {
+      await _runModelInstallOperation(model.modelId, () async {
+        final latest = await repository.getModelById(model.modelId);
+        if (latest != null) await _refreshDownloadedManagedModel(latest);
+      });
+    }
+  }
+
+  Future<void> _refreshDownloadedManagedModel(AiManagedModel model) async {
+    if (_trustReadyPlaceholderInstalledPath(model)) {
+      return;
+    }
+    if (_shouldUseAndroidManagedDownloadBridge &&
+        await _refreshAndroidManagedDownload(model)) {
+      return;
+    }
+    final expectedPath = await _expectedLocalModelPath(model.modelFileName);
+    final tempPath = model.downloadStagingPath?.trim().isNotEmpty == true
+        ? model.downloadStagingPath!.trim()
+        : _downloadTempPath(expectedPath);
+    if (await _matchesExpectedInstalledModelFile(model, expectedPath)) {
+      if (!AiModelInstallState.isReady(model.installState) ||
+          model.installedPath != expectedPath) {
         await repository.setModelInstalled(
           modelId: model.modelId,
-          installState: AiModelInstallState.notDownloaded,
-          installedPath: null,
-          installedAt: null,
+          installState: AiModelInstallState.ready,
+          installedPath: expectedPath,
+          installedAt: model.installedAt ?? DateTime.now(),
           downloadedBytes: const Value(null),
           downloadTotalBytes: const Value(null),
           downloadTaskId: const Value(null),
@@ -6215,6 +6229,62 @@ class AiRuntimeManager
           downloadRetryCount: const Value(0),
         );
       }
+      return;
+    }
+    if (await _recoverCompletedManagedDownloadFromStaging(model)) {
+      return;
+    }
+    if (_activeManagedDownloadModelIds.contains(model.modelId)) {
+      return;
+    }
+    final partialBytes = await _partialDownloadBytes(tempPath);
+    if (partialBytes > 0) {
+      if (model.installState != AiModelInstallState.failed ||
+          model.downloadedBytes != partialBytes ||
+          model.installedPath != null) {
+        await repository.setModelInstalled(
+          modelId: model.modelId,
+          installState: AiModelInstallState.failed,
+          installedPath: null,
+          installedAt: null,
+          downloadedBytes: Value(partialBytes),
+          downloadTotalBytes: Value(
+            model.downloadTotalBytes ?? model.expectedSizeBytes,
+          ),
+          downloadTaskId: const Value(null),
+          downloadStagingPath: Value(tempPath),
+          downloadStatusDetail: Value(
+            model.downloadStatusDetail ?? 'download_interrupted',
+          ),
+        );
+        final failedModel =
+            await repository.getModelById(model.modelId) ?? model;
+        if (await _maybeAutoRetryManagedDownload(
+          failedModel,
+          failureDetail:
+              failedModel.downloadStatusDetail ?? 'download_interrupted',
+        )) {
+          return;
+        }
+      }
+      return;
+    }
+    if (AiModelInstallState.isReady(model.installState) ||
+        AiModelInstallState.isBusy(model.installState) ||
+        model.installedPath != null ||
+        (model.downloadedBytes ?? 0) > 0) {
+      await repository.setModelInstalled(
+        modelId: model.modelId,
+        installState: AiModelInstallState.notDownloaded,
+        installedPath: null,
+        installedAt: null,
+        downloadedBytes: const Value(null),
+        downloadTotalBytes: const Value(null),
+        downloadTaskId: const Value(null),
+        downloadStagingPath: const Value(null),
+        downloadStatusDetail: const Value(null),
+        downloadRetryCount: const Value(0),
+      );
     }
   }
 
@@ -6491,6 +6561,13 @@ class AiRuntimeManager
       );
       return false;
     }
+    final stagedPath = model.downloadStagingPath;
+    if (failureDetail == 'finishing_failed' &&
+        stagedPath != null &&
+        await _partialDownloadBytes(stagedPath) == model.expectedSizeBytes) {
+      // Retry local finalization on refresh instead of discarding completed bytes.
+      return false;
+    }
     if (await _hasPreparedLocalCopy(model) ||
         !_isRetryableManagedDownloadFailure(
           failureDetail: failureDetail,
@@ -6663,10 +6740,13 @@ class AiRuntimeManager
     if (stagedPath == null || stagedPath.isEmpty) {
       return false;
     }
-    if (!await _matchesExpectedStagedModelFile(model, stagedPath)) {
-      return false;
-    }
     try {
+      final stagedFile = File(stagedPath);
+      if (!await stagedFile.exists() ||
+          (_modelFileMatcherOverride == null &&
+              await stagedFile.length() != model.expectedSizeBytes)) {
+        return false;
+      }
       await repository.setModelInstalled(
         modelId: model.modelId,
         installState: AiModelInstallState.verifying,
@@ -7276,7 +7356,9 @@ class AiRuntimeManager
         'Downloaded ${model.displayName}, but the staged artifact was missing.',
       );
     }
-    final stagedVerification = await _requireVerifiedManagedModelFile(
+    final elapsed = Stopwatch()..start();
+    await _setManagedModelInstallStage(model, 'verifying_download', elapsed);
+    var verification = await _requireVerifiedManagedModelFile(
       model,
       stagedPath,
       allowStagingPath: true,
@@ -7286,39 +7368,90 @@ class AiRuntimeManager
     final targetPath = await _expectedLocalModelPath(model.modelFileName);
     final targetFile = File(targetPath);
     await targetFile.parent.create(recursive: true);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
-    }
-    var renamedAtomically = false;
+    var copied = false;
     try {
       await stagedFile.rename(targetPath);
-      renamedAtomically = true;
     } on FileSystemException {
-      await stagedFile.copy(targetPath);
-      try {
-        await stagedFile.delete();
-      } catch (_) {
-        // Best effort cleanup only after the verified copy is durable.
+      final tempPath = _downloadTempPath(targetPath);
+      if (p.equals(p.normalize(stagedPath), p.normalize(tempPath))) {
+        rethrow;
       }
+      await _setManagedModelInstallStage(model, 'copying_model', elapsed);
+      await copyManagedModelFile(
+        stagedPath,
+        tempPath,
+        onProgress: (bytes) {
+          unawaited(_diagnostics.logEvent(
+            scope: 'ai.runtime',
+            event: 'managed_model_copy_progress',
+            data: <String, Object?>{
+              'modelId': model.modelId,
+              'copiedBytes': bytes,
+              'totalBytes': model.expectedSizeBytes,
+              'elapsedMs': elapsed.elapsedMilliseconds,
+            },
+          ));
+        },
+      );
+      await _setManagedModelInstallStage(model, 'verifying_copy', elapsed);
+      verification = await _requireVerifiedManagedModelFile(
+        model,
+        tempPath,
+        allowStagingPath: true,
+        reuseCachedVerification: false,
+        deleteInvalidArtifact: true,
+      );
+      await File(tempPath).rename(targetPath);
+      copied = true;
     }
     if (_modelFileMatcherOverride == null) {
-      if (renamedAtomically) {
-        await _managedModelArtifactVerifier.persistVerifiedDigest(
-          spec: _managedModelArtifactSpec(model),
-          filePath: targetPath,
-          trustedRootPaths: await _managedModelTrustedRootPaths(),
-          verifiedSha256: stagedVerification.sha256,
-        );
-      } else {
-        await _requireVerifiedManagedModelFile(
-          model,
-          targetPath,
-          reuseCachedVerification: false,
-          deleteInvalidArtifact: true,
-        );
+      await _managedModelArtifactVerifier.persistVerifiedDigest(
+        spec: _managedModelArtifactSpec(model),
+        filePath: targetPath,
+        trustedRootPaths: await _managedModelTrustedRootPaths(),
+        verifiedSha256: verification.sha256,
+      );
+    }
+    if (copied) {
+      try {
+        await stagedFile.delete();
+      } on FileSystemException {
+        // The verified final artifact can recover ready state after restart.
       }
     }
+    await _diagnostics.logEvent(
+      scope: 'ai.runtime',
+      event: 'managed_model_install_complete',
+      data: <String, Object?>{
+        'modelId': model.modelId,
+        'elapsedMs': elapsed.elapsedMilliseconds,
+        'copiedAcrossStorage': copied,
+      },
+    );
     return p.normalize(targetPath);
+  }
+
+  Future<void> _setManagedModelInstallStage(
+    AiManagedModel model,
+    String stage,
+    Stopwatch elapsed,
+  ) async {
+    await repository.setModelInstalled(
+      modelId: model.modelId,
+      installState: AiModelInstallState.verifying,
+      installedAt: model.installedAt,
+      downloadStatusDetail: Value(stage),
+    );
+    await _diagnostics.logEvent(
+      scope: 'ai.runtime',
+      event: 'managed_model_install_stage',
+      data: <String, Object?>{
+        'modelId': model.modelId,
+        'stage': stage,
+        'totalBytes': model.expectedSizeBytes,
+        'elapsedMs': elapsed.elapsedMilliseconds,
+      },
+    );
   }
 
   Future<void> _markManagedModelReady(
@@ -7451,10 +7584,14 @@ class AiRuntimeManager
     bool reuseCachedVerification = true,
     bool deleteInvalidArtifact = false,
   }) async {
-    final expectedBaseName = allowStagingPath
-        ? '${model.modelFileName}.download'
-        : model.modelFileName;
-    if (p.basename(filePath) != expectedBaseName) {
+    final baseName = p.basename(filePath);
+    final matchesName = allowStagingPath
+        ? RegExp(
+              '^${RegExp.escape(model.modelFileName)}(?:-[1-9][0-9]*)?\\.download\$',
+            ).stringMatch(baseName) ==
+            baseName
+        : baseName == model.modelFileName;
+    if (!matchesName) {
       throw const ManagedModelIntegrityException(
         'path_untrusted',
         'The managed AI model artifact is outside app-owned storage.',
@@ -7518,44 +7655,6 @@ class AiRuntimeManager
         eventType: 'model_integrity_failed',
         details:
             'The app-managed model was blocked because integrity verification could not finish.',
-        failureReason: 'verification_io_failed',
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _matchesExpectedStagedModelFile(
-    AiManagedModel model,
-    String filePath,
-  ) async {
-    try {
-      await _requireVerifiedManagedModelFile(
-        model,
-        filePath,
-        allowStagingPath: true,
-        reuseCachedVerification: false,
-        deleteInvalidArtifact: true,
-      );
-      return true;
-    } on ManagedModelIntegrityException catch (error) {
-      if (error.code != 'artifact_missing') {
-        await repository.recordEvent(
-          deviceKey: deviceKey,
-          modelId: model.modelId,
-          eventType: 'model_integrity_failed',
-          details:
-              'The staged app-managed model was blocked because integrity verification failed.',
-          failureReason: error.code,
-        );
-      }
-      return false;
-    } catch (_) {
-      await repository.recordEvent(
-        deviceKey: deviceKey,
-        modelId: model.modelId,
-        eventType: 'model_integrity_failed',
-        details:
-            'The staged app-managed model was blocked because integrity verification could not finish.',
         failureReason: 'verification_io_failed',
       );
       return false;

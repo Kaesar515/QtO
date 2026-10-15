@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -5739,7 +5740,7 @@ class AiNoteProcessor {
         return TaskPlacement.today;
       }
       if (dueDay.isAfter(today) &&
-          dueDay.isBefore(today.add(const Duration(days: 7)))) {
+          dueDay.isBefore(today.shiftCalendarDays(7))) {
         return TaskPlacement.week;
       }
       return TaskPlacement.scheduled;

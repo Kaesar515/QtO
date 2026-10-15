@@ -197,6 +197,16 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
         message: appL10n(context).backupManagerCreatedMessage(backup.fileName),
         tone: AppTopNotificationTone.success,
       );
+    } catch (_) {
+      if (mounted) {
+        AppTopNotification.show(context,
+          message: localizedText(context,
+            en: 'The backup operation failed. Please check the file and try again.',
+            de: 'Der Sicherungsvorgang ist fehlgeschlagen. Prüfe die Datei und versuche es erneut.',
+            ar: 'فشلت عملية النسخ الاحتياطي. تحقق من الملف وحاول مرة أخرى.',
+            ru: 'Операция резервного копирования не удалась. Проверьте файл и повторите попытку.'),
+          tone: AppTopNotificationTone.error);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -243,6 +253,16 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
         ),
         tone: AppTopNotificationTone.success,
       );
+    } catch (_) {
+      if (mounted) {
+        AppTopNotification.show(context,
+          message: localizedText(context,
+            en: 'The backup operation failed. Please check the file and try again.',
+            de: 'Der Sicherungsvorgang ist fehlgeschlagen. Prüfe die Datei und versuche es erneut.',
+            ar: 'فشلت عملية النسخ الاحتياطي. تحقق من الملف وحاول مرة أخرى.',
+            ru: 'Операция резервного копирования не удалась. Проверьте файл и повторите попытку.'),
+          tone: AppTopNotificationTone.error);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -296,6 +316,16 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
         ),
         tone: AppTopNotificationTone.success,
       );
+    } catch (_) {
+      if (mounted) {
+        AppTopNotification.show(context,
+          message: localizedText(context,
+            en: 'The backup operation failed. Please check the file and try again.',
+            de: 'Der Sicherungsvorgang ist fehlgeschlagen. Prüfe die Datei und versuche es erneut.',
+            ar: 'فشلت عملية النسخ الاحتياطي. تحقق من الملف وحاول مرة أخرى.',
+            ru: 'Операция резервного копирования не удалась. Проверьте файл и повторите попытку.'),
+          tone: AppTopNotificationTone.error);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -333,6 +363,16 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
             ? AppTopNotificationTone.success
             : AppTopNotificationTone.warning,
       );
+    } catch (_) {
+      if (mounted) {
+        AppTopNotification.show(context,
+          message: localizedText(context,
+            en: 'The backup operation failed. Please check the file and try again.',
+            de: 'Der Sicherungsvorgang ist fehlgeschlagen. Prüfe die Datei und versuche es erneut.',
+            ar: 'فشلت عملية النسخ الاحتياطي. تحقق من الملف وحاول مرة أخرى.',
+            ru: 'Операция резервного копирования не удалась. Проверьте файл и повторите попытку.'),
+          tone: AppTopNotificationTone.error);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -379,15 +419,6 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
         message: l10n.backupManagerSavedToDeviceMessage(backup.fileName),
         tone: AppTopNotificationTone.success,
       );
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      AppTopNotification.show(
-        context,
-        message: appL10n(context).backupManagerSaveUnavailableMessage,
-        tone: AppTopNotificationTone.warning,
-      );
     } finally {
       if (mounted) {
         setState(() {
@@ -429,6 +460,16 @@ class _BackupManagerDialogState extends ConsumerState<BackupManagerDialog> {
         message: appL10n(context).backupManagerDeletedMessage(backup.fileName),
         tone: AppTopNotificationTone.success,
       );
+    } catch (_) {
+      if (mounted) {
+        AppTopNotification.show(context,
+          message: localizedText(context,
+            en: 'The backup operation failed. Please check the file and try again.',
+            de: 'Der Sicherungsvorgang ist fehlgeschlagen. Prüfe die Datei und versuche es erneut.',
+            ar: 'فشلت عملية النسخ الاحتياطي. تحقق من الملف وحاول مرة أخرى.',
+            ru: 'Операция резервного копирования не удалась. Проверьте файл и повторите попытку.'),
+          tone: AppTopNotificationTone.error);
+      }
     } finally {
       if (mounted) {
         setState(() {

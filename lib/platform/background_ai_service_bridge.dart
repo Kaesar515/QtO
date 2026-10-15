@@ -1,3 +1,4 @@
+import 'package:mind_flow/ui/state/locale_preferences.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -9,7 +10,8 @@ import 'package:mind_flow/ai/application/ai_note_processor.dart';
 
 final backgroundAiServiceBridgeProvider =
     Provider<BackgroundAiServiceBridge>((ref) {
-  final bridge = BackgroundAiServiceBridge();
+  final bridge = BackgroundAiServiceBridge(languageCode: () =>
+      (ref.read(appLocaleProvider) ?? PlatformDispatcher.instance.locale).languageCode);
   ref.onDispose(bridge.dispose);
   return bridge;
 });
@@ -168,13 +170,16 @@ BackgroundAiServiceRequest? resolveBackgroundAiServiceRequest({
 
 class BackgroundAiServiceBridge {
   BackgroundAiServiceBridge({
+    String Function()? languageCode,
     MethodChannel? channel,
     bool? supportsPlatformOverride,
-  })  : _channel = channel ?? const MethodChannel(_channelName),
+  })  : _languageCode = languageCode ?? (() => 'en'),
+        _channel = channel ?? const MethodChannel(_channelName),
         _supportsPlatformOverride = supportsPlatformOverride;
 
   static const String _channelName = 'mindflow/background_ai_service';
 
+  final String Function() _languageCode;
   final MethodChannel _channel;
   final bool? _supportsPlatformOverride;
   final StreamController<BackgroundAiServiceAction> _actionController =
@@ -255,7 +260,7 @@ class BackgroundAiServiceBridge {
     try {
       final response = await _channel.invokeMapMethod<dynamic, dynamic>(
         method,
-        request.toMap(),
+        {...request.toMap(), 'locale': _languageCode()},
       );
       final confirmed = response?['confirmed'] == true;
       if (!confirmed) {

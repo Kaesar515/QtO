@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/ai/domain/entities/ai_chat_message_role.dart';
@@ -15,7 +18,13 @@ class AiChatTurnConflictException implements Exception {
 }
 
 class AiChatRepository {
-  AiChatRepository(this.db);
+  AiChatRepository(this.db, {Future<Directory> Function()? attachmentsDirectoryResolver})
+      : _attachmentsDirectoryResolver = attachmentsDirectoryResolver ?? _defaultChatDirectory;
+
+  final Future<Directory> Function() _attachmentsDirectoryResolver;
+  static Future<Directory> _defaultChatDirectory() async =>
+      Directory(p.join((await getApplicationDocumentsDirectory()).path, 'chat-attachments'));
+
 
   final AppDatabase db;
 
@@ -67,17 +76,29 @@ class AiChatRepository {
     required int conversationId,
     required String userText,
     String? attachmentPath,
-  }) {
-    return db.transaction<int>(() async {
+  }) async {
+    File? importedImage;
+    Directory? importedDirectory;
+    try {
+      return await db.transaction<int>(() async {
       if (await hasPendingAssistantMessage(conversationId)) {
         throw const AiChatTurnConflictException();
       }
 
+      if (attachmentPath != null && attachmentPath.trim().isNotEmpty) {
+        final root = await _attachmentsDirectoryResolver();
+        await root.create(recursive: true);
+        final directory = await root.createTemp('image-');
+        importedDirectory = directory;
+        importedImage = await File(attachmentPath).copy(
+          p.join(directory.path, p.basename(attachmentPath)),
+        );
+      }
       await addMessage(
         conversationId: conversationId,
         role: AiChatMessageRole.user,
         text: userText,
-        attachmentPath: attachmentPath,
+        attachmentPath: importedImage?.path,
       );
 
       return addMessage(
@@ -86,7 +107,13 @@ class AiChatRepository {
         text: '',
         status: AiChatMessageStatus.pending,
       );
-    });
+      });
+    } catch (_) {
+      if (importedDirectory != null && await importedDirectory!.exists()) {
+        await importedDirectory!.delete(recursive: true);
+      }
+      rethrow;
+    }
   }
 
   Future<int> addMessage({
@@ -218,6 +245,12 @@ class AiChatRepository {
           ..limit(1))
         .getSingleOrNull();
     return row != null;
+  }
+
+  Future<int> recoverInterruptedReplies() {
+    return failPendingAssistantMessagesForDisabledAi(
+      error: 'The reply was interrupted when the app closed.',
+    );
   }
 
   Future<int> failPendingAssistantMessagesForDisabledAi({

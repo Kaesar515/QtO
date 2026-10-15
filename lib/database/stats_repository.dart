@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
@@ -148,9 +149,16 @@ class StatsRepository {
 
   final AppDatabase db;
 
+  Stream<int> watchDashboardChanges() {
+    var revision = 0;
+    return db.customSelect('SELECT 1', readsFrom: {
+      db.notes, db.tasks, db.routineItems, db.routineLogs,
+    }).watch().map((_) => ++revision);
+  }
+
   Future<int> totalNotesCount() async {
     final rows = await (db.select(db.notes)
-          ..where((t) => t.isArchived.equals(false)))
+          ..where((t) => t.isArchived.equals(false) & t.trashedAt.isNull()))
         .get();
     return rows.length;
   }
@@ -159,7 +167,7 @@ class StatsRepository {
     final now = DateTime.now();
     final startOfWeek = _startOfWeek(now);
     final rows = await (db.select(db.notes)
-          ..where((t) => t.createdAt.isBiggerOrEqualValue(startOfWeek)))
+          ..where((t) => t.createdAt.isBiggerOrEqualValue(startOfWeek) & t.trashedAt.isNull()))
         .get();
     return rows.length;
   }
@@ -172,7 +180,7 @@ class StatsRepository {
   Future<TodayTasksSummary> todayTasksSummary() async {
     final tasks = await _loadActiveTasks();
     final today = _startOfDay(DateTime.now());
-    final tomorrow = today.add(const Duration(days: 1));
+    final tomorrow = today.shiftCalendarDays(1);
     final todayTasks = tasks.where((task) {
       final dueAt = task.dueAt;
       if (dueAt == null) {
@@ -188,7 +196,7 @@ class StatsRepository {
   Future<int> totalTasksCompleted() async {
     final rows = await (db.select(db.tasks)
           ..where((t) =>
-              t.archivedAt.isNull() & t.status.equals('completed')))
+              t.archivedAt.isNull() & t.trashedAt.isNull() & t.status.equals('completed')))
         .get();
     return rows.length;
   }
@@ -234,7 +242,7 @@ class StatsRepository {
   }
 
   Future<List<Task>> _loadActiveTasks() {
-    return (db.select(db.tasks)..where((t) => t.archivedAt.isNull())).get();
+    return (db.select(db.tasks)..where((t) => t.archivedAt.isNull() & t.trashedAt.isNull())).get();
   }
 
   Future<TaskProductivitySummary> _loadTaskProductivitySummary() async {
@@ -242,7 +250,7 @@ class StatsRepository {
     final now = DateTime.now();
     final today = _startOfDay(now);
     final startOfWeek = _startOfWeek(now);
-    final endOfWeek = startOfWeek.add(const Duration(days: 7));
+    final endOfWeek = startOfWeek.shiftCalendarDays(7);
 
     final weeklyTasks = tasks.where((task) {
       final dueAt = task.dueAt;
@@ -269,7 +277,7 @@ class StatsRepository {
 
   Future<_RoutineStatsModel> _loadRoutineStatsModel() async {
     final routines = await (db.select(db.routineItems)
-          ..where((t) => t.archived.equals(false)))
+          ..where((t) => t.archived.equals(false) & t.trashedAt.isNull()))
         .get();
     if (routines.isEmpty) {
       return _RoutineStatsModel.empty;
@@ -286,9 +294,9 @@ class StatsRepository {
 
     final now = _startOfDay(DateTime.now());
     final startOfWeek = _startOfWeek(now);
-    final start7 = now.subtract(const Duration(days: 6));
-    final start30 = now.subtract(const Duration(days: 29));
-    final heatmapStart = now.subtract(const Duration(days: 27));
+    final start7 = now.shiftCalendarDays(-(6));
+    final start30 = now.shiftCalendarDays(-(29));
+    final heatmapStart = now.shiftCalendarDays(-(27));
 
     final heatmapCompleted = <String, int>{};
     final heatmapExpected = <String, int>{};
@@ -365,7 +373,7 @@ class StatsRepository {
 
       for (var cursor = start30;
           !cursor.isAfter(now);
-          cursor = cursor.add(const Duration(days: 1))) {
+          cursor = cursor.shiftCalendarDays(1)) {
         if (!isRoutineScheduledOnDate(routine, cursor)) {
           continue;
         }
@@ -377,7 +385,7 @@ class StatsRepository {
 
       for (var cursor = heatmapStart;
           !cursor.isAfter(now);
-          cursor = cursor.add(const Duration(days: 1))) {
+          cursor = cursor.shiftCalendarDays(1)) {
         if (!isRoutineScheduledOnDate(routine, cursor)) {
           continue;
         }
@@ -394,7 +402,7 @@ class StatsRepository {
     final heatmap = <RoutineHeatmapCell>[
       for (var cursor = heatmapStart;
           !cursor.isAfter(now);
-          cursor = cursor.add(const Duration(days: 1)))
+          cursor = cursor.shiftCalendarDays(1))
         RoutineHeatmapCell(
           date: cursor,
           completed: heatmapCompleted[routineDayKey(cursor)] ?? 0,
@@ -518,7 +526,7 @@ class StatsRepository {
 
   DateTime _startOfWeek(DateTime date) {
     final normalized = _startOfDay(date);
-    return normalized.subtract(Duration(days: normalized.weekday - 1));
+    return normalized.shiftCalendarDays(-(normalized.weekday - 1));
   }
 }
 

@@ -23,14 +23,12 @@ fun reminderRequestCode(reminderId: String): Int {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getStringExtra(REMINDER_ID_KEY)?.trim().orEmpty()
-        val routeType = intent.getStringExtra(REMINDER_ROUTE_TYPE_KEY)?.trim().orEmpty()
-        val entityId = intent.getIntExtra(REMINDER_ENTITY_ID_KEY, -1)
-        val title = intent.getStringExtra(REMINDER_TITLE_KEY)?.trim().orEmpty()
-        val body = intent.getStringExtra(REMINDER_BODY_KEY)?.trim().orEmpty()
-
-        if (reminderId.isEmpty() || routeType.isEmpty() || entityId < 0 || title.isEmpty()) {
-            return
-        }
+        val reminder = ReminderScheduler.onAlarm(context, reminderId) ?: return
+        val routeType = reminder["routeType"].toString()
+        val entityId = (reminder["entityId"] as Number).toInt()
+        val title = reminder["title"].toString()
+        val body = reminder["body"] as? String ?: ""
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -55,7 +53,10 @@ class ReminderReceiver : BroadcastReceiver() {
             .setContentIntent(contentIntent)
             .build()
 
-        NotificationManagerCompat.from(context)
-            .notify(reminderRequestCode(reminderId), notification)
+        try {
+            NotificationManagerCompat.from(context).notify(reminderRequestCode(reminderId), notification)
+        } catch (_: SecurityException) {
+            // Revoked notification permission must not crash alarm delivery.
+        }
     }
 }

@@ -295,12 +295,13 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 32;
+  int get schemaVersion => 33;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+          await _ensureRoutineLogUniqueness();
           await _ensureNotesSurfaceIndexes();
           await _ensureTrashIndexes();
           await _ensureAiRuntimeIndexes();
@@ -788,8 +789,23 @@ class AppDatabase extends _$AppDatabase {
             }
             await _ensureTrashIndexes();
           }
+          if (from < 33) {
+            await _createCustomTablesIfNeeded();
+            await customStatement('DELETE FROM routine_logs WHERE routine_item_id NOT IN (SELECT id FROM routine_items)');
+            await customStatement('DELETE FROM note_attachments WHERE note_id NOT IN (SELECT id FROM notes)');
+            await customStatement('DELETE FROM note_editor_states WHERE note_id NOT IN (SELECT id FROM notes)');
+            await _ensureRoutineLogUniqueness();
+          }
         },
       );
+
+  Future<void> _ensureRoutineLogUniqueness() async {
+    // The last persisted toggle is authoritative for old duplicate day rows.
+    await customStatement('DELETE FROM routine_logs WHERE id NOT IN '
+      '(SELECT MAX(id) FROM routine_logs GROUP BY routine_item_id, day_key)');
+    await customStatement('CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_logs_day '
+      'ON routine_logs (routine_item_id, day_key)');
+  }
 
   Future<void> _ensureNotesSurfaceIndexes() async {
     await customStatement(

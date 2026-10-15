@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mind_flow/domain/task_priority.dart';
@@ -53,7 +54,7 @@ class TasksRepository {
 
   Stream<List<Task>> watchTodayTasks(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
-    final endOfDay = startOfDay.add(const Duration(days: 1));
+    final endOfDay = startOfDay.shiftCalendarDays(1);
     final includeWeekPlacement = _isInCurrentWeek(date);
 
     return (_orderedActiveTasksQuery()
@@ -66,7 +67,7 @@ class TasksRepository {
                 (t.sourceNoteId.isNotNull() &
                     t.placement.equals(TaskPlacement.backlog.value) &
                     t.dueAt.isNull()) |
-                t.dueAt.isBetweenValues(startOfDay, endOfDay),
+                (t.dueAt.isBiggerOrEqualValue(startOfDay) & t.dueAt.isSmallerThanValue(endOfDay)),
           ))
         .watch();
   }
@@ -74,27 +75,27 @@ class TasksRepository {
   Stream<List<Task>> watchWeekTasks(DateTime date) {
     final normalized = DateTime(date.year, date.month, date.day);
     final startOfWeek =
-        normalized.subtract(Duration(days: normalized.weekday - 1));
-    final endOfWeek = startOfWeek.add(const Duration(days: 7));
+        normalized.shiftCalendarDays(-(normalized.weekday - 1));
+    final endOfWeek = startOfWeek.shiftCalendarDays(7);
 
     return (_orderedActiveTasksQuery()
           ..where(
             (t) =>
                 t.placement.equals(TaskPlacement.week.value) |
-                t.dueAt.isBetweenValues(startOfWeek, endOfWeek),
+                (t.dueAt.isBiggerOrEqualValue(startOfWeek) & t.dueAt.isSmallerThanValue(endOfWeek)),
           ))
         .watch();
   }
 
   Stream<List<Task>> watchTasksByDate(DateTime date) {
     final startOfDay = DateTime(date.year, date.month, date.day);
-    final endOfDay = startOfDay.add(const Duration(days: 1));
+    final endOfDay = startOfDay.shiftCalendarDays(1);
     final includeWeekPlacement = _isInCurrentWeek(date);
 
     return (_orderedActiveTasksQuery()
           ..where(
             (t) =>
-                t.dueAt.isBetweenValues(startOfDay, endOfDay) |
+                (t.dueAt.isBiggerOrEqualValue(startOfDay) & t.dueAt.isSmallerThanValue(endOfDay)) |
                 (includeWeekPlacement
                     ? t.placement.equals(TaskPlacement.week.value)
                     : const Constant<bool>(false)),
@@ -361,8 +362,8 @@ class TasksRepository {
     final normalized = _normalizeDay(date);
     final today = _normalizeDay(DateTime.now());
     final startOfCurrentWeek =
-        today.subtract(Duration(days: today.weekday - 1));
-    final endOfCurrentWeek = startOfCurrentWeek.add(const Duration(days: 7));
+        today.shiftCalendarDays(-(today.weekday - 1));
+    final endOfCurrentWeek = startOfCurrentWeek.shiftCalendarDays(7);
     return !normalized.isBefore(startOfCurrentWeek) &&
         normalized.isBefore(endOfCurrentWeek);
   }

@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -354,7 +355,7 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
       now.year,
       now.month,
       now.day,
-    ).add(Duration(days: offsetDays));
+    ).shiftCalendarDays(offsetDays);
     await ref.read(tasksRepositoryProvider).rescheduleTask(
           widget.task.id,
           dueAt: next,

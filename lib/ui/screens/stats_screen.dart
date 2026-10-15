@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,8 +12,12 @@ import 'package:mind_flow/ui/layout/app_breakpoints.dart';
 import 'package:mind_flow/ui/state/app_shell_controller.dart';
 import 'package:mind_flow/ui/state/stats_preferences.dart';
 
+final statsChangesProvider = StreamProvider.autoDispose<int>((ref) =>
+    ref.watch(statsRepositoryProvider).watchDashboardChanges());
+
 final statsDashboardProvider =
     FutureProvider.autoDispose<StatsDashboardData>((ref) {
+  ref.watch(statsChangesProvider);
   final includePersonalScore = ref.watch(showPersonalScoreProvider);
   return ref
       .watch(statsRepositoryProvider)
@@ -265,7 +270,7 @@ class StatsScreen extends ConsumerWidget {
 
   String _weekLabel(BuildContext context) {
     final now = DateTime.now();
-    final start = now.subtract(Duration(days: now.weekday - 1));
+    final start = now.shiftCalendarDays(-(now.weekday - 1));
     final formatted = DateFormat(
       'MMM d',
       Localizations.localeOf(context).toLanguageTag(),
@@ -896,7 +901,7 @@ class _InsightCard extends StatelessWidget {
 
   String _weekdayLabel(BuildContext context) {
     final weekday = insight.weekday ?? DateTime.monday;
-    final base = DateTime(2024, 1, 1).add(Duration(days: weekday - 1));
+    final base = DateTime(2024, 1, 1).shiftCalendarDays(weekday - 1);
     return DateFormat(
       'EEE',
       Localizations.localeOf(context).toLanguageTag(),

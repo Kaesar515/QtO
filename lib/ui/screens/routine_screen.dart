@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -43,11 +44,45 @@ final selectedRoutineLogsProvider =
   return ref.watch(routinesRepositoryProvider).watchLogsForDay(selectedDate);
 });
 
-class RoutineScreen extends ConsumerWidget {
-  const RoutineScreen({super.key});
+class RoutineScreen extends ConsumerStatefulWidget {
+  const RoutineScreen({super.key, this.initialRoutineId, this.reminderRequest});
+  final int? initialRoutineId;
+  final String? reminderRequest;
+  @override
+  ConsumerState<RoutineScreen> createState() => _RoutineScreenState();
+}
+
+class _RoutineScreenState extends ConsumerState<RoutineScreen> {
+  int _reminderTargetGeneration = 0;
+  @override
+  void initState() { super.initState(); _openReminderTarget(); }
+  @override
+  void didUpdateWidget(covariant RoutineScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialRoutineId != widget.initialRoutineId ||
+        oldWidget.reminderRequest != widget.reminderRequest) { _openReminderTarget(); }
+  }
+  void _openReminderTarget() {
+    final generation = ++_reminderTargetGeneration;
+    final id = widget.initialRoutineId;
+    if (id == null) { return; }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final routine = await ref.read(routinesRepositoryProvider).getRoutineById(id);
+      if (!mounted || generation != _reminderTargetGeneration) { return; }
+      if (routine == null || routine.trashedAt != null || routine.archived) {
+        AppTopNotification.show(context, message: localizedText(context,
+          en: 'This routine is no longer available.', de: 'Diese Routine ist nicht mehr verfügbar.',
+          ar: 'لم يعد هذا الروتين متاحًا.', ru: 'Эта рутина больше недоступна.'),
+          tone: AppTopNotificationTone.warning);
+        return;
+      }
+      ref.read(selectedRoutineDateProvider.notifier).state = normalizeRoutineDate(DateTime.now());
+      _showRoutineEditor(context, routine: routine);
+    });
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = appL10n(context);
     final horizontalInset =
         responsiveHorizontalInset(MediaQuery.sizeOf(context).width);
@@ -190,7 +225,7 @@ class RoutineScreen extends ConsumerWidget {
                       icon: Icons.chevron_left,
                       onTap: () {
                         ref.read(selectedRoutineDateProvider.notifier).state =
-                            selectedDate.subtract(const Duration(days: 1));
+                            selectedDate.shiftCalendarDays(-(1));
                       },
                     ),
                     const SizedBox(width: 8),
@@ -212,7 +247,7 @@ class RoutineScreen extends ConsumerWidget {
                       icon: Icons.chevron_right,
                       onTap: () {
                         ref.read(selectedRoutineDateProvider.notifier).state =
-                            selectedDate.add(const Duration(days: 1));
+                            selectedDate.shiftCalendarDays(1);
                       },
                     ),
                   ],

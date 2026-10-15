@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import 'package:mind_flow/theme/app_theme.dart';
 
@@ -194,14 +195,14 @@ class _TaskCalendarDialogState extends State<TaskCalendarDialog> {
     final firstOfMonth = DateTime(month.year, month.month, 1);
     final lastOfMonth = DateTime(month.year, month.month + 1, 0);
     final startOffset = firstOfMonth.weekday - 1;
-    final start = firstOfMonth.subtract(Duration(days: startOffset));
+    final start = firstOfMonth.shiftCalendarDays(-(startOffset));
     final endOffset = 7 - lastOfMonth.weekday;
-    final end = lastOfMonth.add(Duration(days: endOffset == 7 ? 0 : endOffset));
+    final end = lastOfMonth.shiftCalendarDays(endOffset == 7 ? 0 : endOffset);
     final visible = <DateTime>[];
     var current = start;
     while (!current.isAfter(end) || visible.length < 42) {
       visible.add(current);
-      current = current.add(const Duration(days: 1));
+      current = current.shiftCalendarDays(1);
       if (visible.length == 42) {
         break;
       }

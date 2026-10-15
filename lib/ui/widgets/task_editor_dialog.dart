@@ -1,3 +1,4 @@
+import 'package:mind_flow/domain/calendar_date.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -530,7 +531,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     final normalized = DateTime(dueAt.year, dueAt.month, dueAt.day);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final tomorrow = today.add(const Duration(days: 1));
+    final tomorrow = today.shiftCalendarDays(1);
     if (normalized == today) return _TaskEditorPlacementChoice.today;
     if (normalized == tomorrow) return _TaskEditorPlacementChoice.tomorrow;
     return _TaskEditorPlacementChoice.specificDay;
@@ -627,7 +628,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   void _setRelativeDay(int offsetDays, _TaskEditorPlacementChoice choice) {
     final now = DateTime.now();
     final target =
-        DateTime(now.year, now.month, now.day).add(Duration(days: offsetDays));
+        DateTime(now.year, now.month, now.day).shiftCalendarDays(offsetDays);
     final previous = _dueAt;
     setState(() {
       _placementChoice = choice;
@@ -658,7 +659,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     if (!mounted || !dialogContext.mounted) return;
     final today = DateTime.now();
     final todayDay = DateTime(today.year, today.month, today.day);
-    final tomorrowDay = todayDay.add(const Duration(days: 1));
+    final tomorrowDay = todayDay.shiftCalendarDays(1);
     final resolvedDay = DateTime(
       pickedDate.year,
       pickedDate.month,
