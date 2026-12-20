@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:io';
+import 'package:mind_flow/ai/ai_diagnostic_metadata.dart';
 import 'package:flutter/services.dart';
 import 'package:mind_flow/ai/application/ai_model_runtime_policy.dart';
 import 'package:mind_flow/ai/domain/entities/ai_backend_type.dart';
@@ -937,9 +938,11 @@ class AiOrchestrator implements AiRuntimeEngine {
               'label': _debugLabel,
               ...modelLogContext,
               'elapsedMs': watch.elapsedMilliseconds,
-              'stage': aiResult.stage,
+              'stage': diagnosticAiStage(aiResult.stage),
+              'stageChars': aiResult.stage.length,
               'success': aiResult.isSuccess,
-              'error': aiResult.error,
+              'hasError': aiResult.error != null,
+              'errorChars': aiResult.error?.length,
               'refinedTextChars': aiResult.refinedText?.length,
               'suggestionCount': aiResult.suggestions.length,
             },
@@ -954,7 +957,7 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
     } catch (e) {
       debugPrint(
-        "[ORCHESTRATOR][$_debugLabel] Error processing multimodal note: $e",
+        "[ORCHESTRATOR][$_debugLabel] Error processing multimodal note: ${e.runtimeType}",
       );
       FfiBridge.requestActiveInferenceCancel();
       _resetIsolateState(killIsolate: true);
@@ -1211,8 +1214,8 @@ class AiOrchestrator implements AiRuntimeEngine {
                 fallbackCommandIntent: fallbackCommandIntent,
               );
         debugPrint(
-          '[DEBUG] AI Parsed Result: stage=${aiResult.stage}, '
-          'success=${aiResult.isSuccess}, error=${aiResult.error}',
+          '[DEBUG] AI Parsed Result: stage=${diagnosticAiStage(aiResult.stage)}, '
+          'success=${aiResult.isSuccess}, hasError=${aiResult.error != null}',
         );
         unawaited(
           AppDiagnosticsService.instance.logEvent(
@@ -1222,9 +1225,11 @@ class AiOrchestrator implements AiRuntimeEngine {
               'label': _debugLabel,
               ...modelLogContext,
               'elapsedMs': watch.elapsedMilliseconds,
-              'stage': aiResult.stage,
+              'stage': diagnosticAiStage(aiResult.stage),
+              'stageChars': aiResult.stage.length,
               'success': aiResult.isSuccess,
-              'error': aiResult.error,
+              'hasError': aiResult.error != null,
+              'errorChars': aiResult.error?.length,
               'refinedTextChars': aiResult.refinedText?.length,
               'suggestionCount': aiResult.suggestions.length,
             },
@@ -1251,14 +1256,15 @@ class AiOrchestrator implements AiRuntimeEngine {
         error: 'AI isolate returned an unexpected payload.',
       );
     } catch (e) {
-      debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing note: $e");
+      debugPrint(
+          "[ORCHESTRATOR][$_debugLabel] Error processing note: ${e.runtimeType}");
       FfiBridge.requestActiveInferenceCancel();
       _resetIsolateState(killIsolate: true);
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
           event: 'process_note_error',
-          error: e,
+          error: e.runtimeType.toString(),
           data: <String, Object?>{
             'label': _debugLabel,
             'elapsedMs': watch.elapsedMilliseconds,
@@ -1378,14 +1384,15 @@ class AiOrchestrator implements AiRuntimeEngine {
       );
       return result;
     } catch (e) {
-      debugPrint("[ORCHESTRATOR][$_debugLabel] Error processing chat: $e");
+      debugPrint(
+          "[ORCHESTRATOR][$_debugLabel] Error processing chat: ${e.runtimeType}");
       FfiBridge.requestActiveInferenceCancel();
       _resetIsolateState(killIsolate: true);
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
           event: 'process_chat_error',
-          error: e,
+          error: e.runtimeType.toString(),
           data: <String, Object?>{
             'label': _debugLabel,
             'elapsedMs': watch.elapsedMilliseconds,
@@ -1513,13 +1520,14 @@ class AiOrchestrator implements AiRuntimeEngine {
         }
       }
     } catch (e) {
-      debugPrint("[ORCHESTRATOR][$_debugLabel] Error streaming chat: $e");
+      debugPrint(
+          "[ORCHESTRATOR][$_debugLabel] Error streaming chat: ${e.runtimeType}");
       await _cancelActiveWorkAndKillIsolateIfNeeded();
       unawaited(
         AppDiagnosticsService.instance.logError(
           scope: 'ai.orchestrator',
           event: 'process_chat_stream_error',
-          error: e,
+          error: e.runtimeType.toString(),
           data: <String, Object?>{
             'label': _debugLabel,
             'elapsedMs': watch.elapsedMilliseconds,

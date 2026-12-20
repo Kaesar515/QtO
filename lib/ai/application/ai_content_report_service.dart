@@ -65,7 +65,8 @@ class HttpsAiContentReportService implements AiContentReportService {
         ..contentLength = bodyBytes.length
         ..add(bodyBytes);
       final response = await request.close().timeout(_requestTimeout);
-      final responseBody = await _readBoundedResponse(response);
+      final responseBody =
+          await _readBoundedResponse(response).timeout(_requestTimeout);
       if (response.statusCode != HttpStatus.created &&
           response.statusCode != HttpStatus.ok) {
         throw AiContentReportTransportException(
@@ -120,7 +121,7 @@ class HttpsAiContentReportService implements AiContentReportService {
         ..headers.set('Accept', 'application/json')
         ..headers.set('Authorization', 'Bearer ${receipt.deletionToken}');
       final response = await request.close().timeout(_requestTimeout);
-      await _readBoundedResponse(response);
+      await _readBoundedResponse(response).timeout(_requestTimeout);
       if (response.statusCode != HttpStatus.noContent) {
         throw AiContentReportTransportException(
           'The report receiver returned HTTP ${response.statusCode}.',

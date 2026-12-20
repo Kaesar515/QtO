@@ -22,6 +22,7 @@ import 'package:mind_flow/ai/domain/entities/note_intent_class.dart';
 import 'package:mind_flow/database/ai_repository.dart';
 import 'package:mind_flow/database/app_database.dart';
 import 'package:mind_flow/database/notes_repository.dart';
+import 'package:mind_flow/diagnostics/app_diagnostics.dart';
 import 'package:mind_flow/platform/note_photo_text_extractor.dart';
 import 'package:path/path.dart' as p;
 
@@ -277,6 +278,96 @@ void main() {
       await db.close();
     });
 
+    test('diagnostics exclude private action clauses and free-form model text',
+        () async {
+      const privateValues = <String>[
+        'private-source-sentinel',
+        'private-date-sentinel',
+        'private-location-sentinel',
+        'private-repeat-sentinel',
+        'private-warning-sentinel',
+        'private-decision-sentinel',
+        'private-destination-sentinel',
+        'private-suggestion-repeat-sentinel',
+      ];
+      final noteId = await notesRepository.addNote(
+        'Private test',
+        'Remember to call someone tomorrow.',
+      );
+      final inference = _CapturingNoteInference(AiProcessResult.success(
+        refinedText: 'Remember to call someone tomorrow.',
+        hasActions: true,
+        actionClauses: <AiActionClause>[
+          AiActionClause(
+            sourceText: privateValues[0],
+            dateTimeText: privateValues[1],
+            locationText: privateValues[2],
+            repeatText: privateValues[3],
+            kindHint: AiSuggestionKind.task,
+            confidence: 0.8,
+          ),
+        ],
+        warnings: <String>[privateValues[4]],
+        decisionReason: privateValues[5],
+        suggestions: <AiSuggestionDraft>[
+          AiSuggestionDraft(
+            kind: AiSuggestionKind.task,
+            title: 'Call someone',
+            suggestedDestination: privateValues[6],
+            repeatPattern: privateValues[7],
+            dueAt: DateTime.utc(2031, 11, 12, 14, 35),
+          ),
+        ],
+      ));
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+      final events =
+          AppDiagnosticsService.instance.recentEvents(scope: 'ai.note');
+      final resultEvents = events.where((event) =>
+          event.event == 'refine_only_result_received' ||
+          event.event == 'explicit_command_result_received');
+      expect(resultEvents, isNotEmpty);
+      final encoded = jsonEncode(events.map((event) => event.data).toList());
+      for (final value in privateValues) {
+        expect(encoded, isNot(contains(value)));
+      }
+      final raw = resultEvents.last.data['rawResult'] as Map<String, Object?>;
+      expect(raw['actionClauseCount'], 1);
+      expect(raw['warningCount'], 1);
+      expect(encoded, isNot(contains('2031-11-12T14:35')));
+    });
+
+    test('diagnostics exclude raw inference failures', () async {
+      const privateError = 'private-error-sentinel';
+      final noteId = await notesRepository.addNote(
+        'Private test',
+        'A personal thought that needs refinement.',
+      );
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: _CapturingNoteInference(AiProcessResult.failure(
+          stage: 'private-stage-sentinel',
+          error: privateError,
+        )),
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+      final events =
+          AppDiagnosticsService.instance.recentEvents(scope: 'ai.note');
+      expect(events.where((event) => event.event == 'ai_refinement_failed'),
+          isNotEmpty);
+      expect(jsonEncode(events.map((event) => event.data).toList()),
+          isNot(contains(privateError)));
+      expect(jsonEncode(events.map((event) => event.data).toList()),
+          isNot(contains('private-stage-sentinel')));
+    });
+
     test('queues OCR text from note photos into the AI request payload',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
@@ -438,7 +529,8 @@ void main() {
       expect(note.aiStatus, 'succeeded');
     });
 
-    test('uses a note-oriented image-only source mode when the note body is empty',
+    test(
+        'uses a note-oriented image-only source mode when the note body is empty',
         () async {
       final tempDirectory = await Directory.systemTemp.createTemp(
         'mindflow_image_only_note',
@@ -509,7 +601,8 @@ void main() {
         attachmentSourcePaths: <String>[sourceImage.path],
       );
       final inference = _CapturingNoteInference(
-        AiProcessResult.success(refinedText: 'Distributed Systems exercise note'),
+        AiProcessResult.success(
+            refinedText: 'Distributed Systems exercise note'),
       );
       final processor = AiNoteProcessor(
         aiRepository: aiRepository,
@@ -1657,6 +1750,56 @@ void main() {
       expect(suggestions.where((item) => item.kind != 'label'), isNotEmpty);
       expect(metadata['recovered_action_suggestions'], isTrue);
       expect(metadata['action_extract_failure_stage'], 'parse');
+      expect(inference.requestPayloads, hasLength(2));
+    });
+
+    test('recovered action diagnostics exclude an unknown extraction stage',
+        () async {
+      const privateStage = 'private-extraction-stage-sentinel';
+      final noteId = await notesRepository.addNote(
+        'New Note',
+        'meeting tomorrow at 10, call Diana about the passport copy',
+      );
+      final inference = _SequencedNoteInference(<AiProcessResult>[
+        AiProcessResult.success(
+          refinedText:
+              'Meeting tomorrow at 10. Call Diana about the passport copy.',
+        ),
+        AiProcessResult.failure(
+          stage: privateStage,
+          error: 'Synthetic model failure.',
+        ),
+      ]);
+      final processor = AiNoteProcessor(
+        aiRepository: aiRepository,
+        orchestrator: inference,
+        commandDetector: CommandDetector(),
+        hybridSafePolicy: const HybridSafePolicy(),
+      );
+
+      await processor.queueAndProcess(noteId, waitForCompletion: true);
+
+      final note = await notesRepository.getNoteById(noteId);
+      final suggestions = await aiRepository.watchPendingSuggestions().first;
+      final recoveredSuggestion = suggestions
+          .firstWhere((item) => item.kind == 'event' || item.kind == 'task');
+      final metadata = AiSuggestionDraft.decodeMetadataJson(
+          recoveredSuggestion.metadataJson);
+
+      expect(note, isNotNull);
+      expect(note!.aiStatus, AiNoteStatus.succeeded);
+      expect(note.refinedText, contains('Meeting tomorrow at 10'));
+      expect(note.aiError, isNull);
+      expect(suggestions.where((item) => item.kind != 'label'), isNotEmpty);
+      expect(metadata['recovered_action_suggestions'], isTrue);
+      expect(metadata['action_extract_failure_stage'], privateStage);
+      final events =
+          AppDiagnosticsService.instance.recentEvents(scope: 'ai.note');
+      expect(jsonEncode(events.map((event) => event.data).toList()),
+          isNot(contains(privateStage)));
+      final recoveredEvent =
+          events.lastWhere((event) => event.event == 'ai_refinement_succeeded');
+      expect(recoveredEvent.data['actionExtractFailureStage'], 'unknown');
       expect(inference.requestPayloads, hasLength(2));
     });
 

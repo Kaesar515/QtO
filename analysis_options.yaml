@@ -5,6 +5,10 @@ analyzer:
   exclude:
     - tools/**
     - tmp/**
+    - native/ai_core/_lmrt-arm64v8a/**
+    - native/ai_core/_litertlm-host-tools/**
+    - test-results/**
+    - tmp_debug.dart
     - "**/*.g.dart"
 #
 # The issues identified by the analyzer are surfaced in the UI of Dart-enabled

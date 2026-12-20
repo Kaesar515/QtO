@@ -1,3 +1,4 @@
+import 'package:mind_flow/ai/ai_diagnostic_metadata.dart';
 import 'package:mind_flow/domain/calendar_date.dart';
 import 'dart:async';
 import 'dart:collection';
@@ -1779,7 +1780,8 @@ class AiNoteProcessor {
         event: 'runtime_failure_runtime_release_marked',
         data: <String, Object?>{
           'reason': reason,
-          'stage': stage,
+          'stage': diagnosticAiStage(stage),
+          'stageChars': stage.length,
           'queueDepth': _queuedNoteOrder.length,
           'pressureLevel': _runtimePressureLevel,
         },
@@ -2721,7 +2723,10 @@ class AiNoteProcessor {
               'staged': true,
               'actionExtractRan': true,
               'actionRecoveryUsed': true,
-              'actionExtractFailureStage': failedExtractResult.stage,
+              'actionExtractFailureStage':
+                  diagnosticAiStage(failedExtractResult.stage),
+              'actionExtractFailureStageChars':
+                  failedExtractResult.stage.length,
               ..._actionRoutingLog(
                 preAnalysis: analysis,
                 postAnalysis: postRefineAnalysis,
@@ -3830,8 +3835,10 @@ class AiNoteProcessor {
             'noteId': queued.note.id,
             'jobId': queued.jobId,
             'elapsedMs': elapsedMs,
-            'stage': result.stage,
-            'error': result.error,
+            'stage': diagnosticAiStage(result.stage),
+            'stageChars': result.stage.length,
+            'hasError': result.error != null,
+            'errorChars': result.error?.length,
             'requeueReason': work.requeueReason,
           },
         ),
@@ -3853,8 +3860,10 @@ class AiNoteProcessor {
             'noteId': queued.note.id,
             'jobId': queued.jobId,
             'elapsedMs': elapsedMs,
-            'stage': result.stage,
-            'error': result.error,
+            'stage': diagnosticAiStage(result.stage),
+            'stageChars': result.stage.length,
+            'hasError': result.error != null,
+            'errorChars': result.error?.length,
             'retryDelayMs': retryDelay.inMilliseconds,
           },
         ),
@@ -3891,8 +3900,10 @@ class AiNoteProcessor {
               _queuedModelFileName(queued),
             ),
             'elapsedMs': elapsedMs,
-            'stage': result.stage,
-            'error': result.error,
+            'stage': diagnosticAiStage(result.stage),
+            'stageChars': result.stage.length,
+            'hasError': result.error != null,
+            'errorChars': result.error?.length,
             'friendlyError': friendlyError,
             'retryDelayMs': retryDelay.inMilliseconds,
             'runtimePressureLevel': _runtimePressureLevel,
@@ -3922,8 +3933,10 @@ class AiNoteProcessor {
             _queuedModelFileName(queued),
           ),
           'elapsedMs': elapsedMs,
-          'stage': result.stage,
-          'error': result.error,
+          'stage': diagnosticAiStage(result.stage),
+          'stageChars': result.stage.length,
+          'hasError': result.error != null,
+          'errorChars': result.error?.length,
           'friendlyError': friendlyError,
           'result': _resultToLog(result),
         },
@@ -3957,9 +3970,11 @@ class AiNoteProcessor {
             _queuedModelFileName(queued),
           ),
           'persisted': persisted,
-          'stage': result.stage,
+          'stage': diagnosticAiStage(result.stage),
+          'stageChars': result.stage.length,
           'friendlyError': friendlyError,
-          'rawError': result.error,
+          'hasRawError': result.error != null,
+          'rawErrorChars': result.error?.length,
         },
       ),
     );
@@ -6001,9 +6016,11 @@ class AiNoteProcessor {
 
   Map<String, Object?> _resultToLog(AiProcessResult result) {
     return <String, Object?>{
-      'stage': result.stage,
+      'stage': diagnosticAiStage(result.stage),
+      'stageChars': result.stage.length,
       'isSuccess': result.isSuccess,
-      'error': result.error,
+      'hasError': result.error != null,
+      'errorChars': result.error?.length,
       'refinedTitleChars': result.refinedTitle?.length,
       'refinedTextChars': result.refinedText?.length,
       'suggestedColorIndex': result.suggestedColorIndex,
@@ -6011,15 +6028,27 @@ class AiNoteProcessor {
       'primaryCategory': result.primaryCategory?.value,
       'confidence': result.confidence,
       'commandIntent': result.commandIntent.value,
-      'warnings': result.warnings,
+      'warningCount': result.warnings.length,
+      'warningChars': result.warnings
+          .map((warning) => warning.length)
+          .toList(growable: false),
       'noteIntentClass': result.noteIntentClass?.value,
-      'decisionReason': result.decisionReason,
+      'decisionReasonChars': result.decisionReason?.length,
       'rawResponseChars': result.rawResponse?.length,
       'recoveredFromPartialResponse': result.recoveredFromPartialResponse,
       'hasActions': result.hasActions,
       'actionClauseCount': result.actionClauses.length,
+      // Clauses and free-form model explanations can echo private note text.
+      // Diagnostics retain structural evidence; persisted user results stay intact.
       'actionClauses': result.actionClauses
-          .map((item) => item.toJson())
+          .map((item) => <String, Object?>{
+                'kindHint': item.kindHint?.value,
+                'sourceTextChars': item.sourceText.length,
+                'dateTimeTextChars': item.dateTimeText?.length,
+                'locationTextChars': item.locationText?.length,
+                'repeatTextChars': item.repeatText?.length,
+                'confidence': item.confidence,
+              })
           .toList(growable: false),
       'suggestions':
           result.suggestions.map(_suggestionDraftToLog).toList(growable: false),
@@ -6033,13 +6062,13 @@ class AiNoteProcessor {
       'detailsChars': suggestion.details?.length,
       'category': suggestion.category?.value,
       'commandIntent': suggestion.commandIntent.value,
-      'suggestedDestination': suggestion.suggestedDestination,
-      'dueAt': suggestion.dueAt?.toIso8601String(),
-      'startAt': suggestion.startAt?.toIso8601String(),
-      'endAt': suggestion.endAt?.toIso8601String(),
+      'suggestedDestinationChars': suggestion.suggestedDestination?.length,
+      'hasDueAt': suggestion.dueAt != null,
+      'hasStartAt': suggestion.startAt != null,
+      'hasEndAt': suggestion.endAt != null,
       'allDay': suggestion.isAllDay,
-      'repeatPattern': suggestion.repeatPattern,
-      'repeatDays': suggestion.repeatDays,
+      'repeatPatternChars': suggestion.repeatPattern?.length,
+      'repeatDayCount': suggestion.repeatDays.length,
       'taskPriority': suggestion.taskPriority?.value,
       'taskBucket': suggestion.taskBucket?.value,
       'colorIndex': suggestion.colorIndex,
