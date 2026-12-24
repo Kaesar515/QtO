@@ -1,0 +1,1437 @@
+{
+  "generated_from": "pubspec.lock plus resolved cached package license files",
+  "date": "2026-10-20",
+  "status": "License-text discovery; binary/native/model/asset obligations are reviewed separately; SPDX classification is heuristic, not a legal compatibility verdict.",
+  "packages": [
+    {
+      "name": "_fe_analyzer_shared",
+      "version": "93.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "8d7ff3948166b8ec5da0fbb5962000926b8e02f2ed9b3e51d1738905fbd4c98d",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "efa31b5ac790016736fa9761642b0af16d37cd4fb483de2905adb5258cb89722",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "analyzer",
+      "version": "10.0.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "de7148ed2fcec579b19f122c1800933dfa028f6d9fd38a152b04b1516cec120b",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "7e124af6a556f045cb3a20cafbdaa31602ac2c82cbcb3c3b15faaaf514b06028",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "archive",
+      "version": "3.6.1",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "cb6a278ef2dbb298455e1a713bda08524a175630ec643a242c399c932a0a1f7d",
+      "license_classification": "MIT",
+      "license_sha256": "32f97d332eae7453ec4079858e6f1d74be85beeb6d3881068b47d02a379cccea",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "args",
+      "version": "2.7.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d0481093c50b1da8910eb0bb301626d4d8eb7284aa739614d2b394ee09e3ea04",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "dfb09c74e29386cd3e2719f32d4995d59526179753931d31840757c77fbf2791",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "asn1lib",
+      "version": "1.6.5",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "9a8f69025044eb466b9b60ef3bc3ac99b4dc6c158ae9c56d25eeccf5bc56d024",
+      "license_classification": "BSD-2-Clause",
+      "license_sha256": "b0db8d3a93ea33f852d2b6dfa9c38fc57d33a51c31b47ca528df6d02700f2a42",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "async",
+      "version": "2.13.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "758e6d74e971c3e5aceb4110bfd6698efc7f501675bcfe0c775459a8140750eb",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "boolean_selector",
+      "version": "2.1.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "8aab1771e1243a5063b8b0ff68042d67334e3feab9e95b9490f9a6ebf73b42ea",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "b71519245009a3b8f126196a5408ec031e216e8e0d985085958c6543f82a8a2a",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "build",
+      "version": "4.0.4",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "275bf6bb2a00a9852c28d4e0b410da1d833a734d57d39d44f94bfc895a484ec3",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a4b5d7d31626e90b77e8696f1c47643aa31f52e17c1907c1ab60b068110e6e10",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "build_config",
+      "version": "1.3.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "4070d2a59f8eec34c97c86ceb44403834899075f66e8a9d59706f8e7834f6f71",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ea97a7558a7bd7cee4e2355f7529e3cbebb0dcbb546ddb9a90f10c9eb6b08da5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "build_daemon",
+      "version": "4.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "bf05f6e12cfea92d3c09308d7bcdab1906cd8a179b023269eed00c071004b957",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "0371d1da6a57fb791db29d29b95333429205f51f3cb2eb3a0c12d91838a38744",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "build_runner",
+      "version": "2.12.2",
+      "dependency": "direct dev",
+      "source": "hosted",
+      "archive_sha256": "7981eb922842c77033026eb4341d5af651562008cdb116bdfa31fc46516b6462",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a4b5d7d31626e90b77e8696f1c47643aa31f52e17c1907c1ab60b068110e6e10",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "built_collection",
+      "version": "5.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "376e3dd27b51ea877c28d525560790aee2e6fbb5f20e2f85d5081027d94e2100",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "4f1b0f444c862e8dc586122c00592538fb0e9dd6d81a5214882b25b8054f7dfa",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "built_value",
+      "version": "8.12.4",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "6ae8a6435a8c6520c7077b107e77f1fb4ba7009633259a4d49a8afd8e7efc5e9",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "4f1b0f444c862e8dc586122c00592538fb0e9dd6d81a5214882b25b8054f7dfa",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "characters",
+      "version": "1.4.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "0371d1da6a57fb791db29d29b95333429205f51f3cb2eb3a0c12d91838a38744",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "charcode",
+      "version": "1.4.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "fb0f1107cac15a5ea6ef0a6ef71a807b9e4267c713bb93e00e92d737cc8dbd8a",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "8a4dbe6d3ddcf937b18d1768d13f9ba718b45bcb43bc00a3b63eb160d264acf7",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "checked_yaml",
+      "version": "2.0.4",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "959525d3162f249993882720d52b7e0c833978df229be20702b33d48d91de70f",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "4771d808721f4d5f02318ab857c92f5a5dce87b14ae1c3770fe21ca7fd4a9280",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "cli_util",
+      "version": "0.4.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "ff6785f7e9e3c38ac98b2fb035701789de90154024a75b6cb926445e83197d1c",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "clock",
+      "version": "1.1.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "fddb70d9b5277016c77a80201021d40a2247104d9f4aa7bab7157b7e3f05b84b",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "code_assets",
+      "version": "1.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "83ccdaa064c980b5596c35dd64a8d3ecc68620174ab9b90b6343b753aa721687",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "21ae23b0b9ff67a2dc75ab085d1e8db8ac548c5faf370af17f28dd2ef3b52b7b",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "code_builder",
+      "version": "4.11.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "6a6cab2ba4680d6423f34a9b972a4c9a94ebe1b62ecec4e1a1f2cba91fd1319d",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a4b5d7d31626e90b77e8696f1c47643aa31f52e17c1907c1ab60b068110e6e10",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "collection",
+      "version": "1.19.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "convert",
+      "version": "3.1.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "cross_file",
+      "version": "0.3.5+2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "28bb3ae56f117b5aec029d702a90f57d285cd975c3c5c281eaca38dbc47c5937",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "crypto",
+      "version": "3.0.7",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "cupertino_icons",
+      "version": "1.0.8",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "ba631d1c7f7bef6b729a622b7b752645a2d076dba9976925b8f25725a30e1ee6",
+      "license_classification": "MIT",
+      "license_sha256": "310d6ab6483280280c9db122bded0a63c09558bc5743720f61dbcbb494db370a",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "dart_style",
+      "version": "3.1.7",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "29f7ecc274a86d32920b1d9cfc7502fa87220da41ec60b55f329559d5732e2b2",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "dbus",
+      "version": "0.7.12",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d0c98dcd4f5169878b6cf8f6e0a52403a9dff371a3e2f019697accbf6f44a270",
+      "license_classification": "MPL-2.0",
+      "license_sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "drift",
+      "version": "2.31.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "970cd188fddb111b26ea6a9b07a62bf5c2432d74147b8122c67044ae3b97e99e",
+      "license_classification": "MIT",
+      "license_sha256": "31f84e4edff98f0238a5bef1c2ce754e401fbab149782f0ff4dc9b68fd086f75",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "drift_dev",
+      "version": "2.31.0",
+      "dependency": "direct dev",
+      "source": "hosted",
+      "archive_sha256": "917184b2fb867b70a548a83bf0d36268423b38d39968c06cce4905683da49587",
+      "license_classification": "MIT",
+      "license_sha256": "31f84e4edff98f0238a5bef1c2ce754e401fbab149782f0ff4dc9b68fd086f75",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "encrypt",
+      "version": "5.0.3",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "62d9aa4670cc2a8798bab89b39fc71b6dfbacf615de6cf5001fb39f7e4a996a2",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "c127a9250631c1ae489f6372c4093602c5959d415cd8b52f9e49307f7b506a48",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "fake_async",
+      "version": "1.3.3",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "5368f224a74523e8d2e7399ea1638b37aecfca824a3cc4dfdf77bf1fa905ac44",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "ffi",
+      "version": "2.2.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "0371d1da6a57fb791db29d29b95333429205f51f3cb2eb3a0c12d91838a38744",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file",
+      "version": "7.0.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "a3b4f84adafef897088c160faf7dfffb7696046cb13ae90b508c2cbc95d3b8d4",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "f6df86b1412172537273e8e80ee2fb8a66aa7307ce0b39ea5ddab47ca41b8c49",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file_picker",
+      "version": "11.0.2",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "f13a03000d942e476bc1ff0a736d2e9de711d2f89a95cd4c1d88f861c3348387",
+      "license_classification": "MIT",
+      "license_sha256": "6278994817bd65fa32404e53c3a62a09d824d3f9a71f7fadcaca3e4f02641d66",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file_selector_linux",
+      "version": "0.9.4",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "2567f398e06ac72dcf2e98a0c95df2a9edd03c2c2e0cacd4780f20cdf56263a0",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file_selector_macos",
+      "version": "0.9.5",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "5e0bbe9c312416f1787a68259ea1505b52f258c587f12920422671807c4d618a",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file_selector_platform_interface",
+      "version": "2.7.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "35e0bd61ebcdb91a3505813b055b09b79dfdc7d0aee9c09a7ba59ae4bb13dc85",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "file_selector_windows",
+      "version": "0.9.3+5",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "62197474ae75893a62df75939c777763d39c2bc5f73ce5b88497208bc269abfd",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "fixnum",
+      "version": "1.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "b6dc7065e46c974bc7c5f143080a6764ec7a4be6da1285ececdc37be96de53be",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter",
+      "version": "0.0.0",
+      "dependency": "direct main",
+      "source": "sdk",
+      "archive_sha256": null,
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a3a9fd82f800a47377f7d3f60c60a5c91cae0495be8f329031e1448ce0f5dab9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_lints",
+      "version": "4.0.0",
+      "dependency": "direct dev",
+      "source": "hosted",
+      "archive_sha256": "3f41d009ba7172d5ff9be5f6e6e6abb4300e263aab8866d2a0842ed2a70f8f0c",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_localizations",
+      "version": "0.0.0",
+      "dependency": "direct main",
+      "source": "sdk",
+      "archive_sha256": null,
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a3a9fd82f800a47377f7d3f60c60a5c91cae0495be8f329031e1448ce0f5dab9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_plugin_android_lifecycle",
+      "version": "2.0.33",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "ee8068e0e1cd16c4a82714119918efdeed33b3ba7772c54b5d094ab53f9b7fd1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_riverpod",
+      "version": "2.6.1",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "9532ee6db4a943a1ed8383072a2e3eeda041db5657cdf6d2acecf3c21ecbe7e1",
+      "license_classification": "MIT",
+      "license_sha256": "757d9c09a9a2a701144328c0fd596234ea287ff62952b39cd22f9ad4caed1171",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_svg",
+      "version": "2.2.4",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "1ded017b39c8e15c8948ea855070a5ff8ff8b3d5e83f3446e02d6bb12add7ad9",
+      "license_classification": "MIT",
+      "license_sha256": "dc54ae36c905edfbf3c6678ee34d8da5989d7ccc7b993857a9d89db06a67eb18",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_test",
+      "version": "0.0.0",
+      "dependency": "direct dev",
+      "source": "sdk",
+      "archive_sha256": null,
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a3a9fd82f800a47377f7d3f60c60a5c91cae0495be8f329031e1448ce0f5dab9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "flutter_web_plugins",
+      "version": "0.0.0",
+      "dependency": "transitive",
+      "source": "sdk",
+      "archive_sha256": null,
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a3a9fd82f800a47377f7d3f60c60a5c91cae0495be8f329031e1448ce0f5dab9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "glob",
+      "version": "2.1.3",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "c3f1ee72c96f8f78935e18aa8cecced9ab132419e8625dc187e1c2408efc20de",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "go_router",
+      "version": "17.1.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "7974313e217a7771557add6ff2238acb63f635317c35fa590d348fb238f00896",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "graphs",
+      "version": "2.3.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "741bbf84165310a68ff28fe9e727332eef1407342fca52759cb21ad8177bb8d0",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ea97a7558a7bd7cee4e2355f7529e3cbebb0dcbb546ddb9a90f10c9eb6b08da5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "hooks",
+      "version": "1.0.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "e79ed1e8e1929bc6ecb6ec85f0cb519c887aa5b423705ded0d0f2d9226def388",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "21ae23b0b9ff67a2dc75ab085d1e8db8ac548c5faf370af17f28dd2ef3b52b7b",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "http",
+      "version": "1.6.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "http_multi_server",
+      "version": "3.2.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "aa6199f908078bb1c5efb8d8638d4ae191aac11b311132c3ef48ce352fb52ef8",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "http_parser",
+      "version": "4.1.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "178d74305e7866013777bab2c3d8726205dc5a4dd935297175b19a23a2e66571",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker",
+      "version": "1.2.1",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "784210112be18ea55f69d7076e2c656a4e24949fa9e76429fe53af0c0f4fa320",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "8e22fae63e4e8ac897f0cb3018ed94ed730b3e5da5d42c6856a26ba524f0fd88",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_android",
+      "version": "0.8.13+14",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "eda9b91b7e266d9041084a42d605a74937d996b87083395c5e47835916a86156",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "8e22fae63e4e8ac897f0cb3018ed94ed730b3e5da5d42c6856a26ba524f0fd88",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_for_web",
+      "version": "3.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "66257a3191ab360d23a55c8241c91a6e329d31e94efa7be9cf7a212e65850214",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_ios",
+      "version": "0.8.13+6",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "b9c4a438a9ff4f60808c9cf0039b93a42bb6c2211ef6ebb647394b2b3fa84588",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "8e22fae63e4e8ac897f0cb3018ed94ed730b3e5da5d42c6856a26ba524f0fd88",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_linux",
+      "version": "0.2.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "1f81c5f2046b9ab724f85523e4af65be1d47b038160a8c8deed909762c308ed4",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_macos",
+      "version": "0.2.2+1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "86f0f15a309de7e1a552c12df9ce5b59fe927e71385329355aec4776c6a8ec91",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_platform_interface",
+      "version": "2.11.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "567e056716333a1647c64bb6bd873cff7622233a5c3f694be28a583d4715690c",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "image_picker_windows",
+      "version": "0.2.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d248c86554a72b5495a31c56f060cf73a41c7ff541689327b1a7dbccc33adfae",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "intl",
+      "version": "0.20.2",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "3df61194eb431efc39c4ceba583b95633a403f46c9fd341e550ce0bfa50e9aa5",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "7e124af6a556f045cb3a20cafbdaa31602ac2c82cbcb3c3b15faaaf514b06028",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "io",
+      "version": "1.0.5",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "dfd5a80599cf0165756e3181807ed3e77daf6dd4137caaad72d0b7931597650b",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ea97a7558a7bd7cee4e2355f7529e3cbebb0dcbb546ddb9a90f10c9eb6b08da5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "js",
+      "version": "0.7.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "53385261521cc4a0c4658fd0ad07a7d14591cf8fc33abbceae306ddb974888dc",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "efa4eaf6fdec22a36a61395ea70843db9ae815760bf663e068012c92b93c0184",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "json_annotation",
+      "version": "4.11.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "cb09e7dac6210041fad964ed7fbee004f14258b4eca4040f72d1234062ace4c8",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "143839f62c9b7f88143ea9f688361c27050888acde7696b34e04414bd254fafc",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "json_serializable",
+      "version": "6.13.0",
+      "dependency": "direct dev",
+      "source": "hosted",
+      "archive_sha256": "44729f5c45748e6748f6b9a57ab8f7e4336edc8ae41fc295070e3814e616a6c0",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "143839f62c9b7f88143ea9f688361c27050888acde7696b34e04414bd254fafc",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "leak_tracker",
+      "version": "11.0.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "33e2e26bdd85a0112ec15400c8cbffea70d0f9c3407491f672a2fad47915e2de",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "08a004aa8956c3cf3b24f7f69c966247233953e18e6afaa61191ea47b7eb70f6",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "leak_tracker_flutter_testing",
+      "version": "3.0.10",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "1dbc140bb5a23c75ea9c4811222756104fbcd1a27173f0c34ca01e16bea473c1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "08a004aa8956c3cf3b24f7f69c966247233953e18e6afaa61191ea47b7eb70f6",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "leak_tracker_testing",
+      "version": "3.0.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "8d5a2d49f4a66b49744b23b018848400d23e54caf9463f4eb20df3eb8acb2eb1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "08a004aa8956c3cf3b24f7f69c966247233953e18e6afaa61191ea47b7eb70f6",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "lints",
+      "version": "4.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "976c774dd944a42e83e2467f4cc670daef7eed6295b10b36ae8c85bcbf828235",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "421fe78c3b5df297f8b4ab2c74f2450a274ee6d245a113091f6b9f90570af193",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "local_auth",
+      "version": "2.3.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "434d854cf478f17f12ab29a76a02b3067f86a63a6d6c4eb8fbfdcfe4879c1b7b",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "local_auth_android",
+      "version": "1.0.56",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "a0bdfcc0607050a26ef5b31d6b4b254581c3d3ce3c1816ab4d4f4a9173e84467",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "local_auth_darwin",
+      "version": "1.6.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "699873970067a40ef2f2c09b4c72eb1cfef64224ef041b3df9fdc5c4c1f91f49",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "local_auth_platform_interface",
+      "version": "1.1.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "f98b8e388588583d3f781f6806e4f4c9f9e189d898d27f0c249b93a1973dd122",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "local_auth_windows",
+      "version": "1.0.11",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "bc4e66a29b0fdf751aafbec923b5bed7ad6ed3614875d8151afe2578520b2ab5",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "logger",
+      "version": "2.6.2",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "a7967e31b703831a893bbc3c3dd11db08126fe5f369b5c648a36f821979f5be3",
+      "license_classification": "MIT",
+      "license_sha256": "bea3c025a4d1ec393c6b458d0118374d4faf9a2ebc9d48f642394a32c0b625a0",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "logging",
+      "version": "1.3.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "c8245ada5f1717ed44271ed1c26b8ce85ca3228fd2ffdb75468ab01979309d61",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "dfb09c74e29386cd3e2719f32d4995d59526179753931d31840757c77fbf2791",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "matcher",
+      "version": "0.12.19",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "dc0b7dc7651697ea4ff3e69ef44b0407ea32c487a39fff6a4004fa585e901861",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "material_color_utilities",
+      "version": "0.13.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "d103f246ef4c18dab8af0c1dcf6a8af884e5cff554da7261a48ac43c17d98f2e",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "meta",
+      "version": "1.17.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "23f08335362185a5ea2ad3a4e597f1375e78bce8a040df5c600c8d3552ef2394",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "b71519245009a3b8f126196a5408ec031e216e8e0d985085958c6543f82a8a2a",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "mime",
+      "version": "2.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "41a20518f0cb1256669420fdba0cd90d21561e560ac240f26ef8322e45bb7ed6",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "native_toolchain_c",
+      "version": "0.17.5",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "92b2ca62c8bd2b8d2f267cdfccf9bfbdb7322f778f8f91b3ce5b5cda23a3899f",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "aa81abb1ac43e40d2f5a606385edd37e974a5858d4109f7f439dd43d964487a7",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "objective_c",
+      "version": "9.3.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "100a1c87616ab6ed41ec263b083c0ef3261ee6cd1dc3b0f35f8ddfa4f996fe52",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "1cda25a8de6880c5338de0b4a06ee89e8537c213eb1379c16a4c035bfd198b5c",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "package_config",
+      "version": "2.2.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "f096c55ebb7deb7e384101542bfba8c52696c1b56fca2eb62827989ef2353bbc",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "0371d1da6a57fb791db29d29b95333429205f51f3cb2eb3a0c12d91838a38744",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path",
+      "version": "1.9.1",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_parsing",
+      "version": "1.1.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "883402936929eac138ee0a45da5b0f2c80f89913e6dc3bf77eb65b84b409c6ca",
+      "license_classification": "MIT",
+      "license_sha256": "f4fc0fe1e273823b06540b3b948640ff81f3a5c5dc7088972eef662fe450ad77",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider",
+      "version": "2.1.5",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "50c5dd5b6e1aaf6fb3a78b33f6aa3afca52bf903a8a5298f53101fdaee55bbcd",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider_android",
+      "version": "2.2.22",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "f2c65e21139ce2c3dad46922be8272bb5963516045659e71bb16e151c93b580e",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider_foundation",
+      "version": "2.6.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "2a376b7d6392d80cd3705782d2caa734ca4727776db0b6ec36ef3f1855197699",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider_linux",
+      "version": "2.2.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "f7a1fe3a634fe7734c8d3f2766ad746ae2a2884abe22e241a8b301bf5cac3279",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider_platform_interface",
+      "version": "2.1.2",
+      "dependency": "direct dev",
+      "source": "hosted",
+      "archive_sha256": "88f5779f72ba699763fa3a3b06aa4bf6de76c8e5de842cf6f29e2e06476c2334",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "path_provider_windows",
+      "version": "2.3.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "bd6f00dbd873bfb70d0761682da2b3a2c2fccc2b9e84c495821639601d81afe7",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "pedantic",
+      "version": "1.11.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "67fc27ed9639506c856c840ccce7594d0bdcd91bc8d53d6e52359449a1d50602",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "143839f62c9b7f88143ea9f688361c27050888acde7696b34e04414bd254fafc",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "petitparser",
+      "version": "7.0.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "91bd59303e9f769f108f8df05e371341b15d59e995e6806aefab827b58336675",
+      "license_classification": "MIT",
+      "license_sha256": "d2e8ffdbe89acbc10d5d1f2b03e7dbddf0a9f1742e809176682b62ef3d573b3e",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "platform",
+      "version": "3.1.6",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "5d6b1b0036a5f331ebc77c850ebc8506cbc1e9416c27e59b439f917a902a4984",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "143839f62c9b7f88143ea9f688361c27050888acde7696b34e04414bd254fafc",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "plugin_platform_interface",
+      "version": "2.1.8",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "4820fbfdb9478b1ebae27888254d445073732dae3d6ea81f0b7e06d5dedc3f02",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "pointycastle",
+      "version": "3.9.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "4be0097fcf3fd3e8449e53730c631200ebc7b88016acecab2b0da2f0149222fe",
+      "license_classification": "MIT",
+      "license_sha256": "3a7bb295473da049a1c6edd2f8c41b9e526a4e80f200c0200cc5600b2634df3f",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "pool",
+      "version": "1.5.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "978783255c543aa3586a1b3c21f6e9d720eb315376a915872c61ef8b5c20177d",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "pub_semver",
+      "version": "2.2.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "5bfcf68ca79ef689f8990d1160781b4bad40a3bd5e5218ad4076ddb7f4081585",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "pubspec_parse",
+      "version": "1.5.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "0560ba233314abbed0a48a2956f7f022cce7c3e1e73df540277da7544cad4082",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "479bb84361ed3d6b78f55871c9ae5d6c8f15f49c2089e59fc1d6644d8b0ed32b",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "recase",
+      "version": "4.1.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "e4eb4ec2dcdee52dcf99cb4ceabaffc631d7424ee55e56f280bc039737f89213",
+      "license_classification": "BSD-2-Clause",
+      "license_sha256": "389acee6b73f27ef83bdd997f32acc7dc12970c68fbc505284b7bf39d6d80bde",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "riverpod",
+      "version": "2.6.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "59062512288d3056b2321804332a13ffdd1bf16df70dcc8e506e411280a72959",
+      "license_classification": "MIT",
+      "license_sha256": "757d9c09a9a2a701144328c0fd596234ea287ff62952b39cd22f9ad4caed1171",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences",
+      "version": "2.5.5",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "c3025c5534b01739267eb7d76959bbc25a6d10f6988e1c2a3036940133dd10bf",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_android",
+      "version": "2.4.23",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "e8d4762b1e2e8578fc4d0fd548cebf24afd24f49719c08974df92834565e2c53",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_foundation",
+      "version": "2.5.6",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "4e7eaffc2b17ba398759f1151415869a34771ba11ebbccd1b0145472a619a64f",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_linux",
+      "version": "2.4.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "580abfd40f415611503cae30adf626e6656dfb2f0cee8f465ece7b6defb40f2f",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_platform_interface",
+      "version": "2.4.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "649dc798a33931919ea356c4305c2d1f81619ea6e92244070b520187b5140ef9",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_web",
+      "version": "2.4.3",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "c49bd060261c9a3f0ff445892695d6212ff603ef3115edbb448509d407600019",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shared_preferences_windows",
+      "version": "2.4.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "94ef0f72b2d71bc3e700e025db3710911bd51a71cefb65cc609dd0d9a982e3c1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shelf",
+      "version": "1.4.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "e7dd780a7ffb623c57850b33f43309312fc863fb6aa3d276a754bb299839ef12",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "shelf_web_socket",
+      "version": "3.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "3632775c8e90d6c9712f883e633716432a27758216dfb61bd86a8321c0580925",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "sky_engine",
+      "version": "0.0.0",
+      "dependency": "transitive",
+      "source": "sdk",
+      "archive_sha256": null,
+      "license_classification": "Apache-2.0",
+      "license_sha256": "1d531df6b9d1142fa3f6abc518cfab21adc6570ae11631c40a7ba366c93d2eaa",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "source_gen",
+      "version": "4.2.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "adc962c96fffb2de1728ef396a995aaedcafbe635abdca13d2a987ce17e57751",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "source_helper",
+      "version": "1.3.10",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "4a85e90b50694e652075cbe4575665539d253e6ec10e46e76b45368ab5e3caae",
+      "license_classification": "Apache-2.0",
+      "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "source_span",
+      "version": "1.10.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "56a02f1f4cd1a2d96303c0144c93bd6d909eea6bee6bf5a0e0b685edbd4c47ab",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "speech_to_text",
+      "version": "7.3.0",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "c07557664974afa061f221d0d4186935bea4220728ea9446702825e8b988db04",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "93c167d88e0073150ec077ce1a04052032e4a811a589b724a6a9bb157ac75152",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "speech_to_text_platform_interface",
+      "version": "2.3.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "a1935847704e41ee468aad83181ddd2423d0833abe55d769c59afca07adb5114",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "93c167d88e0073150ec077ce1a04052032e4a811a589b724a6a9bb157ac75152",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "speech_to_text_windows",
+      "version": "1.0.0+beta.8",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "2c9846d18253c7bbe059a276297ef9f27e8a2745dead32192525beb208195072",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "d909ce2bb1e39a78df3beedc414cd9fe192fded499db2929d16a26a3854183ae",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "sqlite3",
+      "version": "2.9.4",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "3145bd74dcdb4fd6f5c6dda4d4e4490a8087d7f286a14dee5d37087290f0f8a2",
+      "license_classification": "MIT",
+      "license_sha256": "67e5d73a3a0c6e41f33d688a672b1161bf7f16e04da9ae48a7a14f1ba7436a4d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "sqlite3_flutter_libs",
+      "version": "0.5.39",
+      "dependency": "direct main",
+      "source": "hosted",
+      "archive_sha256": "2b03273e71867a8a4d030861fc21706200debe5c5858a4b9e58f4a1c129586a4",
+      "license_classification": "MIT",
+      "license_sha256": "67e5d73a3a0c6e41f33d688a672b1161bf7f16e04da9ae48a7a14f1ba7436a4d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "sqlparser",
+      "version": "0.43.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "337e9997f7141ffdd054259128553c348635fa318f7ca492f07a4ab76f850d19",
+      "license_classification": "MIT",
+      "license_sha256": "bec8c7a58f3e043a40123d332260048aeff40ebdcaf33bf8d497a3fea84b8f84",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "stack_trace",
+      "version": "1.12.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "8b27215b45d22309b5cddda1aa2b19bdfec9df0e765f2de506401c071d38d1b1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff0b91d4f3c32b25cb6ec84985e8da89b0ba2a2b2f7eef353cda5e5423a20390",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "state_notifier",
+      "version": "1.0.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "b8677376aa54f2d7c58280d5a007f9e8774f1968d1fb1c096adcb4792fba29bb",
+      "license_classification": "MIT",
+      "license_sha256": "757d9c09a9a2a701144328c0fd596234ea287ff62952b39cd22f9ad4caed1171",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "stream_channel",
+      "version": "2.1.4",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "969e04c80b8bcdf826f8f16579c7b14d780458bd97f56d107d3950fdbeef059d",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "stream_transform",
+      "version": "2.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "ad47125e588cfd37a9a7f86c7d6356dde8dfe89d071d293f80ca9e9273a33871",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ea97a7558a7bd7cee4e2355f7529e3cbebb0dcbb546ddb9a90f10c9eb6b08da5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "string_scanner",
+      "version": "1.4.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "921cd31725b72fe181906c6a94d987c78e3b98c2e205b397ea399d4054872b43",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "term_glyph",
+      "version": "1.2.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "7f554798625ea768a7518313e58f83891c7f5024f88e46e7182a4558850a4b8e",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ea97a7558a7bd7cee4e2355f7529e3cbebb0dcbb546ddb9a90f10c9eb6b08da5",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "test_api",
+      "version": "0.7.10",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "8161c84903fd860b26bfdefb7963b3f0b68fee7adea0f59ef805ecca346f0c7a",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff1b9f0df9036c04be424b1e3ce12789bea880ad5ffc3a48e069ae2d40a087a4",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "typed_data",
+      "version": "1.4.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "f9049c039ebfeb4cf7a7104a675823cd72dba8297f264b6637062516699fa006",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ff15faa32a2e638107b7789592b14426162a75ba620044ee2340a20ec6ce5e73",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "vector_graphics",
+      "version": "1.1.20",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "7076216a10d5c390315fbe536a30f1254c341e7543e6c4c8a815e591307772b1",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "vector_graphics_codec",
+      "version": "1.1.13",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "99fd9fbd34d9f9a32efd7b6a6aae14125d8237b10403b422a6a6dfeac2806146",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "vector_graphics_compiler",
+      "version": "1.2.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "5a88dd14c0954a5398af544651c7fb51b457a2a556949bfb25369b210ef73a74",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "vector_math",
+      "version": "2.2.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d530bd74fea330e6e364cda7a85019c434070188383e1cd8d9777ee586914c5b",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "b5d856a1e27e9ebea4957fc3526f1c65782a04894b113c6b3b0fb1321dbdec55",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "vm_service",
+      "version": "15.0.2",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "45caa6c5917fa127b5dbcfbd1fa60b14e583afdc08bfc96dda38886ca252eb60",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "watcher",
+      "version": "1.2.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "1398c9f081a753f9226febe8900fce8f7d0a67163334e1c94a2438339d79d635",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "web",
+      "version": "1.1.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "868d88a33d8a87b18ffc05f9f030ba328ffefba92d6c127917a2ba740f9cfe4a",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "aa913ff50d7542eb8cc35b9f48a80928ac6819ba9057f85d424655e3e8dc271c",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "web_socket",
+      "version": "1.0.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "34d64019aa8e36bf9842ac014bb5d2f5586ca73df5e4d9bf5c936975cae6982c",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "cbe822ef3446af4366b2b82c48b0979d0b12865edfe74c22b9aa617fc362d6e0",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "web_socket_channel",
+      "version": "3.0.3",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d645757fb0f4773d602444000a8131ff5d48c9e47adfe9772652dd1a4f2d45c8",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "a4b5d7d31626e90b77e8696f1c47643aa31f52e17c1907c1ab60b068110e6e10",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "win32",
+      "version": "5.15.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "d7cb55e04cd34096cd3a79b3330245f54cb96a370a1c27adb3c84b917de8b08e",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "87ef8bccdd619f2345ba5b9026cf1d6cccb305e36ab83849a8a3af9293abde7e",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "xdg_directories",
+      "version": "1.1.0",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "7a3f37b05d989967cdddcbb571f1ea834867ae2faa29725fd085180e0883aa15",
+      "license_classification": "BSD-3-Clause",
+      "license_sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "xml",
+      "version": "6.6.1",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "971043b3a0d3da28727e40ed3e0b5d18b742fa5a68665cca88e74b7876d5e025",
+      "license_classification": "MIT",
+      "license_sha256": "1f18a2e5a5c57381d93efa92df86477eb1205689b345417c90fcfdc09fa4fa1f",
+      "license_filename": "LICENSE"
+    },
+    {
+      "name": "yaml",
+      "version": "3.1.3",
+      "dependency": "transitive",
+      "source": "hosted",
+      "archive_sha256": "b9da305ac7c39faa3f030eccd175340f968459dae4af175130b3fc47e40d76ce",
+      "license_classification": "MIT",
+      "license_sha256": "d47b93335401b052d79a2f5a3710e4cf7b5aed782faedf84d40fbdd6eb934ec7",
+      "license_filename": "LICENSE"
+    }
+  ]
+}

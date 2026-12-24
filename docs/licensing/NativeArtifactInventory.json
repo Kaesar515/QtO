@@ -1,0 +1,190 @@
+{
+  "date": "2026-10-22",
+  "manifest_build_stamp": "phase8-gemma4-turn-v4-native-log-sink",
+  "compatibility_version": "phase8-gemma-v4",
+  "scope": "Packaged-input native files; owner code, upstream source licenses, provider sets and binary provenance require component-specific treatment. Hash identity and a matching SDK file do not clear every notice.",
+  "libraries": [
+    {
+      "abi": "arm64-v8a",
+      "name": "libc++_shared.so",
+      "bytes": 9236352,
+      "sha256": "ab4e6c71b96b851de45a8a9bd86369e7dbc2130a44b3b4520564be94847910f2",
+      "component_group": "LLVM libc++",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition",
+      "ndk_version": "28.2.13676358",
+      "matches_current_ndk_file": true
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libGemmaModelConstraintProvider.so",
+      "bytes": 20092072,
+      "sha256": "45ca57e55d52976e5d2dadfc0e874499fc0671c169a28077772c25264f9d81f6",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libggml.so",
+      "bytes": 1423120,
+      "sha256": "810734012aa6d269f1344f10851bf858e1b7c801d169c05fa84e3b14f43face5",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libggml-base.so",
+      "bytes": 3723080,
+      "sha256": "1756ae56cca347e84c9829a4a1bc3030aad2eaf2da728050473ae880f75e6403",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libggml-cpu.so",
+      "bytes": 957416,
+      "sha256": "149109a136599d8d9a4abd59bd7190f825968b566c67a5fd51ae6f909dafd37e",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libggml-vulkan.so",
+      "bytes": 34624640,
+      "sha256": "9ed3f1c66f2829068b4f03ab6be12977d59a8d5ecf999bfd8742ae7ba2a62d4e",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libkissfft-float.so",
+      "bytes": 59080,
+      "sha256": "464740b0add83866f9c6b5f9c3fde888a6cf9623336c427f2de84372c26b8119",
+      "component_group": "kissfft",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "liblitert_lm_c_api.so",
+      "bytes": 27507416,
+      "sha256": "868895dfc7b0ed9b78eae8c7009ea2a98d9cafa8b09af56a9b326e1c9df2d875",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libLiteRtGpuAccelerator.so",
+      "bytes": 8779336,
+      "sha256": "8b34f71405a8145461358f304bc3b773c9cee8f189dd764ca5f03f87e7dcdec8",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libLiteRtOpenClAccelerator.so",
+      "bytes": 2696144,
+      "sha256": "e3386a53095e13c37ea0b0f63ebcf5ec1698404e63baf606558664ebe8c5dcf1",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libLiteRtTopKOpenClSampler.so",
+      "bytes": 1266984,
+      "sha256": "2c6849c4c59980ffbd39ce0b51602cf7bf6328de84d861862c677b3ba783ab90",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libLiteRtTopKWebGpuSampler.so",
+      "bytes": 1301960,
+      "sha256": "438f408248c5e2329fb4a3371d5569689a31adf1f07f6663bac87c91c31fc6f1",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libLiteRtWebGpuAccelerator.so",
+      "bytes": 8566344,
+      "sha256": "7ba9b2e940e479cfd0cb237e6a8fc8b56ffdaea2f010ee2fba53e38f71a6a596",
+      "component_group": "LiteRT-LM / providers",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "RightsInventory.md: upstream/license/provenance disposition"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libllama.so",
+      "bytes": 3203864,
+      "sha256": "aadfccafb5ba3440bcb5bb84b908b416d6ada2196e4da0d3e997011299eb8947",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "arm64-v8a",
+      "name": "libmindflow_ai.so",
+      "bytes": 631504,
+      "sha256": "5e0f2eb5fd5880dd71f5cf8c74f5272b98629527d53fb19fd0bab6d90f319d02",
+      "component_group": "QtO AI bridge",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "First-party native/ai_core bridge sources with separately licensed runtime dependencies; rights/provenance in RightsInventory.md"
+    },
+    {
+      "abi": "x86_64",
+      "name": "libggml.so",
+      "bytes": 1381864,
+      "sha256": "bd60c679d16d89a66705a68abfe23a059cfebc5b993357e30fd46439014aaa17",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "x86_64",
+      "name": "libggml-base.so",
+      "bytes": 3505016,
+      "sha256": "e08306530c20284750b902724292380c154868032d00985cc9b7977bf2ddf367",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "x86_64",
+      "name": "libggml-cpu.so",
+      "bytes": 1028584,
+      "sha256": "0bf45d2173f7000a81571a303d7751a2a9e8e0126b5908b5cab091e078c96fb5",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "x86_64",
+      "name": "libllama.so",
+      "bytes": 6647856,
+      "sha256": "1135b92aa3bd3cf66a1a928cf97cb2c68de232498c21cd67ddd3d2782e3ddcc5",
+      "component_group": "llama.cpp / ggml",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "parent llama.cpp gitlink 88915cb55c14769738fcab7f1c6eaa6dcc9c2b0c plus separately preserved QtO source/local patch"
+    },
+    {
+      "abi": "x86_64",
+      "name": "libmindflow_ai.so",
+      "bytes": 421176,
+      "sha256": "5ed936dda4aba2a1cc4683b067ef819554545a4dffcb63c5bd6a19a93cf5e065",
+      "component_group": "QtO AI bridge",
+      "source_correspondence": "not_verified_by_fresh_native_rebuild",
+      "upstream_evidence": "First-party native/ai_core bridge sources with separately licensed runtime dependencies; rights/provenance in RightsInventory.md"
+    }
+  ]
+}

@@ -90,3 +90,65 @@ tempo2.txt.pub
 
 # Profiling / crash dumps
 *.hprof
+
+# Source-publication protection: local credentials are never source artifacts.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+key.properties
+.npmrc
+.netrc
+credentials*.json
+service-account*.json
+service_account*.json
+client_secret*.json
+
+# Raw local diagnostics and captures stay private; reviewed Markdown can be shared.
+/artifacts/**
+!/artifacts/**/
+!/artifacts/**/*.md
+/test-results/**
+!/test-results/**/
+!/test-results/**/*.md
+/adb_ai_live_*.txt
+/qa_full_pass_*.txt
+
+# Local native tooling, generated indexes and agent execution scratch.
+/native/ai_core/_lmrt-arm64v8a/
+/native/ai_core/_litertlm-host-tools/
+/graphify-out/
+/.understand-anything/
+/.superpowers/
+/.codex/
+/.claude/
+/.agents/
+__pycache__/
+
+# Conventional private SSH key names (content scanner remains required).
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+
+# Disposable local Flutter environment probe; keep application analysis scoped.
+/tmp_debug.dart
+
+# Local planning, device captures and release drafts
+/memory-bank/
+/tasks/
+/docs/superpowers/
+/docs/licensing/LicenseProposal.md
+/docs/release/*Draft.md
+/.vscode/
+/analyze_output.txt
+/artifacts/*/
+/test-results/*/
+
+# Downloaded model weights are separate from the Android source
+/assets/models/*.gguf
+/assets/models/*.litertlm
