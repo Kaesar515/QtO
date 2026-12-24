@@ -47,16 +47,39 @@ These screens show the navigation menu, a separate note being processed in the b
 
 ## How I built it
 
-Saving a note and interpreting it are separate operations. With local AI enabled, QtO queues the work so you can keep writing. You can also use notes, tasks and routines without installing a model.
+QtO saves the original note before it asks the model to do anything. That means I can keep writing while the phone works through the queue, or use the organizer without installing a model.
+
+The diagram shows the Android path with local AI enabled. Notes and chat share one runtime. The dotted lines show what controls when inference can run.
 
 ```mermaid
-flowchart LR
-    A[Save note] --> B[(Original in SQLite)]
-    B --> C[Queued job]
-    C --> D[On-device model]
-    D --> E[Review suggestions]
-    E --> F[Apply selected actions]
+flowchart TB
+    subgraph ui["Flutter · Riverpod"]
+        notes["Notes and AI Inbox"]
+        chat["Chat"]
+    end
+    subgraph app["Application services · Dart"]
+        processor["Note processor<br/>Queue and validate"]
+        runtime["AI runtime manager"]
+        scheduler["Work scheduler"]
+        heat["Thermal guard"]
+    end
+    bridge["Dart FFI ↔ C++ bridge"]
+    model["On-device inference<br/>LiteRT-LM · Gemma"]
+    db[("Drift · SQLite")]
+    notes <-->|Save and review| db
+    notes -->|Queue note| processor
+    processor <-->|Revision and results| db
+    processor <-->|Note and suggestions| runtime
+    chat <-->|Message and reply| runtime
+    scheduler -.->|Work permit| runtime
+    heat -.->|Device limits| runtime
+    runtime <--> bridge
+    bridge <--> model
+    classDef local fill:#163b40,color:#ffffff,stroke:#478c87
+    class bridge,model local
 ```
+
+The model can propose a meeting time. Only the user can approve it. If the note changes during inference, QtO checks the revision before saving the result. [Follow a note through the system](docs/development/Architecture.md#one-note-from-capture-to-review) to see where those checks happen.
 
 | Engineering decision | Implementation |
 | --- | --- |
