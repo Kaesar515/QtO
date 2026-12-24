@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:mind_flow/app/terms_gate.dart';
+import 'package:mind_flow/app/legal_copy.dart';
 
 import 'dart:math' as math;
 
@@ -325,6 +326,25 @@ class SettingsScreen extends ConsumerWidget {
                     subtitle: l10n.settingsPrivacyPlannedSubtitle,
                     theme: theme,
                     onTap: () => showLegalDocuments(context),
+                  ),
+                  _SettingsTile(
+                    icon: Icons.mail_outline,
+                    title: legalCopy[Localizations.localeOf(context).languageCode]!.support,
+                    subtitle: supportEmail,
+                    theme: theme,
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: Text(legalCopy[Localizations.localeOf(context).languageCode]!.support),
+                        content: const SelectableText(supportEmail, textDirection: TextDirection.ltr),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

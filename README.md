@@ -4,22 +4,46 @@ QtO is an Android notes app that can suggest tasks, events and routines from wha
 
 [Google Play](https://play.google.com/store/apps/details?id=de.qtoapp.qto) · [Architecture](docs/development/Architecture.md) · [Build for Android](docs/development/BuildGuide.md) · [Test results](docs/development/Verification.md)
 
-I started QtO to learn Flutter and find out how much I could do with a language model running on a phone. I wanted to understand how to adapt it to devices with different limits on memory, processing power and battery life.
+I started QtO with two goals in mind. I wanted to learn Flutter and understand how to deploy a large language model (LLM) on a phone. That meant choosing a model that fits in memory, running it locally and turning its responses into tasks and events the app can display and edit. I was especially interested in how to keep the app responsive on less powerful devices and what to do when the phone gets hot.
 
-I think much of the AI we'll use in the future will work quietly inside familiar apps. When I remember something on the way out the door, I want to write it down and get on with my day. I shouldn't have to open a chat, explain what I need or wait for an answer.
+I think much of the AI we use in the future will run quietly inside familiar apps, on devices small enough to carry every day. What interests me is how much an app can understand from what we're already doing. If I jot down a meeting on my way out the door, why should I have to ask an assistant to turn it into a calendar event?
 
-With local AI enabled, I can save a note and move on. QtO processes it in the background, and I can review the suggestions later. The model runs on the phone. I don't need an AI subscription, and my note stays on the device during processing.
+QtO is my way of trying that idea. With local AI enabled, I save a note and get on with my day. The model processes it in the background, and I can review the suggestions later. My note stays on the phone during inference, and I don't need an AI subscription.
 
 ## One note, four suggestions
 
-In this example I typed a reminder about a Friday meeting with John, a presentation I needed to prepare and a habit I wanted to start. I left the title blank and made a couple of typos.
+I wrote down a Friday meeting with John, a presentation to prepare and a habit I wanted to start. I left the title blank and made a couple of typos.
 
-| 1 · Capture | 2 · Review | 3 · Follow through |
+| 1 · Capture | 2 · Refined note | 3 · Review |
 | :---: | :---: | :---: |
-| [![Untitled note containing a meeting, preparation and a morning habit](docs/screenshots/capture.jpg)](docs/screenshots/capture.jpg) | [![Refined note with event, task, routine and label selected for review](docs/screenshots/review.jpg)](docs/screenshots/review.jpg) | [![Prepare presentation task expanded to show its source note](docs/screenshots/task.jpg)](docs/screenshots/task.jpg) |
-| Save the thought as written. | Edit, accept or dismiss each suggestion. | Open the task to see why it matters. |
+| [![Untitled note about a meeting, a presentation and drinking water](docs/screenshots/capture.jpg)](docs/screenshots/capture.jpg) | [![QtO adds a title, separates the three thoughts and flags four suggestions](docs/screenshots/refined.jpg)](docs/screenshots/refined.jpg) | [![Editable event, task, routine and work label before confirmation](docs/screenshots/review.jpg)](docs/screenshots/review.jpg) |
 
-QtO suggested a **meeting**, a **preparation task**, a **daily routine** and a **work label**. I wrote 9 AM, but I never said when the meeting would end. QtO suggested 10 AM. That's why I kept the original note visible and made the proposed times editable.
+QtO suggested a **meeting**, a **preparation task**, a **daily routine** and a **work label**. I wrote 9 AM, but I never said when the meeting would end. QtO suggested 10 AM. That's why I kept the original note available and made the proposed times editable.
+
+## Review later or ask directly
+
+The AI Inbox collects suggestions across notes. Once I accept the preparation task, I can open it in Tasks and see the note that gave it context. I can also chat with the model directly. Here I asked what it could do in English, then asked it to answer again in German.
+
+| AI Inbox | Task and source note | On-device chat |
+| :---: | :---: | :---: |
+| [![Four pending suggestions with individual confirmation buttons](docs/screenshots/inbox.jpg)](docs/screenshots/inbox.jpg) | [![Prepare presentation expanded to show the meeting note](docs/screenshots/task.jpg)](docs/screenshots/task.jpg) | [![The model answers in English and switches to German on request](docs/screenshots/chat.jpg)](docs/screenshots/chat.jpg) |
+
+<details>
+<summary>More screenshots · Calendar, tasks, routines and progress</summary>
+
+After confirmation, I can choose a calendar app for the meeting, find the presentation in Tasks and check off the morning routine.
+
+| Calendar handoff | Today’s tasks | Daily routine |
+| :---: | :---: | :---: |
+| [![Android asks which calendar app to use](docs/screenshots/calendar.jpg)](docs/screenshots/calendar.jpg) | [![Prepare presentation in the Today list](docs/screenshots/tasks.jpg)](docs/screenshots/tasks.jpg) | [![Drink water checked off for today](docs/screenshots/routine.jpg)](docs/screenshots/routine.jpg) |
+
+These screens show the navigation menu, a separate note being processed in the background and the routine statistics.
+
+| Navigation | Background processing | Statistics |
+| :---: | :---: | :---: |
+| [![Light theme with labels, archive, export and settings](docs/screenshots/menu.jpg)](docs/screenshots/menu.jpg) | [![A different note marked Refining while the notes list is available](docs/screenshots/refining.jpg)](docs/screenshots/refining.jpg) | [![Routine progress, heatmap and streaks](docs/screenshots/statistics.jpg)](docs/screenshots/statistics.jpg) |
+
+</details>
 
 ## How I built it
 

@@ -2104,6 +2104,27 @@ void main() {
     expect(find.textContaining('Ø'), findsNothing);
   });
 
+  testWidgets('About opens a selectable support address', (tester) async {
+    await pumpSettingsScreen(
+      tester,
+      size: const Size(1366, 1024),
+      overrides: [
+        appDiagnosticsServiceProvider.overrideWithValue(_FakeDiagnosticsService()),
+        currentAiModelLabelProvider.overrideWith((ref) => 'Gemma 4 E2B'),
+        aiRuntimeSelectionProvider.overrideWith((ref) => Stream.value(null)),
+      ],
+    );
+    final support = find.text('Contact support');
+    await tester.ensureVisible(support);
+    await tester.pumpAndSettle();
+    await tester.tap(support);
+    await tester.pumpAndSettle();
+    expect(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text('support@qtoapp.de'),
+    ), findsOneWidget);
+  });
+
   testWidgets('settings screen uses three responsive columns on wide tablets', (
     tester,
   ) async {
