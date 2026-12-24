@@ -1,0 +1,5 @@
+# Reviewed ggml CI cache identifiers in the archived upstream patch.
+a04240d9abe3a906b2228df4d61ec27f459e4f26:native/ai_core/patches/llama.cpp-local-working-tree-2026-05-22.patch.gz:generic-api-key:1536
+a04240d9abe3a906b2228df4d61ec27f459e4f26:native/ai_core/patches/llama.cpp-local-working-tree-2026-05-22.patch.gz:generic-api-key:1545
+a04240d9abe3a906b2228df4d61ec27f459e4f26:native/ai_core/patches/llama.cpp-local-working-tree-2026-05-22.patch.gz:generic-api-key:1581
+a04240d9abe3a906b2228df4d61ec27f459e4f26:native/ai_core/patches/llama.cpp-local-working-tree-2026-05-22.patch.gz:generic-api-key:1590
