@@ -112,4 +112,12 @@ For a local build, follow the [Android build guide](docs/development/BuildGuide.
 
 [Model setup](docs/development/ModelRecovery.md) · [Contributing](Contributing.md) · [Third-party notices](ThirdPartyNotices.md) · [Brand usage](BrandUsage.md)
 
-© 2026 Ali Ajib · [Contact](mailto:support@qtoapp.de). No source license has been adopted for the original QtO code.
+## License
+
+The [PolyForm Noncommercial License 1.0.0](LICENSE) covers original QtO source code, tests and documentation. Commercial reuse outside that license requires a separate written agreement with Ali Ajib. [Third-party licenses](ThirdPartyNotices.md) and [brand rules](BrandUsage.md) apply separately.
+
+**Additional permission for the official app.** Ali Ajib grants you permission to install and run official QtO builds free of charge for ordinary personal and workplace use. This additional permission does not grant rights to sell or commercially redistribute QtO, integrate it into another product or offer it as a hosted service.
+
+Required Notice: Copyright © 2026 Ali Ajib
+
+[Contact](mailto:support@qtoapp.de)

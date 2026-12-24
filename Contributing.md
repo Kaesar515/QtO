@@ -28,6 +28,6 @@ Keep `pubspec.lock`, source/runtime compatibility metadata and required license 
 
 ## Contribution rights
 
-Original source rights belong to Ali Ajib, 2026. The intended policy is free noncommercial code reuse with separate commercial permission; ordinary app use remains free. No source license has been adopted yet.
+The [PolyForm Noncommercial License 1.0.0](LICENSE) covers the original QtO code. See [License](README.md#license) for the attribution notice and the additional permission for official builds.
 
 Before external code contributions are accepted, agree the applicable incoming-license/commercial-relicensing terms with the maintainer. A pull request is not an automatic copyright assignment, and a DCO alone does not necessarily provide commercial relicensing rights. Include third-party provenance and preserve its original license. Report security defects privately through [Security](Security.md).
