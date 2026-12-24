@@ -392,7 +392,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'يضيف بطاقة النتيجة الشخصية إلى صفحة الإحصاءات.';
 
   @override
-  String get settingsVersionLabel => 'v1.0.0';
+  String get settingsVersionLabel => 'v1.0.2';
 
   @override
   String get panelLabelsTitle => 'الوسوم';

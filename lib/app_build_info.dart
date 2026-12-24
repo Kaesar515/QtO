@@ -1,6 +1,6 @@
 const mindFlowAppVersion = String.fromEnvironment(
   'MINDFLOW_APP_VERSION',
-  defaultValue: '1.0.0+1',
+  defaultValue: '1.0.2+3',
 );
 
 const mindFlowBuildStamp = String.fromEnvironment(

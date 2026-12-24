@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:mind_flow/app/terms_gate.dart';
 import 'dart:io';
 import 'dart:ui';
 
@@ -63,8 +64,19 @@ Map<String, Object?> _buildRuntimeSnapshot(ProviderContainer container) {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final db = AppDatabase();
   final prefs = await SharedPreferences.getInstance();
+  if (!hasCurrentTerms(prefs)) {
+    runApp(TermsGate(
+      preferences: prefs,
+      onAccepted: () => _startQtO(prefs),
+    ));
+    return;
+  }
+  await _startQtO(prefs);
+}
+
+Future<void> _startQtO(SharedPreferences prefs) async {
+  final db = AppDatabase();
   final initialThemeMode = themeModeFromPreference(
     prefs.getString(themePreferenceKey),
   );

@@ -77,7 +77,7 @@
   "settingsBehaviorSubtitle": "Дополнительные опции для страницы статистики.",
   "settingsShowScoreCardTitle": "Показывать карточку балла в статистике",
   "settingsShowScoreCardSubtitle": "Добавляет карточку личного балла на страницу статистики.",
-  "settingsVersionLabel": "v1.0.0",
+  "settingsVersionLabel": "v1.0.2",
   "panelLabelsTitle": "Метки",
   "panelLabelsSubtitle": "Управление метками и фильтрами",
   "panelTrashTitle": "Корзина",

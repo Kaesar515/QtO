@@ -161,7 +161,7 @@
   "settingsBehaviorSubtitle": "Optional extras for the Statistics page.",
   "settingsShowScoreCardTitle": "Show score card in Statistics",
   "settingsShowScoreCardSubtitle": "Adds the personal score card to the Statistics page.",
-  "settingsVersionLabel": "v1.0.0",
+  "settingsVersionLabel": "v1.0.2",
   "panelLabelsTitle": "Labels",
   "panelLabelsSubtitle": "Manage labels and filters",
   "panelTrashTitle": "Trash",

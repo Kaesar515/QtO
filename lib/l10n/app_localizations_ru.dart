@@ -397,7 +397,7 @@ class AppLocalizationsRu extends AppLocalizations {
       'Добавляет карточку личного балла на страницу статистики.';
 
   @override
-  String get settingsVersionLabel => 'v1.0.0';
+  String get settingsVersionLabel => 'v1.0.2';
 
   @override
   String get panelLabelsTitle => 'Метки';

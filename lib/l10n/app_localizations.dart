@@ -802,7 +802,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsVersionLabel.
   ///
   /// In en, this message translates to:
-  /// **'v1.0.0'**
+  /// **'v1.0.2'**
   String get settingsVersionLabel;
 
   /// No description provided for @panelLabelsTitle.

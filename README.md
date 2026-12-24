@@ -57,7 +57,9 @@ I'd want you to decide which actions QtO can take on your behalf. Once you give 
 
 ## Privacy and setup
 
-After model installation, inference runs on the phone. QtO has no automatic cloud sync. Model downloads require a network connection. Optional system speech recognition can use an external provider with consent, and users can choose to send a reviewed report. QtO does **not** encrypt its SQLite database or exported ZIP backups itself. [Security and data handling](Security.md)
+QtO 1.0.2 asks you to accept the Terms of Use before opening the organizer. You can read both the terms and the app privacy policy offline from Settings. Optional voice permissions remain separate. Google ML Kit recognizes text in photos on the device and may send technical usage and diagnostic data to Google.
+
+After model installation, inference runs on the phone. QtO has no automatic cloud sync. Model downloads require a network connection. Optional system speech recognition can use an external provider with consent, and the default build has no AI report server configured. QtO does **not** encrypt its SQLite database or exported ZIP backups itself. [Security and data handling](Security.md)
 
 For a local build, follow the [Android build guide](docs/development/BuildGuide.md) for Flutter, Git LFS and native dependencies. The interface supports English, German, Arabic and Russian.
 

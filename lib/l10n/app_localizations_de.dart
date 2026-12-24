@@ -399,7 +399,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Blendet die persönliche Punktekarte auf der Statistikseite ein.';
 
   @override
-  String get settingsVersionLabel => 'v1.0.0';
+  String get settingsVersionLabel => 'v1.0.2';
 
   @override
   String get panelLabelsTitle => 'Labels';

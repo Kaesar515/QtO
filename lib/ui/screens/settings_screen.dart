@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:mind_flow/app/terms_gate.dart';
 
 import 'dart:math' as math;
 
@@ -320,14 +321,10 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   _SettingsTile(
                     icon: Icons.privacy_tip_outlined,
-                    title: l10n.settingsPrivacyTitle,
+                    title: legalTitle(context),
                     subtitle: l10n.settingsPrivacyPlannedSubtitle,
                     theme: theme,
-                    onTap: () => _showPlannedSettingDialog(
-                      context,
-                      title: l10n.settingsPrivacyTitle,
-                      message: l10n.settingsPrivacyPlannedMessage,
-                    ),
+                    onTap: () => showLegalDocuments(context),
                   ),
                 ],
               ),
@@ -474,41 +471,6 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                 ),
               ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showPlannedSettingDialog(
-    BuildContext context, {
-    required String title,
-    required String message,
-  }) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AppDialogShell(
-        title: title,
-        icon: Icons.schedule_rounded,
-        maxWidth: 440,
-        maxHeight: 260,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(message),
-            const SizedBox(height: 18),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.black,
-                ),
-                child: Text(appL10n(context).commonOk),
-              ),
             ),
           ],
         ),

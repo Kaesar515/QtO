@@ -730,7 +730,7 @@ class _SettingsPanel extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'QTO v1.0.0\nLocal AI: $currentAiModelLabel',
+                'QtO v1.0.2\nLocal AI: $currentAiModelLabel',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: AppTheme.mutedTextColor(context, opacity: 0.8),

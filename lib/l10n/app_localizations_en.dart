@@ -392,7 +392,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Adds the personal score card to the Statistics page.';
 
   @override
-  String get settingsVersionLabel => 'v1.0.0';
+  String get settingsVersionLabel => 'v1.0.2';
 
   @override
   String get panelLabelsTitle => 'Labels';
