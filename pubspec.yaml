@@ -51,7 +51,7 @@ dev_dependencies:
   path_provider_platform_interface: ^2.1.2
 
   # Code Generation
-  build_runner: ^2.4.11
+  build_runner: ^2.15.1
   drift_dev: ^2.20.0
   json_serializable: ^6.8.0
 
